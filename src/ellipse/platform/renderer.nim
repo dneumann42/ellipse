@@ -384,22 +384,24 @@ when withSdl:
   ## list so the whole element ships in one `SDL_RenderGeometry` call.
 
   proc addBand(verts: var seq[SDL_Vertex]; a, b: seq[SDL_FPoint];
-               col: Color; alpha: float32; alphaB = -1'f32) =
+               col: Color; alpha: float32; alphaB = -1'f32; shade = Color()) =
     ## Ring between contours `a` and `b` (paired by index, same winding).
-    let vc = SDL_FColor(r: col.r / 255.0, g: col.g / 255.0, b: col.b / 255.0,
-                        a: col.a / 255.0 * alpha)
-    let vcB = SDL_FColor(r: vc.r, g: vc.g, b: vc.b,
-      a: col.a / 255.0 * (if alphaB < 0: alpha else: alphaB))
-    var i = 0
-    while i < a.len:
+    let alternate = shade.a > 0
+    let corner = a.len div 4
+    for i in 0 ..< a.len:
       let j = (i + 1) mod a.len
-      verts.add(SDL_Vertex(position: a[i], color: vc, tex_coord: SDL_FPoint()))
-      verts.add(SDL_Vertex(position: a[j], color: vc, tex_coord: SDL_FPoint()))
-      verts.add(SDL_Vertex(position: b[j], color: vcB, tex_coord: SDL_FPoint()))
-      verts.add(SDL_Vertex(position: a[i], color: vc, tex_coord: SDL_FPoint()))
-      verts.add(SDL_Vertex(position: b[j], color: vcB, tex_coord: SDL_FPoint()))
-      verts.add(SDL_Vertex(position: b[i], color: vcB, tex_coord: SDL_FPoint()))
-      inc i
+      let edge = if alternate and i >= corner + corner div 2 and
+          i < 3 * corner + corner div 2: shade else: col
+      let vc = SDL_FColor(r: edge.r / 255.0, g: edge.g / 255.0, b: edge.b / 255.0,
+                          a: edge.a / 255.0 * alpha)
+      let vcB = SDL_FColor(r: vc.r, g: vc.g, b: vc.b,
+        a: edge.a / 255.0 * (if alphaB < 0: alpha else: alphaB))
+      verts.add(SDL_Vertex(position: a[i], color: vc))
+      verts.add(SDL_Vertex(position: a[j], color: vc))
+      verts.add(SDL_Vertex(position: b[j], color: vcB))
+      verts.add(SDL_Vertex(position: a[i], color: vc))
+      verts.add(SDL_Vertex(position: b[j], color: vcB))
+      verts.add(SDL_Vertex(position: b[i], color: vcB))
 
   func insetRect(r: Rect; d: float32): Rect =
     Rect(x: r.x + d, y: r.y + d, width: r.width - 2.0 * d, height: r.height - 2.0 * d)
@@ -420,7 +422,7 @@ when withSdl:
       roundedContour(grow(r, d), grow(c, d), seg)
 
   proc addFeathering(verts: var seq[SDL_Vertex]; r: Rect; c: CornerRadius;
-                     seg: int; col: Color; inside: bool) =
+                     seg: int; col: Color; inside: bool; shade = Color()) =
     ## Two half-pixel smoothing bands hugging the contour: with `inside` false
     ## they grow outward from the shape's edge; with `inside` true the contour
     ## is a hole's rim and the bands shrink into the hole. The inward offset of
@@ -433,8 +435,8 @@ when withSdl:
     # Interpolate alpha continuously. Constant half-pixel bands put pixel
     # centres on a discontinuity and the GPU's top-left rule then gives
     # opposite edges different coverage.
-    addBand(verts, base, mid, col, 1.0, 0.5)
-    addBand(verts, mid, far, col, 0.5, 0.0)
+    addBand(verts, base, mid, col, 1.0, 0.5, shade)
+    addBand(verts, mid, far, col, 0.5, 0.0, shade)
 
   proc addSector(verts: var seq[SDL_Vertex]; cx, cy, rad, startAngle: float32;
                  seg: int; vc: SDL_FColor) =
@@ -538,8 +540,53 @@ when withSdl:
     addFeathering(verts, box, c, seg, col, inside = false)
     submitGeometry(ren, verts)
 
+  proc addContourFill(verts: var seq[SDL_Vertex]; box: Rect;
+                      contour: seq[SDL_FPoint]; start, finish: Color) =
+    let center = SDL_FPoint(x: box.x + box.width / 2, y: box.y + box.height / 2)
+    proc vertex(point: SDL_FPoint): SDL_Vertex =
+      let color = lerp(start, finish, clamp((point.x - box.x) / box.width, 0f, 1f))
+      SDL_Vertex(position: point, color: SDL_FColor(
+        r: color.r / 255, g: color.g / 255, b: color.b / 255, a: color.a / 255))
+    let middle = vertex(center)
+    for i, point in contour:
+      verts.add middle
+      verts.add vertex(point)
+      verts.add vertex(contour[(i + 1) mod contour.len])
+
+  proc paintGradient(ren: ptr SDL_Renderer; box: Rect; corner: CornerRadius;
+                     start, finish: Color) =
+    if box.width <= 0 or box.height <= 0 or outsideCull(box):
+      return
+    let c = clampCorners(box, corner)
+    let seg = arcSegments(cornerSize(c))
+    var verts: seq[SDL_Vertex]
+    addContourFill(verts, box, roundedContour(box, c, seg), start, finish)
+    submitGeometry(ren, verts)
+
+  proc paintShadow(ren: ptr SDL_Renderer; box: Rect; corner: CornerRadius;
+                   color: Color; blur: float32) =
+    let depth = min(blur, min(box.width, box.height) * 0.49)
+    if depth <= 0 or outsideCull(box):
+      return
+    let outer = clampCorners(box, grow(corner, depth))
+    let seg = arcSegments(cornerSize(outer))
+    let steps = clamp(ceil(depth).int, 2, 12)
+    var verts: seq[SDL_Vertex]
+    var edge = roundedContour(box, outer, seg)
+    var alpha = 0f
+    for i in 1 .. steps:
+      let t = i.float32 / steps.float32
+      let inner = insetRect(box, depth * t)
+      let next = roundedContour(inner, clampCorners(inner, insetCorners(outer, depth * t)), seg)
+      let nextAlpha = t * t * (3 - 2 * t)
+      addBand(verts, edge, next, color, alpha, nextAlpha)
+      edge = next
+      alpha = nextAlpha
+    addContourFill(verts, insetRect(box, depth), edge, color, color)
+    submitGeometry(ren, verts)
+
   proc strokeRounded(ren: ptr SDL_Renderer; r: Rect; bw: BorderWidth;
-                     corner: CornerRadius; col: Color) =
+                     corner: CornerRadius; col: Color; shade = Color()) =
     ## A border with rounded corners: the ring between the outer rounded rect and
     ## its inner offset -- the per-side border widths inset the inner edge, and
     ## each inner corner keeps `outerRadius - adjacentBorderWidth` so the band
@@ -565,10 +612,10 @@ when withSdl:
       bottomRight: max(0.0, c.bottomRight - min(rt, b))))
     var verts: seq[SDL_Vertex] = @[]
     addBand(verts, roundedContour(r, c, seg), roundedContour(inner, ci, seg),
-            col, 1.0)
-    addFeathering(verts, r, c, seg, col, inside = false)
+            col, 1.0, shade = shade)
+    addFeathering(verts, r, c, seg, col, inside = false, shade = shade)
     if iw >= 2.0 and ih >= 2.0:
-      addFeathering(verts, inner, ci, seg, col, inside = true)
+      addFeathering(verts, inner, ci, seg, col, inside = true, shade = shade)
     submitGeometry(ren, verts)
 
   proc fillStrip(ren: ptr SDL_Renderer; x, y, w, h: float32; col: Color) =
@@ -744,15 +791,18 @@ when withSdl:
         continue
       case cmd.kind
       of renderRectangle:
-        if cmd.rectCorner.topLeft > 0.0 or cmd.rectCorner.topRight > 0.0 or
-            cmd.rectCorner.bottomLeft > 0.0 or cmd.rectCorner.bottomRight > 0.0:
+        if cmd.blur > 0:
+          paintShadow(ren, cmd.box, cmd.rectCorner, cmd.fill, cmd.blur)
+        elif cmd.horizontalFill:
+          paintGradient(ren, cmd.box, cmd.rectCorner, cmd.fill, cmd.gradientStop)
+        elif cmd.rectCorner.isRounded:
           fillRounded(ren, cmd.box, cmd.rectCorner, cmd.fill)
         else:
           fillRect(ren, cmd.box, cmd.fill)
       of renderBorder:
-        if cmd.borderCorner.isRounded:
+        if cmd.borderCorner.isRounded or cmd.borderShade.a > 0:
           strokeRounded(ren, cmd.box, cmd.borderWidth, cmd.borderCorner,
-                        cmd.borderColor)
+                        cmd.borderColor, cmd.borderShade)
         else:
           let bw = cmd.borderWidth
           fillStrip(ren, cmd.box.x, cmd.box.y, cmd.box.width, float32(bw.top),

@@ -896,7 +896,7 @@ proc positionAndEmit(ctx: Context) =
                 kind: renderBorder, box: bb,
                 id: hashNumber(el.id, uint32(el.children.len)),
                 userData: el.decl.userData,
-                borderColor: bc.color,
+                borderColor: bc.color, borderShade: bc.shade,
                 borderWidth: (if gridOn(ctx):
                   gridBorder(ctx, bc.width, freeAround(ctx, el, bb))
                   else: bc.width),
@@ -984,6 +984,22 @@ proc positionAndEmit(ctx: Context) =
         # scrolled or overflowing past its box must not paint unclipped.
         let childrenHidden = node.hidden or (not el.isText and isClipEl(el) and off)
 
+        # Paint outside the element's own clip, inside any ancestor clip.
+        if not el.isText and not node.hidden and not gridOn(ctx) and
+            el.decl.shadowColor.a > 0 and el.decl.shadowBlur > 0 and
+            currentBox.width > 0 and currentBox.height > 0:
+          let d = el.decl
+          let blur = d.shadowBlur
+          let shadow = Rect(x: currentBox.x + d.shadowOffset.x - blur,
+                            y: currentBox.y + d.shadowOffset.y - blur,
+                            width: currentBox.width + 2 * blur,
+                            height: currentBox.height + 2 * blur)
+          if not offscreen(ctx, shadow):
+            ctx.commands.add RenderCommand(
+              kind: renderRectangle, box: shadow, id: hashNumber(el.id, 0x53484457'u32),
+              zIndex: root.zIndex, fill: d.shadowColor, blur: blur,
+              rectCorner: if d.shadowRadius < 0: d.corner else: allCorners(d.shadowRadius))
+
         # ---- render commands for this element
         if not off:
           if el.isText:
@@ -1042,11 +1058,12 @@ proc positionAndEmit(ctx: Context) =
                 clipHorizontal: d.clip.horizontal, clipVertical: d.clip.vertical)
             # A custom element's background travels in its command (as in
             # Clay): it draws itself, no rectangle under it.
-            if d.background.a > 0 and d.custom.data == nil:
+            if (d.background.a > 0 or d.hasGradient) and d.custom.data == nil:
               ctx.commands.add RenderCommand(
                 kind: renderRectangle, box: currentBox, id: el.id,
                 zIndex: root.zIndex, userData: d.userData,
-                fill: d.background, rectCorner: d.corner)
+                fill: d.background, gradientStop: d.gradientEnd, horizontalFill: d.hasGradient,
+                rectCorner: d.corner)
 
         # ---- publish the bounding box for hit tests / next-frame attach
         var item = ctx.elementMap.getOrDefault(el.id, MapItem(elementIndex: -1))

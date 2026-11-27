@@ -861,15 +861,21 @@ proc tickBox*(checked: bool, box: float32 = activeTheme.metrics.checkSize,
   let t = activeTheme
   # The tick's inset as side padding: the same centring in a window, and on
   # a terminal grid the cell the box's side lines are drawn in -- `[■]`.
-  let inset = max(int((box - tick) / 2), 0)
-  container(col(width = fixedPx(box), height = fixedPx(box),
+  let inset = if t.relief.light.a > 0 and not terminalMode(): 0
+              else: max(int((box - tick) / 2), 0)
+  var frame = col(width = fixedPx(box), height = fixedPx(box),
       alignX = centerX, alignY = centerY,
       padding = Padding(left: inset, right: inset))
     .bg(t.palette.fieldBg)
     .corner(t.radii.check)
     .border(t.metrics.borderHairline,
-      if checked: t.palette.accent else: t.palette.panelBorder)):
-    if checked:
+      if checked: t.palette.accent else: t.palette.panelBorder)
+  if t.relief.light.a > 0:
+    frame = frame.reliefBorder(t, t.metrics.borderHairline, inset = true)
+  container(frame):
+    if checked and t.relief.light.a > 0 and not terminalMode():
+      textElement("✓", TextConfig(fontSize: uint16(clamp(box - 4, 1f, high(uint16).float32)), color: t.palette.textColor))
+    elif checked:
       openElement()
       configureOpenElement(col(width = fixedPx(tick), height = fixedPx(tick))
         .bg(t.palette.accent).corner(t.radii.tick))
@@ -943,6 +949,8 @@ proc fieldDecl*(id: ElementId, width: SizingAxis, height: SizingAxis,
         alignY = alignY)
   result = result.bg(t.palette.fieldBg).corner(t.radii.field)
     .border(t.metrics.borderHairline, fieldBorder(id))
+  if t.relief.light.a > 0 and not (focused(id) or pointerOver(id)):
+    result = result.reliefBorder(t, t.metrics.borderHairline, inset = true)
 
 proc shadeDecl*(id: ElementId, width: SizingAxis, height: SizingAxis,
                 dir: Direction = leftToRight, padding: Padding = Padding(),
@@ -960,6 +968,8 @@ proc shadeDecl*(id: ElementId, width: SizingAxis, height: SizingAxis,
     col(width = width, height = height, padding = pad,
         alignX = alignX, alignY = alignY)
   result = result.bg(shade(pointerOver(id), press)).corner(t.radii.inner)
+  if t.relief.light.a > 0:
+    result = result.reliefBorder(t, 1, inset = press)
 
 proc optionRowDecl*(over, selected: bool, press = false, gap: int = 0,
                     alignY: AlignY = top): ElementDeclaration =
@@ -1037,17 +1047,36 @@ proc dropdownField*(id: ElementId, isOpen: bool, shown: string,
   let t = activeTheme
   let press = pressing(id) or isOpen
   openElement(id)
-  configureOpenElement(row(width = width, height = height, gap = 8,
-    padding = squeeze(padAll(t.metrics.padButton), press), alignY = centerY)
+  let classic = t.relief.light.a > 0
+  let padding = if classic: Padding(left: t.metrics.padFieldX, right: 3, top: 3, bottom: 3)
+                else: squeeze(padAll(t.metrics.padButton), press)
+  var frame = row(width = width, height = height, gap = 8,
+    padding = padding, alignY = centerY)
     .bg(shade(pointerOver(id), press))
     .corner(t.radii.field)
     .border(t.metrics.borderHairline,
       if isOpen: t.palette.accent else: t.palette.panelBorder)
-    .focusRing(id))
+  if classic:
+    frame = frame.bg(t.palette.fieldBg).reliefBorder(t, 2, inset = true)
+  configureOpenElement(frame.focusRing(id))
   textElement(shown, TextConfig(fontSize: t.text.control,
     color: shownColor, wrap: noWrap))
   spacer()
-  chevron(isOpen)
+  if classic:
+    container(row(width = fit(min = 24), height = grow(), alignX = centerX,
+        alignY = centerY).bg(shade(pointerOver(id), press))
+        .corner(t.radii.inner).reliefBorder(t, t.metrics.borderRaised, inset = press)):
+      if terminalMode():
+        chevron(isOpen)
+      else:
+        container(col(width = fit(), height = fit(), alignX = centerX)):
+          for i in 0 .. 2:
+            let span = if isOpen: 1 + 4 * i else: 9 - 4 * i
+            container(row(width = fixedPx(span.float32), height = fixedPx(2))
+                .bg(t.palette.textColor)):
+              discard
+  else:
+    chevron(isOpen)
   closeElement()
 
 proc dropdownPanelDecl*(anchor: ElementId, maxHeight: float32):
@@ -1062,6 +1091,7 @@ proc dropdownPanelDecl*(anchor: ElementId, maxHeight: float32):
     .bg(t.palette.panelBg)
     .border(t.metrics.borderHairline, t.palette.panelBorder)
     .corner(t.radii.popover)
+    .popupShadow(t)
     .floating(attachElementId,
       offset = vec2(0.0, t.metrics.popoverOffset), zIndex = 30010,
       # High enough to clear a modal backdrop (30000): a combo inside a

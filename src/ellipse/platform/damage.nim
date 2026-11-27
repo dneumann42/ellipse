@@ -95,9 +95,14 @@ proc shapeSignature(cmd: RenderCommand; text: string): uint64 =
   case cmd.kind
   of renderRectangle:
     mixColor(result, cmd.fill)
+    if cmd.horizontalFill:
+      fnv(result, 1)
+      mixColor(result, cmd.gradientStop)
+    mixF(result, cmd.blur)
     mixCorner(result, cmd.rectCorner)
   of renderBorder:
     mixColor(result, cmd.borderColor)
+    mixColor(result, cmd.borderShade)
     mixCorner(result, cmd.borderCorner)
     fnv(result, uint64(cmd.borderWidth.left))
     fnv(result, uint64(cmd.borderWidth.right))
@@ -144,7 +149,7 @@ proc reachOf(cmd: RenderCommand): float32 =
   case cmd.kind
   of renderRectangle:
     let c = cmd.rectCorner
-    max(max(c.topLeft, c.topRight), max(c.bottomLeft, c.bottomRight))
+    cmd.blur + max(max(c.topLeft, c.topRight), max(c.bottomLeft, c.bottomRight))
   of renderBorder:
     let c = cmd.borderCorner
     let w = cmd.borderWidth

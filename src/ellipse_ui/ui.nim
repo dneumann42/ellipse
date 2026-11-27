@@ -432,13 +432,18 @@ proc menu*(label: string, blk: MenuBody) =
 
   let over = pointerOver(btnId)
   let active = over or pressing(btnId) or isOpen or focused(btnId)
-  let button = col(width = fit(), height = grow(), alignX = centerX,
+  var button = col(width = fit(), height = grow(), alignX = centerX,
                    alignY = centerY, padding = padAll(t.metrics.padButton))
   var caption = col(width = fit(), height = fit(), padding = Padding(bottom: 2))
   caption.border = BorderConfig(
     color: if active: t.palette.accent else: t.palette.panelBorder,
     width: BorderWidth(bottom: if active: t.metrics.borderTab
                                else: t.metrics.borderHairline))
+  if t.relief.light.a > 0:
+    caption.border = BorderConfig()
+    if active:
+      button = button.bg(shade(over or focused(btnId), isOpen or pressing(btnId)))
+        .corner(t.radii.inner).reliefBorder(t, 1, inset = isOpen)
   openElement(btnId)
   configureOpenElement(button)
   openElement(localId("caption", btnId.id))
@@ -453,6 +458,7 @@ proc menu*(label: string, blk: MenuBody) =
                              padding = padAll(t.metrics.padOption))
         .bg(t.palette.panelBg).border(t.metrics.borderHairline, t.palette.panelBorder)
         .corner(t.radii.popover)
+        .popupShadow(t)
         .floating(attachElementId,
                   offset = vec2(0.0, t.metrics.popoverOffset), zIndex = 100,
                   points = AttachPoints(element: pointLeftTop,
@@ -464,22 +470,6 @@ proc menu*(label: string, blk: MenuBody) =
     curPopId = popId.id
     subPopId = 0
     subOwner = 0
-    if elementData(popId).found:
-      # The shadow attaches to the popover's last-frame box; on the popover's
-      # very first frame no box is published yet, so paint it transparent for
-      # one frame instead of flashing at a stale anchor. The element is still
-      # declared, keeping the rows' auto-ids stable across frames.
-      var sh = col(width = grow(), height = grow())
-        .bg(if elementData(popId).box.width > 0: t.palette.shadow else: rgb(0, 0, 0, 0)).corner(t.radii.popoverShadow)
-        .floating(attachParent,
-                  offset = vec2(0.0, 4.0), zIndex = 99,
-                  points = AttachPoints(element: pointLeftTop,
-                                        parent: pointLeftTop),
-                  capture = passThroughPointer)
-      sh.floating.expand = size(4.0, 4.0)
-      openElement(elementId("menu." & label & ".shadow"))
-      configureOpenElement(sh)
-      closeElement()
     blk()
     menuItemCount = menuItemIdx
     if menuCursor >= menuItemCount:
@@ -531,6 +521,7 @@ proc subMenu*(label: string, blk: MenuBody) =
                              padding = padAll(t.metrics.padOption))
         .bg(t.palette.panelBg).border(t.metrics.borderHairline, t.palette.panelBorder)
         .corner(t.radii.popover)
+        .popupShadow(t)
         .floating(attachElementId,
                   # Two pixels of overlap keep the pointer's path from the
                   # row into the child inside one of the two boxes, so the
@@ -678,7 +669,7 @@ widget focusable button(label: string, width = fit(), height = fit(),
         alignY = centerY, padding = squeeze(padAll(t.metrics.padButton), press))
       .bg(shade(over, press))
       .corner(t.radii.button)
-      .border(t.metrics.borderRaised, t.palette.panelBorder)
+      .reliefBorder(t, t.metrics.borderRaised, inset = press)
       .focusRing(id))
     textElement(label, TextConfig(fontSize: fs, color: t.palette.textColor))
   closeElement()
@@ -700,17 +691,22 @@ widget menuItem(label: string, shortcut = "") -> bool:
     menuSelected = true
   var d = row(width = grow(), height = fit(), gap = 16,
               padding = squeeze(padAll(t.metrics.padMenuItem), press))
-  if press:
+  let highlight = t.relief.titleStart.a > 0 and (press or hovered() or cursor)
+  if highlight:
+    d.background = t.relief.titleStart
+  elif press:
     d.background = buttonPressBg
   elif hovered() or cursor:
     d.background = buttonHoverBg
   d.corner = allCorners(t.radii.inner)
   configureOpenElement(d)
-  textElement(label, TextConfig(fontSize: t.text.menu, color: t.palette.textColor))
+  textElement(label, TextConfig(fontSize: t.text.menu,
+    color: if highlight: t.relief.titleText else: t.palette.textColor))
   if shortcut.len > 0:
     openElement()
     configureOpenElement(row(width = grow(), height = fit(), alignX = right))
-    textElement(shortcut, TextConfig(fontSize: t.text.menu, color: t.palette.dimColor))
+    textElement(shortcut, TextConfig(fontSize: t.text.menu,
+      color: if highlight: t.relief.titleText else: t.palette.dimColor))
     closeElement()
   closeElement()
   if result:

@@ -312,7 +312,8 @@ proc paint*(buf: var CellBuffer; cmds: seq[RenderCommand]) =
     let clip = clips[^1]
     case cmd.kind
     of renderRectangle:
-      buf.fillCells(intersect(buf.toCells(cmd.box), clip), cmd.fill)
+      if cmd.blur <= 0:
+        buf.fillCells(intersect(buf.toCells(cmd.box), clip), cmd.fill)
     of renderBorder:
       buf.drawBorder(buf.toCells(cmd.box), cmd.borderWidth, cmd.borderCorner,
                      cmd.borderColor, clip)

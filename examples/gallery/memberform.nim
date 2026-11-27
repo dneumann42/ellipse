@@ -33,14 +33,14 @@ type
     admin*, remote*, welcome*: bool
 
 var
-  members*: seq[Member] = @[]
+  members* {.threadvar.}: seq[Member]
 
   agreed = false       ## the "checked with them" box: not part of the record
-  draft: Member
+  draft {.threadvar.}: Member
 
-  roleNames*: seq[string] = @[]
-  teamNames*: seq[string] = @[]
-  accessNames: seq[string] = @[]
+  roleNames* {.threadvar.}: seq[string]
+  teamNames* {.threadvar.}: seq[string]
+  accessNames {.threadvar.}: seq[string]
 
 proc fillLists*() =
   ## The choice lists. Run from the app's `prepare`: a dialog process

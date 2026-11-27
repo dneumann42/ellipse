@@ -9,8 +9,6 @@
 ## Run:   make run_gallery
 ##        F1 in the window for the debug overlay
 
-import std/[syncio]
-
 import ellipse_ui
 
 import gallery/memberform
@@ -28,8 +26,8 @@ var wifi = false
 var backend = 1
 var modules: Selection = bit(0) or bit(2)
 
-var artist = "Ada Lovelace"
-var notes = ""
+var artist {.threadvar.}: string
+var notes {.threadvar.}: string
 
 var quantity = 2
 var volume = 0.5
@@ -37,12 +35,19 @@ var volume = 0.5
 var themeIndex = 0
 
 var ownWindow = false      ## dialogs open as their own windows
-var lastAnswer = ""
+var lastAnswer {.threadvar.}: string
 
-var backends: seq[string] = @[]
-var moduleNames: seq[string] = @[]
-var tabNames: seq[string] = @[]
-var themeNames: seq[string] = @[]
+var backends {.threadvar.}: seq[string]
+var moduleNames {.threadvar.}: seq[string]
+var tabNames {.threadvar.}: seq[string]
+var themeNames {.threadvar.}: seq[string]
+
+var inventorySort, memberSort: TableSort
+var selectedInventory = -1
+
+const inventoryCategories = ["Hardware", "Office", "Workshop"]
+const inventoryNames = ["Cable ties", "Labels", "Storage bins", "Tape",
+                        "Fasteners", "Markers", "Clamps", "Gloves"]
 
 proc fillLists() =
   backends.add "OpenGL"
@@ -56,15 +61,73 @@ proc fillLists() =
   tabNames.add "Stats"
   tabNames.add "Session"
   tabNames.add "Actions"
-  themeNames.add "Dark (default)"
+  themeNames.add "Classic (system)"
   themeNames.add "Light"
   themeNames.add "High contrast"
   themeNames.add "Warm sepia"
+  themeNames.add "Dark"
 
 # --- themes ------------------------------------------------------------------
 # Presets layered over the library default; every widget reads `activeTheme`
 # while it renders, so `setTheme` restyles the whole gallery from the next
 # declaration on (the next frame repaints everything anyway).
+
+func classicTheme(dark: bool): Theme =
+  result = defaultTheme()
+  result.palette = if dark:
+    Palette(
+      bg: rgb(32, 35, 42),
+      panelBg: rgb(47, 51, 61),
+      panelBorder: rgb(101, 110, 128),
+      buttonBg: rgb(58, 63, 75),
+      buttonHoverBg: rgb(71, 79, 95),
+      buttonPressBg: rgb(39, 44, 56),
+      fieldBg: rgb(27, 30, 38),
+      selectedBg: rgb(47, 70, 104),
+      accent: rgb(155, 193, 249),
+      textColor: rgb(242, 243, 247),
+      dimColor: rgb(176, 184, 199),
+      labelColor: rgb(209, 215, 227),
+      onAccent: rgb(16, 30, 55),
+      shadow: rgb(0, 0, 0, 130))
+  else:
+    Palette(
+      bg: rgb(224, 221, 213),
+      panelBg: rgb(212, 208, 200),
+      panelBorder: rgb(127, 123, 114),
+      buttonBg: rgb(221, 217, 208),
+      buttonHoverBg: rgb(237, 233, 224),
+      buttonPressBg: rgb(199, 195, 185),
+      fieldBg: rgb(255, 255, 252),
+      selectedBg: rgb(185, 207, 239),
+      accent: rgb(26, 65, 131),
+      textColor: rgb(25, 25, 22),
+      dimColor: rgb(76, 73, 67),
+      labelColor: rgb(48, 46, 40),
+      onAccent: rgb(255, 255, 255),
+      shadow: rgb(25, 24, 23, 100))
+  result.relief = ReliefStyle(
+    light: (if dark: rgb(117, 126, 146) else: rgb(255, 254, 249)),
+    shade: (if dark: rgb(17, 20, 27) else: rgb(108, 104, 95)),
+    titleStart: (if dark: rgb(24, 42, 83) else: rgb(17, 42, 111)),
+    titleEnd: (if dark: rgb(54, 79, 131) else: rgb(67, 121, 187)),
+    titleText: rgb(255, 255, 255))
+  result.radii = Radii(
+    button: 3, field: 3, check: 2, tick: 1, inner: 2, item: 2,
+    panel: 4, popover: 4, popoverShadow: 4, tab: 4, tabPanel: 3,
+    card: 4, pill: 3, switch: 4, switchKnob: 2)
+  result.text.h1 = 26
+  result.text.h2 = 21
+  result.text.button = 18
+  result.text.menu = 16
+  result.metrics.headingPadH2 = 12
+  result.metrics.toolbarHeight = 34
+  result.metrics.popoverOffset = 2
+  result.scrollbar = ScrollbarStyle(
+    width: 15, margin: 3, radius: 2, minThumb: 30,
+    track: (if dark: rgb(31, 34, 42) else: rgb(194, 191, 182)),
+    thumb: result.palette.buttonBg,
+    thumbHot: result.palette.buttonHoverBg)
 
 func lightTheme(): Theme =
   var t = defaultTheme()
@@ -147,12 +210,16 @@ func warmTheme(): Theme =
     thumbHot: rgb(200, 170, 120, 235))
   t
 
-proc applyTheme() =
+proc applyTheme(dark = systemDarkMode()) =
   case themeIndex
   of 1: setTheme(lightTheme())
   of 2: setTheme(contrastTheme())
   of 3: setTheme(warmTheme())
-  else: setTheme(defaultTheme())
+  of 4: setTheme(defaultTheme())
+  else: setTheme(classicTheme(dark))
+
+proc galleryAppearance(dark: bool) =
+  applyTheme(dark)
 
 proc resetAll() =
   count = 0
@@ -167,13 +234,79 @@ proc resetAll() =
   quantity = 2
   volume = 0.5
   themeIndex = 0
+  inventorySort = TableSort()
+  memberSort = TableSort()
+  selectedInventory = -1
   applyTheme()
 
-proc memberLine(m: Member): string =
-  result = m.name & "  <" & m.email & ">  " & roleNames[m.role] & ", " &
-    teamNames[m.team] & ", " & $m.hours & " h/wk"
-  if m.admin: result.add ", admin"
-  if m.remote: result.add ", remote"
+func inventoryName(row: int): string =
+  inventoryNames[row mod inventoryNames.len] & " " & $(row + 1)
+
+func inventoryCategory(row: int): string =
+  inventoryCategories[row mod inventoryCategories.len]
+
+func inventoryUnits(row: int): int =
+  (row * 17 + 9) mod 101
+
+proc inventoryTable() =
+  let action = dataTable(hashId("inventory"), [
+    tableColumn("Item", grow(180)),
+    tableColumn("Category", grow(120)),
+    tableColumn("Units", fixedPx(90), right)], 120,
+    cell = proc(row, column: int) =
+      case column
+      of 0: tableText(inventoryName(row))
+      of 1: tableText(inventoryCategory(row))
+      else: tableText($inventoryUnits(row)),
+    sort = inventorySort,
+    compare = proc(a, b, column: int): int =
+      case column
+      of 0: cmp(inventoryName(a), inventoryName(b))
+      of 1: cmp(inventoryCategory(a), inventoryCategory(b))
+      else: cmp(inventoryUnits(a), inventoryUnits(b)),
+    selectable = true, selectedRow = selectedInventory,
+    height = fixedPx(232))
+  if action.sortChanged:
+    inventorySort = action.sort
+  if action.row >= 0:
+    selectedInventory = action.row
+  if selectedInventory >= 0:
+    caption("Selected item: " & inventoryName(selectedInventory))
+
+proc membersTable() =
+  let action = dataTable(hashId("members"), [
+    tableColumn("Name", grow(130)),
+    tableColumn("Email", grow(180), sortable = false),
+    tableColumn("Role", grow(110)),
+    tableColumn("Team", grow(100)),
+    tableColumn("Hours / wk", fixedPx(106), right),
+    tableColumn("Flags", grow(120), sortable = false)], members.len,
+    cell = proc(row, column: int) =
+      let member = members[row]
+      case column
+      of 0: tableText(member.name)
+      of 1: tableText(member.email)
+      of 2: tableText(roleNames[member.role])
+      of 3: tableText(teamNames[member.team])
+      of 4: tableText($member.hours)
+      else:
+        var flags = if member.admin: "Admin" else: ""
+        if member.remote:
+          if flags.len > 0: flags.add ", "
+          flags.add "Remote"
+        tableText(flags),
+    sort = memberSort,
+    compare = proc(a, b, column: int): int =
+      case column
+      of 0: cmp(members[a].name, members[b].name)
+      of 2: cmp(roleNames[members[a].role], roleNames[members[b].role])
+      of 3: cmp(teamNames[members[a].team], teamNames[members[b].team])
+      of 4: cmp(members[a].hours, members[b].hours)
+      else: 0,
+    emptyText = "Team members you add appear here.",
+    height = fixedPx(float32(36 + 38 * clamp(members.len, 2, 5))))
+  if action.sortChanged:
+    memberSort = action.sort
 
 proc dialogMode(): DialogMode =
   if ownWindow: dmWindow else: dmInline
@@ -220,8 +353,17 @@ proc counterFontSize(): uint16 =
 # --- page scaffolding -------------------------------------------------------
 
 widget Page(body: proc(): void):
-  clay "app", col(width = grow(), height = grow(), alignX = centerX)
-      .bg(bgColor):
+  let t = activeTheme
+  var frame = col(width = grow(), height = grow(), alignX = centerX).bg(bgColor)
+  if themeIndex == 0:
+    frame.layout.padding = padAll(4)
+    frame = frame.reliefBorder(t, 2).corner(t.radii.panel)
+  clay "app", frame:
+    if themeIndex == 0:
+      clay "gallery.title", row(width = grow(), height = fit(), alignY = centerY,
+          padding = Padding(left: 10, right: 10, top: 4, bottom: 4))
+          .titleSurface(t).corner(t.radii.panel):
+        text("Widget Gallery", t.text.h1, t.relief.titleText)
     body()
 
 widget Toolbar(body: proc(): void):
@@ -232,23 +374,38 @@ widget Scroll(body: proc(): void):
   ## ride the engine's current scroll offset (`updateUI` feeds it the wheel,
   ## through the accel/glide filter in `ui`). `scrollPanel` attaches the
   ## floating scrollbar that hugs the right edge whenever content overflows.
-  scrollPanel "scroll", col(width = grow(), height = grow(), padding = padAll(28))
+  scrollPanel "scroll", col(width = grow(), height = grow(),
+      alignX = centerX, padding = padAll(28))
       .clip(horizontal = false, vertical = true,
             childOffset = currentScrollOffset()):
     clay "content", col(width = grow(max = 820), height = fit(), gap = 10,
                         alignX = centerX):
       body()
 
+widget GallerySection(title: string, body: proc(): void):
+  if themeIndex == 0:
+    let t = activeTheme
+    container(col(width = grow(), padding = padAll(2))
+        .bg(t.palette.panelBg).reliefBorder(t, 1, inset = true).corner(t.radii.panel)):
+      container(row(width = grow(), padding = Padding(left: 10, top: 5, bottom: 5))
+          .bg(t.palette.buttonBg).reliefBorder(t, 1).corner(t.radii.inner)):
+        text(title, t.text.h2, t.palette.textColor)
+      container(col(width = grow(), padding = padAll(10), gap = t.metrics.gapTight)):
+        body()
+  else:
+    Section(title = title):
+      body()
+
 # --- the gallery itself -------------------------------------------------------
 
 proc drawGallery() =
   Scroll:
-    heading("Widget Gallery", 1)
-    overline("ellipse_ui on clay")
+    if themeIndex != 0:
+      heading("Widget Gallery", 1)
     if showIntro:
-      bodyText("The standard widget set of the new UI system: toggles, dropdowns, text and number entry, headings and reading text -- all immediate-mode clay layout blocks. Scroll with the wheel or drag the floating scrollbar thumbs; the File and View menus above drive this same state.")
+      bodyText("Explore Ellipse controls, tables, and dialogs. Use the scrollbar to browse the examples.")
 
-    Section(title = "Theme"):
+    GallerySection(title = "Theme"):
       clay "throw", row(width = grow(), height = fit(), gap = 16,
                         alignY = top):
         Labeled(label = "Look"):
@@ -257,9 +414,9 @@ proc drawGallery() =
           if sel != themeIndex:
             themeIndex = sel
             applyTheme()
-      caption("One combobox swaps the live theme; every widget -- menus, fields, scrollbars, this very dropdown -- reads its tokens from `activeTheme` as it renders.")
+      caption("Classic follows your system’s light or dark appearance.")
 
-    Section(title = "Toggles & buttons"):
+    GallerySection(title = "Toggles & buttons"):
       clay "trow", row(width = grow(), height = fit(), gap = 28,
                        alignY = centerY):
         vsync = checkbox(hashId("cb-vsync"), "VSync", vsync)
@@ -268,7 +425,7 @@ proc drawGallery() =
           inc count
         badge("beta")
 
-    Section(title = "Dropdowns"):
+    GallerySection(title = "Dropdowns"):
       clay "drow", row(width = grow(), height = fit(), gap = 16,
                        alignY = top):
         Labeled(label = "Renderer backend"):
@@ -278,7 +435,7 @@ proc drawGallery() =
           modules = multiSelect(hashId("multi-modules"), moduleNames,
                                 modules, "None selected")
 
-    Section(title = "Text entry"):
+    GallerySection(title = "Text entry"):
       clay "trow2", row(width = grow(), height = fit(), gap = 16,
                         alignY = top):
         Labeled(label = "Artist"):
@@ -289,7 +446,7 @@ proc drawGallery() =
       caption("Enter commits, Escape reverts, a click outside commits too. Caret and selection live in the widget; the text is yours. Notes grows with each new line up to six, then scrolls.")
       caption("Emacs bindings: C-a/C-e line edges, C-b/C-f chars, M-b/M-f words, Up/Down and C-p/C-n lines, C-k/C-u/C-w/M-d kill, C-y yank, C-d/C-h delete, Enter commit, C-g or Escape cancel.")
 
-    Section(title = "Numbers"):
+    GallerySection(title = "Numbers"):
       clay "nrow", row(width = grow(), height = fit(), gap = 16,
                        alignY = top):
         Labeled(label = "Quantity"):
@@ -306,7 +463,7 @@ proc drawGallery() =
           if button(hashId("inc"), "Increment", height = fixedPx(44)):
             inc count
 
-    Section(title = "Tabs & cards"):
+    GallerySection(title = "Tabs & cards"):
       caption("A TabbedView container: the strip swaps whole pages, and cards frame the controls on them.")
       clay "tabwrap", row(width = grow(), height = fixedPx(250)):
         TabbedView(id = hashId("gallery-tabs"), tabs = tabNames):
@@ -325,7 +482,7 @@ proc drawGallery() =
             Card(title = "Actions", actions = tabActions):
               bodyText("The header's right edge is the `actions` slot -- here a button that resets the gallery.")
 
-    Section(title = "Scrolling containers"):
+    GallerySection(title = "Scrolling containers"):
       caption("Clip containers with floating scrollbars: grab a thumb and drag, click a bare track to jump, or spin the wheel -- the feel ramps up with velocity, glides to a stop, and springs at the ends.")
       clay "scrow", row(width = grow(), height = fixedPx(240), gap = 16,
                         alignY = top):
@@ -356,7 +513,11 @@ proc drawGallery() =
                 text("Card " & $c)
               inc c
 
-    Section(title = "Dialogs"):
+    GallerySection(title = "Tables"):
+      caption("Sort by a column header or select an inventory row. Use Tab and Enter to do either with the keyboard.")
+      inventoryTable()
+
+    GallerySection(title = "Dialogs"):
       caption("A modal form: text, combos, a multiselect, number fields, switches and checkboxes in one dialog, validated on submit. Escape, Cancel or a click on the backdrop discards the draft; Enter (outside the bio) submits.")
       caption("With the switch on, every dialog here opens as a window of its own: a child process parented to this window, whose answer comes back serialized.")
       ownWindow = switch(hashId("sw-ownwin"), "Open dialogs in their own window",
@@ -373,14 +534,7 @@ proc drawGallery() =
         popupButtons()
       if lastAnswer.len > 0:
         caption("Last answer -- " & lastAnswer)
-      if members.len == 0:
-        caption("Nobody yet -- members you add show up here.")
-      else:
-        var i = 0
-        while i < members.len:
-          listRow("members.row", i):
-            text(memberLine(members[i]), 15)
-          inc i
+      membersTable()
 
     clay "footer", row(width = grow(), height = fit(), gap = 14,
                        alignY = centerY):
@@ -397,7 +551,7 @@ proc view()  =
         menuSeparator()
         if menuItem("Scroll to top"):
           setScrollPosition(hashId("scroll"), vec2(0.0, 0.0))
-        if menuItem("Add team member..."): memberform.begin()
+        if menuItem("Add team member..."): memberform.begin(dialogMode())
         if menuItem("Reset gallery"): resetAll()
       menu("View") do():
         if menuItem("Intro text"): showIntro = not showIntro
@@ -411,7 +565,8 @@ proc prepare()  =
 
 proc setup()  =
   fillLists()
+  artist = "Ada Lovelace"
 
 when isMainModule:
   run App(window: WindowConfig(title: "Widget Gallery"), prepare: prepare,
-          setup: setup, view: view)
+          setup: setup, view: view, onAppearance: galleryAppearance)

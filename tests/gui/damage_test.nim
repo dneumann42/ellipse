@@ -65,6 +65,10 @@ proc testDiff() =
 
 var clockText = "12:00:00"
 var hoverRow = -1
+var popupVisible = false
+var popupTint = rgb(67, 121, 187)
+var popupEdge = rgb(108, 104, 95)
+var popupBlur = 9f
 
 proc frame() =
   layout:
@@ -83,6 +87,13 @@ proc frame() =
             .corner(6)):
           text("row " & $r)
         inc r
+      if popupVisible:
+        clay "chrome-popup", row(width = fixedPx(180), height = fixedPx(36),
+            padding = padAll(6))
+            .horizontalGradient(rgb(17, 42, 111), popupTint)
+            .bevel(2, rgb(255, 254, 249), popupEdge).corner(3)
+            .softShadow(rgb(0, 0, 0, 100), popupBlur, vec2(0, 4)):
+          text("File", 16, rgb(255, 255, 255))
 
 proc paintsMatch(msg: string)  =
   ## The retained, damage-limited picture must equal a full repaint.
@@ -119,11 +130,24 @@ proc testPixels()  =
   clockText = "9:59:59"
   paintsMatch("pixels: two separate changes repaint to the same picture")
 
+proc testChrome() =
+  popupVisible = true
+  paintsMatch("pixels: opening a popup paints the complete shadow")
+  popupTint = rgb(54, 79, 131)
+  paintsMatch("pixels: changed gradient matches a full repaint")
+  popupEdge = rgb(17, 20, 27)
+  paintsMatch("pixels: changed bevel matches a full repaint")
+  popupBlur = 12
+  paintsMatch("pixels: changed shadow matches a full repaint")
+  popupVisible = false
+  paintsMatch("pixels: closing a popup removes the whole shadow")
+
 proc main()  =
   putEnv("SDL_VIDEODRIVER", "offscreen")
   testDiff()
   bootup()
   testPixels()
+  testChrome()
   echo "damage_test: ", passed, " passed, ", failures, " failed"
 
 when isMainModule:

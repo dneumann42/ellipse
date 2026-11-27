@@ -6,17 +6,24 @@ vec4 clusterTexel(int t) { return texelFetch(uClusters, ivec2(t & 1023, t >> 10)
 float clusterValue(int i) { return clusterTexel(i >> 2)[i & 3]; }
 vec3 clusterVec(int i) { return vec3(clusterValue(i), clusterValue(i+1), clusterValue(i+2)); }
 
-// RoomOffset=413700, RoomStride=94, RoomGridOffset=461828 (clustered.nim).
+ivec3 receiverCluster(vec3 p, float cell) {
+  // World-position interpolation can straddle a grid plane on a coplanar
+  // surface. Round that floating-point noise into the positive-side cell.
+  return ivec3(floor((p - clusterVec(0) + vec3(0.002)) / cell));
+}
+
+// RoomOffset=425988, RoomStride=94, RoomGridOffset=474116 (clustered.nim).
 // No camera-dependent exposure: only the receiver's world position matters.
 float environmentExposure(vec3 p) {
   float cell = clusterValue(3);
   if (cell <= 0.0) return 1.0;
-  ivec3 c = ivec3(floor((p - clusterVec(0)) / cell));
+  ivec3 c = receiverCluster(p, cell);
   if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(32,16,32)))) return 1.0;
-  int at = 461828 + (c.x + 32 * (c.y + 16 * c.z)) * 17;
+  int at = 474116 + (c.x + 32 * (c.y + 16 * c.z)) * 17;
   int count = min(int(clusterValue(at)), 16);
+  float result = 1.0;
   for (int i = 0; i < count; ++i) {
-    int b = 413700 + int(clusterValue(at + 1 + i)) * 94;
+    int b = 425988 + int(clusterValue(at + 1 + i)) * 94;
     vec3 lo = clusterVec(b), hi = clusterVec(b + 3);
     if (any(lessThan(p,lo)) || any(greaterThan(p,hi))) continue;
     vec2 rotation = vec2(clusterValue(b+92),clusterValue(b+93));
@@ -31,20 +38,26 @@ float environmentExposure(vec3 p) {
     for (int j = 0; j < portals; ++j) {
       int port = b + 8 + j * 10;
       vec3 low = clusterVec(port), high = clusterVec(port + 3);
-      vec3 delta = p - clamp(p,low,high);
-      float depth = dot(delta, clusterVec(port + 6));
+      vec3 inward = clusterVec(port+6);
+      vec3 tangent = vec3(-inward.z,0.0,inward.x);
+      vec3 offset = p-(low+high)*0.5;
+      float width = length((high-low).xz);
+      float along = dot(offset,tangent);
+      float depth = dot(offset,inward);
+      vec3 delta = inward*depth + tangent*(along-clamp(along,-width*0.5,width*0.5))
+        + vec3(0.0,p.y-clamp(p.y,low.y,high.y),0.0);
       if (depth < -0.001) continue;
       vec3 size = high - low;
-      float area = size.x*size.y + size.y*size.z + size.z*size.x;
+      float area = width*size.y;
       float d2 = dot(delta,delta);
       float facing = min(max(depth,0.02)*inversesqrt(max(d2,0.0004)),1.0);
       float transmission = clamp(clusterValue(port + 9),0.0,1.0);
       float sky = transmission*facing*area/max(area+4.0*d2,0.0001);
       exposure = max(exposure,0.04+0.96*sky);
     }
-    return exposure;
+    result = min(result,exposure);
   }
-  return 1.0;
+  return result;
 }
 
 // Same appended tree layout as clustered.nim. All material paths use this.
@@ -55,9 +68,9 @@ bool clipShadowPlane(vec3 n, float bound, vec3 origin, vec3 ray, inout float ent
   else enter=max(enter,distance/along);
   return enter<leave;
 }
-// ShadowTreeOffset=740356 holds the node count. Near lists start at texel
-// 185344 (NearOffset/4), 16 leaf records per light; tree nodes start at
-// texel 226304 (ShadowNodeBase/4). Every record is five texels: lo+escape,
+// ShadowTreeOffset=752644 holds the node count. Near lists start at texel
+// 188416 (NearOffset/4), 16 leaf records per light; tree nodes start at
+// texel 352256 (ShadowNodeBase/4). Every record is five texels: lo+escape,
 // hi+kind, center.xz/half.xz, rotation/profile.xy, profile.zw (clustered.nim).
 // Kinds: 0 inner, 1 box, 2/3 roof, 4 frame. A frame node (world bounds;
 // texel 2 = pivot.xz, cos, sin) puts the following nodes up to its escape
@@ -106,13 +119,13 @@ bool recordHit(int t, int mode, vec3 lo, vec3 hi, vec3 origin, vec3 direction) {
 
 bool shadowBlocked(vec3 start, vec3 finish) {
   vec3 ray = finish-start;
-  int count = int(clusterValue(740356));
+  int count = int(clusterValue(752644));
   int node = 0;
   vec3 frameStart = start, frameRay = ray;
   int frameEnd = -1;
   while (node < count) {
     if (node == frameEnd) { frameStart = start; frameRay = ray; frameEnd = -1; }
-    int t = 226304 + node*5;
+    int t = 352256 + node*5;
     vec4 a = clusterTexel(t), b = clusterTexel(t+1);
     int mode = int(b.w);
     bool hit = mode == 4 ? recordHit(t,mode,a.xyz,b.xyz,start,ray)
@@ -136,7 +149,7 @@ bool shadowBlocked(vec3 start, vec3 finish) {
 bool lightShadowBlocked(int light, int nearCount, vec3 start, vec3 finish) {
   vec3 ray = finish-start;
   for (int k=0; k<nearCount; ++k) {
-    int t = 185344 + (light*16+k)*5;
+    int t = 188416 + (light*16+k)*5;
     vec4 a = clusterTexel(t), b = clusterTexel(t+1);
     if (recordHit(t,int(b.w),a.xyz,b.xyz,start,ray)) return true;
   }
@@ -146,9 +159,9 @@ bool lightShadowBlocked(int light, int nearCount, vec3 start, vec3 finish) {
 vec3 pointLighting(vec3 p, vec3 n) {
   float cell = clusterValue(3);
   if (cell <= 0.0) return vec3(0.0);
-  ivec3 c = ivec3(floor((p - clusterVec(0)) / cell));
+  ivec3 c = receiverCluster(p, cell);
   if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(32,16,32)))) return vec3(0.0);
-  int at = 4100 + (c.x + 32 * (c.y + 16 * c.z)) * 25;
+  int at = 16388 + (c.x + 32 * (c.y + 16 * c.z)) * 25;
   int count = min(int(clusterValue(at)), 24);
   vec3 total = vec3(0.0);
   for (int i=0; i<count; ++i) {
@@ -172,9 +185,7 @@ vec3 pointLighting(vec3 p, vec3 n) {
     if (color.w > 0.5 && lightShadowBlocked(light,int(color.w)-1,p+n*0.01,lp)) continue;
     total += color.xyz*falloff*falloff*diffuse;
   }
-  // Screen-anchored ordered dithering quantizes local illumination only.
-  const int bayer[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
-  ivec2 px=ivec2(gl_FragCoord.xy)&3;
-  float threshold=(float(bayer[px.x+px.y*4])+0.5)/16.0;
-  return floor(total*8.0+threshold)/8.0;
+  // Preserve smooth radiance. Screen-space quantization made gradients
+  // crawl over stationary geometry as the camera moved.
+  return total;
 }

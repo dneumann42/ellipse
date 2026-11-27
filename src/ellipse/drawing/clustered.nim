@@ -16,7 +16,7 @@ const
   ClusterHeight* = 16
   ClusterCell* = 8'f32
   ClusterLights* = 24
-  MaxPointLights* = 512
+  MaxPointLights* = 2048
   LightStride = 8
   GridOffset = 4 + MaxPointLights * LightStride
   ClusterCount = ClusterSide * ClusterSide * ClusterHeight
@@ -102,17 +102,26 @@ type
     binGeometry: ShadowGeometry
     admitted: seq[int] ## per light id: its index in `binLights`
     lightFlags: seq[float32] ## per light id: the shadow flag
+    clusterScores: seq[float32] ## receiver-local ranking, parallel to cluster lists
+    clusterWorst: seq[int] ## least useful slot in each full cluster
     binRooms: seq[EnvironmentRoom] ## rooms the room lists were written from
     roomOrigin: Vec3
     lightsDirty, roomsDirty: bool ## rows to upload at the next present
     roomCount*, roomOverflowCount*: int
 
 func portalExposure*(portal: LightPortal, p: Vec3): float32 =
-  let delta = p - vec3(clamp(p.x, portal.low.x, portal.high.x),
-    clamp(p.y, portal.low.y, portal.high.y), clamp(p.z, portal.low.z, portal.high.z))
-  let size = portal.high - portal.low
-  let area = size.x * size.y + size.y * size.z + size.z * size.x
-  let depth = dot(delta, portal.inward)
+  # Bounds describe a vertical rectangle, not a filled world AABB. Its
+  # tangent and normal retain the exact opening at every building yaw.
+  let size = portal.high-portal.low
+  let width = hypot(size.x,size.z)
+  let tangent = vec3(-portal.inward.z,0,portal.inward.x)
+  let offset = p-(portal.low+portal.high)*0.5f
+  let along = dot(offset,tangent)
+  let depth = dot(offset,portal.inward)
+  let delta = portal.inward*depth +
+    tangent*(along-clamp(along,-width*0.5f,width*0.5f)) +
+    vec3(0,p.y-clamp(p.y,portal.low.y,portal.high.y),0)
+  let area = width*size.y
   let d2 = dot(delta, delta)
   if depth < -0.001f or area <= 0: return 0
   let facing = max(depth, 0.02f) / sqrt(max(d2, 0.0004f))
@@ -337,7 +346,7 @@ func localOccluder(box: LightOccluder, pivot: Vec3, rotation: Vec2): LightOcclud
 proc prepareShadowGeometry*(boxes: openArray[LightOccluder]): ShadowGeometry =
   ## CPU-only. The result is immutable and may be prepared on a loader thread.
   result = ShadowGeometry(index: ClusteredLights())
-  var keys: Table[int64, int]
+  var keys: Table[array[2, uint32], int]
   var members: seq[seq[LightOccluder]]
   var tops: seq[LightOccluder]
   for box in boxes:
@@ -346,9 +355,9 @@ proc prepareShadowGeometry*(boxes: openArray[LightOccluder]): ShadowGeometry =
       result.worldBoxes.add box
       tops.add LightOccluder(low: box.low, high: box.high)
       continue
-    # Parts of one pose share bit-identical rotations; a 1e-5 rad bucket
-    # also merges values that differ only by float rounding.
-    let key = round(arctan2(box.rotation.y, box.rotation.x).float64*1e5).int64
+    # Group only identical frames. Rounding angles changes the exact solid
+    # when nearby but distinct building poses happen to share a bucket.
+    let key = [cast[uint32](box.rotation.x),cast[uint32](box.rotation.y)]
     var group = keys.getOrDefault(key, -1)
     if group < 0:
       group = result.groups.len
@@ -593,6 +602,16 @@ func shadowBlocked*(grid: ClusteredLights, start, finish: Vec3): bool =
     if box.occluderBlocksSegment(frameStart,frameStart+frameRay): return true
     node = f(3).int
 
+func lightSiteBefore(a,b: PointLight): bool =
+  ## Stable ties for co-distant lights, independent of input/camera ordering.
+  if a.position.x != b.position.x: return a.position.x < b.position.x
+  if a.position.y != b.position.y: return a.position.y < b.position.y
+  if a.position.z != b.position.z: return a.position.z < b.position.z
+  if a.radius != b.radius: return a.radius < b.radius
+  if a.color.x != b.color.x: return a.color.x < b.color.x
+  if a.color.y != b.color.y: return a.color.y < b.color.y
+  a.color.z < b.color.z
+
 proc build*(grid: ClusteredLights, lights: openArray[PointLight],
             occluders: openArray[LightOccluder], focus: Vec3, distance = 112'f32,
             rooms: openArray[EnvironmentRoom] = [],
@@ -646,6 +665,9 @@ proc build*(grid: ClusteredLights, lights: openArray[PointLight],
         same = false
         break
   if not same:
+    if grid.clusterScores.len == 0:
+      grid.clusterScores.setLen(ClusterCount*ClusterLights)
+      grid.clusterWorst.setLen(ClusterCount)
     grid.binLights = @lights
     grid.binOrigin = origin
     grid.binGeometry = staticGeometry
@@ -705,10 +727,37 @@ proc build*(grid: ClusteredLights, lights: openArray[PointLight],
             if dx*dx + dy*dy + dz*dz > r2: continue
             let at = GridOffset + (x + ClusterSide * (y + ClusterHeight * z)) * (ClusterLights + 1)
             let count = grid.data[at].int
+            # A bounded receiver-local list: camera motion cannot change
+            # which lights illuminate this world cell. Reject overflow in
+            # O(1); scan the small list only when its worst entry changes.
+            let cluster = x+ClusterSide*(y+ClusterHeight*z)
+            let scores = cluster*ClusterLights
+            let sx = (x.float32+0.5f-local.x)*ClusterCell
+            let sy = (y.float32+0.5f-local.y)*ClusterCell
+            let sz = (z.float32+0.5f-local.z)*ClusterCell
+            let score = (sx*sx+sy*sy+sz*sz)/r2
+            template better(aScore: float32, aId: int, bScore: float32, bId: int): bool =
+              aScore < bScore or (aScore == bScore and
+                lightSiteBefore(lights[grid.admitted[aId]],lights[grid.admitted[bId]]))
             if count < ClusterLights:
+              grid.clusterScores[scores+count] = score
               grid.data[at+1+count] = id.float32
               grid.data[at] = (count+1).float32
-            else: inc grid.overflowCount
+              let worst = grid.clusterWorst[cluster]
+              if count == 0 or better(grid.clusterScores[scores+worst],
+                  grid.data[at+1+worst].int,score,id):
+                grid.clusterWorst[cluster] = count
+            else:
+              inc grid.overflowCount
+              let worst = grid.clusterWorst[cluster]
+              if better(score,id,grid.clusterScores[scores+worst],grid.data[at+1+worst].int):
+                grid.clusterScores[scores+worst] = score
+                grid.data[at+1+worst] = id.float32
+                var next = 0
+                for k in 1..<ClusterLights:
+                  if better(grid.clusterScores[scores+next],grid.data[at+1+next].int,
+                      grid.clusterScores[scores+k],grid.data[at+1+k].int): next = k
+                grid.clusterWorst[cluster] = next
   for id, index in grid.admitted:
     let light = lights[index]
     let base = 4 + id * LightStride

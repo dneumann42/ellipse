@@ -180,6 +180,7 @@ type
   BorderConfig* = object
     ## A BORDER render command is emitted when any width > 0.
     color*: Color
+    shade*: Color       ## Optional right and bottom edges
     width*: BorderWidth
 
   ImageConfig* = object
@@ -255,6 +256,12 @@ type
     ## fields directly.
     layout*: LayoutConfig
     background*: Color
+    gradientEnd*: Color
+    hasGradient*: bool
+    shadowColor*: Color
+    shadowBlur*: float32
+    shadowOffset*: Vec2
+    shadowRadius*: float32 = -1  ## Negative follows the element corners
     overlay*: Color
     corner*: CornerRadius
     aspectRatio*: float32 = 0     ## 0 = disabled; otherwise width/height
@@ -278,10 +285,12 @@ type
     userData*: nil pointer
     case kind*: RenderKind
     of renderRectangle:
-      fill*: Color
+      fill*, gradientStop*: Color
+      horizontalFill*: bool
+      blur*: float32
       rectCorner*: CornerRadius
     of renderBorder:
-      borderColor*: Color
+      borderColor*, borderShade*: Color
       borderWidth*: BorderWidth
       borderCorner*: CornerRadius
     of renderText:
@@ -430,6 +439,7 @@ func col*(
 proc bg*(d: sink ElementDeclaration, color: Color): ElementDeclaration =
   result = d
   result.background = color
+  result.hasGradient = false
 
 proc overlay*(d: sink ElementDeclaration, color: Color): ElementDeclaration =
   result = d
@@ -458,6 +468,26 @@ proc border*(
       betweenChildren: betweenChildren,
     ),
   )
+
+proc bevel*(d: sink ElementDeclaration, width: int, light, shade: Color): ElementDeclaration =
+  ## Draw a light top and left edge and a shaded bottom and right edge.
+  result = d.border(width, light)
+  result.border.shade = shade
+
+proc horizontalGradient*(d: sink ElementDeclaration, start, finish: Color): ElementDeclaration =
+  ## Fill from the left edge to the right edge, respecting the corner radii.
+  result = d.bg(start)
+  result.gradientEnd = finish
+  result.hasGradient = true
+
+proc softShadow*(d: sink ElementDeclaration, color: Color, blur: float32,
+                 offset = Vec2(), radius = -1f): ElementDeclaration =
+  ## Paint a feathered shadow behind the element without changing layout or hit testing.
+  result = d
+  result.shadowColor = color
+  result.shadowBlur = max(0, blur)
+  result.shadowOffset = offset
+  result.shadowRadius = radius
 
 proc image*(d: sink ElementDeclaration, data: pointer, tint: Color = Color()): ElementDeclaration =
   result = d

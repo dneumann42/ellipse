@@ -105,7 +105,7 @@ widget TableContainer(id: ElementId, columns: openArray[TableColumn],
   minimum = max(minWidth - TableScrollbarGutter.float32, minimum)
   item(containerId, col(width = grow(), height = tableHeight,
       padding = Padding(right: TableScrollbarGutter))
-      .bg(theme.palette.fieldBg).border(1, theme.palette.panelBorder).corner(theme.radii.panel)):
+      .bg(theme.palette.fieldBg).reliefBorder(theme, 1, inset = true).corner(theme.radii.panel)):
     item(horizontalId, col(width = grow(), height = grow())
         .clip(horizontal = true, vertical = false, childOffset = currentScrollOffset())):
       container(col(width = grow(minimum), height = grow())):

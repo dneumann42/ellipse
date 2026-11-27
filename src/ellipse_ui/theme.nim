@@ -116,6 +116,10 @@ type
     focusShadow*: Color    ## ... and while it holds keyboard focus;
                            ## transparent: the accent, mostly opaque
 
+  ReliefStyle* = object
+    light*, shade*: Color ## The lit and shaded edges of raised controls
+    titleStart*, titleEnd*, titleText*: Color
+
   Theme* = object
     palette*: Palette
     text*: TextSizes
@@ -123,6 +127,7 @@ type
     metrics*: Metrics
     scrollbar*: ScrollbarStyle
     cells*: CellLook     ## sizes for the terminal
+    relief*: ReliefStyle
 
 ## --- the default theme ---------------------------------------------------------
 ##
@@ -241,6 +246,24 @@ func defaultTheme*(): Theme =
     scrollbar: defaultScrollbarStyle(),
     cells: defaultCellLook(),
   )
+
+proc reliefBorder*(decl: sink ElementDeclaration, theme: Theme, width: int,
+                   inset = false): ElementDeclaration =
+  if theme.relief.light.a <= 0:
+    return decl.border(width, theme.palette.panelBorder)
+  let light = theme.relief.light
+  let shade = theme.relief.shade
+  if inset: decl.bevel(width, shade, light)
+  else: decl.bevel(width, light, shade)
+
+proc titleSurface*(decl: sink ElementDeclaration, theme: Theme): ElementDeclaration =
+  if theme.relief.titleStart.a > 0:
+    decl.horizontalGradient(theme.relief.titleStart, theme.relief.titleEnd)
+  else:
+    decl.bg(theme.palette.buttonBg)
+
+proc popupShadow*(decl: sink ElementDeclaration, theme: Theme): ElementDeclaration =
+  decl.softShadow(theme.palette.shadow, 9, vec2(0, 4), theme.radii.popoverShadow)
 
 func forTerminal*(t: Theme): Theme =
   ## `t` with its terminal sizes in place (see the module doc).

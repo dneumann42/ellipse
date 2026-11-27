@@ -626,10 +626,13 @@ proc headerButton(id: ElementId; glyph: int): bool  =
   let over = pointerOver(id)
   let press = pressing(id)
   openElement(id)
-  configureOpenElement(col(width = fixedPx(28), height = fixedPx(28),
+  var face = col(width = fixedPx(28), height = fixedPx(28),
       alignX = centerX, alignY = centerY)
     .bg(if over or press: shade(over, press) else: rgb(0, 0, 0, 0))
-    .corner(t.radii.button))
+    .corner(t.radii.button)
+  if t.relief.light.a > 0:
+    face = face.bg(shade(over, press)).reliefBorder(t, 2, inset = press)
+  configureOpenElement(face)
   let ink = if over: t.palette.textColor else: t.palette.dimColor
   if glyph == 0:
     textElement("×", TextConfig(fontSize: t.text.control + 2, color: ink))
@@ -699,10 +702,10 @@ proc drawHeader(i: int; spec: DialogSpec; full: bool)  =
   openElement(headerId)
   configureOpenElement(row(width = grow(), height = fixedPx(42), gap = 4,
       padding = Padding(left: 16, right: 7), alignY = centerY)
-    .bg(buttonBg)
+    .titleSurface(t)
     .corner(r, r, 0.0, 0.0))
   textElement(stack[i].title, TextConfig(fontSize: t.text.control,
-    color: t.palette.textColor))
+    color: if t.relief.titleText.a > 0: t.relief.titleText else: t.palette.textColor))
   spacer()
   var toggle = false
   if h.fullscreen:
@@ -762,12 +765,15 @@ proc drawInline(i: int)  =
     stack[i].status = dsCancelled
     closeDropdown()
   openElement(panelId)
-  configureOpenElement(col(
+  var panel = col(
       width = (if full: grow() else: grow(max = spec.width)),
       height = (if full: grow() else: fit(max = spec.maxHeight)))
     .bg(panelBg)
-    .border(hairline, panelBorder)
-    .corner(if full: 0.0'f32 else: t.radii.panel))
+    .reliefBorder(t, hairline)
+    .corner(if full: 0.0'f32 else: t.radii.panel)
+  if not full:
+    panel = panel.popupShadow(t)
+  configureOpenElement(panel)
   if header:
     drawHeader(i, spec, full)
   clay col(width = grow(), height = (if full or spec.scroll: grow() else: fit()),

@@ -194,8 +194,7 @@ proc emitFooter(dest: var seq[NimNode]; h: string; footerStmts: NimNode;
     newEmptyNode(), body)
 
 proc emitHandle(dest: var seq[NimNode]; sp: Spec; h: string; hasFooter: bool) =
-  ## `let h = defineDialog("<name>", DialogSpec(<fields>, body: hBody
-  ## [, footer: hFooter]))`.
+  ## Register the spec and expose its immutable lookup handle.
   var spec = newTree(nnkObjConstr, newIdent("DialogSpec"))
   for a in sp.args:
     spec.add newTree(nnkExprColonExpr, newIdent(a.key), a.val.copyNimTree())
@@ -204,8 +203,10 @@ proc emitHandle(dest: var seq[NimNode]; sp: Spec; h: string; hasFooter: bool) =
   if hasFooter:
     spec.add newTree(nnkExprColonExpr, newIdent("footer"),
       newIdent(h & "Footer"))
-  dest.add newLetStmt(newIdent(h),
-    newCall(newIdent("defineDialog"), newLit(sp.name), spec))
+  dest.add newCall(newIdent("defineDialog"), newLit(sp.name), spec)
+  let handle = newTree(nnkObjConstr, newIdent("Dialog"),
+    newTree(nnkExprColonExpr, newIdent("name"), newLit(sp.name)))
+  dest.add newConstStmt(newIdent(h), handle)
 
 proc expandDialog(n: NimNode; kind: string): NimNode =
   let isForm = kind == "formDialog"

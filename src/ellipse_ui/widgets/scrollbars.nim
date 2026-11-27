@@ -195,13 +195,17 @@ proc scrollbarAxis(id: ElementId, container: ElementId, axis: BarAxis,
   else:
     vec2(style.margin + geom.top, offset.y)
   openElement(thumbId)
-  configureOpenElement(row(width = fixedPx(tw), height = fixedPx(th))
+  let theme = activeTheme
+  var thumb = row(width = fixedPx(tw), height = fixedPx(th))
     .bg(if geom.dragging or pointerOver(thumbId):
       style.thumbHot else: style.thumb)
     .corner(style.radius)
     .floating(attachElementId,
       offset = toffset, zIndex = z + 1, points = points,
-      parentId = attachment.id, clipTo = clipToAttachedParent))
+      parentId = attachment.id, clipTo = clipToAttachedParent)
+  if theme.relief.light.a > 0:
+    thumb = thumb.reliefBorder(theme, 1, inset = geom.dragging)
+  configureOpenElement(thumb)
   if pressedNow() and pointerOver(thumbId) and geom.track > geom.thumb:
     let grab = pointerAlong(axis) -
       containerStart(container, axis) - style.margin - geom.top

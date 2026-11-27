@@ -56,6 +56,12 @@ proc tabButtonDecl*(th: Theme, over: bool, selected: bool,
     d.background = th.palette.buttonPressBg
   elif over:
     d.background = th.palette.buttonBg
+  if th.relief.light.a > 0:
+    if not selected and not (over or press):
+      d.background = th.palette.buttonBg
+    d = d.reliefBorder(th, 1, inset = press)
+    if selected:
+      d.border.width.bottom = 0
   result = d
 
 proc tabStripId*(id: ElementId): ElementId =
