@@ -156,7 +156,21 @@ bool lightShadowBlocked(int light, int nearCount, vec3 start, vec3 finish) {
   return shadowBlocked(start,finish);
 }
 
-vec3 pointLighting(vec3 p, vec3 n) {
+// A world-anchored sample of the flame's emitting volume. Indoor penumbrae
+// resolve into a fine dither with one exact shadow ray per light.
+vec3 flameSample(vec3 p) {
+  vec3 cell = floor(p * 24.0);
+  vec3 hash = fract(cell * vec3(0.1031,0.1030,0.0973));
+  hash += dot(hash,hash.yxz+33.33);
+  vec3 offset = fract((hash.xxy+hash.yxx)*hash.zyx)*2.0-1.0;
+  return offset * (0.18 / max(length(offset),1.0));
+}
+
+vec3 interiorFill(float sky) {
+  return vec3(0.31,0.235,0.16) * (1.0-sky);
+}
+
+vec3 pointLighting(vec3 p, vec3 n, float sky) {
   float cell = clusterValue(3);
   if (cell <= 0.0) return vec3(0.0);
   ivec3 c = receiverCluster(p, cell);
@@ -164,6 +178,7 @@ vec3 pointLighting(vec3 p, vec3 n) {
   int at = 16388 + (c.x + 32 * (c.y + 16 * c.z)) * 25;
   int count = min(int(clusterValue(at)), 24);
   vec3 total = vec3(0.0);
+  vec3 emitterOffset = sky < 1.0 ? flameSample(p)*(1.0-sky) : vec3(0.0);
   for (int i=0; i<count; ++i) {
     int light = int(clusterValue(at+1+i));
     int b = 1 + light * 2; // texel of a light record
@@ -182,10 +197,14 @@ vec3 pointLighting(vec3 p, vec3 n) {
       max(dot(n, delta * inversesqrt(max(d2,0.0001))), 0.0);
     float diffuse = 0.4 + 0.6*lambert;
     vec4 color = clusterTexel(b+1);
-    if (color.w > 0.5 && lightShadowBlocked(light,int(color.w)-1,p+n*0.01,lp)) continue;
+    if (color.w > 0.5 && lightShadowBlocked(light,int(color.w)-1,p+n*0.01,lp+emitterOffset)) continue;
     total += color.xyz*falloff*falloff*diffuse;
   }
   // Preserve smooth radiance. Screen-space quantization made gradients
   // crawl over stationary geometry as the camera moved.
   return total;
+}
+
+vec3 pointLighting(vec3 p, vec3 n) {
+  return pointLighting(p,n,1.0);
 }

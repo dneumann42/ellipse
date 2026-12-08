@@ -77,7 +77,7 @@ void main() {
   // Zero normal requests the camera-independent spherical diffuse average.
   vec3 n = vec3(0.0);
   float sky = environmentExposure(worldPosition);
-  vec3 colour = texel.rgb * (fragmentLight * sky + pointLighting(worldPosition,n) * fragmentShade);
+  vec3 colour = texel.rgb * (fragmentLight * sky + (interiorFill(sky) + pointLighting(worldPosition,n,sky)) * fragmentShade);
   // damage flash: blend toward bright red by fragmentBlink
   colour = mix(colour, vec3(1.4, 0.35, 0.25) * fragmentLight * sky,
               clamp(fragmentBlink, 0.0, 1.0));

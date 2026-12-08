@@ -48,7 +48,7 @@ void main() {
   }
   vec3 n = normalize(localNormal);
   float sky = environmentWeight > 0.5 ? environmentExposure(worldPosition + n*0.04) : 1.0;
-  vec3 colour = vertexColor.rgb * sky + localAlbedo * pointLighting(worldPosition, n);
+  vec3 colour = vertexColor.rgb * sky + localAlbedo * (interiorFill(sky) + pointLighting(worldPosition,n,sky));
   if (fragmentCell > 0.5) {
     // The cell rides in the batch's uniform, so every fragment of a
     // textured draw takes this branch together and the implicit

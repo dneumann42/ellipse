@@ -98,7 +98,7 @@ void main() {
   vec3 n = normalize(cross(dFdx(worldPosition), dFdy(worldPosition)));
   if (n.y < 0.0) n = -n;
   float sky = environmentExposure(worldPosition + n*0.04);
-  vec3 lit = colour * (lighting.rgb * sky + pointLighting(worldPosition,n)) + lighting.a * sky;
+  vec3 lit = colour * (lighting.rgb * sky + interiorFill(sky) + pointLighting(worldPosition,n,sky)) + lighting.a * sky;
   vec3 hazed = mix(lit, mix(uFogNear.rgb, uFogFar.rgb, amount), amount);
   outColor = vec4(hazed, 1.0);
 }

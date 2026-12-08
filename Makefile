@@ -7,7 +7,7 @@ SHADERCROSS := shadercross
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=
 
-.PHONY: build_owl run_owl test_owl test_repl install owl_clean build_ellipse run_ellipse build_3d run_3d shaders shaders_portable ellipse_clean build_gallery run_gallery run_gallery_tui test_gui test_hot test_atlas run_display run_attached
+.PHONY: build_owl run_owl test_owl test_repl install owl_clean build_ellipse run_ellipse build_3d run_3d shaders shaders_portable ellipse_clean build_gallery run_gallery run_gallery_tui test_gui test_hot test_atlas run_display run_attached build_create run_create
 
 OWL_FLAGS := --outdir:bin/ --nimcache:build/nimcache -p:src -p:src/clay
 
@@ -156,9 +156,26 @@ run_owl: bin/owl
 # sprites in editors), and install the binaries into $(PREFIX)/bin. owl
 # embeds its libraries and scripts at compile time (embedFile), so the
 # binary is all that is needed.
-install: build_owl build_ellipse
+# --- project creator: a small ellipse_ui app that makes new projects from
+# the templates in tools/create/templates (staticRead, so the binary is
+# self-contained). `make install` ships it next to owl and ellipse.
+
+CREATE_SOURCES := $(wildcard tools/create/*.nim)
+CREATE_TEMPLATES := $(wildcard tools/create/templates/*/*)
+
+bin/ellipse-create: $(CREATE_SOURCES) $(CREATE_TEMPLATES) $(GUI_SOURCES)
+	@mkdir -p bin
+	$(NIM) $(GUI_FLAGS) --out:bin/ellipse-create c tools/create/create.nim
+
+build_create: bin/ellipse-create
+
+run_create: bin/ellipse-create
+	./bin/ellipse-create $(ARGS)
+
+install: build_owl build_ellipse build_create
 	install -Dm755 bin/owl $(DESTDIR)$(PREFIX)/bin/owl
 	install -Dm755 bin/ellipse $(DESTDIR)$(PREFIX)/bin/ellipse
+	install -Dm755 bin/ellipse-create $(DESTDIR)$(PREFIX)/bin/ellipse-create
 
 test_owl:
 	@mkdir -p build
