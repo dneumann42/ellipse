@@ -1,0 +1,170 @@
+import std/[tables, options]
+import sdl3, chroma
+import sdl3_image
+import ../../sdlErrors
+import ../scaling
+export scaling, sdlErrors, options, chroma
+
+include rendererState, shaderPipelines, gpuResources, frameSubmission, shapeGeometry
+
+proc draw*(artist: Artist2D; image: Sprite; destination: bumpy.Rect; options = DrawOptions()) =
+  if image.texture == nil: raise newException(SDLError, "Expected a valid sprite")
+  if not (destination.w > 0 and destination.h > 0): return
+  artist.startBatch(image.texture, options, quadIndices.len)
+  let base = uint32(artist.vertices.len)
+  let rotated = options.rotation != 0
+  let transform = if rotated: pose(destination, options, false) else: default(Pose)
+  let region = image.region
+  let size = image.texture.size
+  let halfTexel = vec2(0.5)
+  let uvBounds = vec4((region.xy + halfTexel) / size,
+    (region.xy + region.wh - halfTexel) / size)
+  let tint = premultiply(options.tint.get(white2D))
+  for corner in [vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1)]:
+    let u = if options.flipX: 1 - corner.x else: corner.x
+    let v = if options.flipY: 1 - corner.y else: corner.y
+    let position = destination.xy + destination.wh * corner
+    artist.vertices.add Vertex2D(
+      position: (if rotated: transform.apply(position) else: position),
+      uv: (region.xy + vec2(u, v) * region.wh) / size,
+      color: tint, bounds: uvBounds)
+  for index in quadIndices: artist.indices.add base + index
+
+proc draw*(artist: Artist2D; image: Sprite; position: Vec2; options = DrawOptions()) =
+  artist.draw(image, rect(position, image.region.wh), options)
+
+proc draw*(artist: Artist2D; image: Texture2D; destination: bumpy.Rect; options = DrawOptions()) =
+  if image == nil: raise newException(SDLError, "Expected a texture")
+  let size = image.size
+  artist.draw(image.sprite(rect(vec2(), size)), destination, options)
+
+proc draw*(artist: Artist2D; image: Texture2D; position: Vec2; options = DrawOptions()) =
+  if image == nil: raise newException(SDLError, "Expected a texture")
+  let size = image.size
+  artist.draw(image, rect(position, size), options)
+
+proc draw*(artist: Artist2D; canvas: Canvas; destination: bumpy.Rect; options = DrawOptions()) =
+  if canvas == nil: raise newException(SDLError, "Expected a canvas")
+  artist.draw(canvas.texture, destination, options)
+
+proc draw*(artist: Artist2D; canvas: Canvas; position: Vec2; options = DrawOptions()) =
+  if canvas == nil: raise newException(SDLError, "Expected a canvas")
+  artist.draw(canvas.texture, position, options)
+
+proc drawMesh*(artist: Artist2D; vertices: openArray[Vertex2D]; indices: openArray[uint32];
+               texture: Texture2D = nil; options = DrawOptions()) =
+  artist.requireFrame()
+  if indices.len == 0: return
+  if indices.len mod 3 != 0: raise newException(ValueError, "Expected triangle indices")
+  for index in indices:
+    if index.uint64 >= vertices.len.uint64: raise newException(ValueError, "Invalid mesh index")
+  var minimum = vertices[0].position
+  var maximum = minimum
+  for vertex in vertices:
+    minimum = min(minimum, vertex.position)
+    maximum = max(maximum, vertex.position)
+  let extent = maximum - minimum
+  let transform = pose(rect(minimum, extent), options, true)
+  artist.startBatch((if texture == nil: artist.white else: texture), options, indices.len)
+  let base = uint32(artist.vertices.len)
+  let tint = options.tint.get(white2D)
+  for vertex in vertices:
+    artist.vertices.add Vertex2D(position: transform.apply(vertex.position),
+      uv: vertex.uv, color: premultiply(modulate(vertex.color, tint)), bounds: vec4(0, 0, 1, 1))
+  for index in indices: artist.indices.add base + index
+
+proc fillRect*(artist: Artist2D; rect: bumpy.Rect; color: chroma.Color; options = DrawOptions()) =
+  if not (rect.w > 0 and rect.h > 0): return
+  artist.emitShape(rect.corners, quadIndices, rect, color, options)
+
+proc fillTriangle*(artist: Artist2D; a, b, c: Vec2; color: chroma.Color; options = DrawOptions()) =
+  let points = [a, b, c]
+  artist.emitShape(points, [0'u32, 1, 2], pointBounds(points), color, options)
+
+proc drawLine*(artist: Artist2D; edge: Segment; color: chroma.Color; thickness = 1'f32;
+               options = DrawOptions()) =
+  artist.strokePath([edge.at, edge.to], false, thickness, color, options)
+
+proc drawPolyline*(artist: Artist2D; points: openArray[Vec2]; color: chroma.Color;
+                   thickness = 1'f32; options = DrawOptions()) =
+  artist.strokePath(points, false, thickness, color, options)
+
+proc strokePolygon*(artist: Artist2D; points: Polygon; color: chroma.Color;
+                    thickness = 1'f32; options = DrawOptions()) =
+  artist.strokePath(points, true, thickness, color, options)
+
+proc strokeRect*(artist: Artist2D; rect: bumpy.Rect; color: chroma.Color; thickness = 1'f32;
+                 options = DrawOptions()) =
+  if not (rect.w > 0 and rect.h > 0): return
+  artist.strokePath(rect.corners, true, thickness, color, options)
+
+proc strokeTriangle*(artist: Artist2D; a, b, c: Vec2; color: chroma.Color;
+                     thickness = 1'f32; options = DrawOptions()) =
+  artist.strokePath([a, b, c], true, thickness, color, options)
+
+proc fillPolygon*(artist: Artist2D; points: Polygon; color: chroma.Color;
+                  options = DrawOptions()) =
+  artist.requireFrame()
+  let indices = triangulatePolygon(points)
+  if indices.len > 0:
+    artist.emitShape(points, indices, pointBounds(points), color, options)
+
+proc fillEllipse*(artist: Artist2D; center, radius: Vec2; color: chroma.Color;
+                  options = DrawOptions()) =
+  artist.requireFrame()
+  if not (radius.x > 0 and radius.y > 0): return
+  artist.ellipsePath(center, radius, 0, float32(TAU), true)
+  artist.convexFan(artist.path, ellipseBounds(center, radius), color, options)
+
+proc strokeEllipse*(artist: Artist2D; center, radius: Vec2; color: chroma.Color;
+                    thickness = 1'f32; options = DrawOptions()) =
+  artist.requireFrame()
+  if not (radius.x > 0 and radius.y > 0): return
+  artist.ellipsePath(center, radius, 0, float32(TAU), true)
+  artist.strokePath(artist.path, true, thickness, color, options)
+
+proc fillCircle*(artist: Artist2D; shape: Circle; color: chroma.Color;
+                 options = DrawOptions()) =
+  artist.fillEllipse(shape.pos, vec2(shape.radius), color, options)
+
+proc strokeCircle*(artist: Artist2D; shape: Circle; color: chroma.Color;
+                   thickness = 1'f32; options = DrawOptions()) =
+  artist.strokeEllipse(shape.pos, vec2(shape.radius), color, thickness, options)
+
+proc fillArc*(artist: Artist2D; shape: Circle; start, sweep: float32;
+              color: chroma.Color; options = DrawOptions()) =
+  artist.requireFrame()
+  if not (shape.radius > 0 and abs(sweep) > 0): return
+  if abs(sweep) >= float32(TAU):
+    artist.fillCircle(shape, color, options)
+    return
+  artist.ellipsePath(shape.pos, vec2(shape.radius), start, sweep, false, true)
+  artist.convexFan(artist.path, ellipseBounds(shape.pos, vec2(shape.radius)), color, options)
+
+proc strokeArc*(artist: Artist2D; shape: Circle; start, sweep: float32;
+                color: chroma.Color; thickness = 1'f32; options = DrawOptions()) =
+  artist.requireFrame()
+  if not (shape.radius > 0 and abs(sweep) > 0): return
+  if abs(sweep) >= float32(TAU):
+    artist.strokeCircle(shape, color, thickness, options)
+    return
+  artist.ellipsePath(shape.pos, vec2(shape.radius), start, sweep, false)
+  artist.strokePath(artist.path, false, thickness, color, options)
+
+proc fillRoundedRect*(artist: Artist2D; rect: bumpy.Rect; radius: float32;
+                      color: chroma.Color; options = DrawOptions()) =
+  artist.requireFrame()
+  if not (rect.w > 0 and rect.h > 0): return
+  if radius <= 0: artist.fillRect(rect, color, options)
+  else:
+    artist.roundedPath(rect, radius)
+    artist.convexFan(artist.path, rect, color, options)
+
+proc strokeRoundedRect*(artist: Artist2D; rect: bumpy.Rect; radius: float32;
+                        color: chroma.Color; thickness = 1'f32; options = DrawOptions()) =
+  artist.requireFrame()
+  if not (rect.w > 0 and rect.h > 0): return
+  if radius <= 0: artist.strokeRect(rect, color, thickness, options)
+  else:
+    artist.roundedPath(rect, radius)
+    artist.strokePath(artist.path, true, thickness, color, options)
