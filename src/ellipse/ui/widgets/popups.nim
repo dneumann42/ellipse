@@ -81,11 +81,11 @@ proc messageDialog(ui: var WidgetUi; index: int) =
   var footer: seq[WidgetNode]
   for i, caption in req.buttons:
     let choice = i
-    handleEvents:
+    let button = Button(childId(key, $i), ui, caption, selected = i == req.default):
       event Pressed:
         req.answered = true
         req.answer = choice
-      footer.add Button(childId(key, $i), ui, caption, selected = i == req.default)
+    footer.add button
   if req.fresh:
     req.fresh = false
     setFocus(if req.input: fieldId

@@ -22,7 +22,12 @@ proc hotWidget*(entry, widget: string; args: pointer): cint =
 
 include ./deps/mwidget
 
-defineEvent Pressed(id: WidgetId)
+defineEvent Pressed()
+defineEvent Released()
+defineEvent HoverEntered()
+defineEvent HoverLeft()
+defineEvent FocusGained()
+defineEvent FocusLost()
 defineEvent Toggled(id: WidgetId, on: bool)
 defineEvent Picked(id: WidgetId, index: int)
 defineEvent TextChanged(id: WidgetId, text: string)

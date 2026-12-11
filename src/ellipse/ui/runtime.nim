@@ -29,6 +29,7 @@ type
   RouteInput* = object
     pointer*: Vec2
     pressed*: Option[Vec2]
+    pointerReleased*: Option[Vec2]
     held*: bool
     wheel*: bool
     keys*: int
@@ -1263,6 +1264,10 @@ proc route*(rt: var Runtime; input: RouteInput) =
     rt.dirtyAll(rt.pressAny)
     rt.dirtyAll(rt.heldAny)
     rt.dirtyFocus(input.focusBefore)
+  if input.pointerReleased.isSome:
+    for entry in rt.grid.query(input.pointerReleased.get):
+      if InterestKind(entry.kind) in {PressBox, PointerArea}:
+        rt.markDirty(entry.owner, InputEvent)
   if rt.held and not input.held:
     rt.dirtyAll(rt.heldAny)
     rt.dirtyAll(rt.pressAny)
@@ -1276,6 +1281,7 @@ proc route*(rt: var Runtime; input: RouteInput) =
   if input.text:
     rt.dirtyAll(rt.textAny)
     rt.dirtyFocus(rt.layout.focusedId)
-  if input.keys > 0 or input.text or input.pressed.isSome: rt.wanted = true
+  if input.keys > 0 or input.text or input.pressed.isSome or
+      input.pointerReleased.isSome: rt.wanted = true
   rt.routeFocus(input.focusBefore, rt.layout.focusedId)
 

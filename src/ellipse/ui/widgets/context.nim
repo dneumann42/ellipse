@@ -13,9 +13,15 @@ type
   WidgetTheme* = object
     background*, panel*, field*, border*, text*, muted*, accent*, onAccent*, danger*: chroma.Color
 
+  InteractionState* = object
+    hovered*, hoverEntered*, hoverLeft*: bool
+    pressedNow*, releasedNow*, heldInside*: bool
+    focused*, gainedFocus*, lostFocus*, activated*: bool
+
   WidgetInput* = object
     pointer*: Vec2
     pressed*: Option[Vec2]
+    pointerReleased*: Option[Vec2]
     held*: bool
     wheel*: Vec2
     keys*: seq[KeyEvent]       ## key-downs this frame; text rides along as Text
@@ -62,6 +68,9 @@ type
     input*: TrackedInput
     islands*: Table[WidgetId, IslandBody]
     popupState, draggingState, subMenuState: WidgetId
+    prevInteraction: Table[WidgetId, InteractionState]
+    interactionCache: Table[WidgetId, InteractionState]
+    pressCapture: WidgetId
     menuCursorState, menuItemsState: int
     menuBarState: seq[WidgetId]
     dialogsState: Table[WidgetId, DialogPlacement]
@@ -212,6 +221,7 @@ func hasText(input: WidgetInput): bool =
 
 proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
   ui.gui.runtime.route(RouteInput(pointer: input.pointer, pressed: input.pressed,
+    pointerReleased: input.pointerReleased,
     held: input.held, wheel: input.wheel != vec2(0, 0),
     keys: input.keys.len + input.released.len,
     text: input.hasText, focusBefore: ui.gui.focusedId))
@@ -221,6 +231,7 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   ui.gui.beginFrame(viewport)
   ui.visible = visible
   ui.input.state = input
+  ui.interactionCache.clear()
   ui.input.reads = {}
   ui.pointerUsed = false
   ui.menuKeysDone = false
@@ -228,6 +239,13 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   for id in ui.menuBarState:
     if ui.gui.widgetBounds(id).isSome: kept.add id
   ui.menuBarState = kept
+  var stale: seq[WidgetId]
+  for id in ui.prevInteraction.keys:
+    if not ui.gui.runtime.isLive(id) and ui.gui.widgetBounds(id).isNone:
+      stale.add id
+  for id in stale:
+    ui.prevInteraction.del(id)
+    if ui.pressCapture == id: ui.pressCapture = WidgetId()
   let focusBefore = ui.gui.focusedId
   if not input.held: ui.draggingState = WidgetId()
   if input.pressed.isSome and visible.contains(input.pressed.get):
@@ -247,6 +265,7 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
     ui.gui.runtime.routeFocus(focusBefore, ui.gui.focusedId)
   else:
     ui.gui.runtime.route(RouteInput(pointer: input.pointer, pressed: input.pressed,
+      pointerReleased: input.pointerReleased,
       held: input.held, wheel: input.wheel != vec2(0, 0),
       keys: input.keys.len + input.released.len,
       text: input.hasText, focusBefore: focusBefore))
@@ -282,6 +301,37 @@ proc clicked*(ui: var WidgetUi; id: WidgetId): bool =
 
 proc activated*(ui: var WidgetUi; id: WidgetId): bool =
   ui.clicked(id) or keyActivated(id)
+
+proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): InteractionState =
+  if ui.interactionCache.hasKey(id):
+    result = ui.interactionCache[id]
+  else:
+    let overNow = ui.over(id, ui.input.state.pointer)
+    let focNow = ui.focused(id)
+    let prev = ui.prevInteraction.getOrDefault(id)
+    if not enabled:
+      if ui.input.state.pointerReleased.isSome and ui.pressCapture == id:
+        ui.pressCapture = WidgetId()
+    else:
+      result.hovered = overNow
+      result.focused = focNow
+      result.pressedNow = ui.clicked(id)
+      if result.pressedNow: ui.pressCapture = id
+      result.activated = result.pressedNow or keyActivated(id)
+      if ui.input.state.pointerReleased.isSome:
+        ui.gui.runtime.note(PressBox, id)
+        if ui.pressCapture == id:
+          result.releasedNow = true
+          ui.pressCapture = WidgetId()
+      if ui.pressCapture == id:
+        ui.gui.runtime.note(HeldAny)
+      result.heldInside = ui.pressCapture == id and result.hovered
+      result.hoverEntered = result.hovered and not prev.hovered
+      result.hoverLeft = prev.hovered and not result.hovered
+      result.gainedFocus = gainedFocus(id)
+      result.lostFocus = prev.focused and not result.focused
+    ui.prevInteraction[id] = result
+    ui.interactionCache[id] = result
 
 func hasKey*(input: WidgetInput; kind: KeyEventKind): bool =
   for stroke in input.keys:

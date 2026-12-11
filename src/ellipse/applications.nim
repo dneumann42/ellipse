@@ -1,16 +1,17 @@
-import std/[macros, macrocache, math, monotimes, options, os, times]
+import std/[macros, macrocache, math, monotimes, options, os, strutils, times]
 import sdl3
 import plugnim
 import nifkit
 
-import ./ui/widgets/[context, popups, debugOverlay]
+import ./ui/widgets/context
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
-import ./input/sdlKeyEvents
 import ./profiles/gameProfiles
 import ./appdata/applicationData
+import ./scenes as ellipseScenes
+import ./serialization/files
 
-export plugnim, artist2d, context, gameProfiles, applicationData, nifkit
+export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit
 
 type
   SDLApplication* = object
@@ -22,7 +23,11 @@ type
     Stopped
     Running
     Paused
-    
+
+  ShutdownMode* = enum
+    ShutdownNormal
+    ShutdownReload
+
   ApplicationConfig* = object
     applicationId*: string
     title*: string
@@ -30,6 +35,7 @@ type
 
   Application* = object
     state: ApplicationState
+    shutdownMode: ShutdownMode
     sdlApplication: SDLApplication
 
   IsApplication* = concept t
@@ -40,6 +46,16 @@ proc state*(app: Application): ApplicationState = app.state
 proc stopped*[T: IsApplication](self: T): bool =
   result = self.state == Stopped
 proc stop*[T: IsApplication](self: var T) =
+  self.state = Stopped
+
+proc shutdownMode*(app: Application): ShutdownMode = app.shutdownMode
+
+proc reloadRequested*(app: Application): bool =
+  app.shutdownMode == ShutdownReload
+
+proc stop*(self: var Application, mode: ShutdownMode) =
+  if mode == ShutdownReload:
+    self.shutdownMode = ShutdownReload
   self.state = Stopped
 
 proc running*[T: IsApplication](self: T): bool =
@@ -65,6 +81,8 @@ proc `=copy`(a: var Application, b: Application) {.error.}
 
 proc artist2D*(app: Application): Artist2D = app.sdlApplication.artist
 
+proc window*(app: Application): Window = app.sdlApplication.window
+
 proc setWindowTitle*(app: Application; title: string): bool =
   sdl3.setWindowTitle(app.sdlApplication.window, title.cstring)
 
@@ -85,6 +103,99 @@ proc hasClipboardText*(): bool = sdl3.hasClipboardText()
 proc systemThemeIsLight*(): bool =
   sdl3.getSystemTheme() == SYSTEM_THEME_LIGHT
 
+const
+  reloadRequestFileName* = "reload-request"
+  reloadRequestVersion* = 1
+  reloadRequestMaxBytes = 4096
+
+proc reloadRequestPath*(applicationId: string): string {.raises: [SerializationError].} =
+  applicationDirectory(applicationId) / stateDirectoryName / reloadRequestFileName
+
+proc writeReloadRequest*(applicationId: string) {.raises: [SerializationError].} =
+  if applicationId.len == 0:
+    raise newSerializationError(seInvalidName, "Reload request applicationId must not be empty")
+  if '\n' in applicationId or '\r' in applicationId:
+    raise newSerializationError(seInvalidName, "Reload request applicationId must not contain line breaks")
+  let path = reloadRequestPath(applicationId)
+  ensureDirectory(parentDir(path))
+  writeFileAtomic(path, "ellipse-reload-request\nversion=" & $reloadRequestVersion &
+    "\napplication=" & applicationId & "\nmode=reload\n")
+
+proc clearReloadRequest*(applicationId: string): bool {.discardable, raises: [].} =
+  try:
+    let path = reloadRequestPath(applicationId)
+    if fileExists(path):
+      removeFile(path)
+    result = not fileExists(path)
+  except CatchableError:
+    result = false
+
+proc parseReloadRequest(contents: string, applicationId: string): bool {.raises: [].} =
+  var versionSeen, applicationSeen, modeSeen: bool
+  var versionText, storedApplication, storedMode: string
+  for line in contents.splitLines():
+    if line == "ellipse-reload-request":
+      continue
+    elif line.startsWith("version="):
+      if versionSeen: return false
+      versionSeen = true
+      versionText = line["version=".len .. ^1]
+    elif line.startsWith("application="):
+      if applicationSeen: return false
+      applicationSeen = true
+      storedApplication = line["application=".len .. ^1]
+    elif line.startsWith("mode="):
+      if modeSeen: return false
+      modeSeen = true
+      storedMode = line["mode=".len .. ^1]
+    elif line.len > 0:
+      return false
+  if not (versionSeen and applicationSeen and modeSeen):
+    return false
+  var version: int
+  try:
+    version = parseInt(versionText)
+  except ValueError:
+    return false
+  version == reloadRequestVersion and storedApplication == applicationId and
+    storedMode == "reload"
+
+proc noteReloadProblem(message: string) {.raises: [].} =
+  try:
+    stderr.writeLine(message)
+  except CatchableError:
+    discard
+
+proc readReloadRequest*(applicationId: string): bool {.raises: [].} =
+  var path: string
+  try:
+    path = reloadRequestPath(applicationId)
+  except CatchableError as error:
+    noteReloadProblem("ellipse: ignoring reload request for '" & applicationId &
+      "': " & error.msg)
+    return false
+  if not fileExists(path):
+    return false
+  var valid = false
+  var problem = ""
+  try:
+    if getFileSize(path) > reloadRequestMaxBytes:
+      problem = "file is larger than " & $reloadRequestMaxBytes & " bytes"
+    else:
+      let contents = readFile(path)
+      if parseReloadRequest(contents, applicationId):
+        valid = true
+      else:
+        problem = "file is corrupt, foreign, or has an unsupported version"
+  except CatchableError as error:
+    problem = error.msg
+  if valid:
+    return true
+  noteReloadProblem("ellipse: ignoring invalid reload request at '" & path & "'" &
+    (if problem.len > 0: ": " & problem else: ""))
+  discard clearReloadRequest(applicationId)
+  false
+
 proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLError, SerializationError].} =
   if config.applicationId.len == 0:
     raise newSerializationError(seInvalidName, "ApplicationConfig.applicationId must not be empty")
@@ -99,29 +210,8 @@ proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLEr
   app.sdlApplication.artist = createArtist2D(app.sdlApplication.window)
   result = move(app)
 
-proc popPumpEvents(): seq[Event]
-
-const guiPumpCapacity = 4096
-
-var
-  guiPumpBuf: ptr UncheckedArray[Event]
-  guiPumpHead, guiPumpTail, guiPumpLen: int
-  guiPumpMutex: SdlMutex
-  guiPumpCond: SdlCondition
-  guiPumpStop: bool
-  guiPumpStarted: bool
-  guiPumpThread: Thread[void]
-
-proc processEvents*(app: var Application) =
-  if guiPumpStarted:
-    for queued in popPumpEvents():
-      if queued.type == EVENT_QUIT:
-        app.stop()
-    return
-  var event: Event
-  while pollEvent(event):
-    if event.type == EVENT_QUIT:
-      app.stop()
+import ./guiPlugin
+export guiPlugin
 
 proc beginDraw*(app: Application) = app.artist2D.beginFrame()
 
@@ -143,254 +233,6 @@ macro generateApplicationStates*() =
     nodes.add a
   nodes
 
-const
-  GuiFallbackSize = vec2(1280.0'f32, 720.0'f32)
-  GuiDefaultFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
-  GuiSymbolFont = staticRead("../../assets/fonts/dejavu/DejaVuSans-Symbols.ttf")
-
-var
-  guiActive = true
-  guiOverlayOnly = false
-  guiCanvas: Canvas
-  guiCanvasSize: (int, int)
-  guiCanvasPixelScale: float32
-  guiResizeEvents: int
-  guiLastLogicalChangeTicks: int64
-  guiLastWakeTicks: int64
-  guiLastPresentTicks: int64
-  guiSkipPresentUntil: int64
-  guiPresentIntervalNs: int64 = 8_000_000
-  guiPresentBlocked: bool
-  guiResizeInFlight: bool
-  guiLastPresentWinW, guiLastPresentWinH: float32
-  guiDirectWindow: bool
-  guiResizedThisFrame: bool
-  ## Last known window size in points. GUI logical coordinates are window
-  ## points, decoupled from the game's scaling: layout always gets the
-  ## full window, whatever letterboxing the game pass uses underneath.
-  guiWindowSize = GuiFallbackSize
-
-proc setGuiDirectToWindow*(on: bool) =
-  guiDirectWindow = on
-
-proc guiViewport(): bumpy.Rect =
-  rect(0, 0, guiWindowSize.x, guiWindowSize.y)
-
-proc refreshGuiWindowSize(artist: Artist2D) =
-  try:
-    let size = artist.windowSize()
-    if size.x > 0 and size.y > 0:
-      guiWindowSize = size
-  except CatchableError:
-    discard
-
-proc presentGuiCanvas(artist: Artist2D; ui: var WidgetUi) =
-  artist.setTarget(nil, none(chroma.Color), some(guiWindowSize), some(Stretch))
-  let scale = ui.gui.runtime.canvasScale
-  if scale > 0:
-    let canvasSize = guiCanvas.size
-    let region = rect(0, 0, min(canvasSize.x, guiWindowSize.x * scale),
-      min(canvasSize.y, guiWindowSize.y * scale))
-    artist.draw(guiCanvas.texture.sprite(region), guiViewport())
-  else:
-    artist.draw(guiCanvas, guiViewport())
-  ui.drawDebugOverlay(artist, guiViewport())
-
-proc clearGuiEdges(input: var WidgetInput) =
-  input.pressed = none(Vec2)
-  input.wheel = vec2(0, 0)
-  input.keys.setLen(0)
-  input.released.setLen(0)
-
-proc readGuiInput(app: Application; input: var WidgetInput; event: Event): bool =
-  let target = getWindowID(app.sdlApplication.window)
-  template point(x, y: float32): Vec2 = vec2(x, y)
-  case event.type
-  of EVENT_MOUSE_MOTION:
-    if event.motion.windowID == target:
-      input.pointer = point(event.motion.x, event.motion.y)
-      return true
-  of EVENT_MOUSE_BUTTON_DOWN, EVENT_MOUSE_BUTTON_UP:
-    if event.button.windowID == target and event.button.button == BUTTON_LEFT:
-      let location = point(event.button.x, event.button.y)
-      input.pointer = location
-      input.held = event.type == EVENT_MOUSE_BUTTON_DOWN
-      if input.held: input.pressed = some(location)
-      return true
-  of EVENT_MOUSE_WHEEL:
-    if event.wheel.windowID == target:
-      let direction = if event.wheel.direction == MOUSEWHEEL_FLIPPED: -1'f32 else: 1'f32
-      input.pointer = point(event.wheel.mouse_x, event.wheel.mouse_y)
-      input.wheel += vec2(event.wheel.x, event.wheel.y) * direction
-      return true
-  of EVENT_WINDOW_FOCUS_LOST:
-    if event.window.windowID == target:
-      input.held = false
-      return true
-  of EVENT_TEXT_INPUT:
-    if event.text.windowID == target and not event.text.text.isNil:
-      let text = $event.text.text
-      if text.len > 0:
-        input.keys.add KeyEvent(kind: Text, text: text)
-      return true
-  of EVENT_KEY_DOWN:
-    if event.key.windowID == target:
-      let ev = keyEventFor(event.key.scancode, event.key.mod)
-      if ev.kind != None:
-        input.keys.add ev
-      return true
-  of EVENT_KEY_UP:
-    if event.key.windowID == target:
-      let ev = keyEventFor(event.key.scancode, event.key.mod)
-      if ev.kind != None:
-        input.released.add ev
-      return true
-  else: discard
-
-proc roundUpCanvas(v: int): int = ((max(1, v) + 255) div 256) * 256
-
-proc canvasTarget(needed: int): int =
-  roundUpCanvas(needed + max(256, needed div 4))
-
-proc drawableScale(size: (int, int); window: Vec2): float32 =
-  if window.x <= 0 or window.y <= 0: 1'f32
-  else: min(size[0].float32 / window.x, size[1].float32 / window.y)
-
-proc ensureGuiCanvas(ui: var WidgetUi; artist: Artist2D; app: Application) =
-  let oldWindowSize = guiWindowSize
-  refreshGuiWindowSize(artist)
-  var needed = guiCanvasSize
-  try:
-    let drawable = artist.drawableSize()
-    if drawable.x > 0 and drawable.y > 0:
-      needed = (int(drawable.x), int(drawable.y))
-  except CatchableError:
-    discard
-  if needed == (0, 0):
-    needed = (max(1, int(ceil(guiWindowSize.x))),
-              max(1, int(ceil(guiWindowSize.y))))
-  guiDiagnostics.drawable = needed
-  let logicalChanged = guiWindowSize != oldWindowSize
-  let nowTicks = getMonoTime().ticks
-  if logicalChanged:
-    guiResizedThisFrame = true
-    guiLastLogicalChangeTicks = nowTicks
-    guiResizeInFlight = true
-  if guiCanvas == nil:
-    let size = (canvasTarget(needed[0]), canvasTarget(needed[1]))
-    guiCanvas = artist.createCanvas(size[0], size[1])
-    guiCanvasSize = size
-    guiCanvasPixelScale = drawableScale(needed, guiWindowSize)
-    ui.gui.runtime.canvasScale = guiCanvasPixelScale
-    ui.gui.damageAll()
-    ui.gui.requestFrame()
-    return
-  let ratio = drawableScale(needed, guiWindowSize)
-  let ratioChanged = guiCanvasPixelScale <= 0 or
-    abs(ratio - guiCanvasPixelScale) > 0.1'f32 * guiCanvasPixelScale
-  let outgrown = needed[0] > guiCanvasSize[0] or needed[1] > guiCanvasSize[1]
-  let deferGrow = outgrown and not ratioChanged and
-    guiLastLogicalChangeTicks > 0 and
-    nowTicks - guiLastLogicalChangeTicks < 150_000_000
-  if deferGrow:
-    if nowTicks - guiLastWakeTicks >= 140_000_000:
-      guiLastWakeTicks = nowTicks
-      ui.gui.wakeIn(initDuration(milliseconds = 160))
-    ui.gui.requestFrame()
-  elif outgrown or ratioChanged:
-    var size = (max(guiCanvasSize[0], canvasTarget(needed[0])),
-                max(guiCanvasSize[1], canvasTarget(needed[1])))
-    if ratioChanged and not outgrown:
-      size = (canvasTarget(needed[0]), canvasTarget(needed[1]))
-    artist.resize(guiCanvas, size[0], size[1])
-    guiCanvasSize = size
-    guiCanvasPixelScale = ratio
-    ui.gui.runtime.canvasScale = guiCanvasPixelScale
-    ui.gui.damageAll()
-    ui.gui.requestFrame()
-    guiResizedThisFrame = true
-    guiDiagnostics.reallocThisFrame = true
-  elif logicalChanged:
-    ui.gui.requestFrame()
-
-proc waitTimeout(ui: var WidgetUi): int32 =
-  if guiPresentBlocked: return 1
-  if ui.gui.frameWanted():
-    let now = getMonoTime().ticks
-    if guiSkipPresentUntil > now:
-      return int32(min((guiSkipPresentUntil - now + 999_999) div 1_000_000,
-        int64(high(int32))))
-    return 0
-  let overlay = if ui.debugOverlayLive: 16'i32 else: -1'i32
-  let next = ui.gui.nextWake()
-  var wait = overlay
-  if next.isSome:
-    let remaining = next.get - getMonoTime().ticks
-    wait = if remaining <= 0: 0'i32
-           else: int32(min((remaining + 999_999) div 1_000_000,
-             int64(high(int32))))
-    if overlay >= 0: wait = min(wait, overlay)
-  if guiResizeInFlight:
-    let cap = int32(max(1'i64, guiPresentIntervalNs div 1_000_000))
-    if wait < 0 or wait > cap: wait = cap
-  wait
-
-proc printGuiTiming(artist: Artist2D; ui: var WidgetUi) =
-  let info = ResizeInfo(resized: guiResizedThisFrame,
-    windowSize: guiWindowSize, canvasSize: guiCanvasSize,
-    canvasScale: ui.gui.runtime.canvasScale,
-    fullPaint: ui.gui.runtime.lastPaintFull,
-    fontFlushes: if ui.font != nil: ui.font.flushes else: 0)
-  if guiDiagnostics.printResize(artist, info):
-    guiResizedThisFrame = false
-    if ui.font != nil: ui.font.flushes = 0
-
-proc eventPump() {.thread.} =
-  var ev: Event
-  while true:
-    lockMutex(guiPumpMutex)
-    let stopping = guiPumpStop
-    unlockMutex(guiPumpMutex)
-    if stopping: break
-    if waitEventTimeout(ev, 16):
-      while true:
-        lockMutex(guiPumpMutex)
-        if guiPumpLen == guiPumpCapacity:
-          guiPumpHead = (guiPumpHead + 1) mod guiPumpCapacity
-        else:
-          inc guiPumpLen
-        guiPumpBuf[guiPumpTail] = ev
-        guiPumpTail = (guiPumpTail + 1) mod guiPumpCapacity
-        unlockMutex(guiPumpMutex)
-        signalCondition(guiPumpCond)
-        if not pollEvent(ev): break
-
-proc popPumpEvents(): seq[Event] =
-  lockMutex(guiPumpMutex)
-  result = newSeq[Event](guiPumpLen)
-  for i in 0 ..< guiPumpLen:
-    result[i] = guiPumpBuf[(guiPumpHead + i) mod guiPumpCapacity]
-  guiPumpHead = 0
-  guiPumpTail = 0
-  guiPumpLen = 0
-  unlockMutex(guiPumpMutex)
-
-proc startEventPump() =
-  if guiPumpStarted: return
-  guiPumpStarted = true
-  guiPumpMutex = createMutex()
-  guiPumpCond = createCondition()
-  guiPumpBuf = cast[ptr UncheckedArray[Event]](allocShared0(
-    guiPumpCapacity * sizeof(Event)))
-  createThread(guiPumpThread, eventPump)
-
-proc stopEventPump() =
-  if not guiPumpStarted: return
-  lockMutex(guiPumpMutex)
-  guiPumpStop = true
-  unlockMutex(guiPumpMutex)
-  broadcastCondition(guiPumpCond)
-
 plugin Profiles:
   proc load*(profiles: var GameProfileManager, config: ApplicationConfig) {.order: -200.} =
     profiles = GameProfileManager.init(config.applicationId)
@@ -399,168 +241,13 @@ plugin AppData:
   proc load*(appData: var ApplicationDataManager, config: ApplicationConfig) {.order: -200.} =
     appData = ApplicationDataManager.init(config.applicationId)
 
-plugin GUI:
-  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
-    startEventPump()
-    if ui.font == nil:
-      ui.font = artist.loadWidgetFontData(GuiDefaultFont, [GuiSymbolFont])
-    if ui.theme == WidgetTheme():
-      ui.theme = darkWidgets()
-    let displayMode = getCurrentDisplayMode(
-      getDisplayForWindow(app.sdlApplication.window))
-    if displayMode != nil and displayMode.refresh_rate > 0:
-      let interval = int64(1_000_000_000.0 / displayMode.refresh_rate.float64)
-      guiPresentIntervalNs = clamp(interval, 4_000_000, 17_000_000)
-    discard startTextInput(app.sdlApplication.window)
-    if getEnv("ELLIPSE_DEBUG").len > 0 and getEnv("ELLIPSE_DEBUG") != "0":
-      ui.gui.debug = true
-
-  proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
-               artist: Artist2D, root: var WidgetNode) {.order: -100.} =
-    if not guiPumpStarted: startEventPump()
-    clearGuiEdges(uiInput)
-    guiResizeEvents = 0
-    var changed = false
-    var event: Event
-    let timeout = ui.waitTimeout()
-    guiDiagnostics.beginUpdate(timeout)
-    let waitStart = getMonoTime().ticks
-    var pendingEvents: seq[Event]
-    lockMutex(guiPumpMutex)
-    while guiPumpLen == 0 and timeout != 0:
-      let beforeWait = getMonoTime().ticks
-      if timeout < 0:
-        waitCondition(guiPumpCond, guiPumpMutex)
-      else:
-        let leftMs = timeout - int32((beforeWait - waitStart) div 1_000_000)
-        if leftMs <= 0: break
-        discard waitConditionTimeout(guiPumpCond, guiPumpMutex, leftMs)
-      let waitedUs = (getMonoTime().ticks - beforeWait) div 1000
-      if waitedUs > guiDiagnostics.maxPollUs: guiDiagnostics.maxPollUs = waitedUs
-      if waitedUs > 16_000: inc guiDiagnostics.slowPolls
-      inc guiDiagnostics.polls
-    pendingEvents = newSeq[Event](guiPumpLen)
-    for i in 0 ..< guiPumpLen:
-      pendingEvents[i] = guiPumpBuf[(guiPumpHead + i) mod guiPumpCapacity]
-    guiPumpHead = 0
-    guiPumpTail = 0
-    guiPumpLen = 0
-    unlockMutex(guiPumpMutex)
-    guiDiagnostics.waitNs = if timeout != 0: getMonoTime().ticks - waitStart else: 0
-    let drainStart = getMonoTime().ticks
-    for queuedEvent in pendingEvents:
-      event = queuedEvent
-      if guiDiagnostics.enabled():
-        guiDiagnostics.noteEvent(event)
-      case event.type
-      of EVENT_QUIT:
-        app.stop()
-        changed = true
-      of EVENT_WINDOW_CLOSE_REQUESTED:
-        if event.window.windowID == getWindowID(app.sdlApplication.window):
-          app.stop()
-        changed = true
-      of EVENT_KEY_DOWN:
-        if event.key.scancode == SCANCODE_F12 and event.key.windowID == getWindowID(app.sdlApplication.window):
-          ui.gui.debug = not ui.gui.debug
-          changed = true
-        else: discard readGuiInput(app, uiInput, event)
-      of EVENT_WINDOW_EXPOSED:
-        ui.gui.damageAll()
-        ui.gui.requestFrame()
-        changed = true
-      of EVENT_WINDOW_RESIZED, EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-        inc guiResizeEvents
-        ui.gui.requestFrame()
-        changed = true
-      else:
-        discard readGuiInput(app, uiInput, event)
-    guiDiagnostics.finishDrain(getMonoTime().ticks - drainStart)
-    let stageStart = getMonoTime().ticks
-    if guiDirectWindow:
-      let oldWindowSize = guiWindowSize
-      refreshGuiWindowSize(artist)
-      if guiWindowSize != oldWindowSize:
-        guiResizedThisFrame = true
-        guiLastLogicalChangeTicks = getMonoTime().ticks
-        guiResizeInFlight = true
-      try:
-        let drawable = artist.drawableSize()
-        if drawable.x > 0 and drawable.y > 0:
-          guiDiagnostics.drawable = (int(drawable.x), int(drawable.y))
-      except CatchableError:
-        discard
-    else:
-      ui.ensureGuiCanvas(artist, app)
-    let ensureDone = getMonoTime().ticks
-    guiDiagnostics.ensureNs = ensureDone - stageStart
-    ui.routeInput(uiInput)
-    if guiDiagnostics.enabled():
-      guiDiagnostics.stageEventNs = getMonoTime().ticks - stageStart
-      guiDiagnostics.routeNs = getMonoTime().ticks - ensureDone
-    if guiResizeInFlight and
-        getMonoTime().ticks - guiLastLogicalChangeTicks > 120_000_000:
-      guiResizeInFlight = false
-    guiActive = changed or ui.gui.frameWanted() or guiPresentBlocked or
-      (guiResizeInFlight and guiLastPresentTicks > 0 and
-        getMonoTime().ticks - guiLastPresentTicks > 250_000_000) or
-      (guiDirectWindow and ui.debugOverlayLive)
-    if guiActive and (guiResizeEvents > 0 or guiResizedThisFrame) and
-        guiLastPresentTicks > 0:
-      let now = getMonoTime().ticks
-      let settled = now - guiLastLogicalChangeTicks > 120_000_000
-      let heartbeat = now - guiLastPresentTicks > 250_000_000
-      let smallDelta = abs(guiWindowSize.x - guiLastPresentWinW) < 4 and
-        abs(guiWindowSize.y - guiLastPresentWinH) < 4
-      let tooSoon = now < guiLastPresentTicks + 2 * guiPresentIntervalNs
-      if not settled and not heartbeat and (tooSoon or smallDelta):
-        guiActive = false
-        guiSkipPresentUntil = max(guiLastPresentTicks +
-          2 * guiPresentIntervalNs, now + guiPresentIntervalNs)
-        inc guiDiagnostics.skippedSincePrint
-    guiOverlayOnly = not guiActive and ui.debugOverlayLive and guiCanvas != nil
-    if guiOverlayOnly and not app.stopped:
-      artist.beginFrame()
-      presentGuiCanvas(artist, ui)
-      artist.endFrame()
-    if guiActive:
-      root = WidgetNode()
-      let beginStart = getMonoTime().ticks
-      ui.beginWidgets(guiViewport(), guiViewport(), uiInput)
-      if guiDiagnostics.enabled():
-        guiDiagnostics.afterBeginTicks = getMonoTime().ticks
-        guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
-
-  proc draw*(ui: var WidgetUi, root: WidgetNode, artist: Artist2D) {.order: 100.} =
-    let popups = ui.messages.len > 0 or ui.toasts.len > 0
-    if popups:
-      discard ui.gui.build:
-        PopupLayer(ui)
-    let bg = ui.theme.background
-    let paintStart = getMonoTime().ticks
-    if guiDiagnostics.enabled(): guiDiagnostics.stageBuildNs = paintStart - guiDiagnostics.afterBeginTicks
-    let background = if bg.a >= 1: some(bg) else: none(chroma.Color)
-    if guiDirectWindow:
-      discard ui.gui.renderWindow(artist, root, background)
-    else:
-      discard ui.gui.renderDamage(artist, guiCanvas, root, background)
-    if guiDiagnostics.enabled(): guiDiagnostics.stagePaintNs = getMonoTime().ticks - paintStart
-    discard ui.gui.takePresent()
-    if guiDirectWindow:
-      ui.drawDebugOverlay(artist, guiViewport())
-      printGuiTiming(artist, ui)
-    elif guiCanvas != nil:
-      presentGuiCanvas(artist, ui)
-      printGuiTiming(artist, ui)
-    else:
-      guiActive = false
-
 applicationStates:
   var ui: WidgetUi = WidgetUi()
   var uiInput: WidgetInput = WidgetInput()
   var root: WidgetNode = WidgetNode()
   var profiles: GameProfileManager
   var appData: ApplicationDataManager
+  var scenes: SceneStack = SceneStack.init()
   var config: ApplicationConfig
 
 template startApplication*(applicationConfig: ApplicationConfig) =
@@ -572,9 +259,25 @@ template startApplication*(applicationConfig: ApplicationConfig) =
     app.start()
     generateApplicationStates()
     config = applicationConfig
+    var ellipsePendingReload = readReloadRequest(applicationConfig.applicationId)
+    var ellipseLoadCompleted = false
+    var ellipseUnloadDispatched = false
+    var ellipseShutdownFailed = false
     dispatchPluginHook("load")
+    ellipseLoadCompleted = true
+    if ellipsePendingReload and not app.stopped:
+      if clearReloadRequest(applicationConfig.applicationId):
+        dispatchPluginHook("reload")
+      else:
+        stderr.writeLine("ellipse: could not consume reload request; " &
+          "skipping reload, state saved by a previous run will be ignored")
     while not app.stopped:
       if guiDiagnostics.enabled(): guiDiagnostics.stampIterStart = getMonoTime().ticks
+      scenes.resolve()
+      dispatchPluginHook("unloadScene")
+      discard scenes.handleUnload()
+      dispatchPluginHook("loadScene")
+      discard scenes.handleLoad()
       dispatchPluginHook("update")
       if guiDiagnostics.enabled(): guiDiagnostics.stampAfterUpdate = getMonoTime().ticks
       if guiActive and not app.stopped:
@@ -608,7 +311,54 @@ template startApplication*(applicationConfig: ApplicationConfig) =
         else: app.artist2D.cancelFrame()
       guiDiagnostics.traceIteration(artist, guiActive, guiPresentBlocked,
         guiWindowSize, vec2(guiLastPresentWinW, guiLastPresentWinH))
+    let ellipseMode = app.shutdownMode
+    if ellipseLoadCompleted and not ellipseUnloadDispatched:
+      ellipseUnloadDispatched = true
+      try:
+        scenes.resolve()
+        dispatchPluginHook("unloadScene")
+        discard scenes.handleUnload()
+        discard scenes.handleLoad()
+      except SDLError as error:
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: scene teardown failed: " & error.msg)
+      except SerializationError as error:
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: scene teardown failed: " &
+          formatSerializationError(error))
+      except CatchableError as error:
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: scene teardown failed: " & error.msg)
+      try:
+        dispatchPluginHook("unload")
+      except SDLError as error:
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: plugin unload failed: " & error.msg)
+      except SerializationError as error:
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: plugin unload failed: " &
+          formatSerializationError(error))
+      except CatchableError as error:
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: plugin unload failed: " & error.msg)
     stopEventPump()
+    if ellipseMode == ShutdownReload and ellipseLoadCompleted and
+        not ellipseShutdownFailed:
+      try:
+        writeReloadRequest(applicationConfig.applicationId)
+      except SerializationError as error:
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: could not write reload request: " &
+          formatSerializationError(error))
+      except CatchableError as error:
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: could not write reload request: " & error.msg)
+    else:
+      if not clearReloadRequest(applicationConfig.applicationId):
+        ellipseShutdownFailed = true
+        stderr.writeLine("ellipse: could not clear reload request")
+    if ellipseShutdownFailed:
+      quit(QuitFailure)
 
   except SDLError as error:
     stderr.writeLine(error.msg)

@@ -395,6 +395,123 @@ proc strParamsOf(t: NimNode): seq[string] =
       if d.kind == nnkIdentDefs and d.len >= 2:
         result.add d[0].strVal & ": " & d[1].toStrLit.strVal
 
+proc widgetUiParam(params: seq[WidgetParam]): string =
+  for p in params:
+    if result.len > 0:
+      break
+    if p.typ != nil:
+      let base = if p.typ.kind == nnkVarTy: p.typ[0] else: p.typ
+      if base.kind == nnkIdent and base.strVal == "WidgetUi":
+        result = p.name
+
+proc widgetEnabledParam(params: seq[WidgetParam]): string =
+  for p in params:
+    if result.len > 0:
+      break
+    if p.name == "enabled":
+      result = p.name
+
+proc argNamesAndDefaults(params: seq[WidgetParam]): tuple[names, defs: NimNode] =
+  result.names = newTree(nnkBracket)
+  result.defs = newTree(nnkBracket)
+  for p in params:
+    result.names.add newLit(p.name)
+    if p.zeroDefault:
+      result.defs.add newLit("0")
+    elif p.hasDefault:
+      result.defs.add newLit(p.defaultVal.toStrLit.strVal)
+    elif p.isSlot:
+      result.defs.add newLit(if p.filler.len > 0: p.filler else: "emptySlot")
+    else:
+      result.defs.add newLit("emptySlot()")
+
+proc interactivePrologue(uiName, idIdent, enabledName: string): seq[NimNode] =
+  let enabledArg = if enabledName.len > 0: newIdent(enabledName)
+                   else: newIdent("true")
+  let sampled = newCall(newIdent("interactionOf"), newIdent(uiName),
+    newIdent(idIdent), enabledArg)
+  result.add newTree(nnkLetSection, newTree(nnkIdentDefs,
+    newIdent("interaction"), newEmptyNode(), sampled))
+  for (field, eventName) in [("hoverEntered", "HoverEntered"),
+      ("hoverLeft", "HoverLeft"), ("gainedFocus", "FocusGained"),
+      ("lostFocus", "FocusLost"), ("activated", "Pressed"),
+      ("releasedNow", "Released")]:
+    let cond = newTree(nnkDotExpr, newIdent("interaction"), newIdent(field))
+    let emitCall = newCall(newIdent("emit"), newCall(newIdent(eventName)))
+    result.add newTree(nnkIfStmt, newTree(nnkElifBranch, cond,
+      newStmtList(emitCall)))
+
+proc bindWidgetArgs(items: seq[NimNode]; paramNames, defaults: openArray[string];
+                    blockSlot = ""; blockArg: NimNode = nil): seq[NimNode] =
+  var named: seq[(string, NimNode)] = @[]
+  var pos: seq[NimNode] = @[]
+  for x in items:
+    if x.kind == nnkExprEqExpr and x.len >= 2 and x[0].kind == nnkIdent:
+      named.add (x[0].strVal, x[1])
+    else:
+      pos.add x
+  var pi = 0
+  for i, pn in paramNames:
+    var val: NimNode = nil
+    for j in 0 ..< named.len:
+      if named[j][0] == pn and named[j][1] != nil:
+        val = named[j][1]
+        named[j][1] = nil
+        break
+    if val == nil and pi < pos.len:
+      if pn != blockSlot or blockArg == nil:
+        val = pos[pi]
+        inc pi
+    if val == nil:
+      if pn == blockSlot and blockArg != nil:
+        val = blockArg
+      else:
+        val = parseExpr(defaults[i])
+    result.add val
+  for (name, value) in named:
+    if value != nil:
+      error("unknown or duplicate argument: " & name, value)
+  if pi < pos.len:
+    error("too many positional widget arguments", pos[pi])
+
+proc ellipseInteractiveWidget*(args: NimNode; implName: string;
+                               paramNames, defaults: openArray[string];
+                               widgetName: string): NimNode =
+  var items: seq[NimNode] = @[]
+  for x in args:
+    items.add x
+  var blockArg: NimNode = nil
+  if items.len > 0 and items[^1].kind == nnkStmtList:
+    blockArg = items[^1]
+    items.setLen(items.len - 1)
+  let bound = bindWidgetArgs(items, paramNames, defaults)
+  let implCall = newCall(newIdentNode(implName))
+  for b in bound:
+    implCall.add b
+  if blockArg == nil:
+    result = implCall
+  else:
+    let owner = "interactive widget " & widgetName
+    var sections = collectEventSections(blockArg, owner, allowEmits = false)
+    if sections.error.len == 0:
+      checkSections(sections, owner, checkEmits = false)
+    if sections.error.len > 0:
+      error(sections.error, sections.errorAt)
+    if sections.decls.len > 0:
+      error(owner & ": interactive block cannot contain emits declarations",
+        blockArg)
+    if sections.rest.len > 0:
+      error(owner & ": interactive block may only contain event handlers; " &
+        "wrap other statements in handleEvents", sections.rest[0])
+    if sections.handlers.len == 0:
+      error(owner & ": interactive block needs at least one event handler",
+        blockArg)
+    sections.rest = @[implCall]
+    var frame: seq[NimNode] = @[]
+    emitEventFrame(frame, sections, "handleEvents", "")
+    result = newBlockStmt(newStmtList(frame))
+    result.copyLineInfo(args)
+
 proc ellipseWidgetSlots*(args: NimNode; implName: string;
     paramNames, defaults: openArray[string]; blockSlot: string;
     slotParams: openArray[string]; wrapBlock: bool): NimNode =
@@ -414,37 +531,7 @@ proc ellipseWidgetSlots*(args: NimNode; implName: string;
       items[^1].kind == nnkStmtList:
     blockArg = items[^1]
     items.setLen(items.len - 1)
-  var named: seq[(string, NimNode)] = @[]
-  var pos: seq[NimNode] = @[]
-  for x in items:
-    if x.kind == nnkExprEqExpr and x.len >= 2 and x[0].kind == nnkIdent:
-      named.add (x[0].strVal, x[1])
-    else:
-      pos.add x
-  var bound: seq[NimNode] = @[]
-  var pi = 0
-  for i, pn in paramNames:
-    var val: NimNode = nil
-    for j in 0 ..< named.len:
-      if named[j][0] == pn and named[j][1] != nil:
-        val = named[j][1]
-        named[j][1] = nil
-        break
-    if val == nil and pi < pos.len:
-      if pn != blockSlot or blockArg == nil:
-        val = pos[pi]
-        inc pi
-    if val == nil:
-      if pn == blockSlot and blockArg != nil:
-        val = blockArg
-      else:
-        val = parseExpr(defaults[i])
-    bound.add val
-  for (name, value) in named:
-    if value != nil:
-      error("unknown or duplicate argument: " & name, value)
-  if pi < pos.len:
-    error("too many positional widget arguments", pos[pi])
+  let bound = bindWidgetArgs(items, paramNames, defaults, blockSlot, blockArg)
   let impl = newCall(newIdentNode(implName))
   if blockArg == nil:
     for b in bound:
@@ -472,13 +559,15 @@ macro widget*(head: untyped, body: untyped): untyped =
   var h = head
   var focusable = false
   var hot = false
+  var interactive = false
   while h.kind == nnkCommand and h.len == 2 and h[0].kind == nnkIdent:
     case h[0].strVal
     of "focusable": focusable = true
     of "hot": hot = true
+    of "interactive": interactive = true
     else:
       error("widget: unknown modifier `" & h[0].strVal &
-        "` (supported: focusable, hot)", h)
+        "` (supported: focusable, hot, interactive)", h)
     h = h[1]
   var retType: NimNode = nil
   var hasRet = false
@@ -511,10 +600,6 @@ macro widget*(head: untyped, body: untyped): untyped =
 
   let owner = "widget `" & name & "`"
   var sections = collectEventSections(body, owner, allowEmits = true)
-  if sections.error.len == 0:
-    checkSections(sections, owner, checkEmits = true)
-  if sections.error.len > 0:
-    error(sections.error, sections.errorAt)
 
   var blockSlot = ""
   if params.len > 0 and params[^1].isSlot:
@@ -545,6 +630,34 @@ macro widget*(head: untyped, body: untyped): untyped =
         (p.typ != nil and p.typ.kind == nnkIdent and
          p.typ.strVal == "WidgetId")):
       idIdent = "id"
+
+  if interactive:
+    let uiName = widgetUiParam(params)
+    if hot:
+      error(owner & ": interactive cannot be combined with hot", head)
+    if blockSlot.len > 0:
+      error(owner & ": interactive cannot be combined with a block slot " &
+        "(a trailing block would be ambiguous)", head)
+    if uiName.len == 0:
+      error(owner & ": interactive needs a ui: var WidgetUi parameter", head)
+    if idIdent.len == 0:
+      error(owner & ": interactive needs an id: WidgetId parameter " &
+        "(declare one or add focusable)", head)
+    for eventName in ["Pressed", "Released", "HoverEntered", "HoverLeft",
+        "FocusGained", "FocusLost"]:
+      var declared = false
+      for d in sections.decls:
+        if d.name == eventName:
+          declared = true
+      if not declared:
+        sections.decls.add EventDecl(name: eventName, declares: false,
+          fields: @[], node: head)
+    sections.rest = interactivePrologue(uiName, idIdent,
+      widgetEnabledParam(params)) & sections.rest
+  if sections.error.len == 0:
+    checkSections(sections, owner, checkEmits = true)
+  if sections.error.len > 0:
+    error(sections.error, sections.errorAt)
 
   if hot and hasRet and not (retType.kind == nnkIdent and
       retType.strVal == "bool"):
@@ -582,13 +695,7 @@ macro widget*(head: untyped, body: untyped): untyped =
     fp.add if hasRet: retType.copyNimTree() else: newEmptyNode()
     for p in params:
       emitParam(fp, p)
-    var uiName = ""
-    for p in params:
-      if p.typ != nil:
-        let base = if p.typ.kind == nnkVarTy: p.typ[0] else: p.typ
-        if base.kind == nnkIdent and base.strVal == "WidgetUi":
-          uiName = p.name
-          break
+    let uiName = widgetUiParam(params)
     for i in 0 ..< sections.rest.len:
       let statement = sections.rest[i]
       if statement.kind == nnkCommand and statement[0].kind == nnkIdent and
@@ -644,18 +751,7 @@ macro widget*(head: untyped, body: untyped): untyped =
       result.add routine(nnkProcDef, exported(name & "Impl"), fp, newEmptyNode(), wrapper)
 
   if blockSlot.len > 0:
-    let names = newTree(nnkBracket)
-    let defs = newTree(nnkBracket)
-    for p in params:
-      names.add newLit(p.name)
-      if p.zeroDefault:
-        defs.add newLit("0")
-      elif p.hasDefault:
-        defs.add newLit(p.defaultVal.toStrLit.strVal)
-      elif p.isSlot:
-        defs.add newLit(if p.filler.len > 0: p.filler else: "emptySlot")
-      else:
-        defs.add newLit("emptySlot()")
+    let (names, defs) = argNamesAndDefaults(params)
     let sps = newTree(nnkBracket)
     for p in params:
       if p.name == blockSlot:
@@ -664,6 +760,16 @@ macro widget*(head: untyped, body: untyped): untyped =
     let dispatch = newCall(newIdent("ellipseWidgetSlots"),
       newIdent("args"), newLit(name & "Impl"), names, defs,
       newLit(blockSlot), sps, newLit(not hasRet))
+    let mp = newNimNode(nnkFormalParams).add(newIdent("untyped"))
+    mp.add newTree(nnkIdentDefs, newIdent("args"),
+      newTree(nnkBracketExpr, newIdent("varargs"), newIdent("untyped")),
+      newEmptyNode())
+    result.add routine(nnkMacroDef, exported(name), mp, newEmptyNode(),
+      dispatch)
+  elif interactive:
+    let (names, defs) = argNamesAndDefaults(params)
+    let dispatch = newCall(newIdent("ellipseInteractiveWidget"),
+      newIdent("args"), newLit(name & "Impl"), names, defs, newLit(name))
     let mp = newNimNode(nnkFormalParams).add(newIdent("untyped"))
     mp.add newTree(nnkIdentDefs, newIdent("args"),
       newTree(nnkBracketExpr, newIdent("varargs"), newIdent("untyped")),

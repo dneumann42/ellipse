@@ -23,3 +23,6 @@ task gallery, "Build and run the widget gallery":
 
 task galleryTest, "Check the gallery's state handling headlessly":
   exec "nim c -r -o:bin/testGallery tests/testGallery.nim"
+
+task lifecycleTest, "Run multi-process unload/reload lifecycle phases":
+  exec "bash tests/runLifecycle.sh"

@@ -8,18 +8,16 @@ export state
 proc action(ui: var WidgetUi; id: WidgetId; label: string; fired: var bool;
             selected = false; width = Length()): WidgetNode =
   var hit = false
-  handleEvents:
+  result = Button(id, ui, label, selected = selected, width = width):
     event Pressed:
       hit = true
-    result = Button(id, ui, label, selected = selected, width = width)
   if hit: fired = true
 
 proc link(ui: var WidgetUi; id: WidgetId; label: string; fired: var bool): WidgetNode =
   var hit = false
-  handleEvents:
+  result = TextLink(id, ui, label):
     event Pressed:
       hit = true
-    result = TextLink(id, ui, label)
   if hit: fired = true
 
 proc hint(ui: var WidgetUi; text: string): WidgetNode =

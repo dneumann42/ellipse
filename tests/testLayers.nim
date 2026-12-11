@@ -11,6 +11,24 @@ proc box(state: var LayoutState; name: string; w, h: float32): LayoutNode[string
 widget focusable Stop(state: ptr LayoutState, width: float32) -> LayoutNode[string]:
   state[].box("stop", width = px(width), height = 20'px, id = id)
 
+defineEvent NestedPing(value: int)
+
+widget focusable interactive Toggle(ui: var WidgetUi, checked: var bool) -> WidgetNode:
+  emits Toggled
+  if interaction.activated:
+    checked = not checked
+    emit Toggled(id: id, on: checked)
+  ui.gui.build:
+    box(id, id = id, width = 40'px, height = 20'px, shrink = 0):
+      fill(ui.theme.panel)
+
+proc shapeButton(ui: var WidgetUi; fired: var bool): WidgetNode =
+  var hit = false
+  result = Button(widgetId("shape/btn"), ui, "Go"):
+    event Pressed:
+      hit = true
+  if hit: fired = true
+
 suite "floated layers":
   test "an anchored layer sits under its anchor, outside the main flow":
     var state: LayoutState
@@ -105,6 +123,12 @@ proc key(kind: KeyEventKind): WidgetInput =
 proc centre(ui: WidgetUi; id: WidgetId): Vec2 =
   let b = ui.gui.widgetBounds(id).get
   vec2(b.x + b.w / 2, b.y + b.h / 2)
+
+proc heldAt(point: Vec2): WidgetInput =
+  WidgetInput(pointer: point, held: true)
+
+proc upAt(point: Vec2): WidgetInput =
+  WidgetInput(pointer: point, pointerReleased: some(point))
 
 proc widgetSuite() =
   suite "ported popovers and dialogs":
@@ -250,4 +274,248 @@ proc widgetSuite() =
       check ui.toasts.len == 1
       check ui.gui.layerOf(widgetId("ellipse/toast/0")) == 1
 
+
+proc interactiveSuite() =
+  suite "interactive widgets":
+    test "standard events fire on interaction edges":
+      var ui: WidgetUi
+      var pressed, released, hoverEntered, hoverLeft = 0
+      var focusGained, focusLost = 0
+      var releasedHovered = false
+      var lastPressedNow, lastActivated = false
+      let id = widgetId("interactive/btn")
+      let uiRef = addr ui
+      let body = proc (ui: var WidgetUi): WidgetNode =
+        let node = Button(id, ui, "Go", width = 80'px):
+          event Pressed:
+            inc pressed
+            let snap = uiRef[].interactionOf(id)
+            lastPressedNow = snap.pressedNow
+            lastActivated = snap.activated
+          event Released:
+            inc released
+            releasedHovered = uiRef[].interactionOf(id).hovered
+          event HoverEntered:
+            inc hoverEntered
+          event HoverLeft:
+            inc hoverLeft
+          event FocusGained:
+            inc focusGained
+          event FocusLost:
+            inc focusLost
+        row([node], align = AlignStart)
+      discard ui.frame(idle(), body)
+      let c = ui.centre(id)
+      let outside = vec2(390, 290)
+      discard ui.frame(upAt(c), body)
+      check released == 0
+      discard ui.frame(heldAt(c), body)
+      check hoverEntered == 1
+      ui.gui.invalidateAll()
+      discard ui.frame(heldAt(vec2(c.x + 1, c.y)), body)
+      check hoverEntered == 1
+      discard ui.frame(clickAt(c), body)
+      check pressed == 1
+      check lastPressedNow
+      check lastActivated
+      check focusGained == 1
+      discard ui.frame(heldAt(c), body)
+      ui.gui.invalidateAll()
+      discard ui.frame(heldAt(c), body)
+      check pressed == 1
+      discard ui.frame(heldAt(outside), body)
+      check hoverLeft == 1
+      discard ui.frame(upAt(outside), body)
+      check released == 1
+      check not releasedHovered
+      discard ui.frame(upAt(c), body)
+      check released == 1
+      check hoverEntered == 2
+      discard ui.frame(clickAt(c), body)
+      check pressed == 2
+      discard ui.frame(upAt(c), body)
+      check released == 2
+      check releasedHovered
+      discard ui.frame(key(Enter), body)
+      check pressed == 3
+      check released == 2
+      check not lastPressedNow
+      check lastActivated
+      check hoverLeft == 2
+
+    test "a disabled widget stays silent and re-fires hover when enabled":
+      var ui: WidgetUi
+      var pressed, released, hoverEntered = 0
+      var enabled = false
+      let id = widgetId("interactive/disabled")
+      let body = proc (ui: var WidgetUi): WidgetNode =
+        Button(id, ui, "Go", width = 80'px, enabled = enabled):
+          event Pressed:
+            inc pressed
+          event Released:
+            inc released
+          event HoverEntered:
+            inc hoverEntered
+      discard ui.frame(idle(), body)
+      let c = ui.centre(id)
+      discard ui.frame(heldAt(c), body)
+      discard ui.frame(clickAt(c), body)
+      discard ui.frame(upAt(c), body)
+      check pressed == 0
+      check released == 0
+      check hoverEntered == 0
+      enabled = true
+      ui.gui.invalidateAll()
+      discard ui.frame(heldAt(c), body)
+      check hoverEntered == 1
+      discard ui.frame(clickAt(c), body)
+      check pressed == 1
+
+    test "tabbing in and out fires focus edges":
+      var ui: WidgetUi
+      var gainedA, lostA, gainedB, lostB = 0
+      let idA = widgetId("interactive/a")
+      let idB = widgetId("interactive/b")
+      let body = proc (ui: var WidgetUi): WidgetNode =
+        let a = Button(idA, ui, "A"):
+          event FocusGained:
+            inc gainedA
+          event FocusLost:
+            inc lostA
+        let b = Button(idB, ui, "B"):
+          event FocusGained:
+            inc gainedB
+          event FocusLost:
+            inc lostB
+        column([a, b])
+      discard ui.frame(idle(), body)
+      discard ui.frame(key(Tab), body)
+      check gainedA == 1
+      check lostA == 0
+      discard ui.frame(key(Tab), body)
+      check lostA == 1
+      check gainedB == 1
+      discard ui.frame(key(Tab), body)
+      check gainedA == 2
+      check lostB == 1
+
+    test "a bubbled event reemits to an enclosing handler with its source":
+      var ui: WidgetUi
+      var inner, outer, nested = 0
+      var seen, seenAfter: WidgetId
+      var outerPressedNow = false
+      var reemitFlag = false
+      let id = widgetId("interactive/bubbled")
+      let uiRef = addr ui
+      let body = proc (ui: var WidgetUi): WidgetNode =
+        handleEvents:
+          event NestedPing(e):
+            inc nested
+          handleEvents:
+            event Pressed:
+              inc outer
+              seen = eventSourceId()
+              discard emit NestedPing(value: 1)
+              seenAfter = eventSourceId()
+              outerPressedNow = uiRef[].interactionOf(id).pressedNow
+            result = Button(id, ui, "Go", width = 80'px):
+              event Pressed:
+                inc inner
+                if reemitFlag: reemit
+      discard ui.frame(idle(), body)
+      let c = ui.centre(id)
+      discard ui.frame(clickAt(c), body)
+      check inner == 1
+      check outer == 0
+      check nested == 0
+      discard ui.frame(upAt(c), body)
+      reemitFlag = true
+      discard ui.frame(clickAt(c), body)
+      check inner == 2
+      check outer == 1
+      check nested == 1
+      check seen == id
+      check seenAfter == id
+      check outerPressedNow
+
+    test "trailing blocks work as gui.build children":
+      var ui: WidgetUi
+      var one, two = 0
+      let idA = widgetId("shape/one")
+      let idB = widgetId("shape/two")
+      let body = proc (ui: var WidgetUi): WidgetNode =
+        result = ui.gui.build:
+          column:
+            Button(idA, ui, "One"):
+              event Pressed:
+                inc one
+            Button(idB, ui, "Two"):
+              event Pressed:
+                inc two
+      discard ui.frame(idle(), body)
+      discard ui.frame(clickAt(ui.centre(idA)), body)
+      check one == 1
+      check two == 0
+      discard ui.frame(upAt(ui.centre(idA)), body)
+      discard ui.frame(clickAt(ui.centre(idB)), body)
+      check two == 1
+
+    test "trailing blocks work in assignments, loops and plain calls":
+      var ui: WidgetUi
+      var picked = -1
+      var fired, linkPressed = false
+      let linkId = widgetId("shape/link")
+      let body = proc (ui: var WidgetUi): WidgetNode =
+        var nodes: seq[WidgetNode]
+        for index in 0 ..< 3:
+          let choice = index
+          let node = Button(childId("shape/tabs", $index), ui, "T" & $index):
+            event Pressed:
+              picked = choice
+          nodes.add node
+        let link = TextLink(linkId, ui, "Link"):
+          event Pressed:
+            linkPressed = true
+        nodes.add link
+        nodes.add shapeButton(ui, fired)
+        nodes.add Button(widgetId("shape/plain"), ui, "Plain")
+        nodes.add Button(id = widgetId("shape/named"), ui = ui, label = "Named",
+          width = 70'px)
+        column(nodes, align = AlignStart)
+      discard ui.frame(idle(), body)
+      check ui.gui.widgetBounds(widgetId("shape/plain")).get.h == 36
+      check ui.gui.widgetBounds(widgetId("shape/named")).get.w == 70
+      discard ui.frame(clickAt(ui.centre(childId("shape/tabs", "1"))), body)
+      check picked == 1
+      discard ui.frame(upAt(ui.centre(childId("shape/tabs", "1"))), body)
+      discard ui.frame(clickAt(ui.centre(linkId)), body)
+      check linkPressed
+      discard ui.frame(upAt(ui.centre(linkId)), body)
+      discard ui.frame(clickAt(ui.centre(widgetId("shape/btn"))), body)
+      check fired
+
+    test "a widget with its own event keeps it alongside the standard set":
+      var ui: WidgetUi
+      var checked = false
+      var toggles = 0
+      var seenOn = false
+      let id = widgetId("interactive/toggle")
+      let body = proc (ui: var WidgetUi): WidgetNode =
+        result = Toggle(id, ui, checked):
+          event Toggled(e):
+            inc toggles
+            seenOn = e.on
+      discard ui.frame(idle(), body)
+      let c = ui.centre(id)
+      discard ui.frame(clickAt(c), body)
+      check checked
+      check toggles == 1
+      check seenOn
+      discard ui.frame(upAt(c), body)
+      discard ui.frame(clickAt(c), body)
+      check not checked
+      check toggles == 2
+      check not seenOn
+
 widgetSuite()
+interactiveSuite()

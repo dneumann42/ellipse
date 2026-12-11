@@ -8,10 +8,10 @@ widget TabStrip(ui: var WidgetUi, key: string, labels: openArray[string],
   for index, label in labels:
     let tabId = childId(key, $index)
     let choice = index
-    handleEvents:
+    let tab = Button(tabId, ui, label, selected = selected == index):
       event Pressed:
         picked = choice
-      tabs.add Button(tabId, ui, label, selected = selected == index)
+    tabs.add tab
   if picked >= 0 and picked != selected:
     selected = picked
     emit Picked(id: widgetId(key), index: picked)

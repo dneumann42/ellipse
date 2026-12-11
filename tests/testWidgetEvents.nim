@@ -105,6 +105,18 @@ proc runTests() =
           raise newException(ValueError, "stop")
       check eventDepth() == 0
 
+    test "eventSourceId names the emitting frame for a bubbled event":
+      var state: LayoutState
+      var seen: WidgetId
+      let id = widgetId("leaf")
+      state.beginFrame(rect(0, 0, 100, 100))
+      let tree = handleEvents:
+        event Ping(e):
+          seen = eventSourceId()
+        Leaf(id, addr state, true)
+      discard state.resolve(tree)
+      check seen == id
+
     test "focus uses resolved layout and previous tab order":
       var state: LayoutState
       var firstActions, secondActions: int

@@ -207,6 +207,11 @@ proc findStrayEvent(n: NimNode; found: var NimNode): bool =
   if isCommandNamed(n, "event") and n.len >= 3 and n[2].kind == nnkStmtList:
     found = n
     return true
+  if n.kind in {nnkCall, nnkCommand}:
+    for c in n:
+      if c.kind != nnkStmtList and findStrayEvent(c, found):
+        return true
+    return false
   for c in n:
     if findStrayEvent(c, found):
       return true
@@ -234,6 +239,11 @@ proc findUndeclaredEmit(n: NimNode; decls: seq[EventDecl];
       found = n
       name = e
       return true
+  if n.kind in {nnkCall, nnkCommand}:
+    for c in n:
+      if c.kind != nnkStmtList and findUndeclaredEmit(c, decls, found, name):
+        return true
+    return false
   for c in n:
     if findUndeclaredEmit(c, decls, found, name):
       return true

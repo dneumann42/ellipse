@@ -27,14 +27,12 @@ widget focusable NumberField(ui: var WidgetUi, key: string, value: var float,
     display = stored
   var decrement, increment: WidgetNode
   var nudge = 0.0
-  handleEvents:
+  decrement = Button(childId(key, "-"), ui, "−", width = 34):
     event Pressed:
       nudge -= step
-    decrement = Button(childId(key, "-"), ui, "−", width = 34)
-  handleEvents:
+  increment = Button(childId(key, "+"), ui, "+", width = 34):
     event Pressed:
       nudge += step
-    increment = Button(childId(key, "+"), ui, "+", width = 34)
   if nudge != 0: value = clamp(value + nudge, minimum, maximum)
   if value != original: emit NumberChanged(id: id, value: value)
   if not focused(id): display = value.shown(decimals)

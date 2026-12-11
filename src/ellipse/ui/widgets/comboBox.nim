@@ -30,11 +30,11 @@ widget focusable ComboBox(ui: var WidgetUi, key: string, labels: openArray[strin
     var picked = -1
     for index, option in labels:
       let choice = index
-      handleEvents:
+      let optionButton = Button(childId(key, $index), ui, option,
+          width = width - 12, selected = selected == index):
         event Pressed:
           picked = choice
-        options.add Button(childId(key, $index), ui, option, width = width - 12,
-                           selected = selected == index)
+      options.add optionButton
     if picked >= 0:
       selected = picked
       ui.popup = WidgetId()

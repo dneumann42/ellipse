@@ -27,11 +27,11 @@ widget DataTable(ui: var WidgetUi, key: string, columns: openArray[TableColumn],
     if col.sortable:
       let title = col.title & (if not active: "" elif sort.descending: " ▾" else: " ▴")
       let choice = index
-      handleEvents:
+      let headerButton = Button(childId(key, "header" & $index), ui, title,
+        width = col.width, selected = active):
         event Pressed:
           resorted = choice
-        header.add Button(childId(key, "header" & $index), ui, title, width = col.width,
-                          selected = active)
+      header.add headerButton
     else:
       let cell = ui.gui.build:
         box(WidgetId(), width = px(col.width), height = 36'px, shrink = 0):

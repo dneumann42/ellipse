@@ -16,6 +16,7 @@ type
   EventHandler* = proc (kind: EventKind, payload: pointer): EventFlow {.closure.}
 
   EventFrame = object
+    id: WidgetId
     key: WidgetKey
     handler: EventHandler
     handles: seq[EventKind]
@@ -60,6 +61,7 @@ var
   activeState {.threadvar.}: ptr EventState
   dispatchDepth {.threadvar.}: int
   dispatchStart {.threadvar.}: int
+  dispatchSource {.threadvar.}: WidgetId
   reemitRequested {.threadvar.}: bool
   traceOn {.threadvar.}: bool
   kinds {.threadvar.}: seq[KindEntry]
@@ -150,7 +152,7 @@ proc pushEventFrame*(name: string; nameHash: uint32; id: WidgetId;
   let base = mixKey(parent, uint64(nameHash))
   let key = WidgetKey(if id == WidgetId(): mixKey(base, uint64(index))
                       else: mixKey(base, id.eventIdentity()))
-  var frame = EventFrame(key: key, handler: handler, handles: handles,
+  var frame = EventFrame(id: id, key: key, handler: handler, handles: handles,
                          state: state, traceIndex: -1)
   if traceOn:
     var traceParent = -1
@@ -208,8 +210,11 @@ proc dispatchEvent*(kind: EventKind, name: string, payload: pointer): bool =
                         consumed: false)
   if at >= 0:
     rec.source = frames[at].key
+  let sourceId = if at >= 0: frames[at].id else: WidgetId()
   let savedStart = dispatchStart
   let savedReemit = reemitRequested
+  let savedSource = dispatchSource
+  dispatchSource = sourceId
   inc dispatchDepth
   try:
     while at >= 0:
@@ -227,10 +232,12 @@ proc dispatchEvent*(kind: EventKind, name: string, payload: pointer): bool =
   finally:
     dec dispatchDepth
     dispatchStart = savedStart
+    dispatchSource = savedSource
     reemitRequested = savedReemit
   result = rec.consumed
   eventState()[].liveLog.add rec
 
+proc eventSourceId*(): WidgetId = dispatchSource
 
 proc eventLog*(state: EventState): seq[EventRecord] =
   state.completedLog
