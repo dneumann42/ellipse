@@ -12,4 +12,4 @@ plugin Gallery:
       GalleryApp(ui, gallery)
 
 when isMainModule:
-  startApplication()
+  startApplication(ApplicationConfig(applicationId: "gallery", title: "Widget Gallery", size: vec2(1280, 720)))

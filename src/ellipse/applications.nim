@@ -1,13 +1,16 @@
 import std/[macros, macrocache, math, monotimes, options, os, times]
 import sdl3
 import plugnim
+import nifkit
 
 import ./ui/widgets/[context, popups, debugOverlay]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
 import ./input/sdlKeyEvents
+import ./profiles/gameProfiles
+import ./appdata/applicationData
 
-export plugnim, artist2d, context
+export plugnim, artist2d, context, gameProfiles, applicationData, nifkit
 
 type
   SDLApplication* = object
@@ -20,6 +23,11 @@ type
     Running
     Paused
     
+  ApplicationConfig* = object
+    applicationId*: string
+    title*: string
+    size*: Vec2
+
   Application* = object
     state: ApplicationState
     sdlApplication: SDLApplication
@@ -77,12 +85,15 @@ proc hasClipboardText*(): bool = sdl3.hasClipboardText()
 proc systemThemeIsLight*(): bool =
   sdl3.getSystemTheme() == SYSTEM_THEME_LIGHT
 
-proc createApplication*(): Application {.raises: [SDLError].} =
+proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLError, SerializationError].} =
+  if config.applicationId.len == 0:
+    raise newSerializationError(seInvalidName, "ApplicationConfig.applicationId must not be empty")
   var app: Application
   if not initSubSystem(INIT_VIDEO):
     raise SDLError.newException("Could not initialize SDL: " & $getError())
   app.sdlApplication.videoInitialized = true
-  app.sdlApplication.window = createWindow("Window", 1280, 720,
+  app.sdlApplication.window = createWindow(config.title.cstring,
+    cint(config.size.x), cint(config.size.y),
     WINDOW_RESIZABLE or WINDOW_HIGH_PIXEL_DENSITY)
   if app.sdlApplication.window == nil: failSDL("Create 2D window")
   app.sdlApplication.artist = createArtist2D(app.sdlApplication.window)
@@ -380,6 +391,14 @@ proc stopEventPump() =
   unlockMutex(guiPumpMutex)
   broadcastCondition(guiPumpCond)
 
+plugin Profiles:
+  proc load*(profiles: var GameProfileManager, config: ApplicationConfig) {.order: -200.} =
+    profiles = GameProfileManager.init(config.applicationId)
+
+plugin AppData:
+  proc load*(appData: var ApplicationDataManager, config: ApplicationConfig) {.order: -200.} =
+    appData = ApplicationDataManager.init(config.applicationId)
+
 plugin GUI:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
     startEventPump()
@@ -540,15 +559,19 @@ applicationStates:
   var ui: WidgetUi = WidgetUi()
   var uiInput: WidgetInput = WidgetInput()
   var root: WidgetNode = WidgetNode()
+  var profiles: GameProfileManager
+  var appData: ApplicationDataManager
+  var config: ApplicationConfig
 
-template startApplication*() =
+template startApplication*(applicationConfig: ApplicationConfig) =
   generatePluginContext()
   loadDynamicPlugins()
   try:
-    var app {.inject.} = createApplication()
+    var app {.inject.} = createApplication(applicationConfig)
     var artist {.inject.} = app.sdlApplication.artist
     app.start()
     generateApplicationStates()
+    config = applicationConfig
     dispatchPluginHook("load")
     while not app.stopped:
       if guiDiagnostics.enabled(): guiDiagnostics.stampIterStart = getMonoTime().ticks
@@ -587,6 +610,9 @@ template startApplication*() =
         guiWindowSize, vec2(guiLastPresentWinW, guiLastPresentWinH))
     stopEventPump()
 
-  except SDLError:
-    stderr.writeLine(getCurrentExceptionMsg())
+  except SDLError as error:
+    stderr.writeLine(error.msg)
+    quit(QuitFailure)
+  except SerializationError as error:
+    stderr.writeLine(formatSerializationError(error))
     quit(QuitFailure)

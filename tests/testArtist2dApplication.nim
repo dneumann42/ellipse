@@ -7,4 +7,4 @@ plugin Artist2DSmoke:
     app.stop()
 
 when isMainModule:
-  startApplication()
+  startApplication(ApplicationConfig(applicationId: "testArtist2dApplication", title: "Artist2D Smoke Test", size: vec2(1280, 720)))

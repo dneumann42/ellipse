@@ -16,6 +16,7 @@ requires "vmath >= 3.0.0"
 requires "chroma >= 1.0.0"
 requires "bumpy >= 1.1.3"
 requires "kiwiberry >= 0.6.1"
+requires "https://github.com/puffball1567/nifkit"
 
 task gallery, "Build and run the widget gallery":
   exec "nim c -r -d:release -o:bin/gallery src/ellipse/gallery.nim"
