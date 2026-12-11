@@ -1,4 +1,4 @@
-proc configureScaling*(artist: Artist2D; logicalSize: Vec2; mode = fillCrop) =
+proc configureScaling*(artist: Artist2D; logicalSize: Vec2; mode = Fit) =
   artist.requireIdle()
   discard scalingTransform(logicalSize, vec2(1, 1), mode)
   artist.logicalSize = logicalSize
@@ -9,6 +9,23 @@ proc windowTransform*(artist: Artist2D): ScalingTransform =
   if artist.window == nil: raise newException(SDLError, "Artist has no window")
   if not getWindowSizeInPixels(artist.window, width, height): failSDL("Get drawable size")
   scalingTransform(artist.logicalSize, vec2(float32(width), float32(height)), artist.scaling)
+
+proc windowSize*(artist: Artist2D): Vec2 =
+  ## Window size in window points, unaffected by the artist's scaling.
+  ## This is the GUI's logical size: the layout viewport follows it, so it
+  ## is never letterboxed or cropped by the game's scaling.
+  var width, height: cint
+  if artist.window == nil: raise newException(SDLError, "Artist has no window")
+  if not getWindowSize(artist.window, width, height): failSDL("Get window size")
+  result = vec2(float32(width), float32(height))
+
+proc drawableSize*(artist: Artist2D): Vec2 =
+  ## Window drawable (swapchain) size in pixels.
+  var width, height: cint
+  if artist.window == nil: raise newException(SDLError, "Artist has no window")
+  if not getWindowSizeInPixels(artist.window, width, height):
+    failSDL("Get drawable size")
+  result = vec2(float32(width), float32(height))
 
 proc windowToLogical*(artist: Artist2D; point: Vec2): Vec2 =
   var width, height, pixelWidth, pixelHeight: cint
@@ -30,17 +47,57 @@ proc beginFrame*(artist: Artist2D; clear = black2D) =
     if getWindowSizeInPixels(artist.window, width, height) and width > 0 and height > 0:
       artist.curveScale = scalingTransform(artist.logicalSize,
         vec2(float32(width), float32(height)), artist.scaling).scale
+  artist.clip = none(bumpy.Rect)
   artist.recording = true
   artist.passes.add TargetPass(clear: some(clear))
 
-proc setTarget*(artist: Artist2D; canvas: Canvas; clear = none(chroma.Color)) =
+func drawClip*(artist: Artist2D): Option[bumpy.Rect] = artist.clip
+
+proc setDrawClip*(artist: Artist2D; bounds: Option[bumpy.Rect]) =
+  ## Clip subsequent commands in the active target's logical coordinates.
+  artist.requireFrame()
+  if bounds.isSome:
+    let area = bounds.get
+    if classify(area.x) in {fcNan, fcInf, fcNegInf} or
+       classify(area.y) in {fcNan, fcInf, fcNegInf} or
+       classify(area.w) in {fcNan, fcInf, fcNegInf} or
+       classify(area.h) in {fcNan, fcInf, fcNegInf} or area.w < 0 or area.h < 0:
+      raise newException(SDLError, "Expected a finite, nonnegative drawing clip")
+  artist.clip = bounds
+
+proc setTarget*(artist: Artist2D; canvas: Canvas; clear = none(chroma.Color);
+                logicalSize = none(Vec2); scaling = none(ScalingMode)) =
+  ## Gives the pass its own logical size and scaling instead of the
+  ## artist's game scaling, e.g. a HUD pass stretched over the whole
+  ## window above a letterboxed game pass. Canvas passes default to
+  ## Stretch from logicalSize to the canvas size, as before.
   artist.requireFrame()
   if canvas != nil and not artist.owned(canvas.texture):
     raise newException(SDLError, "Invalid or foreign canvas")
   if canvas == nil and artist.window == nil:
     raise newException(SDLError, "Artist has no window")
-  if clear.isNone and artist.passes[^1].target == canvas: return
-  artist.passes.add TargetPass(target: canvas, first: artist.batches.len, clear: clear)
+  if clear.isNone and artist.passes[^1].target == canvas and
+      artist.passes[^1].logical == logicalSize and
+      artist.passes[^1].scaling == scaling: return
+  artist.passes.add TargetPass(target: canvas, first: artist.batches.len, clear: clear,
+    logical: logicalSize, scaling: scaling)
+
+proc pixelScale*(artist: Artist2D): float32 =
+  artist.requireFrame()
+  let pass = artist.passes[^1]
+  if pass.target == nil:
+    if pass.logical.isSome and artist.window != nil:
+      var width, height: cint
+      if getWindowSizeInPixels(artist.window, width, height) and width > 0 and height > 0:
+        let transform = scalingTransform(pass.logical.get,
+          vec2(float32(width), float32(height)), pass.scaling.get(artist.scaling))
+        return max(transform.scale.x, transform.scale.y)
+    return max(artist.curveScale.x, artist.curveScale.y)
+  if pass.logical.isNone: return 1
+  let size = pass.target.texture.size
+  let logical = pass.logical.get
+  if logical.x <= 0 or logical.y <= 0: return 1
+  min(size.x / logical.x, size.y / logical.y)
 
 proc cancelFrame*(artist: Artist2D) =
   artist.requireFrame()
@@ -66,11 +123,12 @@ proc startBatch(artist: Artist2D; texture: Texture2D; options: DrawOptions; coun
   if artist.batches.len > artist.passes[^1].first:
     template last: untyped = artist.batches[^1]
     if last.shader == shader and last.texture == texture and last.filter == filter and
+        last.clip == artist.clip and
         (not shader.params or last.params == options.params):
       last.count += uint32(count)
       return
   let pipeline = artist.pipelineFor(shader, if target == nil: artist.windowFormat else: canvasFormat)
-  artist.batches.add Batch(texture: texture, pipeline: pipeline, shader: shader,
+  artist.batches.add Batch(clip: artist.clip, texture: texture, pipeline: pipeline, shader: shader,
     filter: filter, usesParams: shader.params, params: options.params,
     first: uint32(artist.indices.len), count: uint32(count))
 
@@ -129,22 +187,44 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
   if texture == nil: return
   let last = if index == artist.passes.high: artist.batches.len else: artist.passes[index + 1].first
   if last == recorded.first and recorded.clear.isNone: return
+  if last == recorded.first and index < artist.passes.high and
+      artist.passes[index + 1].target == canvas and
+      artist.passes[index + 1].clear.isSome:
+    return
   var target = colorTarget(texture, recorded.clear)
   let pass = beginGPURenderPass(command, addr target, 1, nil)
   defer: endGPURenderPass(pass)
   inc artist.frameStats.passes
   if last == recorded.first: return
   let size = if canvas == nil: windowSize else: canvas.size
-  let transform = if canvas == nil: scalingTransform(artist.logicalSize, size, artist.scaling)
-                  else: scalingTransform(size, size, stretch)
+  let transform =
+    if canvas == nil:
+      if recorded.logical.isSome or recorded.scaling.isSome:
+        scalingTransform(recorded.logical.get(artist.logicalSize), size,
+                         recorded.scaling.get(artist.scaling))
+      else:
+        scalingTransform(artist.logicalSize, size, artist.scaling)
+    elif recorded.scaling.isSome:
+      scalingTransform(recorded.logical.get(size), size, recorded.scaling.get)
+    else:
+      scalingTransform(recorded.logical.get(size), size, Stretch)
   let visible = transform.viewport
-  let left = round(visible.x)
-  let top = round(visible.y)
-  var clip = sdl3.Rect(x: cint(left), y: cint(top),
-    w: cint(round(visible.x + visible.w) - left),
-    h: cint(round(visible.y + visible.h) - top))
-  if clip.w == 0 or clip.h == 0: return
-  setGPUScissor(pass, addr clip)
+  proc scissor(logical: Option[bumpy.Rect]): sdl3.Rect =
+    var left = visible.x
+    var top = visible.y
+    var right = left + visible.w
+    var bottom = top + visible.h
+    if logical.isSome:
+      let area = logical.get
+      let start = area.xy * transform.scale + transform.offset
+      let stop = (area.xy + area.wh) * transform.scale + transform.offset
+      left = max(left, start.x)
+      top = max(top, start.y)
+      right = min(right, stop.x)
+      bottom = min(bottom, stop.y)
+    if right <= left or bottom <= top: return
+    sdl3.Rect(x: cint(round(left)), y: cint(round(top)),
+      w: cint(round(right) - round(left)), h: cint(round(bottom) - round(top)))
   let clipScale = vec2(2, -2) / size
   var projection = vec4(transform.scale * clipScale,
     transform.offset * clipScale + vec2(-1, 1))
@@ -156,8 +236,16 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
   var pipeline: GPUGraphicsPipeline
   var boundTexture: GPUTexture
   var boundSampler: ptr GPUSampler
+  var previousClip: Option[bumpy.Rect]
+  var clip: sdl3.Rect
   for i in recorded.first ..< last:
     let batch = addr artist.batches[i]
+    if i == recorded.first or batch.clip != previousClip:
+      previousClip = batch.clip
+      clip = scissor(batch.clip)
+      if clip.w > 0 and clip.h > 0:
+        setGPUScissor(pass, addr clip)
+    if clip.w == 0 or clip.h == 0: continue
     let pipelineChanged = pipeline != batch.pipeline
     if pipelineChanged:
       pipeline = batch.pipeline
@@ -173,10 +261,16 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
     drawGPUIndexedPrimitives(pass, batch.count, 1, batch.first, 0, 0)
     inc artist.frameStats.draws
 
-proc endFrame*(artist: Artist2D) =
+proc acquireSwapchainTexture(command: GPUCommandBuffer; window: Window;
+                             texture: var GPUTexture; width, height: var uint32): bool
+    {.cdecl, importc: "SDL_AcquireGPUSwapchainTexture", dynlib: sdl3.LibName.}
+
+proc endFrame*(artist: Artist2D): bool {.discardable.} =
   artist.requireFrame()
   defer: artist.cancelFrame()
   artist.frameStats = default(FrameStats)
+  result = true
+  let frameStart = getMonoTime().ticks
   let command = artist.newCommand()
   var windowTexture: GPUTexture
   var width, height: uint32
@@ -185,12 +279,26 @@ proc endFrame*(artist: Artist2D) =
     if not submitted:
       if windowTexture == nil: discard cancelGPUCommandBuffer(command)
       else: discard submitGPUCommandBuffer(command)
-  if artist.indices.len > 0: artist.uploadGeometry(command)
+  let acquireStart = getMonoTime().ticks
+  var acquired = true
   if artist.window != nil and
       (getWindowFlags(artist.window) and (WINDOW_HIDDEN or WINDOW_MINIMIZED)) == 0:
-    if not waitAndAcquireGPUSwapchainTexture(command, artist.window, windowTexture, width, height):
-      failSDL("Acquire 2D swapchain")
+    acquired = acquireSwapchainTexture(command, artist.window, windowTexture,
+      width, height)
+  artist.frameStats.acquireNs = getMonoTime().ticks - acquireStart
+  if not acquired:
+    artist.frameStats.endFrameNs = getMonoTime().ticks - frameStart
+    result = false
+    return
+  let uploadStart = getMonoTime().ticks
+  if artist.indices.len > 0: artist.uploadGeometry(command)
+  artist.frameStats.uploadNs = getMonoTime().ticks - uploadStart
   for index in 0 ..< artist.passes.len:
     artist.playPass(command, index, windowTexture, vec2(float32(width), float32(height)))
+  artist.frameStats.swapW = width
+  artist.frameStats.swapH = height
   submitted = true
+  let submitStart = getMonoTime().ticks
   if not submitGPUCommandBuffer(command): failSDL("Submit 2D frame")
+  artist.frameStats.submitNs = getMonoTime().ticks - submitStart
+  artist.frameStats.endFrameNs = getMonoTime().ticks - frameStart

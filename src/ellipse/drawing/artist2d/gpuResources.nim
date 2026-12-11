@@ -5,6 +5,7 @@ proc freeSampler(device: GPUDevice; sampler: ptr GPUSampler)
 
 func size*(texture: Texture2D): Vec2 = vec2(float32(texture.width), float32(texture.height))
 func size*(canvas: Canvas): Vec2 = canvas.texture.size
+func texture*(canvas: Canvas): Texture2D = canvas.texture
 func filter*(canvas: Canvas): FilterMode = canvas.texture.filter
 proc `filter=`*(canvas: Canvas; mode: FilterMode) = canvas.texture.filter = mode
 func texture*(sprite: Sprite): Texture2D = sprite.texture
@@ -42,44 +43,61 @@ proc newCommand(artist: Artist2D): GPUCommandBuffer =
   result = acquireGPUCommandBuffer(artist.device)
   if result == nil: failSDL("Acquire 2D command buffer")
 
-proc createTexture*(artist: Artist2D; width, height: int; pixels: openArray[ColorRGBA];
-                    filter = linear): Texture2D =
-  artist.requireIdle()
-  if width <= 0 or height <= 0 or width > int(high(int32)) div 4 or
-      height > int(high(int32)) div (width * 4) or pixels.len != width * height:
-    raise newException(SDLError, "Expected tightly packed RGBA8 pixels")
-  var info = GPUTransferBufferCreateInfo(size: uint32(pixels.len * sizeof(ColorRGBA)))
+proc uploadPixels(artist: Artist2D; texture: Texture2D; x, y, width, height: int;
+                  pixels: openArray[ColorRGBA]; stride: int) =
+  var info = GPUTransferBufferCreateInfo(size: uint32(width * height * sizeof(ColorRGBA)))
   let staging = createGPUTransferBuffer(artist.device, addr info)
   if staging == nil: failSDL("Create texture staging buffer")
   defer: releaseGPUTransferBuffer(artist.device, staging)
   let mapped = cast[ptr UncheckedArray[ColorRGBX]](mapGPUTransferBuffer(artist.device, staging, false))
   if mapped == nil: failSDL("Map texture staging buffer")
-  for i, pixel in pixels: mapped[i] = pixel.rgbx
+  for row in 0 ..< height:
+    for col in 0 ..< width:
+      mapped[row * width + col] = pixels[(y + row) * stride + x + col].rgbx
   unmapGPUTransferBuffer(artist.device, staging)
+  let command = artist.newCommand()
+  let pass = beginGPUCopyPass(command)
+  var source = GPUTextureTransferInfo(transfer_buffer: cast[ptr GPUTransferBuffer](staging))
+  var destination = GPUTextureRegion(texture: cast[ptr GPUTexture](texture.gpu),
+    x: uint32(x), y: uint32(y), w: uint32(width), h: uint32(height), d: 1)
+  uploadToGPUTexture(pass, addr source, addr destination, false)
+  endGPUCopyPass(pass)
+  if not submitGPUCommandBuffer(command): failSDL("Submit 2D texture upload")
 
+proc createTexture*(artist: Artist2D; width, height: int; pixels: openArray[ColorRGBA];
+                    filter = Linear): Texture2D =
+  artist.requireDevice()
+  if width <= 0 or height <= 0 or width > int(high(int32)) div 4 or
+      height > int(high(int32)) div (width * 4) or pixels.len != width * height:
+    raise newException(SDLError, "Expected tightly packed RGBA8 pixels")
   result = artist.allocateTexture(width, height, filter, false)
   try:
-    let command = artist.newCommand()
-    let pass = beginGPUCopyPass(command)
-    var source = GPUTextureTransferInfo(transfer_buffer: cast[ptr GPUTransferBuffer](staging))
-    var destination = GPUTextureRegion(texture: cast[ptr GPUTexture](result.gpu),
-      w: uint32(width), h: uint32(height), d: 1)
-    uploadToGPUTexture(pass, addr source, addr destination, false)
-    endGPUCopyPass(pass)
-    if not submitGPUCommandBuffer(command): failSDL("Submit 2D texture upload")
+    artist.uploadPixels(result, 0, 0, width, height, pixels, width)
   except SDLError:
-    artist.destroyTexture(result)
+    artist.releaseTexture(result)
+    artist.textures.del(cast[pointer](result))
     raise
 
+proc updateTexture*(artist: Artist2D; texture: Texture2D; area: tuple[x, y, w, h: int];
+                    pixels: openArray[ColorRGBA]) =
+  artist.requireDevice()
+  if not artist.owned(texture):
+    raise newException(SDLError, "Invalid or foreign texture")
+  if pixels.len != texture.width * texture.height or area.w <= 0 or area.h <= 0 or
+      area.x < 0 or area.y < 0 or area.x + area.w > texture.width or
+      area.y + area.h > texture.height:
+    raise newException(SDLError, "Texture update lies outside its texture")
+  artist.uploadPixels(texture, area.x, area.y, area.w, area.h, pixels, texture.width)
+
 proc createTexture*(artist: Artist2D; width, height: int; pixels: openArray[uint8];
-                    filter = linear): Texture2D =
+                    filter = Linear): Texture2D =
   if pixels.len == 0 or pixels.len mod sizeof(ColorRGBA) != 0:
     raise newException(SDLError, "Expected tightly packed RGBA8 pixels")
   let rgbaPixels = cast[ptr UncheckedArray[ColorRGBA]](unsafeAddr pixels[0])
   artist.createTexture(width, height,
     rgbaPixels.toOpenArray(0, pixels.len div sizeof(ColorRGBA) - 1), filter)
 
-proc loadTexture*(artist: Artist2D; path: string; filter = linear): Texture2D =
+proc loadTexture*(artist: Artist2D; path: string; filter = Linear): Texture2D =
   artist.requireIdle()
   let source = sdl3_image.load(path.cstring)
   if source == nil: failSDL("Load image " & path)
@@ -124,7 +142,7 @@ proc canvasBacking(artist: Artist2D; width, height: int; mode: FilterMode): Text
     artist.destroyTexture(result)
     raise
 
-proc createCanvas*(artist: Artist2D; width, height: int; filter = linear): Canvas =
+proc createCanvas*(artist: Artist2D; width, height: int; filter = Linear): Canvas =
   artist.requireIdle()
   Canvas(texture: artist.canvasBacking(width, height, filter))
 
@@ -141,6 +159,29 @@ proc destroyCanvas*(artist: Artist2D; canvas: Canvas) =
   if canvas == nil: raise newException(SDLError, "Expected a canvas")
   artist.destroyTexture(canvas.texture)
 
+var sharedDevices: array[bool, tuple[device: GPUDevice, users: int]]
+
+proc acquireDevice(debug: bool): GPUDevice =
+  {.cast(gcsafe).}:
+    if sharedDevices[debug].users == 0:
+      let device = createGPUDevice(GPUShaderFormat(GPU_SHADERFORMAT_SPIRV),
+                                   debug, "vulkan")
+      if device == nil: failSDL("Create Vulkan 2D device")
+      sharedDevices[debug].device = device
+    inc sharedDevices[debug].users
+    result = sharedDevices[debug].device
+
+proc releaseDevice(device: GPUDevice) =
+  {.cast(gcsafe).}:
+    for debug in [false, true]:
+      if sharedDevices[debug].users > 0 and sharedDevices[debug].device == device:
+        dec sharedDevices[debug].users
+        if sharedDevices[debug].users == 0:
+          destroyGPUDevice(device)
+          sharedDevices[debug].device = nil
+        return
+    destroyGPUDevice(device)
+
 proc close*(artist: Artist2D) =
   if artist == nil or artist.device == nil: return
   artist.recording = false
@@ -152,7 +193,8 @@ proc close*(artist: Artist2D) =
   if artist.indexBuffer != nil: releaseGPUBuffer(artist.device, artist.indexBuffer)
   if artist.transfer != nil: releaseGPUTransferBuffer(artist.device, artist.transfer)
   if artist.claimed: releaseWindowFromGPUDevice(artist.device, artist.window)
-  destroyGPUDevice(artist.device)
+  artist.claimed = false
+  releaseDevice(artist.device)
   artist.device = nil
   artist.textures.clear()
   artist.shaders.clear()
@@ -165,20 +207,24 @@ proc close*(artist: Artist2D) =
   artist.curves = default(typeof(artist.curves))
 
 proc createArtist2D*(window: Window; logicalSize = vec2(1280, 720);
-                     scaling = fillCrop; debug = false): Artist2D =
+                     scaling = Fit; debug = false): Artist2D =
   if not (logicalSize.x > 0 and logicalSize.x < Inf and
           logicalSize.y > 0 and logicalSize.y < Inf):
     raise newException(SDLError, "Expected positive, finite logical dimensions")
   result = Artist2D(window: window, logicalSize: logicalSize, scaling: scaling)
-  result.device = createGPUDevice(GPUShaderFormat(GPU_SHADERFORMAT_SPIRV), debug, "vulkan")
-  if result.device == nil: failSDL("Create Vulkan 2D device")
+  result.device = acquireDevice(debug)
   try:
     if window != nil:
       if not claimWindowForGPUDevice(result.device, window): failSDL("Claim 2D window")
       result.claimed = true
+      if windowSupportsGPUPresentMode(result.device, window,
+          GPU_PRESENTMODE_MAILBOX) and
+          setGPUSwapchainParameters(result.device, window,
+            GPU_SWAPCHAINCOMPOSITION_SDR, GPU_PRESENTMODE_MAILBOX):
+        discard setGPUAllowedFramesInFlight(result.device, 3'u32)
       result.windowFormat = getGPUSwapchainTextureFormat(result.device, window)
     for mode in FilterMode:
-      let filter = if mode == nearest: GPU_FILTER_NEAREST else: GPU_FILTER_LINEAR
+      let filter = if mode == Nearest: GPU_FILTER_NEAREST else: GPU_FILTER_LINEAR
       var info = GPUSamplerCreateInfo(min_filter: filter, mag_filter: filter,
         address_mode_u: GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
         address_mode_v: GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
@@ -186,7 +232,7 @@ proc createArtist2D*(window: Window; logicalSize = vec2(1280, 720);
       result.samplers[mode] = makeSampler(result.device, addr info)
       if result.samplers[mode] == nil: failSDL("Create 2D sampler")
     result.builtin = result.createShader(builtinFragment)
-    result.white = result.createTexture(1, 1, [rgba(255, 255, 255, 255)], nearest)
+    result.white = result.createTexture(1, 1, [rgba(255, 255, 255, 255)], Nearest)
   except SDLError:
     result.close()
     raise

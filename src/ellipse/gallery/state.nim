@@ -1,0 +1,114 @@
+import std/[strutils, times]
+import ../ui/widgets
+import ../applications
+import ./memberform
+
+export memberform
+
+type
+  Page* = enum
+    Overview, Controls, TextPage, DataPage, LivePage, TeamPage, ScrollPage
+
+  GalleryDialog* = enum
+    NoDialog, MemberDialog, AlertDialog, ConfirmDialog, PromptDialog
+
+  Item* = object
+    name*, category*: string
+    units*: int
+
+  OrderLine* = object
+    item*: int
+    units*: int
+
+  Gallery* = object
+    page*: Watched[Page]
+    themeIndex*: Watched[int]
+    count*: Watched[int]
+    largeCount*: Watched[bool]
+    vsync*, wifi*: Watched[bool]
+    backend*: Watched[int]
+    modules*: Watched[Selection]
+    quantity*: Watched[int]
+    volume*: Watched[float]
+    artistName*, notes*: Watched[string]
+    filter*: Watched[string]
+    category*: Watched[int]
+    sort*: Watched[TableSort]
+    selected*: Watched[int]
+    order*: Watched[seq[OrderLine]]
+    members*: Watched[seq[Member]]
+    form*: Watched[MemberForm]
+    dialog*: Watched[GalleryDialog]
+    folder*: Watched[string]
+    answer*: Watched[string]
+    activity*: Watched[seq[string]]
+    inventory*: seq[Item]
+    inventoryScroll*, membersScroll*, listScroll*, stripScroll*: ScrollPosition
+    pageScroll*, nestedScroll*: ScrollPosition
+    stars*: seq[Watched[bool]]
+
+const
+  pageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling"]
+  backendNames* = ["OpenGL", "Vulkan", "Software"]
+  moduleNames* = ["Render", "Audio", "Input", "Networking", "Logging"]
+  themeNames* = ["Classic (system)", "Light", "High contrast", "Warm sepia", "Dark"]
+  categoryNames* = ["All categories", "Hardware", "Office", "Workshop"]
+  itemNames = ["Cable ties", "Labels", "Storage bins", "Tape", "Fasteners", "Markers",
+               "Clamps", "Gloves"]
+
+proc initGallery*(): Gallery =
+  var form: MemberForm
+  form.reset()
+  result = Gallery(page: watched(Overview), themeIndex: watched(4), count: watched(0),
+    largeCount: watched(false), vsync: watched(true), wifi: watched(false),
+    backend: watched(1), modules: watched[Selection]({0, 2}), quantity: watched(2),
+    volume: watched(0.5), artistName: watched("Ada Lovelace"), notes: watched(""),
+    filter: watched(""), category: watched(0), sort: watched(TableSort()),
+    selected: watched(-1), order: watched(newSeq[OrderLine]()),
+    members: watched(newSeq[Member]()), form: watched(form), dialog: watched(NoDialog),
+    folder: watched("Untitled"), answer: watched(""),
+    activity: watched(@["Gallery opened"]))
+  for index in 0 ..< 24:
+    result.stars.add watched(index mod 5 == 0)
+  for index in 0 ..< 120:
+    result.inventory.add Item(name: itemNames[index mod itemNames.len] & " " & $(index + 1),
+      category: categoryNames[1 + index mod 3], units: (index * 17 + 9) mod 101)
+
+proc note*(g: var Gallery; message: string) =
+  g.activity.change(log):
+    log.insert(now().format("HH:mm:ss") & "  " & message, 0)
+    if log.len > 9: log.setLen(9)
+
+func lightTheme(): WidgetTheme =
+  WidgetTheme(background: color(0.91, 0.93, 0.96), panel: color(0.82, 0.86, 0.92),
+    field: color(0.97, 0.98, 1), border: color(0.65, 0.72, 0.80),
+    text: color(0.12, 0.17, 0.25), muted: color(0.33, 0.40, 0.49),
+    accent: color(0.08, 0.32, 0.72), onAccent: color(1, 1, 1),
+    danger: color(0.69, 0.13, 0.16))
+
+proc galleryTheme*(index: int): WidgetTheme =
+  case index
+  of 1: lightTheme()
+  of 2:
+    WidgetTheme(background: black2D, panel: color(0.12, 0.12, 0.12), field: black2D,
+      border: white2D, text: white2D, muted: white2D, accent: color(1, 0.9, 0.1),
+      onAccent: black2D, danger: color(1, 0.5, 0.6))
+  of 3:
+    WidgetTheme(background: color(0.17, 0.13, 0.10), panel: color(0.25, 0.19, 0.14),
+      field: color(0.30, 0.23, 0.17), border: color(0.50, 0.40, 0.29),
+      text: color(0.96, 0.90, 0.81), muted: color(0.80, 0.70, 0.55),
+      accent: color(0.94, 0.69, 0.41), onAccent: color(0.23, 0.14, 0.08),
+      danger: color(1, 0.55, 0.54))
+  of 4: darkWidgets()
+  else:
+    if systemThemeIsLight(): lightTheme() else: darkWidgets()
+
+func visibleItems*(g: Gallery; filter: string; category: int): seq[int] =
+  let needle = filter.strip.toLowerAscii
+  for index, item in g.inventory:
+    if category > 0 and item.category != categoryNames[category]: continue
+    if needle.len > 0 and needle notin item.name.toLowerAscii: continue
+    result.add index
+
+func orderUnits*(order: seq[OrderLine]): int =
+  for line in order: result += line.units

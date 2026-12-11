@@ -1,0 +1,12 @@
+nimble.develop
+nimble.paths
+nimbledeps
+
+# build output
+nimcache/
+bin/
+*.out
+# compiled tests: everything in tests/ without an extension
+tests/*
+!tests/*.*
+!tests/*/

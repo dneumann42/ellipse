@@ -4,23 +4,36 @@ import sdl3
 
 proc testScaling() =
   let logical = vec2(1280, 720)
-  let wide = scalingTransform(logical, vec2(2000, 720))
+  # The default is Fit: letterboxed, the whole logical frame visible.
+  let fittedWide = scalingTransform(logical, vec2(2000, 720))
+  doAssert fittedWide.offset == vec2(360, 0)
+  doAssert fittedWide.viewport == rect(360, 0, 1280, 720)
+  let fittedTall = scalingTransform(logical, vec2(720, 1440))
+  doAssert fittedTall.viewport == rect(0, 517.5, 720, 405)
+  # FillCrop remains available explicitly and crops the overflow.
+  let wide = scalingTransform(logical, vec2(2000, 720), FillCrop)
   doAssert wide.offset == vec2(0, -202.5)
   doAssert wide.viewport == rect(0, 0, 2000, 720)
-  let tall = scalingTransform(logical, vec2(720, 1440))
+  let tall = scalingTransform(logical, vec2(720, 1440), FillCrop)
   doAssert tall.offset == vec2(-920, 0)
   doAssert tall.toLogical(tall.toDrawable(vec2(600, 400))) == vec2(600, 400)
-  let fitted = scalingTransform(logical, vec2(2560, 1600), fit)
+  let fitted = scalingTransform(logical, vec2(2560, 1600), Fit)
   doAssert fitted.viewport == rect(0, 80, 2560, 1440)
   doAssert fitted.windowToLogical(vec2(640, 400), logical, vec2(2560, 1600)).x == 640
-  doAssert scalingTransform(logical, vec2(640, 360), integerFit).scale == vec2(0.5, 0.5)
+  doAssert scalingTransform(logical, vec2(640, 360), IntegerFit).scale == vec2(0.5, 0.5)
+  # A HUD pass stretches its window-sized logical frame over the whole
+  # drawable: no bars, no cropping, whatever the game pass does.
+  let hud = scalingTransform(vec2(800, 600), vec2(1600, 1200), Stretch)
+  doAssert hud.offset == vec2(0, 0)
+  doAssert hud.scale == vec2(2, 2)
+  doAssert hud.viewport == rect(0, 0, 1600, 1200)
 
 func pixel(pixels: seq[ColorRGBX]; width, x, y: int): ColorRGBX =
   pixels[y * width + x]
 
 proc testRendering(artist: Artist2D; shaderCode: string) =
   let source = artist.createCanvas(16, 16)
-  let scene = artist.createCanvas(64, 32, nearest)
+  let scene = artist.createCanvas(64, 32, Nearest)
   let path = getTempDir() / ("ellipse-artist-atlas-" & $getCurrentProcessId() & ".ppm")
   writeFile(path, "P6\n3 1\n255\n\xff\0\0\0\xff\0\0\0\xff")
   defer: removeFile(path)
@@ -42,7 +55,7 @@ proc testRendering(artist: Artist2D; shaderCode: string) =
   artist.draw(source, rect(0, 0, 16, 16))
   artist.draw(texture.sprite(rect(1, 0, 1, 1)), rect(16, 0, 16, 16))
   artist.draw(texture, rect(32, 0, 12, 8),
-    DrawOptions(flipX: true, tint: some(color(1, 1, 0.5)), filter: some(nearest)))
+    DrawOptions(flipX: true, tint: some(color(1, 1, 0.5)), filter: some(Nearest)))
   artist.fillRect(rect(48, 0, 8, 4), green,
     DrawOptions(rotation: 1.5707963, origin: some(vec2(0, 0))))
   var effect = DrawOptions(shader: shader)
@@ -88,6 +101,27 @@ proc testRendering(artist: Artist2D; shaderCode: string) =
   artist.destroyTexture(texture)
   artist.destroyCanvas(source)
   artist.destroyCanvas(scene)
+
+proc testClipping(artist: Artist2D) =
+  let canvas = artist.createCanvas(12, 8)
+  defer: artist.destroyCanvas(canvas)
+  artist.beginFrame()
+  artist.setTarget(canvas, some(transparent2D))
+  artist.setDrawClip(some(rect(-2, 1, 7, 4)))
+  artist.fillRect(rect(0, 0, 12, 8), white2D)
+  artist.setDrawClip(some(rect(8, 0, 0, 8)))
+  artist.fillRect(rect(0, 0, 12, 8), white2D)
+  artist.setDrawClip(none(typeof(rect(0, 0, 0, 0))))
+  artist.fillRect(rect(10, 0, 2, 8), white2D)
+  artist.endFrame()
+
+  let pixels = artist.readPixels(canvas)
+  doAssert pixels.pixel(12, 0, 1) == rgbx(255, 255, 255, 255)
+  doAssert pixels.pixel(12, 4, 4) == rgbx(255, 255, 255, 255)
+  doAssert pixels.pixel(12, 5, 4) == rgbx(0, 0, 0, 0)
+  doAssert pixels.pixel(12, 8, 0) == rgbx(0, 0, 0, 0)
+  doAssert pixels.pixel(12, 11, 0) == rgbx(255, 255, 255, 255)
+  doAssert artist.lastFrameStats.draws == 2
 
 proc testTypedDrawing(artist: Artist2D) =
   let canvas = artist.createCanvas(16, 16)
@@ -169,6 +203,15 @@ proc testWindowVisibility() =
   artist.draw(canvas, rect(0, 0, 1280, 720))
   artist.endFrame()
   doAssert artist.lastFrameStats == FrameStats(draws: 1, uploads: 1, passes: 1)
+  # A HUD pass with its own logical size and scaling records a second
+  # window pass over the game pass instead of inheriting its transform.
+  doAssert artist.windowSize().x > 0 and artist.drawableSize().x > 0
+  artist.beginFrame()
+  artist.draw(canvas, rect(0, 0, 1280, 720))
+  artist.setTarget(nil, none(chroma.Color), some(artist.windowSize()), some(Stretch))
+  artist.fillRect(rect(0, 0, 128, 72), white2D)
+  artist.endFrame()
+  doAssert artist.lastFrameStats == FrameStats(draws: 2, uploads: 1, passes: 2)
 
 proc main() =
   testScaling()
@@ -176,6 +219,7 @@ proc main() =
   defer: sdl3.quit()
   let artist = createArtist2D(nil, debug = existsEnv("ELLIPSE_GPU_DEBUG"))
   defer: artist.close()
+  testClipping(artist)
   testRendering(artist, readFile(paramStr(1)))
   testTypedDrawing(artist)
   benchmark(artist)

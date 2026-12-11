@@ -1,8 +1,6 @@
-import ellipse/applications
-
-plugin Test:
-  proc draw(app: Application) =
-    app.artist2D.fillRect(rect(480, 270, 320, 180), color(0.32, 0.75, 1.0))
+import std/os
+import ellipse/[applications]
+export applications
 
 when isMainModule:
-  startApplication()
+  discard

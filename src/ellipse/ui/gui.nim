@@ -1,0 +1,178 @@
+import std/[monotimes, options, times]
+import ./[widgetDsl, runtime]
+export widgetDsl, runtime
+
+type
+  Gui* = object
+    runtime*: Runtime
+    building: bool
+
+proc requireBuild(gui: Gui) =
+  if not gui.building:
+    raise newException(ValueError, "begin a GUI frame before building or rendering it")
+
+proc beginFrame*(gui: var Gui; viewport: Rect; fontSize = 16'f32) =
+  gui.runtime.beginFrame(viewport, fontSize)
+  gui.building = true
+
+template build*(gui: var Gui; body: untyped): untyped =
+  block:
+    gui.requireBuild()
+    ui(gui.runtime.layout, gui, body)
+
+proc paint*(gui: var Gui; id: WidgetId; command: sink DrawCommand) =
+  gui.requireBuild()
+  gui.runtime.paint(id, command)
+
+proc paint*[Widget](gui: var Gui; widget: LayoutNode[Widget];
+                    command: sink DrawCommand) =
+  gui.paint(widget.id, command)
+
+proc paint*(gui: var Gui; bounds: Rect; command: sink DrawCommand) =
+  gui.requireBuild()
+  gui.runtime.paint(bounds, command)
+
+func widgetBounds*(gui: Gui; id: WidgetId): Option[Rect] =
+  gui.runtime.layout.widgetBounds(id)
+
+func widgetSize*(gui: Gui; id: WidgetId): Option[WidgetSize] =
+  gui.runtime.layout.widgetSize(id)
+
+proc eventLog*(gui: Gui): seq[EventRecord] =
+  gui.runtime.layout.eventLog()
+
+proc currentEventLog*(gui: Gui): seq[EventRecord] =
+  gui.runtime.layout.currentEventLog()
+
+proc widgetTrace*(gui: Gui): seq[WidgetTrace] =
+  gui.runtime.layout.widgetTrace()
+
+func focusedId*(gui: Gui): WidgetId = gui.runtime.layout.focusedId()
+
+proc applyFocusInput*(gui: var Gui; inputs: openArray[FocusInput]) =
+  gui.requireBuild()
+  gui.runtime.layout.applyFocusInput(inputs)
+
+proc focusPress*(gui: var Gui; x, y: float32) =
+  gui.requireBuild()
+  gui.runtime.layout.focusPress(x, y)
+
+proc floatLayer*(gui: var Gui; layer: sink LayerSpec[WidgetId]) =
+  gui.requireBuild()
+  gui.runtime.floatLayer(layer)
+
+func layerOf*(gui: Gui; id: WidgetId): int =
+  gui.runtime.layout.layerOf(id)
+
+func layerPanel*(gui: Gui; key: WidgetId): Option[Rect] =
+  gui.runtime.layout.layerPanel(key)
+
+func topModalLayer*(gui: Gui): int = gui.runtime.layout.topModalLayer
+
+func modalOpen*(gui: Gui): bool =
+  gui.runtime.layout.topModalLayer > 0
+
+func topLayerKey*(gui: Gui): WidgetId =
+  gui.runtime.layout.layerKey(gui.runtime.layout.layerCount)
+
+func topModalKey*(gui: Gui): WidgetId =
+  gui.runtime.layout.layerKey(gui.runtime.layout.topModalLayer)
+
+func occluded*(gui: Gui; id: WidgetId; point: Vec2): bool =
+  gui.runtime.layout.occluded(id, point.x, point.y)
+
+proc enterRegion*(gui: var Gui; id: WidgetId; policy: Refresh; deps: Hash;
+                  hasDeps: bool; island = false): RegionEntry =
+  gui.requireBuild()
+  gui.runtime.enterRegion(id, policy, deps, hasDeps, island)
+
+proc leaveRegion*(gui: var Gui; entry: RegionEntry; content: sink LayoutNode[WidgetId]) =
+  gui.runtime.leaveRegion(entry, content)
+
+proc abortRegion*(gui: var Gui; entry: RegionEntry) =
+  gui.runtime.abortRun(entry.slot)
+
+func placeholder*(gui: Gui; entry: RegionEntry): LayoutNode[WidgetId] =
+  gui.runtime.placeholder(entry)
+
+proc invalidate*(gui: var Gui; id: WidgetId) = gui.runtime.invalidate(id)
+
+proc requestFrame*(gui: var Gui) = gui.runtime.requestFrame()
+
+proc invalidateAll*(gui: var Gui) = gui.runtime.invalidateAll()
+
+func debug*(gui: Gui): bool = gui.runtime.debug
+
+proc `debug=`*(gui: var Gui; on: bool) =
+  gui.runtime.debug = on
+  if not on:
+    gui.runtime.flashes.setLen(0)
+    gui.runtime.records.setLen(0)
+  gui.runtime.requestFrame()
+
+proc wakeAt*(gui: var Gui; time: MonoTime) = gui.runtime.wakeAt(time)
+
+proc wakeIn*(gui: var Gui; delay: Duration) = gui.runtime.wakeIn(delay)
+
+proc frameWanted*(gui: var Gui): bool = gui.runtime.frameWanted()
+
+proc nextWake*(gui: var Gui): Option[int64] = gui.runtime.nextWake()
+
+func frameIndex*(gui: Gui): int = gui.runtime.frame
+
+func frameTime*(gui: Gui): int64 = gui.runtime.frameTime
+
+func frameDelta*(gui: Gui): float32 = gui.runtime.frameDelta.float32 / 1e9'f32
+
+proc update[Widget](gui: var Gui; tree: LayoutNode[Widget]; bounds: Rect) =
+  gui.requireBuild()
+  when Widget is WidgetId:
+    gui.runtime.finishRoot(tree, bounds)
+    try:
+      gui.runtime.update()
+    finally:
+      gui.building = false
+  else:
+    gui.building = false
+    discard gui.runtime.layout.resolve(tree, bounds)
+
+proc submitAll[Widget](gui: var Gui; artist: Artist2D) =
+  when Widget is WidgetId:
+    gui.runtime.discardDamage()
+    gui.runtime.replayAll(artist)
+  else:
+    gui.runtime.rootSegment.submit(gui.runtime.layout, artist)
+
+proc resolveOnly*(gui: var Gui; tree: LayoutNode[WidgetId]) =
+  gui.update(tree, gui.runtime.layout.viewport)
+
+proc render*[Widget](gui: var Gui; artist: Artist2D; tree: LayoutNode[Widget]) =
+  gui.update(tree, gui.runtime.layout.viewport)
+  submitAll[Widget](gui, artist)
+
+proc render*[Widget](gui: var Gui; artist: Artist2D; tree: LayoutNode[Widget];
+                     bounds: Rect) =
+  gui.update(tree, bounds)
+  submitAll[Widget](gui, artist)
+
+proc renderDamage*(gui: var Gui; artist: Artist2D; canvas: Canvas;
+                   tree: LayoutNode[WidgetId]; background = none(Color)): bool =
+  let viewport = gui.runtime.layout.viewport
+  gui.update(tree, viewport)
+  gui.runtime.background = background
+  gui.runtime.paintDamage(artist, canvas, viewport)
+
+proc renderWindow*(gui: var Gui; artist: Artist2D; tree: LayoutNode[WidgetId];
+                    background = none(Color)): bool =
+  let viewport = gui.runtime.layout.viewport
+  gui.update(tree, viewport)
+  gui.runtime.background = background
+  gui.runtime.discardDamage()
+  let logical = some(vec2(viewport.x + viewport.w, viewport.y + viewport.h))
+  artist.setTarget(nil, some(background.get(transparent2D)), logical, some(Stretch))
+  gui.runtime.replayAll(artist)
+  true
+
+proc damageAll*(gui: var Gui) = gui.runtime.damageAll()
+
+proc takePresent*(gui: var Gui): bool = gui.runtime.takePresent()

@@ -1,5 +1,5 @@
 type
-  FilterMode* = enum nearest, linear
+  FilterMode* = enum Nearest, Linear
   ShaderParams* = array[4, Vec4]
   Texture2D* = ref object
     gpu: GPUTexture
@@ -29,6 +29,7 @@ type
     color*: chroma.Color
     bounds: Vec4
   Batch = object
+    clip: Option[bumpy.Rect]
     texture: Texture2D
     pipeline: GPUGraphicsPipeline
     shader: Shader2D
@@ -40,12 +41,17 @@ type
     target: Canvas
     first: int
     clear: Option[chroma.Color]
+    logical: Option[Vec2]
+    scaling: Option[ScalingMode]
   FrameStats* = object
     draws*, uploads*, passes*: int
+    acquireNs*, endFrameNs*, uploadNs*, submitNs*: int64
+    swapW*, swapH*: uint32
   Artist2D* = ref object
     device: GPUDevice
     window: Window
     claimed, recording: bool
+    clip: Option[bumpy.Rect]
     logicalSize: Vec2
     scaling: ScalingMode
     windowFormat: GPUTextureFormat
@@ -102,6 +108,10 @@ func modulate(base, tint: chroma.Color): chroma.Color =
 proc requireIdle(artist: Artist2D) =
   if artist == nil or artist.device == nil or artist.recording:
     raise newException(SDLError, "Expected an open Artist2D between frames")
+
+proc requireDevice(artist: Artist2D) =
+  if artist == nil or artist.device == nil:
+    raise newException(SDLError, "Expected an open Artist2D")
 
 proc requireFrame(artist: Artist2D) =
   if artist == nil or not artist.recording:

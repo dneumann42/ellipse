@@ -1,0 +1,1148 @@
+## Compose rows, columns, and widget boxes, then resolve their rectangles
+## for a given viewport. Widget values are carried through to the result.
+
+import std/[hashes, macros, options, strutils, tables]
+import bumpy
+import kiwiberry
+import ./[events, widgetIds]
+
+export widgetIds
+
+export bumpy.Rect, bumpy.rect
+
+type
+  Direction = enum
+    RowDirection, ColumnDirection
+
+  Justify* = enum
+    JustifyStart, JustifyCenter, JustifyEnd, SpaceBetween, SpaceAround, SpaceEvenly
+
+  Align* = enum
+    AlignStretch, AlignStart, AlignCenter, AlignEnd
+
+  LengthUnit = enum
+    Pixels, FontPoints, ViewportFraction, ContainerFraction
+
+  Length* = object
+    unit: LengthUnit
+    amount: float32
+
+  Insets* = object
+    left*, top*, right*, bottom*: Length
+
+  SizeLimits* = object
+    min*: Length
+    max*: Length = Length(amount: Inf)
+
+  LayoutMetrics = object
+    viewport: Rect
+    fontSize: float32 = 16
+
+  LineStyle = object
+    direction: Direction
+    justify: Justify
+    align: Align
+    padding: Insets
+    gap: Length
+    width, height: Length
+
+  PixelStyle = object
+    direction: Direction
+    justify: Justify
+    align: Align
+    left, top, right, bottom, gap: float32
+    width, height: float32
+
+  LineItem = object
+    basis: float32
+    crossSize: float32
+    crossSet: bool
+    mainFraction: float32
+    crossFraction: float32
+    grow: float32
+    shrink: float32 = 1
+    minSize: float32
+    maxSize: float32 = Inf
+
+func checkSize(value: float32; name: string) =
+  if not (value >= 0 and value < Inf):
+    raise newException(ValueError, name & " must be finite and nonnegative")
+
+func px*(amount: SomeNumber): Length =
+  Length(amount: amount.float32)
+
+func isSet*(length: Length): bool =
+  ## Whether a length declares a size. The zero default means auto.
+  length.amount > 0
+
+converter toLayoutLength*(amount: SomeNumber): Length =
+  ## Plain numbers are pixel lengths.
+  px(amount)
+
+func pt*(amount: SomeNumber): Length =
+  ## One point is one default font size in pixels.
+  Length(unit: FontPoints, amount: amount.float32)
+
+template `'px`*(value: static string): Length =
+  const length = px(parseFloat(value))
+  length
+
+template `'pt`*(value: static string): Length =
+  const length = pt(parseFloat(value))
+  length
+
+converter toInsets*(padding: Length): Insets =
+  Insets(left: padding, top: padding, right: padding, bottom: padding)
+
+converter toInsets*(padding: tuple[vertical, horizontal: Length]): Insets =
+  Insets(left: padding.horizontal, top: padding.vertical,
+    right: padding.horizontal, bottom: padding.vertical)
+
+converter toInsets*(padding: tuple[top, right, bottom, left: Length]): Insets =
+  Insets(left: padding.left, top: padding.top,
+    right: padding.right, bottom: padding.bottom)
+
+func fraction*(numerator, denominator: SomeInteger): Length =
+  ## A fraction of the root viewport along the length's axis.
+  if numerator < 0 or denominator <= 0:
+    raise newException(ValueError, "viewport fractions require a nonnegative numerator and positive denominator")
+  Length(unit: ViewportFraction, amount: numerator.float32 / denominator.float32)
+
+func viewportFraction*(amount: SomeNumber): Length =
+  ## 1.0 is the full axis, 0.5 is half; same unit as `fraction`.
+  Length(unit: ViewportFraction, amount: amount.float32)
+
+template `'vw`*(value: static string): Length =
+  ## A viewport-relative literal, for example 0.5'vw, resolving along the
+  ## length's own axis. Like all custom literals it attaches to a number
+  ## token, not to expressions, so write 0.5'vw instead of (1.0/2.0)'vw.
+  const length = viewportFraction(parseFloat(value))
+  length
+
+template `'vh`*(value: static string): Length =
+  const length = viewportFraction(parseFloat(value))
+  length
+
+func containerFraction*(amount: SomeNumber): Length =
+  ## A fraction of the immediate parent container's content box along the
+  ## length's own axis: 1.0 fills the parent, 0.5 takes half of it. The
+  ## fraction applies exactly when the parent's bounds are solved; a parent
+  ## that sizes itself from children measures against the viewport first.
+  ## A fraction on the root has no parent, so it fills the root bounds.
+  Length(unit: ContainerFraction, amount: amount.float32)
+
+template `'cw`*(value: static string): Length =
+  const length = containerFraction(parseFloat(value))
+  length
+
+template `'ch`*(value: static string): Length =
+  const length = containerFraction(parseFloat(value))
+  length
+
+func pixels(length: Length; extent, fontSize: float32): float32 =
+  case length.unit
+  of Pixels: length.amount
+  of FontPoints: length.amount * fontSize
+  of ViewportFraction: length.amount * extent
+  of ContainerFraction: length.amount * extent
+
+func pixelSize(width, height: Length; metrics: LayoutMetrics): tuple[width, height: float32] =
+  result.width = width.pixels(metrics.viewport.w, metrics.fontSize)
+  result.height = height.pixels(metrics.viewport.h, metrics.fontSize)
+  result.width.checkSize("box width")
+  result.height.checkSize("box height")
+
+func checkBounds(bounds: Rect) =
+  bounds.w.checkSize("bounds width")
+  bounds.h.checkSize("bounds height")
+  if not (abs(bounds.x) < Inf and abs(bounds.y) < Inf):
+    raise newException(ValueError, "bounds origin must be finite")
+
+func checkLimits(minimum, maximum: float32) =
+  minimum.checkSize("minimum size")
+  if not (maximum >= minimum):
+    raise newException(ValueError, "maximum size must be at least minimum size")
+
+func pixelStyle(style: LineStyle; metrics: LayoutMetrics): PixelStyle =
+  let viewport = metrics.viewport
+  let font = metrics.fontSize
+  let padding = style.padding
+  let extent = if style.direction == RowDirection: viewport.w else: viewport.h
+  result = PixelStyle(direction: style.direction, justify: style.justify, align: style.align,
+    left: padding.left.pixels(viewport.w, font), right: padding.right.pixels(viewport.w, font),
+    top: padding.top.pixels(viewport.h, font), bottom: padding.bottom.pixels(viewport.h, font),
+    gap: style.gap.pixels(extent, font),
+    width: style.width.pixels(viewport.w, font), height: style.height.pixels(viewport.h, font))
+  result.gap.checkSize("gap")
+  result.left.checkSize("left padding")
+  result.top.checkSize("top padding")
+  result.right.checkSize("right padding")
+  result.bottom.checkSize("bottom padding")
+  result.width.checkSize("container width")
+  result.height.checkSize("container height")
+
+type FlexShare = tuple[basis, limit, weight: float64]
+
+func distributePrecisely(shares: sink seq[FlexShare]; remaining: float64): seq[float64] =
+  var remaining = remaining
+  while remaining != 0:
+    var totalWeight = 0.0
+    for share in shares:
+      totalWeight += share.weight
+    let rate = if totalWeight == 0: 0.0 else: remaining / totalWeight
+    var capped = false
+    for share in shares.mitems:
+      if share.weight == 0:
+        continue
+      if abs(rate * share.weight) > abs(share.limit - share.basis):
+        remaining -= share.limit - share.basis
+        share.basis = share.limit
+        share.weight = 0
+        capped = true
+    if not capped:
+      for share in shares.mitems:
+        share.basis += rate * share.weight
+      break
+  for share in shares:
+    result.add share.basis
+
+proc solveLine(bounds: Rect; items: openArray[LineItem];
+               style: PixelStyle): seq[Rect] =
+  ## Returns one rectangle per item in input order, in bounds coordinates.
+  ## Padding and gaps consume space before flexing. If items cannot shrink
+  ## enough to fit, they overflow at the end of the main axis. Flexing
+  ## minimizes one shared rate: each flexible item takes its weighted share
+  ## or reaches its limit, with weights scaled by the smallest so Kiwi
+  ## retains every coefficient.
+  checkBounds(bounds)
+  if items.len == 0:
+    return @[]
+
+  let horizontal = style.direction == RowDirection
+  let innerWidth = max(0.0, bounds.w.float64 - style.left - style.right)
+  let innerHeight = max(0.0, bounds.h.float64 - style.top - style.bottom)
+  let mainExtent = if horizontal: innerWidth else: innerHeight
+  let crossExtent = if horizontal: innerHeight else: innerWidth
+  let gap = style.gap.float64
+  let available = mainExtent - gap * (items.len - 1).float64
+
+  var work = newSeq[LineItem](items.len)
+  for i, item in items:
+    work[i] = item
+    if item.mainFraction > 0:
+      work[i].basis = (item.mainFraction * mainExtent).float32
+    if item.crossFraction > 0:
+      work[i].crossSize = (item.crossFraction * crossExtent).float32
+      work[i].crossSet = true
+
+  var baseTotal = 0.0
+  for item in work:
+    item.basis.checkSize("basis")
+    item.crossSize.checkSize("cross size")
+    baseTotal += clamp(item.basis, item.minSize, item.maxSize).float64
+  let growing = available > baseTotal
+  var limitTotal = 0.0
+  var smallestWeight = Inf
+  var largestWeight = 0.0
+  var flex = newSeq[FlexShare](items.len)
+  for i, item in work:
+    let basis = clamp(item.basis, item.minSize, item.maxSize).float64
+    let limit = if growing: item.maxSize.float64 else: item.minSize.float64
+    let weight = if growing: item.grow.float64 else: item.shrink.float64 * item.basis.float64
+    if weight > 0 and basis != limit:
+      flex[i] = (basis, limit, weight)
+      smallestWeight = min(smallestWeight, weight)
+      largestWeight = max(largestWeight, weight)
+      limitTotal += limit
+    else:
+      flex[i] = (basis, basis, 0.0)
+      limitTotal += basis
+
+  let target = if growing: min(available, limitTotal) else: max(available, limitTotal)
+  let leftover = max(0.0, available - target)
+  var leading = 0.0
+  var spacing = gap
+  case style.justify
+  of JustifyStart: discard
+  of JustifyCenter: leading = leftover / 2
+  of JustifyEnd: leading = leftover
+  of SpaceBetween:
+    if items.len > 1:
+      spacing += leftover / (items.len - 1).float64
+  of SpaceAround:
+    let share = leftover / items.len.float64
+    leading = share / 2
+    spacing += share
+  of SpaceEvenly:
+    leading = leftover / (items.len.float64 + 1)
+    spacing += leading
+
+  var sizes = newSeq[float64](items.len)
+  if target == baseTotal or target == limitTotal:
+    for i, item in flex:
+      sizes[i] = if target == baseTotal: item.basis else: item.limit
+  elif largestWeight / smallestWeight > 1.0e6 or abs(target - baseTotal) < 1.0e-7:
+    sizes = distributePrecisely(flex, target - baseTotal)
+  else:
+    var solver = initSolver()
+    let rate = vars"flex rate"
+    solver.constraint((rate == 0'ks) | Weak)
+    var endPosition = toExpression(0'ks)
+    var variables = newSeq[Variable](items.len)
+    for i, item in flex:
+      if item.weight == 0:
+        endPosition.add(KiwiScalar(item.basis))
+        continue
+      let size = newVariable()
+      variables[i] = size
+      let weight = KiwiScalar(item.weight / smallestWeight)
+      if growing:
+        solver.constraint(size >= item.basis)
+        if item.limit < Inf:
+          solver.constraint(size <= item.limit)
+        solver.constraint(size <= item.basis + rate * weight)
+      else:
+        solver.constraint(size <= item.basis)
+        solver.constraint(size >= item.limit)
+        solver.constraint(size >= item.basis - rate * weight)
+      let next = newVariable()
+      solver.constraint(next == endPosition + size)
+      endPosition = toExpression(next)
+    solver.constraint(endPosition == target)
+    solver.update()
+    for i, variable in variables:
+      sizes[i] = if variable.isNil: flex[i].basis
+                 else: clamp(variable.value.float64,
+                   min(flex[i].basis, flex[i].limit), max(flex[i].basis, flex[i].limit))
+
+  let originX = bounds.x.float64 + style.left
+  let originY = bounds.y.float64 + style.top
+  var main = leading
+  for i, item in work:
+    let crossSize = if style.align == AlignStretch and not item.crossSet:
+      crossExtent
+    else:
+      max(item.crossSize.float64, 0.0)
+    let cross = case style.align
+      of AlignStretch, AlignStart: 0.0
+      of AlignCenter: (crossExtent - crossSize) / 2
+      of AlignEnd: crossExtent - crossSize
+    result.add(if horizontal:
+      rect((originX + main).float32, (originY + cross).float32,
+        sizes[i].float32, crossSize.float32)
+    else:
+      rect((originX + cross).float32, (originY + main).float32,
+        crossSize.float32, sizes[i].float32))
+    main += sizes[i] + spacing
+
+type
+  WidgetSize* = tuple[width, height: float32]
+
+  LayoutNode*[Widget] = object
+    grow: float32
+    shrink: float32 = 1
+    limits: SizeLimits
+    case isBox: bool
+    of true:
+      id: WidgetId
+      widget: Widget
+      width, height: Length
+    of false:
+      style: LineStyle
+      children: seq[LayoutNode[Widget]]
+
+  PlacedBox*[Widget] = object
+    id*: WidgetId
+    widget*: Widget
+    bounds*: Rect
+
+func isEmpty*[Widget](node: LayoutNode[Widget]): bool =
+  not node.isBox and node.children.len == 0
+
+func box*[Widget](widget: sink Widget; width = px(0);
+                  height = px(0); id = WidgetId()): LayoutNode[Widget] =
+  ## Supply the measured size here when it depends on content, such as a
+  ## button label.
+  width.amount.checkSize("box width")
+  height.amount.checkSize("box height")
+  LayoutNode[Widget](isBox: true, id: id, widget: widget, width: width, height: height)
+
+func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
+                  padding = Insets(); justify = JustifyStart;
+                  align = AlignStretch; width = px(0);
+                  height = px(0)): LayoutNode[Widget] =
+  ## A nonzero width or height fixes the container's own size along that
+  ## axis; zero derives it from the children, gap, and padding.
+  width.amount.checkSize("row width")
+  height.amount.checkSize("row height")
+  LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
+    direction: RowDirection, gap: gap, padding: padding, justify: justify,
+    align: align, width: width, height: height))
+
+func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
+                     padding = Insets(); justify = JustifyStart;
+                     align = AlignStretch; width = px(0);
+                     height = px(0)): LayoutNode[Widget] =
+  ## A nonzero width or height fixes the container's own size along that
+  ## axis; zero derives it from the children, gap, and padding.
+  width.amount.checkSize("column width")
+  height.amount.checkSize("column height")
+  LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
+    direction: ColumnDirection, gap: gap, padding: padding, justify: justify,
+    align: align, width: width, height: height))
+
+func withSizing*[Widget](node: sink LayoutNode[Widget]; grow = 0'f32;
+                         shrink = 1'f32; limits = SizeLimits()): LayoutNode[Widget] =
+  ## Applies to both widget boxes and containers, along the parent's
+  ## main axis.
+  grow.checkSize("grow")
+  shrink.checkSize("shrink")
+  limits.min.amount.checkSize("minimum size")
+  if not (limits.max.amount >= 0):
+    raise newException(ValueError, "maximum size must be nonnegative")
+  if limits.min.unit == limits.max.unit:
+    checkLimits(limits.min.amount, limits.max.amount)
+  result = node
+  result.grow = grow
+  result.shrink = shrink
+  result.limits = limits
+
+type
+  FocusInput* = enum
+    FocusNext, FocusPrevious, FocusActivate
+
+  FocusEntry = tuple[id: WidgetId, tabIndex: int]
+
+  FocusState = object
+    id: WidgetId
+    serial, seenSerial: uint64
+    gained: WidgetId
+    activated: WidgetId
+    press: Option[tuple[x, y: float32]]
+    current, completed: seq[FocusEntry]
+
+type
+  AttachPoint* = enum
+    ## A point on a rectangle, for attaching a floated layer to its anchor.
+    AttachTopLeft, AttachTop, AttachTopRight,
+    AttachLeft, AttachCenter, AttachRight,
+    AttachBottomLeft, AttachBottom, AttachBottomRight
+
+  LayerSpec*[Widget] = object
+    ## A tree floated over the main layout: a popover, a menu, a dialog.
+    ## It is measured on its own and placed so that its `point` meets the
+    ## anchor's `anchorPoint`, plus the offset. Layers stack by `z`, then
+    ## by the order they were added.
+    key*: WidgetId            ## names the layer; resolves to its hit area
+    panelId*: WidgetId        ## optional: resolves to the placed tree's rectangle
+    node*: LayoutNode[Widget]
+    anchor*: WidgetId         ## a widget of a lower layer; empty is the viewport
+    point*: AttachPoint
+    anchorPoint*: AttachPoint
+    offsetX*, offsetY*: float32
+    z*: int
+    fill*: bool
+    modal*: bool              ## the whole viewport is its hit area, and focus
+                              ## and the pointer stay out of the layers beneath
+    fitViewport*: bool = true ## flip, then shift, to stay inside the viewport
+    passThrough*: bool        ## the pointer goes through it (a toast)
+
+  LayerInfo = object
+    key, panelId: WidgetId
+    panel, hit: Rect
+    modal: bool
+
+  MeasuredLayout = ref object
+    width, height: float32
+    isBox: bool
+    style: PixelStyle
+    items: seq[LineItem]
+    children: seq[MeasuredLayout]
+    solvedBounds: Option[Rect]
+    rectangles: seq[Rect]
+
+  LayoutState* = object
+    measured: MeasuredLayout
+    frameResolved: bool
+    events: EventState
+    focus: FocusState
+    callCounts: Table[string, int]
+    metrics: LayoutMetrics
+    preferred: Table[WidgetId, tuple[width, height: Length]]
+    resolved: Table[WidgetId, Rect]
+    layers: seq[LayerInfo]
+    layerOf: Table[WidgetId, int]
+    clips: Table[WidgetId, Rect]
+    idScope: string
+    layerBoxes: seq[WidgetId]
+
+var activeLayout {.threadvar.}: ptr LayoutState
+
+func occluded*(state: LayoutState; id: WidgetId; x, y: float32): bool
+
+include ./deps/focus
+
+proc eventLog*(state: LayoutState): seq[EventRecord] =
+  state.events.eventLog()
+
+proc currentEventLog*(state: LayoutState): seq[EventRecord] =
+  state.events.currentEventLog()
+
+proc widgetTrace*(state: LayoutState): seq[WidgetTrace] =
+  state.events.widgetTrace()
+
+func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
+                     metrics: LayoutMetrics):
+    MeasuredLayout =
+  if node.isBox:
+    let (width, height) = pixelSize(node.width, node.height, metrics)
+    if previous != nil and previous.isBox and
+        previous.width == width and previous.height == height:
+      return previous
+    return MeasuredLayout(isBox: true, width: width, height: height)
+
+  let style = pixelStyle(node.style, metrics)
+  let wasContainer = previous != nil and not previous.isBox
+  let horizontal = style.direction == RowDirection
+  let extent = if horizontal: metrics.viewport.w else: metrics.viewport.h
+  var children: seq[MeasuredLayout]
+  var items: seq[LineItem]
+  var unchanged = wasContainer and previous.style == style and
+    previous.children.len == node.children.len
+  for i, child in node.children:
+    let prior = if wasContainer and i < previous.children.len:
+                  previous.children[i]
+                else: nil
+    let measured = measure(child, prior, metrics)
+    let basis = if horizontal: measured.width else: measured.height
+    let crossSize = if horizontal: measured.height else: measured.width
+    let (childWidth, childHeight) = if child.isBox:
+      (child.width, child.height)
+    else:
+      (child.style.width, child.style.height)
+    let mainLength = if horizontal: childWidth else: childHeight
+    let crossLength = if horizontal: childHeight else: childWidth
+    let crossSet = not child.isBox and
+      (crossLength.unit != Pixels or crossLength.amount > 0)
+    let mainFraction = if mainLength.unit == ContainerFraction: mainLength.amount
+                       else: 0
+    let crossFraction = if crossLength.unit == ContainerFraction: crossLength.amount
+                        else: 0
+    let minimum = child.limits.min.pixels(extent, metrics.fontSize)
+    let maximum = child.limits.max.pixels(extent, metrics.fontSize)
+    checkLimits(minimum, maximum)
+    let item = LineItem(basis: basis, crossSize: crossSize, crossSet: crossSet,
+      mainFraction: mainFraction, crossFraction: crossFraction,
+      grow: child.grow, shrink: child.shrink, minSize: minimum, maxSize: maximum)
+    if unchanged:
+      if measured == prior and item == previous.items[i]:
+        continue
+      unchanged = false
+      children = previous.children[0 ..< i]
+      items = previous.items[0 ..< i]
+    children.add measured
+    items.add item
+  if unchanged:
+    return previous
+
+  var main = style.gap * max(0, items.len - 1).float32
+  var cross = 0'f32
+  for item in items:
+    main += clamp(item.basis, item.minSize, item.maxSize)
+    cross = max(cross, item.crossSize)
+  result = MeasuredLayout(style: style, items: items, children: children,
+    width: (if horizontal: main else: cross) + style.left + style.right,
+    height: (if horizontal: cross else: main) + style.top + style.bottom)
+  if style.width > 0:
+    result.width = style.width + style.left + style.right
+  if style.height > 0:
+    result.height = style.height + style.top + style.bottom
+  if wasContainer and previous.style == style and previous.items == items:
+    result.solvedBounds = previous.solvedBounds
+    result.rectangles = previous.rectangles
+
+proc place[Widget](node: LayoutNode[Widget]; measured: MeasuredLayout;
+                   bounds: Rect; boxes: var seq[PlacedBox[Widget]]) =
+  if node.isBox:
+    boxes.add PlacedBox[Widget](id: node.id, widget: node.widget, bounds: bounds)
+  else:
+    if measured.solvedBounds != some(bounds):
+      measured.rectangles = solveLine(bounds, measured.items, measured.style)
+      measured.solvedBounds = some(bounds)
+    for i, rectangle in measured.rectangles:
+      place(node.children[i], measured.children[i], rectangle, boxes)
+
+func rootBounds[Widget](node: LayoutNode[Widget]; measured: MeasuredLayout;
+                        bounds: Rect): Rect =
+  if node.isBox:
+    return bounds
+  result = bounds
+  if node.style.width.unit != ContainerFraction and node.style.width.amount > 0:
+    result.w = measured.width
+  if node.style.height.unit != ContainerFraction and node.style.height.amount > 0:
+    result.h = measured.height
+
+proc beginFrame*(state: var LayoutState) =
+  ## The previous frame's resolved bounds remain available until the next
+  ## successful resolve.
+  state.events.beginEventFrame()
+  state.focus.beginFocusFrame()
+  state.frameResolved = false
+  state.callCounts.clear()
+  state.preferred.clear()
+
+proc beginFrame*(state: var LayoutState; viewport: Rect; fontSize = 16'f32) =
+  checkBounds(viewport)
+  fontSize.checkSize("font size")
+  state.beginFrame()
+  state.metrics = LayoutMetrics(viewport: viewport, fontSize: fontSize)
+
+proc declareBox[Widget](state: var LayoutState; widget: sink Widget;
+                        width, height: Length; id: WidgetId;
+                        site: string): LayoutNode[Widget] {.used.} =
+  var identity = id
+  let generateId = identity == WidgetId()
+  let site = if state.idScope.len == 0: site else: state.idScope & "|" & site
+  if generateId:
+    let occurrence = state.callCounts.getOrDefault(site)
+    identity = automaticWidgetId(site, occurrence)
+  if state.preferred.hasKey(identity):
+    raise newException(ValueError, "duplicate widget ID: " & identity.widgetIdLabel)
+  result = box(widget, width, height, identity)
+  state.preferred[identity] = (width, height)
+  state.events.noteBoxDeclaration()
+  if generateId:
+    state.callCounts[site] = state.callCounts.getOrDefault(site) + 1
+
+template box*[Widget](state: var LayoutState; widget: Widget;
+                      width = px(0); height = px(0);
+                      id = WidgetId()): LayoutNode[Widget] =
+  ## Automatic IDs use the call site and its occurrence this frame. Use
+  ## explicit IDs for interactive items that can reorder at one call site.
+  const site = instantiationInfo(fullPaths = true)
+  state.declareBox(widget, width, height, id,
+    site.filename & ":" & $site.line & ":" & $site.column)
+
+proc expandPaint(body, painter, widget: NimNode): NimNode =
+  result = newStmtList()
+  for statement in body:
+    case statement.kind
+    of nnkForStmt, nnkWhileStmt:
+      let loop = statement.copyNimTree()
+      loop[^1] = expandPaint(statement[^1], painter, widget)
+      result.add loop
+    of nnkIfStmt, nnkWhenStmt:
+      let conditional = statement.copyNimTree()
+      for i, branch in statement:
+        conditional[i][^1] = expandPaint(branch[^1], painter, widget)
+      result.add conditional
+    of nnkLetSection, nnkVarSection, nnkConstSection, nnkCommentStmt, nnkDiscardStmt:
+      result.add statement
+    else:
+      let paint = newCall(newDotExpr(painter, ident("paint")), widget, statement)
+      paint.copyLineInfo(statement)
+      result.add paint
+
+proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
+  if node.kind notin {nnkCall, nnkCommand} or
+      node[0].kind notin {nnkIdent, nnkSym}:
+    return node
+
+  let isContainer = node[0].eqIdent("row") or node[0].eqIdent("column")
+  let isBox = node[0].eqIdent("box")
+  let hasChildren = node.len > 1 and node[^1].kind == nnkStmtList
+  if hasChildren and node[0].eqIdent("handleEvents"):
+    result = node.copyNimTree()
+    let body = result[^1]
+    if body.len > 0:
+      body[^1] = expandUi(body[^1], state, painter)
+    return
+  if not isContainer and not isBox:
+    return node
+  if hasChildren and isBox and painter.kind == nnkEmpty:
+    error("drawing blocks on boxes require gui.build", node[^1])
+
+  result = newCall(node[0])
+  result.copyLineInfo(node)
+  if hasChildren and isContainer:
+    let children = newNimNode(nnkBracket, node[^1])
+    for child in node[^1]:
+      children.add expandUi(child, state, painter)
+    result.add children
+  elif isBox and state.kind != nnkEmpty:
+    result.add state
+
+  let sizing = newCall(bindSym"withSizing")
+  for i in 1 ..< node.len - ord(hasChildren):
+    let argument = node[i]
+    if argument.kind == nnkExprEqExpr and
+        (argument[0].eqIdent("grow") or argument[0].eqIdent("shrink") or
+         argument[0].eqIdent("limits")):
+      sizing.add argument
+    else:
+      result.add argument
+  if sizing.len > 1:
+    sizing.insert(1, result)
+    result = sizing
+  if hasChildren and isBox:
+    let widget = genSym(nskLet, "widget")
+    let commands = expandPaint(node[^1], painter, widget)
+    let box = result
+    result = quote do:
+      block:
+        let `widget` = `box`
+        `commands`
+        `widget`
+
+macro ui*(body: untyped): untyped =
+  ## Builds a layout tree from one root expression. A row or column can take
+  ## its children as an indented block. Existing layout nodes can appear as
+  ## children, grow, shrink, and limits are accepted on any DSL node, and a
+  ## row or column can declare its own width and height.
+  runnableExamples:
+    let page = ui:
+      column(gap = 8'px):
+        box("Toolbar", height = 2'pt)
+        row(gap = 8'px, grow = 1):
+          box("Sidebar", width = fraction(1, 3))
+          box("Content", grow = 1)
+    doAssert page.layout(rect(0, 0, 300, 160))[2].bounds == rect(108, 40, 192, 120)
+    let panel = ui:
+      column(width = fraction(1, 2), height = 200'px):
+        box("Menu", height = 40'px)
+    doAssert panel.layout(rect(0, 0, 300, 160))[0].bounds == rect(0, 0, 150, 40)
+
+  if body.kind != nnkStmtList or body.len != 1:
+    error("ui requires an indented block with exactly one root layout expression", body)
+  expandUi(body[0], newEmptyNode())
+
+proc expandStateUi(state, body, painter: NimNode): NimNode =
+  if body.kind != nnkStmtList or body.len != 1:
+    error("ui requires an indented block with exactly one root layout expression", body)
+  let frame = genSym(nskLet, "frame")
+  let tree = expandUi(body[0], newTree(nnkBracketExpr, frame), painter)
+  result = quote do:
+    block:
+      let `frame`: ptr LayoutState = addr `state`
+      let previous = activeLayout
+      activeLayout = `frame`
+      try:
+        withEventState(`frame`[].events):
+          `tree`
+      finally:
+        activeLayout = previous
+
+macro ui*(state, body: untyped): untyped =
+  expandStateUi(state, body, newEmptyNode())
+
+macro ui*(state, painter, body: untyped): untyped =
+  ## Builds a tree and forwards each box's drawing block to painter.paint.
+  expandStateUi(state, body, painter)
+
+func id*[Widget](node: LayoutNode[Widget]): WidgetId =
+  if not node.isBox:
+    raise newException(ValueError, "only boxes have widget IDs")
+  node.id
+
+func layoutResolved*(state: LayoutState): bool =
+  state.frameResolved
+
+func widgetBounds*(state: LayoutState; id: WidgetId): Option[Rect] =
+  state.resolved.withValue(id, bounds):
+    return some(bounds)
+
+func preferredSize*[Widget](node: LayoutNode[Widget]; viewport = Rect();
+                            fontSize = 16'f32): WidgetSize =
+  ## Supply the root viewport for fractional lengths.
+  if not node.isBox:
+    raise newException(ValueError, "only boxes have a preferred widget size")
+  checkBounds(viewport)
+  fontSize.checkSize("font size")
+  pixelSize(node.width, node.height, LayoutMetrics(viewport: viewport, fontSize: fontSize))
+
+func contentSize*[Widget](node: LayoutNode[Widget]; viewport: Rect;
+                          fontSize = 16'f32): WidgetSize =
+  checkBounds(viewport)
+  fontSize.checkSize("font size")
+  let measured = measure(node, nil, LayoutMetrics(viewport: viewport, fontSize: fontSize))
+  (width: measured.width, height: measured.height)
+
+func widgetSize*(state: LayoutState; id: WidgetId): Option[WidgetSize] =
+  ## Returns the last resolved size, or this frame's preferred size for a new
+  ## widget. Final flex dimensions become available after resolve.
+  let bounds = state.widgetBounds(id)
+  if bounds.isSome:
+    let rect = bounds.get
+    return some((width: rect.w, height: rect.h))
+  if state.preferred.hasKey(id):
+    let preferred = state.preferred[id]
+    return some(pixelSize(preferred.width, preferred.height, state.metrics))
+
+func attachFraction(point: AttachPoint): tuple[x, y: float32] =
+  let column = ord(point) mod 3
+  let row = ord(point) div 3
+  (column.float32 / 2, row.float32 / 2)
+
+func flip(point: AttachPoint; horizontal: bool): AttachPoint =
+  let column = ord(point) mod 3
+  let row = ord(point) div 3
+  if horizontal: AttachPoint(row * 3 + 2 - column)
+  else: AttachPoint((2 - row) * 3 + column)
+
+func layerRect(spec: LayerSpec; anchor, viewport: Rect;
+               width, height: float32): Rect =
+  let w = min(width, viewport.w)
+  let h = min(height, viewport.h)
+  proc at(point, anchorPoint: AttachPoint; dx, dy: float32): Rect =
+    let a = anchorPoint.attachFraction
+    let p = point.attachFraction
+    rect(anchor.x + anchor.w * a.x - w * p.x + dx,
+         anchor.y + anchor.h * a.y - h * p.y + dy, w, h)
+  result = at(spec.point, spec.anchorPoint, spec.offsetX, spec.offsetY)
+  if not spec.fitViewport:
+    return
+  let right = viewport.x + viewport.w
+  let bottom = viewport.y + viewport.h
+  if result.x + w > right or result.x < viewport.x:
+    let flipped = at(spec.point.flip(true), spec.anchorPoint.flip(true),
+                     -spec.offsetX, spec.offsetY)
+    if flipped.x >= viewport.x and flipped.x + w <= right:
+      result.x = flipped.x
+  if result.y + h > bottom or result.y < viewport.y:
+    let flipped = at(spec.point.flip(false), spec.anchorPoint.flip(false),
+                     spec.offsetX, -spec.offsetY)
+    if flipped.y >= viewport.y and flipped.y + h <= bottom:
+      result.y = flipped.y
+  result.x = clamp(result.x, viewport.x, right - w)
+  result.y = clamp(result.y, viewport.y, bottom - h)
+
+proc placeLayers[Widget](state: var LayoutState; specs: openArray[LayerSpec[Widget]];
+                         viewport: Rect; metrics: LayoutMetrics;
+                         placed: var OrderedTable[WidgetId, PlacedBox[Widget]]) =
+  state.layers.setLen(0)
+  state.layerOf.clear()
+  var order = newSeq[int](specs.len)
+  for i in 0 ..< specs.len: order[i] = i
+  for i in 1 ..< order.len:
+    var j = i
+    while j > 0 and specs[order[j - 1]].z > specs[order[j]].z:
+      swap(order[j - 1], order[j])
+      dec j
+  for index in order:
+    let spec = specs[index]
+    var anchor = viewport
+    if spec.anchor != WidgetId():
+      if not state.resolved.hasKey(spec.anchor):
+        continue
+      anchor = state.resolved[spec.anchor]
+    let measured = measure(spec.node, nil, metrics)
+    let panel = if spec.fill: viewport
+                else: spec.layerRect(anchor, viewport, measured.width, measured.height)
+    var boxes: seq[PlacedBox[Widget]]
+    if not spec.node.isEmpty:
+      place(spec.node, measured, panel, boxes)
+    let layer = state.layers.len + 1
+    let hit = if spec.modal: viewport
+              elif spec.passThrough: rect(panel.x, panel.y, 0, 0)
+              else: panel
+    for box in boxes:
+      if box.id == WidgetId():
+        raise newException(ValueError, "declare boxes with a layout state or explicit ID")
+      if state.resolved.hasKey(box.id):
+        raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
+      state.resolved[box.id] = box.bounds
+      state.layerOf[box.id] = layer
+      placed[box.id] = box
+    for (id, area) in [(spec.key, hit), (spec.panelId, panel)]:
+      if id != WidgetId():
+        state.resolved[id] = area
+        state.layerOf[id] = layer
+    state.layers.add LayerInfo(key: spec.key, panelId: spec.panelId,
+                               panel: panel, hit: hit, modal: spec.modal)
+
+func layerOf*(state: LayoutState; id: WidgetId): int =
+  ## The floated layer that placed this widget; 0 for the main tree.
+  state.layerOf.getOrDefault(id, 0)
+
+func topModalLayer*(state: LayoutState): int =
+  ## The highest modal layer of the last resolve, 0 when none.
+  for i in countdown(state.layers.high, 0):
+    if state.layers[i].modal: return i + 1
+
+func layerCount*(state: LayoutState): int = state.layers.len
+
+func layerKey*(state: LayoutState; layer: int): WidgetId =
+  if layer in 1 .. state.layers.len: state.layers[layer - 1].key else: WidgetId()
+
+func layerPanel*(state: LayoutState; key: WidgetId): Option[Rect] =
+  for layer in state.layers:
+    if layer.key == key: return some(layer.panel)
+
+func occluded*(state: LayoutState; id: WidgetId; x, y: float32): bool =
+  ## Whether a layer above the widget's own covers this point, so the
+  ## widget must not react to the pointer there.
+  if state.layerOf(id) == 0 and state.clips.hasKey(id):
+    let clip = state.clips[id]
+    if not (x >= clip.x and x < clip.x + clip.w and y >= clip.y and y < clip.y + clip.h):
+      return true
+  for i in state.layerOf(id) ..< state.layers.len:
+    let hit = state.layers[i].hit
+    if x >= hit.x and x < hit.x + hit.w and y >= hit.y and y < hit.y + hit.h:
+      return true
+
+func paintRank*(state: LayoutState; id: WidgetId): tuple[layer, part: int] =
+  ## Paint order: by layer, and a layer's own backdrop and panel first.
+  let layer = state.layerOf(id)
+  if layer > 0:
+    let info = state.layers[layer - 1]
+    if id == info.key or id == info.panelId: return (layer, 0)
+  (layer, 1)
+
+proc confineFocus(state: var LayoutState) =
+  let top = state.topModalLayer
+  if top == 0: return
+  var kept: seq[FocusEntry]
+  for entry in state.focus.current:
+    if state.layerOf(entry.id) >= top: kept.add entry
+  state.focus.current = kept
+  if state.focus.id != WidgetId() and state.layerOf(state.focus.id) < top:
+    state.focus.setFocus(if kept.len > 0: kept[0].id else: WidgetId())
+
+proc resolve*[Widget](state: var LayoutState; node: LayoutNode[Widget];
+                      bounds: Rect; fontSize = state.metrics.fontSize;
+                      layers: openArray[LayerSpec[Widget]] = []):
+    OrderedTable[WidgetId, PlacedBox[Widget]] =
+  ## Reuses measurements and solved lines whose inputs match the previous
+  ## frame. `layers` are floated over the tree, see `LayerSpec`.
+  runnableExamples:
+    import std/[options, tables]
+    var state: LayoutState
+    state.beginFrame(rect(0, 0, 160, 32))
+    let button = state.box("Save", width = px(72), height = pt(1.5), id = widgetId("save"))
+    let label = state.box("Ready", width = fraction(1, 3), height = pt(1.5))
+    doAssert state.widgetSize(button.id).get == (72'f32, 24'f32)
+    let placed = state.resolve(row([button, label], gap = px(8)))
+    doAssert placed[button.id].bounds == rect(0, 0, 72, 32)
+  checkBounds(bounds)
+  fontSize.checkSize("font size")
+  let metrics = LayoutMetrics(viewport: bounds, fontSize: fontSize)
+  let measured = measure(node, state.measured, metrics)
+  var boxes: seq[PlacedBox[Widget]]
+  place(node, measured, rootBounds(node, measured, bounds), boxes)
+  var resolved: Table[WidgetId, Rect]
+  for box in boxes:
+    if box.id == WidgetId():
+      raise newException(ValueError, "declare boxes with a layout state or explicit ID")
+    if resolved.hasKey(box.id):
+      raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
+    resolved[box.id] = box.bounds
+    result[box.id] = box
+  state.metrics = metrics
+  state.measured = measured
+  state.resolved = resolved
+  state.placeLayers(layers, bounds, metrics, result)
+  state.frameResolved = true
+  state.events.finishEventFrame()
+  state.confineFocus()
+  state.finishFocusFrame()
+
+proc resolve*[Widget](state: var LayoutState; node: LayoutNode[Widget]):
+    OrderedTable[WidgetId, PlacedBox[Widget]] =
+  state.resolve(node, state.metrics.viewport)
+
+proc resolve*[Widget](state: var LayoutState; node: LayoutNode[Widget];
+                      layers: openArray[LayerSpec[Widget]]):
+    OrderedTable[WidgetId, PlacedBox[Widget]] =
+  state.resolve(node, state.metrics.viewport, layers = layers)
+
+proc layout*[Widget](node: LayoutNode[Widget]; bounds: Rect;
+                     fontSize = 16'f32): seq[PlacedBox[Widget]] =
+  runnableExamples:
+    let toolbar = row([
+      box("Back", width = 60, height = 28),
+      box("Search", width = 100, height = 28).withSizing(grow = 1)
+    ], gap = 8, padding = Insets(left: 6, right: 6))
+    let screen = column([toolbar, box("Content").withSizing(grow = 1)], gap = 4)
+    let boxes = layout(screen, rect(0, 0, 320, 200))
+    doAssert boxes[1].widget == "Search"
+    doAssert boxes[1].bounds == rect(74, 0, 240, 28)
+    doAssert boxes[2].bounds == rect(0, 32, 320, 168)
+
+  checkBounds(bounds)
+  fontSize.checkSize("font size")
+  let metrics = LayoutMetrics(viewport: bounds, fontSize: fontSize)
+  let measured = measure(node, nil, metrics)
+  place(node, measured, rootBounds(node, measured, bounds), result)
+
+type
+  LayoutMemo* = object
+    measured: MeasuredLayout
+
+  NodeShape* = object
+    isBox*: bool
+    width*, height*: Length
+    widthFraction*, heightFraction*: bool
+    widthSet*, heightSet*: bool
+    grow*, shrink*: float32
+    limits*: SizeLimits
+    padding*: Insets
+
+func insetPixels*(insets: Insets; viewport: Rect; fontSize: float32):
+    tuple[left, top, right, bottom: float32] =
+  (insets.left.pixels(viewport.w, fontSize), insets.top.pixels(viewport.h, fontSize),
+   insets.right.pixels(viewport.w, fontSize), insets.bottom.pixels(viewport.h, fontSize))
+
+func nodeShape*[Widget](node: LayoutNode[Widget]): NodeShape =
+  result = NodeShape(isBox: node.isBox, grow: node.grow, shrink: node.shrink,
+    limits: node.limits)
+  let (width, height) = if node.isBox: (node.width, node.height)
+                        else: (node.style.width, node.style.height)
+  result.width = width
+  result.height = height
+  result.widthFraction = width.unit == ContainerFraction
+  result.heightFraction = height.unit == ContainerFraction
+  result.widthSet = width.unit != Pixels or width.amount > 0
+  result.heightSet = height.unit != Pixels or height.amount > 0
+  if not node.isBox:
+    result.padding = node.style.padding
+
+func usesViewport*[Widget](node: LayoutNode[Widget]): bool =
+  if node.limits.min.unit == ViewportFraction or
+      node.limits.max.unit == ViewportFraction:
+    return true
+  if node.isBox:
+    return node.width.unit == ViewportFraction or
+      node.height.unit == ViewportFraction
+  let style = node.style
+  if style.width.unit == ViewportFraction or
+      style.height.unit == ViewportFraction or
+      style.gap.unit == ViewportFraction or
+      style.padding.left.unit == ViewportFraction or
+      style.padding.right.unit == ViewportFraction or
+      style.padding.top.unit == ViewportFraction or
+      style.padding.bottom.unit == ViewportFraction:
+    return true
+  for child in node.children:
+    if child.usesViewport: return true
+  false
+
+proc measureInto*[Widget](memo: var LayoutMemo; node: LayoutNode[Widget];
+                          viewport: Rect; fontSize: float32): WidgetSize =
+  checkBounds(viewport)
+  fontSize.checkSize("font size")
+  memo.measured = measure(node, memo.measured,
+    LayoutMetrics(viewport: viewport, fontSize: fontSize))
+  (width: memo.measured.width, height: memo.measured.height)
+
+proc placeInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect;
+                        boxes: var seq[PlacedBox[Widget]]) =
+  if memo.measured == nil:
+    raise newException(ValueError, "measure a layout before placing it")
+  checkBounds(bounds)
+  place(node, memo.measured, bounds, boxes)
+
+proc rootInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect;
+                       boxes: var seq[PlacedBox[Widget]]) =
+  if memo.measured == nil:
+    raise newException(ValueError, "measure a layout before placing it")
+  checkBounds(bounds)
+  place(node, memo.measured, rootBounds(node, memo.measured, bounds), boxes)
+
+func replacePlaceholder*[Widget](node: var LayoutNode[Widget]; id: WidgetId;
+                                 replacement: LayoutNode[Widget]): bool =
+  if node.isBox:
+    return false
+  for child in node.children.mitems:
+    let direct = child.isBox and child.id == id
+    let wrapped = not child.isBox and child.children.len == 1 and
+      child.children[0].isBox and child.children[0].id == id
+    if direct or wrapped:
+      child = replacement
+      return true
+    if replacePlaceholder(child, id, replacement):
+      return true
+
+func idScope*(state: LayoutState): string = state.idScope
+
+proc setIdScope*(state: var LayoutState; scope: string) =
+  state.idScope = scope
+
+proc setResolved*(state: var LayoutState; id: WidgetId; bounds: Rect) =
+  state.resolved[id] = bounds
+
+proc dropResolved*(state: var LayoutState; id: WidgetId) =
+  state.resolved.del(id)
+  state.clips.del(id)
+
+proc setClip*(state: var LayoutState; id: WidgetId; clip: Option[Rect]) =
+  if clip.isSome: state.clips[id] = clip.get
+  else: state.clips.del(id)
+
+func clipOf*(state: LayoutState; id: WidgetId): Option[Rect] =
+  if state.layerOf(id) == 0 and state.clips.hasKey(id): some(state.clips[id])
+  else: none(Rect)
+
+func isResolved*(state: LayoutState; id: WidgetId): bool =
+  state.resolved.hasKey(id)
+
+proc setMetrics*(state: var LayoutState; viewport: Rect; fontSize: float32) =
+  checkBounds(viewport)
+  fontSize.checkSize("font size")
+  state.metrics = LayoutMetrics(viewport: viewport, fontSize: fontSize)
+
+func viewport*(state: LayoutState): Rect = state.metrics.viewport
+
+func fontSize*(state: LayoutState): float32 = state.metrics.fontSize
+
+proc placeIncrementalLayers*[Widget](state: var LayoutState;
+                                     layers: openArray[LayerSpec[Widget]]):
+    OrderedTable[WidgetId, PlacedBox[Widget]] =
+  for id in state.layerBoxes:
+    state.resolved.del(id)
+  state.layerBoxes.setLen(0)
+  state.placeLayers(layers, state.metrics.viewport, state.metrics, result)
+  for id in state.layerOf.keys:
+    state.layerBoxes.add id
+
+proc setLayerOf*(state: var LayoutState; id: WidgetId; layer: int) =
+  if layer > 0: state.layerOf[id] = layer
+  else: state.layerOf.del(id)
+
+proc finishIncrementalFrame*(state: var LayoutState) =
+  state.frameResolved = true
+  state.events.finishEventFrame()
+  state.confineFocus()
+  state.finishFocusFrame()
+
+func eventMark*(state: LayoutState): int = state.events.liveCount
+
+func eventsHandledSince*(state: LayoutState; mark: int): bool =
+  state.events.handledSince(mark)
+
+type FocusStop* = tuple[id: WidgetId, tabIndex: int]
+
+func focusMark*(state: LayoutState): int = state.focus.current.len
+
+func focusSince*(state: LayoutState; mark: int): seq[FocusStop] =
+  for i in mark ..< state.focus.current.len:
+    result.add state.focus.current[i]
+
+proc appendFocus*(state: var LayoutState; stops: openArray[FocusStop]) =
+  for stop in stops:
+    state.focus.current.add stop
+
+proc setFocusOrder*(state: var LayoutState; stops: sink seq[FocusStop]) =
+  state.focus.current = stops
+
+
+proc hash*[Widget](node: LayoutNode[Widget]): Hash =
+  var h: Hash = hash((node.grow, node.shrink)) !& hash(node.limits)
+  if node.isBox:
+    h = h !& 1 !& hash(node.id) !& hash(node.width) !& hash(node.height)
+    when compiles(hash(node.widget)):
+      h = h !& hash(node.widget)
+  else:
+    h = h !& 2 !& hash(node.style)
+    for child in node.children:
+      h = h !& hash(child)
+  !$h

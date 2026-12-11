@@ -1,4 +1,4 @@
-import std/[tables, options]
+import std/[monotimes, tables, options]
 import sdl3, chroma
 import sdl3_image
 import ../../sdlErrors
