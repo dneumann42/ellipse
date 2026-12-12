@@ -70,7 +70,7 @@ proc clampOffset(ui: var WidgetUi; place: var DialogPlacement; id: WidgetId) =
 widget Modal(ui: var WidgetUi, key: string, title: string,
              body: openArray[WidgetNode], footer: openArray[WidgetNode],
              header = DialogHeader(), width = 420'f32,
-             dismissable = true) -> WidgetNode:
+             dismissable = true) -> WidgetNode {.Container.}:
   ## Floats a modal dialog; call it every frame while the dialog is open.
   ## Returns an empty node (the dialog is not part of the caller's layout):
   ## `discard Modal(...)`. Closing it is up to the caller -- stop calling
@@ -126,12 +126,13 @@ widget Modal(ui: var WidgetUi, key: string, title: string,
     ui.pointerUsed = true
     reason = "backdrop"
 
-  ui.gui.paint(id, PaintRect(fill: color(0, 0, 0, 0.45)))
-  ui.panelPaint(panelId, if full: 0'f32 else: 12'f32)
+  let fade = ui.fadeIn(id, 0.14'f32)
+  ui.gui.paint(id, PaintRect(fill: color(0, 0, 0, 0.45'f32 * fade)))
+  ui.panelPaint(panelId, if full: 0'f32 else: 12'f32, alpha = fade)
   ui.gui.floatLayer(LayerSpec[WidgetId](key: id, panelId: panelId, node: panel,
     point: AttachCenter, anchorPoint: AttachCenter,
     offsetX: (if full: 0'f32 else: place.dx),
-    offsetY: (if full: 0'f32 else: place.dy),
+    offsetY: (if full: 0'f32 else: place.dy + (1 - fade) * 12),
     z: DialogZ, fill: full, modal: true))
   ui.dialogs[id] = place
   if reason.len > 0:

@@ -48,9 +48,15 @@
 ## caller's trailing block sees those names in scope. An omitted block uses
 ## a generated no-op with the same signature.
 ##
-## Focusable widgets: a `focusable` modifier before the name
+## Features are declared in a trailing pragma on the head, one entry
+## per feature:
 ##
-##   widget focusable Toggle(label: string, on: bool):
+##   widget Toggle(label: string, on: bool) -> WidgetNode {.Focusable, Interactive.}:
+##
+## Supported features: `Focusable`, `Hot`, `Interactive`, `Container`
+## (pragma spelling is case-insensitive).
+##
+## Focusable widgets: the `Focusable` feature
 ##     ...
 ##
 ## makes the widget a keyboard-focus stop (`ellipse/ui/gui`). The
@@ -75,9 +81,9 @@
 ## runs. A direct `emit Name(...)` of an event the widget does not declare
 ## is a compile error.
 ##
-## Hot widgets: a `hot` modifier (with or without `focusable`)
+## Hot widgets: the `Hot` feature (with or without `Focusable`)
 ##
-##   widget hot StatusPill(label: string):
+##   widget StatusPill(label: string) {.Hot.}:
 ##     ...
 ##
 ## keeps the source exactly this small and generates the rest: a packed
@@ -91,8 +97,34 @@
 ## interposed by the executable's stale one.
 ##
 ## Head shapes verified against the standard parser (see `meventgen`):
-##   ObjConstr Name(field: T, ...), Call Name(), Ident Name. A modifier
-##   wraps the head in a command: Command(focusable <head>).
+##   ObjConstr Name(field: T, ...), Call Name(), Ident Name. The feature
+##   pragma wraps the head in a PragmaExpr, or the return type when a
+##   `-> T` return is present: PragmaExpr(T, Pragma(features...)).
+##
+## Container widgets: the `Container` feature makes the first
+## `openArray[...]` parameter collect a trailing block at the call site,
+## one child expression per line:
+##
+##   widget Section(ui: var WidgetUi, title: string,
+##                  children: openArray[WidgetNode]) -> WidgetNode {.Container.}:
+##     ...
+##
+##   Section(ui, "Properties"):
+##     CanvasReadout(ui)
+##     Label(ui, "No selection", muted = true)
+##
+## The generated wrapper macro splices the block statements into a
+## bracket passed for that parameter. Other parameters bind as usual
+## (named, or positional skipping the container parameter), so
+## `Modal(ui, key, title, footer = foot): ...` fills `body` from the
+## block and `footer` by name. With no block, the parameter takes its
+## explicit argument as before (a loop-built `seq` passes straight
+## through) or `[]` when omitted. Block statements must be child
+## expressions -- declarations and loops are errors; build a `seq` and
+## pass it explicitly for dynamic children. `Container` cannot combine
+## with `Interactive` (its trailing block means event handlers), `Hot`
+## (packed params cannot carry the collected array), or a proc block
+## slot.
 {.push gcsafe.}
 
 
@@ -110,6 +142,32 @@ type
     zeroDefault: bool   ## defaults to `0` (the injected `tabIndex`)
     defaultVal: NimNode ## `name = value`: the default (type inferred)
     hasDefault: bool
+
+type
+  WidgetFeature = enum
+    Focusable, Hot, Interactive, Container
+
+proc featureOf(entry: NimNode): WidgetFeature =
+  ## One pragma entry names a feature; spelling is case-insensitive, the
+  ## capitalized form is canonical in sources.
+  if entry.kind == nnkIdent:
+    case entry.strVal.toLowerAscii
+    of "focusable": return Focusable
+    of "hot": return Hot
+    of "interactive": return Interactive
+    of "container": return Container
+  error("widget: unsupported feature `" & entry.repr &
+    "` (supported: Focusable, Hot, Interactive, Container)", entry)
+
+proc stripFeaturePragma(n: NimNode): tuple[node: NimNode; pragma: NimNode] =
+  if n.kind == nnkPragmaExpr and n.len >= 2 and n[1].kind == nnkPragma:
+    (n[0], n[1])
+  else:
+    (n, nil)
+
+proc isOpenArrayTy(n: NimNode): bool =
+  n != nil and n.kind == nnkBracketExpr and n.len >= 2 and
+    n[0].kind == nnkIdent and n[0].strVal == "openArray"
 
 proc newIdent(s: string): NimNode = newIdentNode(s)
 
@@ -411,12 +469,16 @@ proc widgetEnabledParam(params: seq[WidgetParam]): string =
     if p.name == "enabled":
       result = p.name
 
-proc argNamesAndDefaults(params: seq[WidgetParam]): tuple[names, defs: NimNode] =
+proc argNamesAndDefaults(params: seq[WidgetParam];
+                         containerParam = ""): tuple[names, defs: NimNode] =
   result.names = newTree(nnkBracket)
   result.defs = newTree(nnkBracket)
   for p in params:
     result.names.add newLit(p.name)
-    if p.zeroDefault:
+    if containerParam.len > 0 and p.name == containerParam and
+        not p.hasDefault:
+      result.defs.add newLit("[]")
+    elif p.zeroDefault:
       result.defs.add newLit("0")
     elif p.hasDefault:
       result.defs.add newLit(p.defaultVal.toStrLit.strVal)
@@ -491,7 +553,7 @@ proc ellipseInteractiveWidget*(args: NimNode; implName: string;
   if blockArg == nil:
     result = implCall
   else:
-    let owner = "interactive widget " & widgetName
+    let owner = "Interactive widget " & widgetName
     var sections = collectEventSections(blockArg, owner, allowEmits = false)
     if sections.error.len == 0:
       checkSections(sections, owner, checkEmits = false)
@@ -555,26 +617,79 @@ proc ellipseWidgetSlots*(args: NimNode; implName: string;
   else:
     stmts
 
+proc ellipseWidgetContainer*(args: NimNode; implName: string;
+    paramNames, defaults: openArray[string]; containerParam: string;
+    widgetName: string): NimNode =
+  ## The sigmatch of a container widget wrapper: named arguments bind by
+  ## name, positional arguments fill the remaining parameters in order,
+  ## and the trailing block collects into a bracket for the container
+  ## parameter -- one child expression per line. Without a block the
+  ## container parameter takes its explicit argument (a loop-built seq
+  ## passes straight through) or the generated `[]` default.
+  var items: seq[NimNode] = @[]
+  for x in args:
+    items.add x
+  var blockArg: NimNode = nil
+  var children: NimNode = nil
+  if items.len > 0 and items[^1].kind == nnkStmtList:
+    blockArg = items[^1]
+    items.setLen(items.len - 1)
+    children = newNimNode(nnkBracket, blockArg)
+    for stmt in blockArg:
+      case stmt.kind
+      of nnkCommentStmt:
+        discard
+      of nnkLetSection, nnkVarSection, nnkConstSection, nnkForStmt,
+          nnkWhileStmt, nnkIfStmt, nnkWhenStmt, nnkDiscardStmt:
+        error("widget `" & widgetName &
+          "`: container block holds one child expression per line; " &
+          "move declarations above the call, or build a seq and pass " &
+          "it explicitly for dynamic children", stmt)
+      else:
+        children.add stmt
+  let bound = bindWidgetArgs(items, paramNames, defaults, containerParam,
+                               children)
+  if blockArg != nil:
+    var index = -1
+    for i, pn in paramNames:
+      if pn == containerParam:
+        index = i
+    if index < 0 or bound[index] != children:
+      error("widget `" & widgetName & "`: the container children also " &
+        "received an explicit `" & containerParam & "` argument",
+        blockArg)
+  let impl = newCall(newIdentNode(implName))
+  for b in bound:
+    impl.add b
+  result = impl
+  result.copyLineInfo(args)
+
 macro widget*(head: untyped, body: untyped): untyped =
   var h = head
-  var focusable = false
-  var hot = false
-  var interactive = false
-  while h.kind == nnkCommand and h.len == 2 and h[0].kind == nnkIdent:
-    case h[0].strVal
-    of "focusable": focusable = true
-    of "hot": hot = true
-    of "interactive": interactive = true
-    else:
-      error("widget: unknown modifier `" & h[0].strVal &
-        "` (supported: focusable, hot, interactive)", h)
-    h = h[1]
+  var features: set[WidgetFeature] = {}
+  if h.kind == nnkCommand and h.len == 2 and h[0].kind == nnkIdent:
+    error("widget: features moved to a trailing pragma, e.g. " &
+      "`widget Name(...) -> WidgetNode {.Focusable, Interactive.}:`", h)
+  let (outerNode, outerPragma) = stripFeaturePragma(h)
+  h = outerNode
+  if outerPragma != nil:
+    for entry in outerPragma:
+      features.incl featureOf(entry)
   var retType: NimNode = nil
   var hasRet = false
   if h.kind == nnkInfix and h[0].kind == nnkIdent and h[0].strVal == "->":
     retType = h[2]
     hasRet = true
     h = h[1]
+    let (retNode, retPragma) = stripFeaturePragma(retType)
+    retType = retNode
+    if retPragma != nil:
+      for entry in retPragma:
+        features.incl featureOf(entry)
+  let focusable = Focusable in features
+  let hot = Hot in features
+  let interactive = Interactive in features
+  let container = Container in features
   var name = ""
   var params: seq[WidgetParam] = @[]
   case h.kind
@@ -586,7 +701,7 @@ macro widget*(head: untyped, body: untyped): untyped =
     name = h[0].strVal
     params = parseParams(h)
   else:
-    error("widget: expected `widget [modifiers] Name(params): body`", h)
+    error("widget: expected `widget Name(params) -> T {.Features.}:`", h)
   if name.len == 0:
     error("widget: expected `widget Name(params): body`", h)
   for p in params:
@@ -604,6 +719,25 @@ macro widget*(head: untyped, body: untyped): untyped =
   var blockSlot = ""
   if params.len > 0 and params[^1].isSlot:
     blockSlot = params[^1].name
+
+  var containerParam = ""
+  if container:
+    for p in params:
+      if isOpenArrayTy(p.typ):
+        containerParam = p.name
+        break
+    if containerParam.len == 0:
+      error(owner & ": `Container` needs an `openArray[...]` parameter " &
+        "for the trailing block", head)
+    if blockSlot.len > 0:
+      error(owner & ": `Container` cannot combine with a proc block " &
+        "slot (a trailing block would be ambiguous)", head)
+    if interactive:
+      error(owner & ": `Container` cannot combine with `Interactive` " &
+        "(its trailing block holds event handlers)", head)
+    if hot:
+      error(owner & ": `Container` cannot combine with `Hot` " &
+        "(packed params cannot carry the collected array)", head)
 
   for i in 0 ..< params.len:
     if params[i].slotArgs:
@@ -634,15 +768,15 @@ macro widget*(head: untyped, body: untyped): untyped =
   if interactive:
     let uiName = widgetUiParam(params)
     if hot:
-      error(owner & ": interactive cannot be combined with hot", head)
+      error(owner & ": `Interactive` cannot be combined with `Hot`", head)
     if blockSlot.len > 0:
-      error(owner & ": interactive cannot be combined with a block slot " &
+      error(owner & ": `Interactive` cannot be combined with a block slot " &
         "(a trailing block would be ambiguous)", head)
     if uiName.len == 0:
-      error(owner & ": interactive needs a ui: var WidgetUi parameter", head)
+      error(owner & ": `Interactive` needs a ui: var WidgetUi parameter", head)
     if idIdent.len == 0:
-      error(owner & ": interactive needs an id: WidgetId parameter " &
-        "(declare one or add focusable)", head)
+      error(owner & ": `Interactive` needs an id: WidgetId parameter " &
+        "(declare one or add `Focusable`)", head)
     for eventName in ["Pressed", "Released", "HoverEntered", "HoverLeft",
         "FocusGained", "FocusLost"]:
       var declared = false
@@ -661,8 +795,8 @@ macro widget*(head: untyped, body: untyped): untyped =
 
   if hot and hasRet and not (retType.kind == nnkIdent and
       retType.strVal == "bool"):
-    error("widget `" & name & "`: hot widgets return nothing, or `bool` " &
-      "through `focusable` (packed returns cross the library boundary by " &
+    error("widget `" & name & "`: `Hot` widgets return nothing, or `bool` " &
+      "through `Focusable` (packed returns cross the library boundary by " &
       "value)", head)
 
   var helpers: seq[NimNode] = @[]
@@ -750,7 +884,18 @@ macro widget*(head: untyped, body: untyped): untyped =
             `ui`.gui.runtime.abortWidget(`entry`)
       result.add routine(nnkProcDef, exported(name & "Impl"), fp, newEmptyNode(), wrapper)
 
-  if blockSlot.len > 0:
+  if containerParam.len > 0:
+    let (names, defs) = argNamesAndDefaults(params, containerParam)
+    let dispatch = newCall(newIdent("ellipseWidgetContainer"),
+      newIdent("args"), newLit(name & "Impl"), names, defs,
+      newLit(containerParam), newLit(name))
+    let mp = newNimNode(nnkFormalParams).add(newIdent("untyped"))
+    mp.add newTree(nnkIdentDefs, newIdent("args"),
+      newTree(nnkBracketExpr, newIdent("varargs"), newIdent("untyped")),
+      newEmptyNode())
+    result.add routine(nnkMacroDef, exported(name), mp, newEmptyNode(),
+      dispatch)
+  elif blockSlot.len > 0:
     let (names, defs) = argNamesAndDefaults(params)
     let sps = newTree(nnkBracket)
     for p in params:

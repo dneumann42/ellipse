@@ -97,17 +97,16 @@ proc createTexture*(artist: Artist2D; width, height: int; pixels: openArray[uint
   artist.createTexture(width, height,
     rgbaPixels.toOpenArray(0, pixels.len div sizeof(ColorRGBA) - 1), filter)
 
-proc loadTexture*(artist: Artist2D; path: string; filter = Linear): Texture2D =
-  artist.requireIdle()
-  let source = sdl3_image.load(path.cstring)
-  if source == nil: failSDL("Load image " & path)
-  defer: destroySurface(source)
+proc textureFromSurface(artist: Artist2D; source: ptr Surface; description: string;
+                         filter: FilterMode): Texture2D =
   let surface = convertSurface(source, PIXELFORMAT_RGBA32)
-  if surface == nil: failSDL("Convert image " & path)
+  if surface == nil: failSDL("Convert image " & description)
   defer: destroySurface(surface)
+  if surface.w <= 0 or surface.h <= 0:
+    raise newException(SDLError, "Invalid image dimensions: " & description)
   let rowBytes = int(surface.w) * 4
-  if surface.w <= 0 or surface.h <= 0 or int(surface.h) > int(high(int32)) div rowBytes:
-    raise newException(SDLError, "Image is too large: " & path)
+  if int(surface.h) > int(high(int32)) div rowBytes:
+    raise newException(SDLError, "Image is too large: " & description)
   if int(surface.pitch) == rowBytes:
     return artist.createTexture(surface.w, surface.h,
       surface.pixels.toOpenArray(0, rowBytes * int(surface.h) - 1), filter)
@@ -115,6 +114,21 @@ proc loadTexture*(artist: Artist2D; path: string; filter = Linear): Texture2D =
   for row in 0 ..< int(surface.h):
     copyMem(addr packed[row * rowBytes], addr surface.pixels[row * int(surface.pitch)], rowBytes)
   artist.createTexture(surface.w, surface.h, packed, filter)
+
+proc loadTexture*(artist: Artist2D; path: string; filter = Linear): Texture2D =
+  artist.requireIdle()
+  let source = sdl3_image.load(path.cstring)
+  if source == nil: failSDL("Load image " & path)
+  defer: destroySurface(source)
+  artist.textureFromSurface(source, path, filter)
+
+proc loadTextureIO*(artist: Artist2D; stream: IOStream; closeStream: bool;
+                    filter = Linear): Texture2D =
+  artist.requireIdle()
+  let source = sdl3_image.loadIO(stream, closeStream)
+  if source == nil: failSDL("Load image data")
+  defer: destroySurface(source)
+  artist.textureFromSurface(source, "image data", filter)
 
 func sprite*(texture: Texture2D; region: bumpy.Rect): Sprite =
   if texture == nil or texture.gpu == nil or not (region.x >= 0 and region.y >= 0 and

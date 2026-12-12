@@ -21,10 +21,13 @@ widget Panel(body: proc(index: int): void) -> int:
   body(3)
   result = 7
 
-widget focusable FocusBox(state: ptr LayoutState, actions: ptr int) -> LayoutNode[string]:
+widget FocusBox(state: ptr LayoutState, actions: ptr int) -> LayoutNode[string] {.Focusable.}:
   if keyActivated(id):
     inc actions[]
   result = state[].box("focus", width = 20'px, height = 10'px, id = id)
+
+widget Stack(children: openArray[LayoutNode[string]], gap = 2'px) -> LayoutNode[string] {.Container.}:
+  column(children, gap = gap)
 
 proc runTests() =
   suite "widgets and layout events":
@@ -96,6 +99,31 @@ proc runTests() =
       var index = 0
       discard Panel(body = proc(value: int) = index = value)
       check index == 3
+
+    test "container widgets collect a trailing block or an explicit seq":
+      var state: LayoutState
+      let a = widgetId("container/a")
+      let b = widgetId("container/b")
+      state.beginFrame(rect(0, 0, 100, 100))
+      let tree = ui(state):
+        Stack(gap = 4'px):
+          Leaf(a, addr state, false)
+          Leaf(b, addr state, false)
+      let placed = state.resolve(tree)
+      check placed.len == 2
+      check placed[a].bounds.y == 0'f32
+      check placed[b].bounds.y == 14'f32
+      state.beginFrame(rect(0, 0, 100, 100))
+      let kids = @[Leaf(a, addr state, false), Leaf(b, addr state, false)]
+      let explicit = ui(state):
+        Stack(kids)
+      let placedExplicit = state.resolve(explicit)
+      check placedExplicit.len == 2
+      check placedExplicit[b].bounds.y == 12'f32
+      state.beginFrame(rect(0, 0, 100, 100))
+      let empty = ui(state):
+        Stack()
+      check state.resolve(empty).len == 0
 
     test "handlers unwind on exceptions":
       expect ValueError:

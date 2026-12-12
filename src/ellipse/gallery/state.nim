@@ -1,6 +1,9 @@
 import std/[strutils, times]
 import ../ui/widgets
 import ../applications
+import ../drivers
+import nifkit
+import niftree/driver
 import ./memberform
 
 export memberform
@@ -30,6 +33,8 @@ type
     modules*: Watched[Selection]
     quantity*: Watched[int]
     volume*: Watched[float]
+    animOn*: Watched[bool]
+    animSpeed*: Watched[float]
     artistName*, notes*: Watched[string]
     filter*: Watched[string]
     category*: Watched[int]
@@ -42,6 +47,8 @@ type
     folder*: Watched[string]
     answer*: Watched[string]
     activity*: Watched[seq[string]]
+    tree*: TreeEditorState
+    treeInfo*: Watched[string]
     inventory*: seq[Item]
     inventoryScroll*, membersScroll*, listScroll*, stripScroll*: ScrollPosition
     pageScroll*, nestedScroll*: ScrollPosition
@@ -62,12 +69,20 @@ proc initGallery*(): Gallery =
   result = Gallery(page: watched(Overview), themeIndex: watched(4), count: watched(0),
     largeCount: watched(false), vsync: watched(true), wifi: watched(false),
     backend: watched(1), modules: watched[Selection]({0, 2}), quantity: watched(2),
-    volume: watched(0.5), artistName: watched("Ada Lovelace"), notes: watched(""),
+    volume: watched(0.5), animOn: watched(false), animSpeed: watched(1.0),
+    artistName: watched("Ada Lovelace"), notes: watched(""),
     filter: watched(""), category: watched(0), sort: watched(TableSort()),
     selected: watched(-1), order: watched(newSeq[OrderLine]()),
     members: watched(newSeq[Member]()), form: watched(form), dialog: watched(NoDialog),
     folder: watched("Untitled"), answer: watched(""),
-    activity: watched(@["Gallery opened"]))
+    activity: watched(@["Gallery opened"]), treeInfo: watched(""), tree: nil)
+  registerVendoredDrivers()
+  let demoDriver = driverForPath("gallery-tree.md")
+  let built = tryTreeEditor(demoDriver, "gallery-tree.md",
+    "# Widget Gallery\n\nThe tree editor keeps every edit valid.\n\n" &
+    "- structural\n- navigation\n", defaultCodecLimits())
+  if built.ok:
+    result.tree = built.state
   for index in 0 ..< 24:
     result.stars.add watched(index mod 5 == 0)
   for index in 0 ..< 120:
@@ -84,7 +99,14 @@ func lightTheme(): WidgetTheme =
     field: color(0.97, 0.98, 1), border: color(0.65, 0.72, 0.80),
     text: color(0.12, 0.17, 0.25), muted: color(0.33, 0.40, 0.49),
     accent: color(0.08, 0.32, 0.72), onAccent: color(1, 1, 1),
-    danger: color(0.69, 0.13, 0.16))
+    danger: color(0.69, 0.13, 0.16),
+    syntax: SyntaxPalette(
+      string: color(0.62, 0.42, 0.08), number: color(0.1, 0.5, 0.25),
+      constant: color(0.45, 0.3, 0.7), keyword: color(0.08, 0.32, 0.72),
+      property: color(0.75, 0.35, 0.15), function: color(0.35, 0.3, 0.8),
+      variable: color(0.2, 0.3, 0.45), typ: color(0.05, 0.5, 0.5),
+      comment: color(0.45, 0.5, 0.55),
+      punctuation: color(0.45, 0.48, 0.55), operator: color(0.5, 0.4, 0.2)))
 
 proc galleryTheme*(index: int): WidgetTheme =
   case index
@@ -92,13 +114,14 @@ proc galleryTheme*(index: int): WidgetTheme =
   of 2:
     WidgetTheme(background: black2D, panel: color(0.12, 0.12, 0.12), field: black2D,
       border: white2D, text: white2D, muted: white2D, accent: color(1, 0.9, 0.1),
-      onAccent: black2D, danger: color(1, 0.5, 0.6))
+      onAccent: black2D, danger: color(1, 0.5, 0.6),
+      syntax: darkWidgets().syntax)
   of 3:
     WidgetTheme(background: color(0.17, 0.13, 0.10), panel: color(0.25, 0.19, 0.14),
       field: color(0.30, 0.23, 0.17), border: color(0.50, 0.40, 0.29),
       text: color(0.96, 0.90, 0.81), muted: color(0.80, 0.70, 0.55),
       accent: color(0.94, 0.69, 0.41), onAccent: color(0.23, 0.14, 0.08),
-      danger: color(1, 0.55, 0.54))
+      danger: color(1, 0.55, 0.54), syntax: darkWidgets().syntax)
   of 4: darkWidgets()
   else:
     if systemThemeIsLight(): lightTheme() else: darkWidgets()

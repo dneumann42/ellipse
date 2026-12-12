@@ -71,6 +71,11 @@ type
     eventMark*: int
     scrolled*: bool
     viewport*: tuple[w, h: float32]
+    hosted*: bool
+    hostViewport*: Rect
+    hostWidth*, hostHeight*: Length
+    hostGrow*, hostShrink*: float32
+    hostLimits*: SizeLimits
     scroll*: float32
     scrollShown*: tuple[offset, content, page: float32]
     clipped*: bool

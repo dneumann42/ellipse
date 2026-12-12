@@ -9,11 +9,16 @@ const
   PopoverZ* = 200  ## menus and dropdowns: above a dialog they live in
   ToastZ* = 300    ## notes over everything, pointer passes through
 
-proc panelPaint*(ui: var WidgetUi; panelId: WidgetId; radius = 10'f32) =
-  ui.gui.paint(panelId, PaintRoundedRect(roundedFill: color(0, 0, 0, 0.30),
+proc panelPaint*(ui: var WidgetUi; panelId: WidgetId; radius = 10'f32;
+                 alpha = 1'f32) =
+  ## Panel shadow, fill and border, all scaled by `alpha` (1 = fully
+  ## shown) so layers can fade in instead of popping.
+  ui.gui.paint(panelId, PaintRoundedRect(
+    roundedFill: color(0, 0, 0, 0.30'f32 * alpha),
     radius: radius, area: DrawArea(offsetY: 5)))
-  ui.gui.paint(panelId, fill(ui.theme.panel, radius))
-  ui.gui.paint(panelId, OutlineRoundedRect(roundedStroke: ui.theme.border,
+  ui.gui.paint(panelId, fill(withAlpha(ui.theme.panel, alpha), radius))
+  ui.gui.paint(panelId, OutlineRoundedRect(
+    roundedStroke: withAlpha(ui.theme.border, alpha),
     cornerRadius: radius, area: insetArea(0.5, 0.5, 0.5, 0.5)))
 
 func panelIdOf*(key: WidgetId): WidgetId =
@@ -28,7 +33,7 @@ proc popover*(ui: var WidgetUi; key, anchor: WidgetId; content: WidgetNode;
   ## to stay inside the window. `key` names the layer: `ui.inLayer(key, p)`
   ## tests a point against last frame's panel.
   let panelId = key.panelIdOf
-  ui.panelPaint(panelId)
+  ui.panelPaint(panelId, alpha = ui.fadeIn(panelId, 0.12'f32))
   ui.gui.floatLayer(LayerSpec[WidgetId](key: key, panelId: panelId,
     node: column([content], padding = px(padding)), anchor: anchor,
     point: point, anchorPoint: anchorPoint, offsetX: offsetX,

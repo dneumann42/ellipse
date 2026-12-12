@@ -1,8 +1,8 @@
 import ./context
 
-widget focusable interactive Button(ui: var WidgetUi, label: string, selected = false,
+widget Button(ui: var WidgetUi, label: string, selected = false,
                         width = Length(), height = px(36),
-                        enabled = true) -> WidgetNode:
+                        enabled = true) -> WidgetNode {.Focusable, Interactive.}:
   let bg = ui.controlFill(id, selected)
   let ink = if not enabled: ui.theme.muted
             elif selected: ui.theme.onAccent else: ui.theme.text

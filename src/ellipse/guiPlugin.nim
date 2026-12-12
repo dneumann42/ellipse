@@ -9,7 +9,9 @@ import ./input/sdlKeyEvents
 
 proc popPumpEvents(): seq[Event]
 
-const guiPumpCapacity = 4096
+const
+  guiPumpCapacity = 4096
+  guiPumpTextCapacity = 4096
 
 var
   guiPumpBuf: ptr UncheckedArray[Event]
@@ -19,12 +21,48 @@ var
   guiPumpStop: bool
   guiPumpStarted: bool
   guiPumpThread: Thread[void]
+  guiPumpTextBuf: ptr UncheckedArray[ptr byte]
+  guiPumpTextHead, guiPumpTextTail, guiPumpTextLen: int
+
+proc dupSharedText(p: cstring): cstring =
+  if p.isNil:
+    return nil
+  let chars = cast[ptr UncheckedArray[char]](p)
+  if chars[0] == '\0':
+    return nil
+  var n = 0
+  while chars[n] != '\0':
+    inc n
+  result = cast[cstring](allocShared(n + 1))
+  copyMem(result, p, n + 1)
+
+proc freeSharedText(p: cstring) =
+  if not p.isNil:
+    freeShared(cast[ptr byte](p))
+
+proc enqueuePumpTextLocked(p: cstring) =
+  guiPumpTextBuf[guiPumpTextTail] = cast[ptr byte](p)
+  guiPumpTextTail = (guiPumpTextTail + 1) mod guiPumpTextCapacity
+  inc guiPumpTextLen
+
+proc dequeuePumpTextLocked(): cstring =
+  if guiPumpTextLen == 0:
+    return nil
+  result = cast[cstring](guiPumpTextBuf[guiPumpTextHead])
+  guiPumpTextBuf[guiPumpTextHead] = nil
+  guiPumpTextHead = (guiPumpTextHead + 1) mod guiPumpTextCapacity
+  dec guiPumpTextLen
+
+proc takePumpTextLocked(): cstring =
+  dequeuePumpTextLocked()
 
 proc processEvents*(app: var Application) =
   if guiPumpStarted:
     for queued in popPumpEvents():
       if queued.type == EVENT_QUIT:
         app.stop()
+      if queued.type == EVENT_TEXT_INPUT:
+        freeSharedText(queued.text.text)
     return
   var event: Event
   while pollEvent(event):
@@ -38,6 +76,7 @@ const
 
 var
   guiActive* = true
+  guiLastScene: EllipseScene = InvalidScene
   guiOverlayOnly = false
   guiCanvas: Canvas
   guiCanvasSize: (int, int)
@@ -241,11 +280,19 @@ proc eventPump() {.thread.} =
     if stopping: break
     if waitEventTimeout(ev, 16):
       while true:
+        var textCopy: cstring = nil
+        if ev.type == EVENT_TEXT_INPUT:
+          textCopy = dupSharedText(ev.text.text)
+          ev.text.text = nil
         lockMutex(guiPumpMutex)
         if guiPumpLen == guiPumpCapacity:
+          if guiPumpBuf[guiPumpHead].type == EVENT_TEXT_INPUT:
+            freeSharedText(dequeuePumpTextLocked())
           guiPumpHead = (guiPumpHead + 1) mod guiPumpCapacity
         else:
           inc guiPumpLen
+        if ev.type == EVENT_TEXT_INPUT:
+          enqueuePumpTextLocked(textCopy)
         guiPumpBuf[guiPumpTail] = ev
         guiPumpTail = (guiPumpTail + 1) mod guiPumpCapacity
         unlockMutex(guiPumpMutex)
@@ -257,6 +304,8 @@ proc popPumpEvents(): seq[Event] =
   result = newSeq[Event](guiPumpLen)
   for i in 0 ..< guiPumpLen:
     result[i] = guiPumpBuf[(guiPumpHead + i) mod guiPumpCapacity]
+    if result[i].type == EVENT_TEXT_INPUT:
+      result[i].text.text = takePumpTextLocked()
   guiPumpHead = 0
   guiPumpTail = 0
   guiPumpLen = 0
@@ -269,6 +318,15 @@ proc startEventPump() =
   guiPumpCond = createCondition()
   guiPumpBuf = cast[ptr UncheckedArray[Event]](allocShared0(
     guiPumpCapacity * sizeof(Event)))
+  guiPumpTextBuf = cast[ptr UncheckedArray[ptr byte]](allocShared0(
+    guiPumpTextCapacity * sizeof(ptr byte)))
+  guiPumpTextHead = 0
+  guiPumpTextTail = 0
+  guiPumpTextLen = 0
+  guiPumpHead = 0
+  guiPumpTail = 0
+  guiPumpLen = 0
+  guiPumpStop = false
   createThread(guiPumpThread, eventPump)
 
 proc stopEventPump*() =
@@ -278,6 +336,14 @@ proc stopEventPump*() =
   unlockMutex(guiPumpMutex)
   broadcastCondition(guiPumpCond)
   joinThread(guiPumpThread)
+  lockMutex(guiPumpMutex)
+  for i in 0 ..< guiPumpTextLen:
+    freeSharedText(cast[cstring](guiPumpTextBuf[
+      (guiPumpTextHead + i) mod guiPumpTextCapacity]))
+  guiPumpTextLen = 0
+  guiPumpTextHead = 0
+  guiPumpTextTail = 0
+  unlockMutex(guiPumpMutex)
   guiPumpStarted = false
   guiPumpStop = false
 
@@ -298,7 +364,12 @@ plugin GUI:
       ui.gui.debug = true
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
-               artist: Artist2D, root: var WidgetNode) {.order: -100.} =
+               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: -100.} =
+    let currentScene = scenes.currentScene()
+    if currentScene != guiLastScene:
+      guiLastScene = currentScene
+      ui.gui.damageAll()
+      ui.gui.requestFrame()
     if not guiPumpStarted: startEventPump()
     clearGuiEdges(uiInput)
     guiResizeEvents = 0
@@ -324,6 +395,8 @@ plugin GUI:
     pendingEvents = newSeq[Event](guiPumpLen)
     for i in 0 ..< guiPumpLen:
       pendingEvents[i] = guiPumpBuf[(guiPumpHead + i) mod guiPumpCapacity]
+      if pendingEvents[i].type == EVENT_TEXT_INPUT:
+        pendingEvents[i].text.text = takePumpTextLocked()
     guiPumpHead = 0
     guiPumpTail = 0
     guiPumpLen = 0
@@ -357,6 +430,9 @@ plugin GUI:
         changed = true
       else:
         discard readGuiInput(app, uiInput, event)
+      if event.type == EVENT_TEXT_INPUT:
+        freeSharedText(event.text.text)
+        event.text.text = nil
     guiDiagnostics.finishDrain(getMonoTime().ticks - drainStart)
     let stageStart = getMonoTime().ticks
     if guiDirectWindow:

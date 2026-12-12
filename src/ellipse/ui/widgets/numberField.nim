@@ -4,9 +4,9 @@ import ./[context, editing, button]
 func shown(value: float; decimals: int): string =
   if decimals <= 0: $int(round(value)) else: formatFloat(value, ffDecimal, decimals)
 
-widget focusable NumberField(ui: var WidgetUi, key: string, value: var float,
+widget NumberField(ui: var WidgetUi, key: string, value: var float,
                              step = 1.0, minimum = -1.0e9, maximum = 1.0e9,
-                             decimals = 2) -> WidgetNode:
+                             decimals = 2) -> WidgetNode {.Focusable.}:
   emits NumberChanged
   let original = value
   var display = value.shown(decimals)

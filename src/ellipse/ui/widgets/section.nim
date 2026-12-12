@@ -1,6 +1,6 @@
 import ./context
 
-widget Section(ui: var WidgetUi, title: string, children: openArray[WidgetNode]) -> WidgetNode:
+widget Section(ui: var WidgetUi, title: string, children: openArray[WidgetNode]) -> WidgetNode {.Container.}:
   let heading = ui.gui.build:
     box(WidgetId(), height = 38'px):
       fill(ui.theme.panel)

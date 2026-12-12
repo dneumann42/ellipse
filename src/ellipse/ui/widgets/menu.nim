@@ -8,7 +8,7 @@
 ## menu of the bar is open, hovering another trigger opens that one.
 ## Submenus open while the pointer rests on their row or travels into them.
 
-import std/strutils
+import std/[macros, strutils]
 import ./[context, popover]
 
 type
@@ -22,8 +22,46 @@ func menuItem*(label: string; shortcut = ""; enabled = true): MenuItem =
   ## A row that emits `MenuPicked(label)`; `shortcut` is a right-aligned hint.
   MenuItem(label: label, shortcut: shortcut, enabled: enabled)
 
-func subMenu*(label: string; children: openArray[MenuItem]): MenuItem =
-  MenuItem(label: label, enabled: true, children: @children)
+macro subMenu*(args: varargs[untyped]): untyped =
+  ## A submenu row. Two forms: `subMenu(label, children)` with an
+  ## explicit `openArray[MenuItem]`, or `subMenu(label):` with a
+  ## trailing block holding one menu-item expression per line.
+  var items: seq[NimNode] = @[]
+  for arg in args:
+    items.add arg
+  var blockArg: NimNode = nil
+  if items.len > 0 and items[^1].kind == nnkStmtList:
+    blockArg = items[^1]
+    items.setLen(items.len - 1)
+  if items.len == 0:
+    error("subMenu: expected `subMenu(label, children)` or " &
+      "`subMenu(label):` block", args)
+  var childrenSrc: NimNode
+  if blockArg != nil:
+    if items.len > 1:
+      error("subMenu: children passed both as argument and block",
+        blockArg)
+    childrenSrc = newNimNode(nnkBracket, blockArg)
+    for stmt in blockArg:
+      if stmt.kind == nnkCommentStmt:
+        continue
+      if stmt.kind in {nnkLetSection, nnkVarSection, nnkConstSection,
+          nnkForStmt, nnkWhileStmt, nnkIfStmt, nnkWhenStmt,
+          nnkDiscardStmt}:
+        error("subMenu: block holds one menu item expression per line",
+          stmt)
+      childrenSrc.add stmt
+  elif items.len == 2:
+    childrenSrc = items[1]
+  else:
+    error("subMenu: expected `subMenu(label, children)` or " &
+      "`subMenu(label):` block", args)
+  result = newTree(nnkObjConstr, newIdentNode("MenuItem"),
+    newTree(nnkExprColonExpr, newIdentNode("label"), items[0]),
+    newTree(nnkExprColonExpr, newIdentNode("enabled"), newLit(true)),
+    newTree(nnkExprColonExpr, newIdentNode("children"),
+      newTree(nnkPrefix, newIdentNode("@"), childrenSrc)))
+  result.copyLineInfo(args)
 
 func menuSeparator*(): MenuItem =
   MenuItem(separator: true)
@@ -90,10 +128,14 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
     let marker = if item.children.len > 0: "›" else: item.shortcut
     let markerSize = if item.children.len > 0: 17'f32 else: 13'f32
     let markerWidth = ui.font.textWidth(marker, markerSize)
+    let hl = ui.animColor(widgetId(rowId.widgetIdLabel & "/hl"),
+      if highlighted: theme.accent
+      else: color(theme.accent.r, theme.accent.g, theme.accent.b, 0),
+      parent = rowId)
     let node = ui.gui.build:
       box(rowId, id = rowId, width = px(width), height = px(rowHeight)):
-        if highlighted:
-          fill(theme.accent, 5)
+        if hl.a > 0.004'f32:
+          fill(hl, 5)
         ui.textPaint(item.label, textSize, ink, insetArea(12, 0, 12, 0))
         if marker.len > 0:
           ui.textPaint(marker, markerSize, hint,
@@ -135,7 +177,7 @@ proc closeMenu(ui: var WidgetUi) =
   ui.subMenu = WidgetId()
 
 widget MenuTree(ui: var WidgetUi, key: string, title: string,
-                items: openArray[MenuItem]) -> WidgetNode:
+                items: openArray[MenuItem]) -> WidgetNode {.Container.}:
   emits MenuPicked
   let id = widgetId(key)
   let popKey = childId(key, "pop")
@@ -214,8 +256,9 @@ widget MenuTree(ui: var WidgetUi, key: string, title: string,
     ui.closeMenu()
     emit MenuPicked(label: picked)
   let theme = ui.theme
-  let bg = if open: theme.accent elif ui.hovered(id): theme.border
-           else: theme.field
+  let bg = ui.animColor(widgetId(id.widgetIdLabel & "/bg"),
+    if open: theme.accent elif ui.hovered(id): theme.border
+    else: theme.field, parent = id)
   let ink = if open: theme.onAccent else: theme.text
   ui.gui.build:
     box(id, id = id, width = px(ui.font.textWidth(title, 16) + 24), height = 36'px,
@@ -225,7 +268,7 @@ widget MenuTree(ui: var WidgetUi, key: string, title: string,
       ui.textPaint(title, 16, ink)
 
 widget Menu(ui: var WidgetUi, key: string, title: string,
-            items: openArray[string]) -> WidgetNode:
+            items: openArray[string]) -> WidgetNode {.Container.}:
   ## `MenuTree` with items given as strings (see `menuItems`).
   emits MenuPicked
   MenuTree(ui, key, title, menuItems(items))

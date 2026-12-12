@@ -1,8 +1,8 @@
 import ./[context, editing]
 
-widget focusable MultilineField(ui: var WidgetUi, value: var string, placeholder = "",
+widget MultilineField(ui: var WidgetUi, value: var string, placeholder = "",
                                 width = 300'f32, rows = 3, maxLines = 6,
-                                grow = 0'f32) -> WidgetNode:
+                                grow = 0'f32) -> WidgetNode {.Focusable.}:
   emits TextChanged
   emits TextCommitted
   let edit = ui.editField(id, value, true)

@@ -7,13 +7,41 @@ import ./context
 proc runeString(chars: openArray[Rune]): string =
   for ch in chars: result.add ch
 
-proc replace(chars: var seq[Rune]; edit: var EditState; text: string) =
+proc replace(chars: var seq[Rune]; edit: var EditState; text: string; dirty: var bool) =
   let first = min(edit.caret, edit.anchor)
   let last = max(edit.caret, edit.anchor)
   let inserted = text.toRunes()
   chars = chars[0 ..< first] & inserted & chars[last ..< chars.len]
   edit.caret = first + inserted.len
   edit.anchor = edit.caret
+  dirty = true
+
+proc cacheSample(value: string; index: int): char =
+  if value.len == 0: '\0' else: value[clamp(index, 0, value.len - 1)]
+
+proc cacheMatches(edit: var EditState; value: string): bool =
+  if not edit.cacheValid or edit.cachedText.len != value.len:
+    return false
+  if value.len == 0:
+    return true
+  if cast[pointer](unsafeAddr value[0]) ==
+      cast[pointer](unsafeAddr edit.cachedText[0]):
+    return edit.cacheSampleHead == value[0] and
+      edit.cacheSampleMid == value[value.len div 2] and
+      edit.cacheSampleTail == value[^1]
+  if edit.cachedText == value:
+    edit.cachedText = value
+    return true
+  false
+
+proc storeCache(edit: var EditState; value: string; chars: seq[Rune]) =
+  edit.cachedText = value
+  edit.cachedRunes = chars
+  edit.cacheValid = true
+  edit.linesValid = false
+  edit.cacheSampleHead = cacheSample(value, 0)
+  edit.cacheSampleMid = cacheSample(value, value.len div 2)
+  edit.cacheSampleTail = cacheSample(value, value.len - 1)
 
 func lineStart(chars: seq[Rune]; at: int): int =
   result = at
@@ -40,12 +68,14 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
   let initial = value
   var edit = ui.edits.getOrDefault(id)
   defer: ui.edits[id] = edit
-  var chars = value.toRunes()
   if not focused(id):
     if edit.active:
       edit.active = false
       result.committed = true
     return
+  let cacheHit = cacheMatches(edit, value)
+  var chars = if cacheHit: edit.cachedRunes else: value.toRunes()
+  var dirty = false
   if not edit.active or gainedFocus(id):
     edit.active = true
     edit.original = value
@@ -65,10 +95,12 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
     of Escape:
       value = edit.original
       edit.active = false
+      edit.cacheValid = false
+      edit.linesValid = false
       blur()
       return (value != initial, false)
     of Enter:
-      if multiline: chars.replace(edit, "\n")
+      if multiline: chars.replace(edit, "\n", dirty)
       else:
         result.committed = true
         edit.original = chars.runeString()
@@ -89,7 +121,7 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
       if edit.anchor == caret:
         edit.anchor = if stroke.kind == Backspace: max(0, caret - 1)
                       else: min(chars.len, caret + 1)
-      chars.replace(edit, "")
+      chars.replace(edit, "", dirty)
     of Letter:
       case stroke.ch
       of 'p', 'n':
@@ -100,6 +132,16 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
             destination = min(first - 1, chars.lineStart(first - 1) + caret - first)
           elif stroke.ch == 'n' and last < chars.len:
             destination = min(chars.lineEnd(last + 1), last + 1 + caret - first)
+      of 'o':
+        if ctrl:
+          # Emacs open-line: new line above, caret on it.
+          movement = false
+          let ls = chars.lineStart(caret)
+          edit.caret = ls
+          edit.anchor = ls
+          chars.replace(edit, "\n", dirty)
+          edit.caret = ls
+          edit.anchor = ls
       of 'a':
         if ctrl: destination = chars.lineStart(caret)
       of 'e':
@@ -114,6 +156,8 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
         if ctrl:
           value = edit.original
           edit.active = false
+          edit.cacheValid = false
+          edit.linesValid = false
           blur()
           return (value != initial, false)
       of 'h', 'k', 'u', 'w', 'd':
@@ -128,10 +172,10 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
             else: edit.anchor = if alt: chars.wordEdge(caret, 1) else: min(chars.len, caret + 1)
           if stroke.ch in {'k', 'u', 'w'} or (alt and stroke.ch == 'd'):
             edit.kill = chars[min(edit.anchor, caret) ..< max(edit.anchor, caret)].runeString()
-          chars.replace(edit, "")
+          chars.replace(edit, "", dirty)
       of 'y':
         movement = false
-        if ctrl: chars.replace(edit, edit.kill)
+        if ctrl: chars.replace(edit, edit.kill, dirty)
       else: movement = false
     else:
       movement = false
@@ -140,9 +184,15 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
       if not shift: edit.anchor = destination
 
   let text = if multiline: ui.input.text else: ui.input.text.replace("\n", "").replace("\r", "")
-  if text.len > 0: chars.replace(edit, text)
-  value = chars.runeString()
-  result.changed = value != initial
+  if text.len > 0: chars.replace(edit, text, dirty)
+  if dirty:
+    value = chars.runeString()
+    result.changed = value != initial
+    storeCache(edit, value, chars)
+  else:
+    result.changed = false
+    if not cacheHit:
+      storeCache(edit, value, chars)
 
 proc widthOf(font: WidgetFont; chars: seq[Rune]; first, last: int;
                size: float32): float32 =
@@ -152,13 +202,56 @@ proc widthOf(font: WidgetFont; chars: seq[Rune]; first, last: int;
 proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
                 width: float32; rows, maxLines: int; grow = 0'f32): WidgetNode =
   var edit = ui.edits.getOrDefault(id)
-  let characters = value.toRunes()
+  let cacheHit = cacheMatches(edit, value)
+  var characters = if cacheHit: edit.cachedRunes else: value.toRunes()
+  if not cacheHit:
+    storeCache(edit, value, characters)
   let caret = min(characters.len, edit.caret)
-  let caretLine = characters[0 ..< caret].runeString().count('\n')
-  let lines = (if value.len > 0: value else: placeholder).splitLines()
+  var lines: seq[string]
   var lineRunes: seq[seq[Rune]]
-  for line in lines:
-    lineRunes.add line.toRunes()
+  var lineStarts: seq[int]
+  if value.len > 0 and edit.linesValid:
+    lines = edit.cachedLines
+    lineRunes = edit.cachedLineRunes
+    lineStarts = edit.lineStarts
+  else:
+    lines = (if value.len > 0: value else: placeholder).splitLines()
+    if value.len > 0:
+      lineStarts = @[0]
+      var start = 0
+      for i, ch in characters:
+        if ch == Rune(10):
+          lineRunes.add characters[start ..< i]
+          start = i + 1
+          lineStarts.add(start)
+      lineRunes.add characters[start ..< characters.len]
+      if lines.len != lineRunes.len:
+        lineRunes = @[]
+        for line in lines:
+          lineRunes.add line.toRunes()
+        lineStarts = @[0]
+        var acc = 0
+        for lr in lineRunes:
+          acc += lr.len + 1
+          lineStarts.add(acc)
+      edit.cachedLines = lines
+      edit.cachedLineRunes = lineRunes
+      edit.lineStarts = lineStarts
+      edit.linesValid = true
+    else:
+      for line in lines:
+        lineRunes.add line.toRunes()
+      lineStarts = @[0]
+  let caretLine = block:
+    var lo = 0
+    var hi = lineStarts.len
+    while lo < hi:
+      let mid = (lo + hi) div 2
+      if lineStarts[mid] <= caret:
+        lo = mid + 1
+      else:
+        hi = mid
+    max(0, lo - 1)
   let heightRows = clamp(lines.len, rows, maxLines)
   let lineHeight = 22'f32
   let area = ui.gui.widgetBounds(id)
@@ -190,13 +283,53 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     edit.caret = at
     edit.anchor = at
 
+  # Animated caret: position damps toward the logical caret spot and
+  # the bar grows in on a spring, so focus and motion glide instead
+  # of teleporting. Computed here, in
+  # build, so the paint closure snapshots plain values; while either
+  # is moving animStep keeps this region awake for the next tick.
+  let liveCaret = min(characters.len, edit.caret)
+  let caretAvail = max(0'f32,
+    (if area.isSome: area.get.w else: width) - 20)
+  var caretTargetLocal = vec2(10, 6 + (caretLine - first).float32 * lineHeight)
+  if caretLine >= 0 and caretLine < lineRunes.len:
+    let rowRunes = lineRunes[caretLine]
+    let lineOff = if caretLine < lineStarts.len: lineStarts[caretLine] else: 0
+    let localCaret = clamp(liveCaret - lineOff, 0, rowRunes.len)
+    var hStart = 0
+    if value.len > 0:
+      while hStart < localCaret and
+          widthOf(font, rowRunes, hStart, localCaret, 16) > caretAvail - 4:
+        inc hStart
+    caretTargetLocal.x = 10 + min(caretAvail,
+      widthOf(font, rowRunes, hStart, localCaret, 16))
+  var caretDrawingPos = caretTargetLocal
+  var caretGrowNow = 1'f32
+  if isFocused:
+    if not edit.caretAnimInit:
+      edit.caretPos = initAnimated(caretTargetLocal, amDamp, rate = 24,
+        rateB = 48, epsilon = 0.25'f32)
+      edit.caretGrow = initAnimated(0'f32, amSpring, stiffness = 320,
+        damping = 36)
+      edit.caretAnimInit = true
+    caretDrawingPos = ui.animStep(edit.caretPos, caretTargetLocal)
+    caretGrowNow = ui.animStep(edit.caretGrow, 1'f32)
+  else:
+    edit.caretAnimInit = false
+    edit.caretPos.snapTo(caretTargetLocal)
+    edit.caretGrow.snapTo(0'f32)
+  let snapCaretPos = caretDrawingPos
+  let snapCaretGrow = caretGrowNow
+
   ui.edits[id] = edit
   let cursor = edit.caret
   let selectionStart = min(cursor, edit.anchor)
   let selectionEnd = max(cursor, edit.anchor)
   let command = CustomDraw(signature: hash((value, placeholder, isFocused, cursor,
     selectionStart, selectionEnd, first, shownRows, ink.r, ink.g, ink.b, ink.a,
-    theme.border.r, theme.accent.r)), paint: proc(artist: Artist2D; bounds: bumpy.Rect; options: DrawOptions) =
+    theme.border.r, theme.accent.r,
+    int(snapCaretPos.x * 8), int(snapCaretPos.y * 8),
+    int(snapCaretGrow * 100))), paint: proc(artist: Artist2D; bounds: bumpy.Rect; options: DrawOptions) =
     let paintRows = max(1, int((bounds.h - 12'f32) / lineHeight))
     var offset = 0
     for row, line in lines:
@@ -222,11 +355,15 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
         if count > start:
           font.drawWidgetRunes(artist, chars.toOpenArray(start, count - 1),
             rect(left, top, avail, lineHeight), 16, ink)
-        if isFocused and cursor >= offset + start and cursor <= offset + count and
-            (value.len > 0 or row == 0):
-          let caretX = min(avail, widthOf(font, chars, start, cursor - offset, 16))
-          artist.fillRect(rect(left + caretX, top + 2, 1, lineHeight - 4), theme.accent)
-      offset += count + 1)
+      offset += count + 1
+    if isFocused and snapCaretGrow > 0.01'f32 and
+        (value.len > 0 or caretLine == 0):
+      let grow = clamp(snapCaretGrow, 0'f32, 1.25'f32)
+      let caretH = (lineHeight - 4) * grow
+      let caretW = 2 * grow
+      artist.fillRect(rect(bounds.x + snapCaretPos.x - (caretW - 1) / 2,
+        bounds.y + snapCaretPos.y + 2 + ((lineHeight - 4) - caretH) / 2,
+        caretW, caretH), theme.accent))
   let node = ui.gui.build:
     box(id, id = id, width = px(width), height = px(height)):
       fill(theme.field)

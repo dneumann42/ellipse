@@ -658,6 +658,28 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
       body[^1] = expandUi(body[^1], state, painter)
     return
   if not isContainer and not isBox:
+    # Any other call: expand layout DSL inside its arguments and its
+    # trailing block, so container widgets (and block slots) can hold
+    # row/column/box children. Event-handler blocks (interactive
+    # widgets) are left alone.
+    var hasEventBlock = false
+    if hasChildren:
+      for stmt in node[^1]:
+        if stmt.kind == nnkCommand and stmt.len > 0 and
+            stmt[0].kind == nnkIdent and
+            (stmt[0].strVal == "event" or stmt[0].strVal == "emits"):
+          hasEventBlock = true
+    if not hasEventBlock:
+      result = node.copyNimTree()
+      for i in 1 ..< result.len - ord(hasChildren):
+        let argument = result[i]
+        if argument.kind == nnkBracket:
+          for j, element in argument:
+            argument[j] = expandUi(element, state, painter)
+      if hasChildren:
+        for i, child in result[^1]:
+          result[^1][i] = expandUi(child, state, painter)
+      return result
     return node
   if hasChildren and isBox and painter.kind == nnkEmpty:
     error("drawing blocks on boxes require gui.build", node[^1])
@@ -674,7 +696,12 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
 
   let sizing = newCall(bindSym"withSizing")
   for i in 1 ..< node.len - ord(hasChildren):
-    let argument = node[i]
+    var argument = node[i]
+    if argument.kind == nnkBracket:
+      let expanded = argument.copyNimTree()
+      for j, element in expanded:
+        expanded[j] = expandUi(element, state, painter)
+      argument = expanded
     if argument.kind == nnkExprEqExpr and
         (argument[0].eqIdent("grow") or argument[0].eqIdent("shrink") or
          argument[0].eqIdent("limits")):

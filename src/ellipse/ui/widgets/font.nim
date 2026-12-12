@@ -27,6 +27,7 @@ proc glyphKerning(font: TtfFont; previous, ch: uint32; kerning: var cint): bool
   {.importc: "TTF_GetGlyphKerning".}
 proc glyphImage(font: TtfFont; ch: uint32; kind: var cint): ptr Surface
   {.importc: "TTF_GetGlyphImage".}
+proc closeFont(font: TtfFont) {.importc: "TTF_CloseFont".}
 {.pop.}
 
 const
@@ -105,6 +106,31 @@ proc loadWidgetFontData*(artist: Artist2D; data: string;
 proc loadWidgetFont*(artist: Artist2D; path: string;
                      fallbacks: openArray[string] = []): WidgetFont =
   artist.loadWidgetFontData(readFile(path), fallbacks)
+
+proc close*(font: WidgetFont) =
+  if font == nil: return
+  for page in font.pages.mitems:
+    if page.texture != nil:
+      if font.owner != nil:
+        try:
+          font.owner.destroyTexture(page.texture)
+        except SDLError:
+          discard
+      page.texture = nil
+  for face in font.faces:
+    if cast[pointer](face.metrics) != nil:
+      closeFont(face.metrics)
+      face.metrics = cast[TtfFont](nil)
+    if cast[pointer](face.raster) != nil:
+      closeFont(face.raster)
+      face.raster = cast[TtfFont](nil)
+  font.faces.setLen(0)
+  font.pages.setLen(0)
+  font.glyphs.clear()
+  font.placements.clear()
+  font.kerning.clear()
+  font.pendingScratch.setLen(0)
+  font.runesScratch.setLen(0)
 
 proc placement(font: WidgetFont; ch: Rune): Placement =
   if ch in font.placements: return font.placements[ch]

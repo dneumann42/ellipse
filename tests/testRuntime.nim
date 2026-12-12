@@ -409,6 +409,32 @@ suite "incremental runtime":
     check childRuns == 2
     check ui.gui.widgetBounds(widgetId("page/face")).get.h == 24
 
+suite "scene canvas":
+  test "hosted scene sees the canvas rect as its window":
+    var ui = fresh()
+    var seenViewport = rect(0, 0, 0, 0)
+    proc embedded(ui: var WidgetUi): WidgetNode =
+      seenViewport = ui.viewport()
+      column([box(widgetId("canvas/face"), width = 0.5'vw, height = 0.5'vh,
+                  id = widgetId("canvas/face"))],
+             width = 1.0'vw, height = 1.0'vh, align = AlignStart)
+    proc page(ui: var WidgetUi): WidgetNode =
+      let side = box(widgetId("canvas/side"), width = 100'px, height = 1.0'vh,
+                     id = widgetId("canvas/side"))
+      let canvas = SceneCanvas(ui, "canvas/host"):
+        embedded(ui)
+      row([side, canvas], gap = 0'px)
+    discard ui.frame(page)
+    discard ui.frame(page)
+    check ui.gui.widgetBounds(widgetId("canvas/host")).get == rect(100, 0, 300, 300)
+    check seenViewport == rect(100, 0, 300, 300)
+    check ui.gui.widgetBounds(widgetId("canvas/face")).get == rect(100, 0, 150, 150)
+    discard ui.frame(rect(0, 0, 300, 200), page)
+    discard ui.frame(rect(0, 0, 300, 200), page)
+    check ui.gui.widgetBounds(widgetId("canvas/host")).get == rect(100, 0, 200, 200)
+    check seenViewport == rect(100, 0, 200, 200)
+    check ui.gui.widgetBounds(widgetId("canvas/face")).get == rect(100, 0, 100, 100)
+
 type
   Spec = ref object
     id: int

@@ -57,8 +57,9 @@ proc prompt*(ui: var WidgetUi; message: string; onText: proc (text: string) {.cl
 proc toast*(ui: var WidgetUi; message: string; seconds = 2.5) =
   ## A transient note at the bottom of the window: no buttons, no focus,
   ## gone after `seconds`.
-  let until = getMonoTime() + initDuration(milliseconds = int(seconds * 1000))
-  ui.toasts.add ToastNote(message: message, until: until)
+  let born = getMonoTime()
+  let until = born + initDuration(milliseconds = int(seconds * 1000))
+  ui.toasts.add ToastNote(message: message, until: until, born: born)
   ui.gui.wakeAt(until)
 
 func anyPopupOpen*(ui: WidgetUi): bool = ui.messages.len > 0
@@ -108,15 +109,24 @@ proc toastLayer(ui: var WidgetUi) =
   var soonest = live[0].until
   for note in live: soonest = min(soonest, note.until)
   ui.gui.wakeAt(soonest)
+  let animated = ui.gui.animationsEnabled()
   var notes: seq[WidgetNode]
   for i, note in live:
     let noteId = widgetId("ellipse/toast/" & $i)
     let theme = ui.theme
+    var alpha = 1'f32
+    if animated:
+      let age = (now.ticks - note.born.ticks).float32 / 1e9'f32
+      let remain = (note.until.ticks - now.ticks).float32 / 1e9'f32
+      alpha = min(applyCurve(EaseOutCubic, clamp(age / 0.18'f32, 0'f32, 1'f32)),
+                  applyCurve(EaseOutCubic, clamp(remain / 0.3'f32, 0'f32, 1'f32)))
+      if alpha < 1: ui.gui.wakeNextFrame()
     let node = ui.gui.build:
       box(noteId, id = noteId, width = px(ui.font.textWidth(note.message, 16) + 32),
           height = 42'px):
-        fill(theme.accent, 8)
-        ui.textPaint(note.message, 16, theme.onAccent, insetArea(16, 0, 8, 0))
+        fill(withAlpha(theme.accent, alpha), 8)
+        ui.textPaint(note.message, 16, withAlpha(theme.onAccent, alpha),
+                     insetArea(16, 0, 8, 0))
     notes.add node
   ui.gui.floatLayer(LayerSpec[WidgetId](key: widgetId("ellipse/toasts"),
     node: column(notes, gap = 8'px, align = AlignCenter),

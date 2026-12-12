@@ -8,12 +8,12 @@ const view = rect(0, 0, 400, 300)
 proc box(state: var LayoutState; name: string; w, h: float32): LayoutNode[string] =
   state.box(name, width = px(w), height = px(h), id = widgetId(name))
 
-widget focusable Stop(state: ptr LayoutState, width: float32) -> LayoutNode[string]:
+widget Stop(state: ptr LayoutState, width: float32) -> LayoutNode[string] {.Focusable.}:
   state[].box("stop", width = px(width), height = 20'px, id = id)
 
 defineEvent NestedPing(value: int)
 
-widget focusable interactive Toggle(ui: var WidgetUi, checked: var bool) -> WidgetNode:
+widget Toggle(ui: var WidgetUi, checked: var bool) -> WidgetNode {.Focusable, Interactive.}:
   emits Toggled
   if interaction.activated:
     checked = not checked
@@ -181,7 +181,10 @@ proc widgetSuite() =
         handleEvents:
           event MenuPicked(e):
             picked.add e.label
-          result = MenuTree(ui, "m", "M", [menuItem("A"), subMenu("More", [menuItem("Deep")])])
+          result = MenuTree(ui, "m", "M"):
+            menuItem("A")
+            subMenu("More"):
+              menuItem("Deep")
       discard ui.frame(idle(), body)
       discard ui.frame(clickAt(ui.centre(widgetId("m"))), body)
       discard ui.frame(idle(), body)
@@ -223,8 +226,9 @@ proc widgetSuite() =
           handleEvents:
             event DialogDismissed(e):
               reasons.add e.reason
-            discard Modal(ui, "dialog", "Title", [Label(ui, "Body")],
-                          [Button(widgetId("dialog/ok"), ui, "OK")])
+            discard Modal(ui, "dialog", "Title",
+                          footer = [Button(widgetId("dialog/ok"), ui, "OK")]):
+              Label(ui, "Body")
       discard ui.frame(idle(), body)
       discard ui.frame(clickAt(vec2(5, 5)), body)
       check presses == 0
@@ -237,6 +241,19 @@ proc widgetSuite() =
       discard ui.frame(idle(), body)
       discard ui.frame(clickAt(vec2(5, 5)), body)
       check presses == 1
+
+    test "a container block can hold layout DSL with a paint block":
+      var ui: WidgetUi
+      let body = proc (ui: var WidgetUi): WidgetNode =
+        ui.gui.build:
+          Section(ui, "Panel"):
+            row(gap = 4'px):
+              box(widgetId("panel/box"), id = widgetId("panel/box"),
+                  width = 20'px, height = 10'px):
+                fill(ui.theme.accent)
+            Label(ui, "after")
+      discard ui.frame(idle(), body)
+      check ui.gui.widgetBounds(widgetId("panel/box")).isSome
 
     test "confirm and prompt answer through their callbacks":
       var ui: WidgetUi

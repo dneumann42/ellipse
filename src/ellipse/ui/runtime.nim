@@ -1,4 +1,4 @@
-import std/[algorithm, hashes, monotimes, options, sequtils, tables, times]
+import std/[algorithm, hashes, monotimes, options, os, sequtils, strutils, tables, times]
 import ./drawQueue
 import ./runtime/[clock, damage, interest, refresh, regions, schedule, spatial]
 
@@ -84,6 +84,9 @@ type
     records*: seq[FrameRecord]
     ranNow: seq[tuple[slot: int, reason: DirtyReason, solo: bool]]
     workStart: int64
+    animSpeedSetting: float32
+    animDisabled: bool
+    animReady: bool
 
   RuntimeStats* = object
     runs*, skips*, solo*, relayouts*, replaced*, freed*: int
@@ -212,6 +215,63 @@ proc wakeAt*(rt: var Runtime; time: MonoTime) = rt.wakeAt(time.ticks)
 proc wakeIn*(rt: var Runtime; delay: Duration) =
   rt.clock.start()
   rt.wakeAt(rt.clock.now + delay.inNanoseconds)
+
+proc ensureAnimConfig(rt: var Runtime) =
+  ## Animation speed/disabled defaults come from the environment
+  ## (`ELLIPSE_ANIM_SPEED`, `ELLIPSE_NO_ANIMATION`) on first use, so a
+  ## zero-value Runtime behaves as speed 1 with animations on. Apps
+  ## override both at runtime with the setters below.
+  if rt.animReady: return
+  rt.animReady = true
+  if getEnv("ELLIPSE_NO_ANIMATION") in ["1", "true", "yes", "on"]:
+    rt.animDisabled = true
+  let raw = getEnv("ELLIPSE_ANIM_SPEED")
+  if raw.len > 0:
+    try:
+      let v = parseFloat(raw)
+      if v <= 0: rt.animDisabled = true
+      else: rt.animSpeedSetting = clamp(v.float32, 0.05'f32, 8'f32)
+    except ValueError:
+      discard
+
+proc animationSpeed*(rt: var Runtime): float32 =
+  rt.ensureAnimConfig()
+  if rt.animSpeedSetting > 0: rt.animSpeedSetting else: 1'f32
+
+proc animationsEnabled*(rt: var Runtime): bool =
+  rt.ensureAnimConfig()
+  not rt.animDisabled
+
+proc setAnimationSpeed*(rt: var Runtime; speed: float32) =
+  ## Scale every animation's clock (2 = twice as fast). A speed of
+  ## 0 or less disables animation, snapping values to their targets.
+  rt.ensureAnimConfig()
+  if speed <= 0:
+    rt.animDisabled = true
+  else:
+    rt.animDisabled = false
+    rt.animSpeedSetting = clamp(speed, 0.05'f32, 8'f32)
+
+proc setAnimationsEnabled*(rt: var Runtime; on: bool) =
+  rt.ensureAnimConfig()
+  rt.animDisabled = not on
+
+proc animationDt*(rt: var Runtime): float32 =
+  ## This frame's elapsed seconds, scaled by the animation speed;
+  ## 0 while animations are disabled (values snap instead).
+  rt.ensureAnimConfig()
+  if rt.animDisabled: return 0
+  rt.animationSpeed * (rt.clock.delta.float32 / 1e9'f32)
+
+proc wakeNextFrame*(rt: var Runtime) =
+  ## Schedule the currently-building region to run again next frame
+  ## tick. This is how a widget that is mid-animation keeps receiving
+  ## frames without making its region continuous: one extra run
+  ## after the animation settles, then it sleeps again.
+  rt.ensureRoot()
+  rt.clock.start()
+  let period = if rt.clock.period > 0: rt.clock.period else: DefaultPeriod
+  rt.wakeAt(rt.clock.now + period)
 
 proc liveDeadline(rt: Runtime; deadline: Deadline): bool =
   if deadline.slot < 0:
@@ -396,13 +456,25 @@ proc collectChildren(rt: var Runtime; slot: int) =
 
 proc measureRegion(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
-  let viewport = rt.layout.viewport
+  let viewport = if region.hosted: region.hostViewport else: rt.layout.viewport
   let size = region.memo.measureInto(region.content, viewport, rt.layout.fontSize)
   region.measured = true
   region.measuredAt = rt.frame
   if region.scrolled:
     let width = if region.viewport.w > 0: region.viewport.w else: size.width
     let placeholder = box(region.id, px(width), px(region.viewport.h), region.id)
+    region.boxContent = false
+    region.inset = (0'f32, 0'f32, 0'f32, 0'f32)
+    region.anchor = region.id
+    region.changedShape = region.placeholder.isEmpty or
+      placeholder.nodeShape != region.placeholder.nodeShape
+    region.size = size
+    region.placeholder = placeholder
+    return
+  if region.hosted:
+    let placeholder = box(region.id, region.hostWidth, region.hostHeight,
+                          region.id).withSizing(region.hostGrow,
+                            region.hostShrink, region.hostLimits)
     region.boxContent = false
     region.inset = (0'f32, 0'f32, 0'f32, 0'f32)
     region.anchor = region.id
@@ -527,6 +599,44 @@ proc setViewport*(rt: var Runtime; slot: int; size: tuple[w, h: float32]) =
   if not region.running and region.measured:
     rt.measureRegion(slot)
     region.relayout = true
+
+proc setHostViewport*(rt: var Runtime; slot: int; viewport: Rect;
+                          width = Length(); height = Length(); grow = 1'f32;
+                          shrink = 1'f32; limits = SizeLimits()) =
+  ## Host a region as a canvas: the subtree is measured and placed as if
+  ## its window were `viewport` (size and position), and it is clipped to
+  ## the placeholder box the parent assigns it. The placeholder carries
+  ## the given sizing instead of the content's own, so the canvas takes
+  ## its slot from the parent layout (grow to fill by default) while the
+  ## content inside believes the slot is the whole window. Layout keeps
+  ## `hostViewport` synced to the placed bounds and re-runs the region
+  ## once after a move, so viewport readers converge on the new rect.
+  if slot < 0 or slot >= rt.regions.len: return
+  template region: untyped = rt.regions[slot]
+  let changed = not region.hosted or region.hostViewport != viewport or
+    region.hostWidth != width or region.hostHeight != height or
+    region.hostGrow != grow or region.hostShrink != shrink or
+    region.hostLimits != limits
+  if not changed: return
+  region.hosted = true
+  region.hostViewport = viewport
+  region.hostWidth = width
+  region.hostHeight = height
+  region.hostGrow = grow
+  region.hostShrink = shrink
+  region.hostLimits = limits
+  if not region.running and region.measured:
+    rt.measureRegion(slot)
+    region.relayout = true
+
+func currentViewport*(rt: Runtime): Rect =
+  ## The viewport the currently-building region believes in: a hosted
+  ## region's canvas rect, otherwise the window viewport.
+  if rt.current >= 0 and rt.current < rt.regions.len and
+      rt.regions[rt.current].hosted:
+    rt.regions[rt.current].hostViewport
+  else:
+    rt.layout.viewport
 
 proc scrollMetrics*(rt: Runtime; id: WidgetId): tuple[offset, content, page: float32] =
   let slot = rt.slotOf(id)
@@ -653,6 +763,7 @@ proc remeasureLayout(rt: var Runtime) =
 
 proc beginFrame*(rt: var Runtime; viewport: Rect; fontSize: float32) =
   rt.ensureRoot()
+  rt.ensureAnimConfig()
   rt.clock.tick()
   rt.layout.beginFrame(viewport, fontSize)
   let key = (viewport, fontSize)
@@ -884,6 +995,8 @@ proc clipFor(rt: Runtime; slot: int; bounds: Rect): tuple[on: bool, area: Rect] 
   let host = rt.owners.getOrDefault(rt.regions[slot].anchor, rt.regions[slot].parent)
   if host >= 0 and host != slot and not rt.regions[slot].floating and rt.regions[host].clipped:
     result = (true, rt.regions[host].clip)
+  if rt.regions[slot].hosted:
+    result = (true, if result.on: intersect(result.area, bounds) else: bounds)
   if rt.regions[slot].scrolled:
     result = (true, if result.on: intersect(result.area, bounds) else: bounds)
 
@@ -894,6 +1007,12 @@ proc needsPlaced(rt: Runtime; slot: int; bounds: Rect): bool =
 
 proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect) =
   template region: untyped = rt.regions[slot]
+  if region.hosted and region.hostViewport != bounds:
+    region.hostViewport = bounds
+    if region.measured:
+      rt.measureRegion(slot)
+    region.relayout = true
+    rt.markDirty(slot, Resized)
   let clip = rt.clipFor(slot, bounds)
   if clip.on != region.clipped or (clip.on and clip.area != region.clip):
     region.clipped = clip.on

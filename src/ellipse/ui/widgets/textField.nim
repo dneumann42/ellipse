@@ -1,7 +1,7 @@
 import ./[context, editing]
 
-widget focusable TextField(ui: var WidgetUi, value: var string, placeholder = "",
-                           width = 300'f32) -> WidgetNode:
+widget TextField(ui: var WidgetUi, value: var string, placeholder = "",
+                           width = 300'f32) -> WidgetNode {.Focusable.}:
   emits TextChanged
   emits TextCommitted
   let edit = ui.editField(id, value, false)

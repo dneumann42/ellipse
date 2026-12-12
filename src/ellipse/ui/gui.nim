@@ -1,6 +1,6 @@
 import std/[monotimes, options, times]
-import ./[widgetDsl, runtime]
-export widgetDsl, runtime
+import ./[widgetDsl, runtime, animation]
+export widgetDsl, runtime, animation
 
 type
   Gui* = object
@@ -113,6 +113,20 @@ proc `debug=`*(gui: var Gui; on: bool) =
 proc wakeAt*(gui: var Gui; time: MonoTime) = gui.runtime.wakeAt(time)
 
 proc wakeIn*(gui: var Gui; delay: Duration) = gui.runtime.wakeIn(delay)
+
+proc wakeNextFrame*(gui: var Gui) = gui.runtime.wakeNextFrame()
+
+proc animationSpeed*(gui: var Gui): float32 = gui.runtime.animationSpeed()
+
+proc setAnimationSpeed*(gui: var Gui; speed: float32) =
+  gui.runtime.setAnimationSpeed(speed)
+
+proc animationsEnabled*(gui: var Gui): bool = gui.runtime.animationsEnabled()
+
+proc setAnimationsEnabled*(gui: var Gui; on: bool) =
+  gui.runtime.setAnimationsEnabled(on)
+
+proc animationDt*(gui: var Gui): float32 = gui.runtime.animationDt()
 
 proc frameWanted*(gui: var Gui): bool = gui.runtime.frameWanted()
 

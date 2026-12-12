@@ -191,6 +191,38 @@ widget VolumeField(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     NumberField(widgetId("controls/volume"), ui, "controls/volume", value, 0.05, 0.0, 1.0)
   Labeled(ui, "Volume", field)
 
+widget AnimSpeedField(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.animSpeed
+  let before = g.animSpeed.value
+  let field = g.animSpeed.bound(speed):
+    NumberField(widgetId("controls/animspeed"), ui, "controls/animspeed",
+                speed, 0.25, 0.25, 4.0)
+  if g.animSpeed.value != before:
+    ui.gui.setAnimationSpeed(g.animSpeed.value.float32)
+    g.note("Animation speed " & $g.animSpeed.value & "x")
+  Labeled(ui, "Animation speed", field)
+
+widget AnimDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.animOn, g.animSpeed
+  ui.gui.setAnimationSpeed(g.animSpeed.value.float32)
+  var on = g.animOn.value
+  let boxId = widgetId("controls/anim/box")
+  let x = ui.animFloat(widgetId("controls/anim/x"),
+    if on: 250'f32 else: 6'f32, stiffness = 240, damping = 31, parent = boxId)
+  let ink = ui.animColor(widgetId("controls/anim/ink"),
+    if on: ui.theme.accent else: ui.theme.muted, parent = boxId)
+  var fired = false
+  let toggle = ui.action(widgetId("controls/anim/toggle"),
+    if on: "Bounce back" else: "Bounce there", fired)
+  if fired:
+    on = not on
+    g.animOn := on
+  ui.gui.build:
+    column(gap = 8'px):
+      box(boxId, width = 300'px, height = 44'px, id = boxId):
+        PaintCircle(fill: ink, area: localArea(rect(x, 8, 28, 28)))
+      toggle
+
 widget MixSummary(ui: var WidgetUi, g: Gallery) -> WidgetNode:
   watches g.quantity, g.volume
   ui.hint(&"{g.quantity.value} × {g.volume.value:.2f} = {float(g.quantity.value) * g.volume.value:.2f}")
@@ -213,13 +245,26 @@ widget ControlsPage(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     row(gap = 16'px, align = AlignStart):
       QuantityField(ui, g)
       VolumeField(ui, g)
+  let animation = ui.gui.build:
+    row(gap = 16'px, align = AlignStart):
+      AnimDemo(ui, g)
+      AnimSpeedField(ui, g)
   ui.gui.build:
     column(gap = 10'px):
-      Section(ui, "Toggles", [toggles])
-      Section(ui, "Shared counter", [counter,
-        ui.hint("The header badge and the Overview card watch the same value.")])
-      Section(ui, "Dropdowns", [dropdowns, RendererSummary(ui, g)])
-      Section(ui, "Numbers", [numbers, MixSummary(ui, g)])
+      Section(ui, "Toggles"):
+        toggles
+      Section(ui, "Animation"):
+        animation
+        ui.hint("The dot springs and its colour lerps while the speed scales every animation (cursors included).")
+      Section(ui, "Shared counter"):
+        counter
+        ui.hint("The header badge and the Overview card watch the same value.")
+      Section(ui, "Dropdowns"):
+        dropdowns
+        RendererSummary(ui, g)
+      Section(ui, "Numbers"):
+        numbers
+        MixSummary(ui, g)
 
 widget NameField(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.artistName
@@ -248,12 +293,35 @@ widget NotesStats(ui: var WidgetUi, g: Gallery) -> WidgetNode:
   ui.hint(plural(text.splitWhitespace.len, "word") & " · " & plural(text.countLines, "line") &
     " · " & plural(text.len, "byte"))
 
+widget TreeDemoView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.treeInfo
+  var nodes: seq[WidgetNode] = @[]
+  if not g.tree.isNil:
+    nodes.add TreeEditor(widgetId("text/tree"), ui, g.tree, width = 640,
+                         height = 260)
+    var info = cursorSummary(g.tree)
+    if g.tree.message.len > 0:
+      info &= "  ·  " & g.tree.message
+    if info != g.treeInfo.value:
+      g.treeInfo := info
+  nodes.add ui.hint("Type anywhere: arrows and Ctrl-F/B/P/N move the caret " &
+    "through the text; Ctrl+O opens a line above (pending until it parses), " &
+    "Ctrl+Alt+U/D/N/P move over the nesting, Ctrl+K kills a subtree.")
+  nodes.add ui.hint("Cursor: " & g.treeInfo.value)
+  column(nodes, gap = 6'px)
+
 widget TextPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   ui.gui.build:
     column(gap = 10'px):
-      Section(ui, "A field and the label that watches it", [NameField(ui, g), Greeting(ui, g)])
-      Section(ui, "Derived counts", [NotesField(ui, g), NotesStats(ui, g),
-        ui.hint("Emacs keys work: Ctrl+A/E, Alt+B/F, Ctrl+K/U/W, Ctrl+Y.")])
+      Section(ui, "A field and the label that watches it"):
+        NameField(ui, g)
+        Greeting(ui, g)
+      Section(ui, "Derived counts"):
+        NotesField(ui, g)
+        NotesStats(ui, g)
+        ui.hint("Emacs keys work: Ctrl+A/E, Alt+B/F, Ctrl+K/U/W, Ctrl+Y.")
+      Section(ui, "Tree editor (Markdown)"):
+        TreeDemoView(ui, g)
 
 widget FilterBar(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.filter, g.category
@@ -391,10 +459,13 @@ widget LivePageView(ui: var WidgetUi) -> WidgetNode:
       HoverCard(ui, "live/d", "Delta")
   ui.gui.build:
     column(gap = 10'px):
-      Section(ui, "Islands run alone", [timers,
-        ui.hint("The clock and ticker re-run on their own timers; nothing around them runs.")])
-      Section(ui, "Live data, four times a second", [Sparkline(ui)])
-      Section(ui, "Hover re-runs one card", [cards])
+      Section(ui, "Islands run alone"):
+        timers
+        ui.hint("The clock and ticker re-run on their own timers; nothing around them runs.")
+      Section(ui, "Live data, four times a second"):
+        Sparkline(ui)
+      Section(ui, "Hover re-runs one card"):
+        cards
 
 widget MembersTable(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.members
@@ -442,9 +513,12 @@ widget DialogLaunchers(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
 widget TeamPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   ui.gui.build:
     column(gap = 10'px):
-      Section(ui, "Dialogs are state", [DialogLaunchers(ui, g), AnswerLine(ui, g),
-        ui.hint("Each dialog is a watched value; the modal appears because a widget watches it.")])
-      Section(ui, "Team", [MembersTable(ui, g)])
+      Section(ui, "Dialogs are state"):
+        DialogLaunchers(ui, g)
+        AnswerLine(ui, g)
+        ui.hint("Each dialog is a watched value; the modal appears because a widget watches it.")
+      Section(ui, "Team"):
+        MembersTable(ui, g)
 
 const
   symbolLines = ["✓ done   ✗ failed   ⚠ warning   ⚙ settings   ★ starred   ♥ liked",
@@ -523,12 +597,21 @@ widget ScrollContent(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
       QuantityField(ui, g)
   ui.gui.build:
     column(gap = 10'px, padding = 4'px):
-      Section(ui, "Controls inside the scroll area", [toggles, Counter(ui, g), pickers, NameField(ui, g),
-        ui.hint("The dropdown opens above the clip; hidden controls ignore the pointer.")])
-      Section(ui, "A table with its own scrollbar", [InventoryTable(ui, g)])
-      Section(ui, "A scroll area inside a scroll area", [NestedList(ui, g), ScrollReadout(ui, "scroll/nested")])
-      Section(ui, "Symbols and sizes", [SymbolSampler(ui)])
-      Section(ui, "Rows that each watch their own star", [starRows])
+      Section(ui, "Controls inside the scroll area"):
+        toggles
+        Counter(ui, g)
+        pickers
+        NameField(ui, g)
+        ui.hint("The dropdown opens above the clip; hidden controls ignore the pointer.")
+      Section(ui, "A table with its own scrollbar"):
+        InventoryTable(ui, g)
+      Section(ui, "A scroll area inside a scroll area"):
+        NestedList(ui, g)
+        ScrollReadout(ui, "scroll/nested")
+      Section(ui, "Symbols and sizes"):
+        SymbolSampler(ui)
+      Section(ui, "Rows that each watch their own star"):
+        starRows
 
 widget ScrollPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   let header = ui.gui.build:

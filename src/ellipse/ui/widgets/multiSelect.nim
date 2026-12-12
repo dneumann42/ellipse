@@ -2,9 +2,9 @@ import ./[context, checkbox, popover]
 
 type Selection* = set[0..63]
 
-widget focusable MultiSelect(ui: var WidgetUi, key: string, labels: openArray[string],
+widget MultiSelect(ui: var WidgetUi, key: string, labels: openArray[string],
                               selection: var Selection, placeholder = "None selected",
-                              width = 250'f32) -> WidgetNode:
+                              width = 250'f32) -> WidgetNode {.Focusable.}:
   ## A multiple-choice dropdown. The checkboxes float under the field and
   ## stay open while toggling; a click off both, or Escape, closes them.
   emits Picked

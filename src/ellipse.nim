@@ -1,6 +1,6 @@
 import std/os
-import ellipse/[applications]
-export applications
+import ellipse/[applications, resources]
+export applications, resources
 
 when isMainModule:
   discard
