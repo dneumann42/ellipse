@@ -177,7 +177,7 @@ proc closeMenu(ui: var WidgetUi) =
   ui.subMenu = WidgetId()
 
 widget MenuTree(ui: var WidgetUi, key: string, title: string,
-                items: openArray[MenuItem]) -> WidgetNode {.Container.}:
+                items: openArray[MenuItem], height = 36'px) -> WidgetNode {.Container.}:
   emits MenuPicked
   let id = widgetId(key)
   let popKey = childId(key, "pop")
@@ -261,14 +261,14 @@ widget MenuTree(ui: var WidgetUi, key: string, title: string,
     else: theme.field, parent = id)
   let ink = if open: theme.onAccent else: theme.text
   ui.gui.build:
-    box(id, id = id, width = px(ui.font.textWidth(title, 16) + 24), height = 36'px,
+    box(id, id = id, width = px(ui.font.textWidth(title, 16) + 24), height = height,
         shrink = 0):
       fill(bg)
       outline(ui.controlBorder(id))
       ui.textPaint(title, 16, ink)
 
 widget Menu(ui: var WidgetUi, key: string, title: string,
-            items: openArray[string]) -> WidgetNode {.Container.}:
+            items: openArray[string], height = 36'px) -> WidgetNode {.Container.}:
   ## `MenuTree` with items given as strings (see `menuItems`).
   emits MenuPicked
-  MenuTree(ui, key, title, menuItems(items))
+  MenuTree(ui, key, title, menuItems(items), height = height)

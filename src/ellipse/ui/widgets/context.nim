@@ -1,6 +1,6 @@
 ## Shared state for immediate-mode controls, scoped to one UI surface.
 
-import std/[algorithm, hashes, macros, monotimes, options, tables, unicode]
+import std/[algorithm, hashes, macros, monotimes, options, tables, times, unicode]
 import bumpy, chroma
 import ../[gui, watched]
 import ./font
@@ -27,11 +27,21 @@ type
     pressedNow*, releasedNow*, heldInside*: bool
     focused*, gainedFocus*, lostFocus*, activated*: bool
 
+  PointerButton* = enum
+    pbNone = 0
+    pbLeft = 1
+    pbMiddle = 2
+    pbRight = 3
+    pbOther = 4
+
   WidgetInput* = object
     pointer*: Vec2
     pressed*: Option[Vec2]
     pointerReleased*: Option[Vec2]
-    held*: bool
+    pressedButton*: PointerButton ## button that went down this frame
+    releasedButton*: PointerButton ## button that went up this frame
+    held*: bool ## left button held; pressed/pointerReleased track left only
+    middleHeld*: bool ## middle button held, tracked separately from held
     wheel*: Vec2
     keys*: seq[KeyEvent]       ## key-downs this frame; text rides along as Text
     released*: seq[KeyEvent]
@@ -83,6 +93,16 @@ type
 
   IslandBody* = proc(ui: var WidgetUi): WidgetNode {.closure.}
 
+  TooltipBody* = proc(ui: var WidgetUi): WidgetNode {.closure.}
+    ## Lazy tooltip contents: built only while the tooltip is shown,
+    ## so an arbitrary widget tree can live in a tip without paying
+    ## (or registering focus/hover) while it is hidden.
+
+  TooltipEntry* = object
+    body*: TooltipBody
+    since*: MonoTime  ## when the anchor was first hovered
+    seq*: int         ## registration order; the last due tip wins
+
   AnimEntry[T] = object
     parent: WidgetId    ## owning widget, for pruning; zero = keep
     anim: Animated[T]
@@ -108,11 +128,26 @@ type
     rectAnims: Table[WidgetId, AnimEntry[bumpy.Rect]]
     fadeSeen: Table[WidgetId, int]
     numberValues*: Table[WidgetId, string]
+    pickerHues*: Table[WidgetId, float32]
+      ## Last chromatic hue (degrees) per color picker, so raising
+      ## the saturation of a grey keeps the hue it had (see colorPicker).
     pointerUsed*: bool
+    tabClaimed*: bool
+      ## Set by a focused widget (e.g. the tree editor while its
+      ## completion popup is open) to keep Tab from traversing focus;
+      ## the widget clears it when it no longer claims Tab. Read in
+      ## beginWidgets, so a claim takes effect from the next frame.
     menuKeysDone*: bool
     messages*: seq[MessageRequest]
     messageSerial*: int
     toasts*: seq[ToastNote]
+    tips*: Table[WidgetId, TooltipEntry]
+      ## Live tooltip registrations by anchor (see widgets/tooltip).
+    tipSeq*: int
+      ## Registration counter, so overlapping tips resolve last-wins.
+    tipDelay*: Duration
+      ## Hover delay before a tooltip shows; zero is instant. The GUI
+      ## plugin installs `defaultTipDelay` (450ms) on load.
     routed: bool
     seen: bool
     lastTheme: WidgetTheme
@@ -133,6 +168,24 @@ proc pressed*(input: var TrackedInput): Option[Vec2] =
 proc held*(input: var TrackedInput): bool =
   input.reads.incl HeldAny
   input.state.held
+
+proc pressedButton*(input: var TrackedInput): PointerButton =
+  input.reads.incl PressAny
+  input.state.pressedButton
+
+proc releasedButton*(input: var TrackedInput): PointerButton =
+  input.reads.incl PressAny
+  input.state.releasedButton
+
+proc middleHeld*(input: var TrackedInput): bool =
+  input.reads.incl HeldAny
+  input.state.middleHeld
+
+func pointerHeld*(ui: WidgetUi): bool =
+  ## The raw held state, without noting a HeldAny interest — for
+  ## checks that must not make their region re-run on every press
+  ## (tooltip suppression while dragging).
+  ui.input.state.held
 
 proc pointerReleased*(input: var TrackedInput): Option[Vec2] =
   input.reads.incl PressAny
@@ -373,7 +426,7 @@ func hasText(input: WidgetInput): bool =
 proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
   ui.gui.runtime.route(RouteInput(pointer: input.pointer, pressed: input.pressed,
     pointerReleased: input.pointerReleased,
-    held: input.held, wheel: input.wheel != vec2(0, 0),
+    held: input.held or input.middleHeld, wheel: input.wheel != vec2(0, 0),
     keys: input.keys.len + input.released.len,
     text: input.hasText, focusBefore: ui.gui.focusedId))
   ui.routed = true
@@ -416,7 +469,7 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   for key in input.keys:
     case key.kind
     of Tab:
-      if not key.ctrl and not key.alt:
+      if not key.ctrl and not key.alt and not ui.tabClaimed:
         ui.gui.applyFocusInput([if key.shift: FocusPrevious else: FocusNext])
     of Enter:
       ui.gui.applyFocusInput([FocusActivate])
@@ -428,7 +481,7 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   else:
     ui.gui.runtime.route(RouteInput(pointer: input.pointer, pressed: input.pressed,
       pointerReleased: input.pointerReleased,
-      held: input.held, wheel: input.wheel != vec2(0, 0),
+      held: input.held or input.middleHeld, wheel: input.wheel != vec2(0, 0),
       keys: input.keys.len + input.released.len,
       text: input.hasText, focusBefore: focusBefore))
   ui.routed = false
@@ -462,6 +515,13 @@ proc clicked*(ui: var WidgetUi; id: WidgetId): bool =
     return true
 
 proc activated*(ui: var WidgetUi; id: WidgetId): bool =
+  ## Consults the per-frame interaction cache first: an Interactive
+  ## widget (Button) has already sampled this id via `interactionOf`
+  ## and consumed the press (`pointerUsed`), so a direct `clicked`
+  ## re-check would wrongly report false. Checking the cache keeps
+  ## `Button(...); if ui.activated(id): ...` working.
+  if ui.interactionCache.hasKey(id):
+    return ui.interactionCache[id].activated
   ui.clicked(id) or keyActivated(id)
 
 proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): InteractionState =

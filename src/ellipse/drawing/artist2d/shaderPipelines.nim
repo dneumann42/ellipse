@@ -1,6 +1,8 @@
 const
   builtinVertex = staticRead("shaders/basic.vert.spv")
   builtinFragment = staticRead("shaders/basic.frag.spv")
+  sdfVertex = staticRead("shaders/sdf.vert.spv")
+  sdfFragment = staticRead("shaders/sdf.frag.spv")
 
 proc compileStage(artist: Artist2D; code: string; stage: GPUShaderStage;
                   uniforms, samplers: uint32): GPUShader =

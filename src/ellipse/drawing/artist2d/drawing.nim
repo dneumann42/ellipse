@@ -75,7 +75,10 @@ proc drawMesh*(artist: Artist2D; vertices: openArray[Vertex2D]; indices: openArr
 
 proc fillRect*(artist: Artist2D; rect: bumpy.Rect; color: chroma.Color; options = DrawOptions()) =
   if not (rect.w > 0 and rect.h > 0): return
-  artist.emitShape(rect.corners, quadIndices, rect, color, options)
+  if artist.sdfEligible(options):
+    artist.fillRoundedRectSdf(rect, 0, color, options)
+  else:
+    artist.emitShape(rect.corners, quadIndices, rect, color, options)
 
 proc fillTriangle*(artist: Artist2D; a, b, c: Vec2; color: chroma.Color; options = DrawOptions()) =
   let points = [a, b, c]
@@ -96,7 +99,10 @@ proc strokePolygon*(artist: Artist2D; points: Polygon; color: chroma.Color;
 proc strokeRect*(artist: Artist2D; rect: bumpy.Rect; color: chroma.Color; thickness = 1'f32;
                  options = DrawOptions()) =
   if not (rect.w > 0 and rect.h > 0): return
-  artist.strokePath(rect.corners, true, thickness, color, options)
+  if artist.sdfEligible(options):
+    artist.strokeRoundedRectSdf(rect, 0, thickness, color, options)
+  else:
+    artist.strokePath(rect.corners, true, thickness, color, options)
 
 proc strokeTriangle*(artist: Artist2D; a, b, c: Vec2; color: chroma.Color;
                      thickness = 1'f32; options = DrawOptions()) =
@@ -113,6 +119,9 @@ proc fillEllipse*(artist: Artist2D; center, radius: Vec2; color: chroma.Color;
                   options = DrawOptions()) =
   artist.requireFrame()
   if not (radius.x > 0 and radius.y > 0): return
+  if artist.sdfEligible(options):
+    artist.fillEllipseSdf(center, radius, color, options)
+    return
   artist.ellipsePath(center, radius, 0, float32(TAU), true)
   artist.convexFan(artist.path, ellipseBounds(center, radius), color, options)
 
@@ -120,6 +129,9 @@ proc strokeEllipse*(artist: Artist2D; center, radius: Vec2; color: chroma.Color;
                     thickness = 1'f32; options = DrawOptions()) =
   artist.requireFrame()
   if not (radius.x > 0 and radius.y > 0): return
+  if artist.sdfEligible(options):
+    artist.strokeEllipseSdf(center, radius, thickness, color, options)
+    return
   artist.ellipsePath(center, radius, 0, float32(TAU), true)
   artist.strokePath(artist.path, true, thickness, color, options)
 
@@ -155,7 +167,9 @@ proc fillRoundedRect*(artist: Artist2D; rect: bumpy.Rect; radius: float32;
                       color: chroma.Color; options = DrawOptions()) =
   artist.requireFrame()
   if not (rect.w > 0 and rect.h > 0): return
-  if radius <= 0: artist.fillRect(rect, color, options)
+  if artist.sdfEligible(options):
+    artist.fillRoundedRectSdf(rect, radius, color, options)
+  elif radius <= 0: artist.fillRect(rect, color, options)
   else:
     artist.roundedPath(rect, radius)
     artist.convexFan(artist.path, rect, color, options)
@@ -164,7 +178,28 @@ proc strokeRoundedRect*(artist: Artist2D; rect: bumpy.Rect; radius: float32;
                         color: chroma.Color; thickness = 1'f32; options = DrawOptions()) =
   artist.requireFrame()
   if not (rect.w > 0 and rect.h > 0): return
-  if radius <= 0: artist.strokeRect(rect, color, thickness, options)
+  if artist.sdfEligible(options):
+    artist.strokeRoundedRectSdf(rect, radius, thickness, color, options)
+  elif radius <= 0: artist.strokeRect(rect, color, thickness, options)
   else:
     artist.roundedPath(rect, radius)
     artist.strokePath(artist.path, true, thickness, color, options)
+
+proc fillRoundedRectShadow*(artist: Artist2D; rect: bumpy.Rect; radius: float32;
+                            blur: float32; color: chroma.Color;
+                            offset = vec2(0'f32, 0'f32);
+                            options = DrawOptions()) =
+  ## Soft shadow of a rounded rect: the silhouette of rect sits at rect
+  ## shifted by offset (logical units) and its alpha falls off over blur
+  ## units on every side, Gaussian-style, so it blends into whatever lies
+  ## beneath. Draw it before the panel it belongs to; the colour carries
+  ## the shadow alpha (typically black at 0.25-0.4). Rotated or
+  ## custom-shader draws cannot sample a falloff and degrade to a hard
+  ## offset silhouette.
+  artist.requireFrame()
+  if not (rect.w > 0 and rect.h > 0): return
+  let shifted = rect(rect.x + offset.x, rect.y + offset.y, rect.w, rect.h)
+  if artist.sdfEligible(options):
+    artist.shadowRoundedRectSdf(shifted, radius, blur, color, options)
+  else:
+    artist.fillRoundedRect(shifted, radius, color, options)

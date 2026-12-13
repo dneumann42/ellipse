@@ -9,9 +9,11 @@ import ./benchmarking/guiTiming
 import ./profiles/gameProfiles
 import ./appdata/applicationData
 import ./scenes as ellipseScenes
+import ./asepriteConform
 import ./serialization/files
+import ./fileDialogs
 
-export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit
+export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs
 
 type
   SDLApplication* = object
@@ -251,6 +253,10 @@ applicationStates:
   var config: ApplicationConfig
 
 template startApplication*(applicationConfig: ApplicationConfig) =
+  block:
+    let ellipseConform = runConformSpritesCommandLine()
+    if ellipseConform.handled:
+      quit(if ellipseConform.success: 0 else: QuitFailure)
   generatePluginContext()
   loadDynamicPlugins()
   try:

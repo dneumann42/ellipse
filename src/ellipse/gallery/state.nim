@@ -10,7 +10,8 @@ export memberform
 
 type
   Page* = enum
-    Overview, Controls, TextPage, DataPage, LivePage, TeamPage, ScrollPage
+    Overview, Controls, TextPage, DataPage, LivePage, TeamPage, ScrollPage,
+    ColorPage
 
   GalleryDialog* = enum
     NoDialog, MemberDialog, AlertDialog, ConfirmDialog, PromptDialog
@@ -49,13 +50,17 @@ type
     activity*: Watched[seq[string]]
     tree*: TreeEditorState
     treeInfo*: Watched[string]
+    pickColor*: Watched[Color]
+    palette*: Watched[Palette]
+    palettePath*: Watched[string]
     inventory*: seq[Item]
     inventoryScroll*, membersScroll*, listScroll*, stripScroll*: ScrollPosition
+    colorScroll*: ScrollPosition
     pageScroll*, nestedScroll*: ScrollPosition
     stars*: seq[Watched[bool]]
 
 const
-  pageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling"]
+  pageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling", "Color"]
   backendNames* = ["OpenGL", "Vulkan", "Software"]
   moduleNames* = ["Render", "Audio", "Input", "Networking", "Logging"]
   themeNames* = ["Classic (system)", "Light", "High contrast", "Warm sepia", "Dark"]
@@ -75,6 +80,8 @@ proc initGallery*(): Gallery =
     selected: watched(-1), order: watched(newSeq[OrderLine]()),
     members: watched(newSeq[Member]()), form: watched(form), dialog: watched(NoDialog),
     folder: watched("Untitled"), answer: watched(""),
+    pickColor: watched(pico8Colors()[11]), palette: watched(pico8Palette()),
+    palettePath: watched("pico8.palette.txt"),
     activity: watched(@["Gallery opened"]), treeInfo: watched(""), tree: nil)
   registerVendoredDrivers()
   let demoDriver = driverForPath("gallery-tree.md")

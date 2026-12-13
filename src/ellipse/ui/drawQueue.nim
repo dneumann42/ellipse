@@ -56,6 +56,11 @@ type
       vertices*: seq[Vertex2D]
       indices*: seq[uint32]
       meshTexture*: Texture2D
+    of PaintRoundedShadow:
+      shadowFill*: Color
+      shadowRadius*: float32
+      shadowBlur*: float32
+      shadowOffset*: Vec2
     of CustomDraw:
       paint*: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) {.closure.}
 
@@ -68,6 +73,10 @@ type
   DrawPlacement* = object
     area*: Rect
     shown*: Rect
+    extent*: Rect
+      ## Paint bounds including bleed past area (a soft shadow reaches
+      ## blur radii beyond its panel). Damage and replay clipping use
+      ## extent; shown stays the clipped area itself.
     rank*: tuple[layer, part: int]
     visible*: bool
     signature*: Hash
@@ -133,11 +142,16 @@ proc clipPlacements*(queue: var DrawQueue; clip: Rect) =
     let y0 = max(p.area.y, clip.y)
     let x1 = min(p.area.x + p.area.w, clip.x + clip.w)
     let y1 = min(p.area.y + p.area.h, clip.y + clip.h)
-    if x1 <= x0 or y1 <= y0:
+    let ex0 = max(p.extent.x, clip.x)
+    let ey0 = max(p.extent.y, clip.y)
+    let ex1 = min(p.extent.x + p.extent.w, clip.x + clip.w)
+    let ey1 = min(p.extent.y + p.extent.h, clip.y + clip.h)
+    if ex1 <= ex0 or ey1 <= ey0:
       p.visible = false
     else:
-      p.shown = rect(x0, y0, x1 - x0, y1 - y0)
-      p.signature = !$(p.signature !& hashRect(p.shown))
+      p.shown = rect(x0, y0, max(x1 - x0, 0'f32), max(y1 - y0, 0'f32))
+      p.extent = rect(ex0, ey0, ex1 - ex0, ey1 - ey0)
+      p.signature = !$(p.signature !& hashRect(p.shown) !& hashRect(p.extent))
 
 proc takePlacements*(queue: var DrawQueue): seq[DrawPlacement] =
   result = move queue.placements
@@ -166,6 +180,44 @@ proc enqueue*(queue: var DrawQueue; bounds: Rect; command: sink DrawCommand) =
 
 proc addChild*(queue: var DrawQueue; child: int) =
   queue.children.add (queue.commands.len, child)
+
+proc insert*(queue: var DrawQueue; at: int; widget: WidgetId;
+             command: sink DrawCommand) =
+  ## Insert a command before the command at index "at", shifting later
+  ## commands and child regions back one slot. For backgrounds whose
+  ## size is only known after their content was built (and entered
+  ## regions in this queue): the background still replays underneath
+  ## that content. Runs are rebuilt from per-command owners so the
+  ## grouping stays exact after the shift.
+  if widget == default(WidgetId):
+    raise newException(ValueError, "draw commands require a widget ID")
+  let at = clamp(at, 0, queue.commands.len)
+  var owners = newSeq[tuple[widget: WidgetId, absolute: bool, bounds: Rect]](
+    queue.commands.len)
+  var first = 0
+  for run in queue.runs:
+    for index in first ..< min(run.stop, owners.len):
+      owners[index] = (run.widget, run.absolute, run.bounds)
+    first = run.stop
+  queue.commands.insert(command, at)
+  if queue.placements.len == owners.len:
+    queue.placements.insert(DrawPlacement(), at)
+  owners.insert((widget, false, Rect()), at)
+  queue.runs.setLen(0)
+  var index = 0
+  while index < owners.len:
+    var stop = index + 1
+    while stop < owners.len and owners[stop].widget == owners[index].widget and
+        owners[stop].absolute == owners[index].absolute and
+        owners[stop].bounds == owners[index].bounds:
+      inc stop
+    queue.runs.add DrawRun(widget: owners[index].widget,
+      absolute: owners[index].absolute, bounds: owners[index].bounds,
+      stop: stop)
+    index = stop
+  for child in queue.children.mitems:
+    if child.at >= at: inc child.at
+  queue.needsLayout = true
 
 iterator items*(queue: DrawQueue): tuple[kind: DrawItemKind, index: int] =
   var next = 0
@@ -257,6 +309,9 @@ proc contentHash(command: DrawCommand): tuple[hash: Hash, volatile: bool] =
   of CustomDraw:
     h = h !& 21
     volatile = true
+  of PaintRoundedShadow(fill, radius, blur, offset):
+    h = h !& 22 !& hashColor(fill) !& hash(radius) !& hash(blur) !&
+      hash((offset.x, offset.y))
   if command.signature != 0:
     h = h !& command.signature
     volatile = false
@@ -290,12 +345,21 @@ proc place*(queue: var DrawQueue; state: LayoutState) =
           if area.w > 0 and area.h > 0:
             placement.area = area
             placement.shown = area
+            placement.extent = area
             placement.visible = true
       case queue.commands[index]
       of OutlineRect(ink, thickness):
         placement.stroke = thickness
       of OutlineRoundedRect(ink, radius, thickness):
         placement.stroke = max(thickness, radius)
+      of PaintRoundedShadow(ink, radius, blur, offset):
+        if placement.visible:
+          let reach = blur * 3 + 4'f32
+          placement.extent = rect(
+            placement.area.x + offset.x - reach,
+            placement.area.y + offset.y - reach,
+            placement.area.w + 2 * reach,
+            placement.area.h + 2 * reach)
       else: discard
       if placement.visible:
         let content = contentHash(queue.commands[index])
@@ -396,6 +460,8 @@ proc paint*(queue: var DrawQueue; index: int; bounds: Rect; artist: Artist2D) =
       queue.meshScratch[i] = vertex
       queue.meshScratch[i].position = vertex.position.inArea(bounds)
     artist.drawMesh(queue.meshScratch, indices, texture, options)
+  of PaintRoundedShadow(fill, radius, blur, offset):
+    artist.fillRoundedRectShadow(bounds, radius, blur, fill, offset, options)
   of CustomDraw(paint):
     let callback = paint
     if callback != nil:

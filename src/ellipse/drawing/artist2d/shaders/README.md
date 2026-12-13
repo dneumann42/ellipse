@@ -30,6 +30,33 @@ Regenerate the embedded binaries from this directory using:
 ```sh
 glslangValidator -V basic.vert -o basic.vert.spv
 glslangValidator -V basic.frag -o basic.frag.spv
+glslangValidator -V sdf.vert -o sdf.vert.spv
+glslangValidator -V sdf.frag -o sdf.frag.spv
 spirv-val basic.vert.spv
 spirv-val basic.frag.spv
+spirv-val sdf.vert.spv
+spirv-val sdf.frag.spv
 ```
+
+## Built-in SDF shader
+
+Axis-aligned rects, rounded rects, ellipses and circles (fills and
+strokes) and soft rounded-rect shadows are drawn with the sdf pair
+instead of polygon triangulation, so their edges get analytic coverage:
+a signed-distance ramp one device pixel wide (fwidth(sd)), which keeps
+integer-aligned edges bit-exact and gives fractional edges a single
+part-covered pixel row at any scale.
+
+The SDF vertex format reuses the basic one: uv carries shape-local
+coordinates (vertex position minus the shape centre, interpolated across
+the quad) and the flat bounds attribute packs the shape from
+shapeGeometry:
+
+- (halfW, halfH, cornerRadius, 0): rounded-rect fill
+- (halfW, halfH, cornerRadius, halfThickness): rounded-rect stroke
+- (halfW, halfH, cornerRadius, -blur): soft shadow (Gaussian falloff)
+- (radiusX, radiusY, -1, ...): ellipse, same mode in the last slot
+
+Rotated, flipped, or custom-shader draws keep the polygon/texture paths.
+fillRoundedRectShadow is the public entry point for soft shadows.
+

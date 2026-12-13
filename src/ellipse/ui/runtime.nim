@@ -736,6 +736,27 @@ proc enterWidget*(rt: var Runtime; label: string; name: uint32; id: WidgetId): R
   let regionId = automaticWidgetId(label, int(key shr 1))
   rt.enterRegion(regionId, onChange(), 0, true)
 
+proc freshId*(rt: var Runtime; label: string): WidgetId =
+  ## A stable anonymous id for the building region: the nth call
+  ## with this label in one run always gets the same id, so layout
+  ## and paint placements key on it across frames.
+  if rt.current < 0 or rt.regions.len == 0:
+    raise newException(ValueError, "fresh IDs require a building GUI frame")
+  let parent = rt.current
+  let name = hash(label).uint32
+  var occurrence = 0
+  var found = false
+  for entry in rt.regions[parent].widgetCounts.mitems:
+    if entry.name == name:
+      occurrence = entry.count
+      inc entry.count
+      found = true
+      break
+  if not found: rt.regions[parent].widgetCounts.add (name, 1)
+  let key = mixKey(mixKey(eventIdentity(rt.regions[parent].id), uint64(name)),
+    uint64(occurrence))
+  automaticWidgetId(label, int(key shr 1))
+
 proc leaveWidget*(rt: var Runtime; entry: RegionEntry;
                   content: sink LayoutNode[WidgetId]): LayoutNode[WidgetId] =
   if entry.slot < 0: return content
@@ -833,6 +854,13 @@ proc paint*(rt: var Runtime; bounds: Rect; command: sink DrawCommand) =
   if rt.current < 0:
     raise newException(ValueError, "begin a GUI frame before building or rendering it")
   rt.regions[rt.current].segment.enqueue(bounds, command)
+
+proc paintAt*(rt: var Runtime; at: int; id: WidgetId; command: sink DrawCommand) =
+  ## Paint before the command at position "at" in the building
+  ## region's segment (see DrawQueue.insert).
+  if rt.current < 0:
+    raise newException(ValueError, "begin a GUI frame before building or rendering it")
+  rt.regions[rt.current].segment.insert(at, id, command)
 
 proc floatLayer*(rt: var Runtime; layer: sink LayerSpec[WidgetId]) =
   if rt.current < 0:
@@ -1094,7 +1122,7 @@ proc damagePlacement(rt: var Runtime; p: DrawPlacement) =
       let part = intersect(strip, p.shown)
       if part.w > 0 and part.h > 0: rt.damage.add part
   else:
-    rt.damage.add p.shown
+    rt.damage.add p.extent
 
 proc diff(rt: var Runtime; previous: openArray[DrawPlacement]; queue: DrawQueue) =
   var aligned = previous.len == queue.len
@@ -1139,7 +1167,7 @@ proc refreshExtent(rt: var Runtime; slot: int) =
     let p = region.segment.placement(i)
     if not p.visible: continue
     region.maxLayer = max(region.maxLayer, p.rank.layer)
-    region.extent = if region.hasExtent: union(region.extent, p.shown) else: p.shown
+    region.extent = if region.hasExtent: union(region.extent, p.extent) else: p.extent
     region.hasExtent = true
 
 proc refreshSubtree(rt: var Runtime; slot: int) =
@@ -1280,7 +1308,7 @@ proc replayItems(rt: var Runtime; slot: int; rank: tuple[layer, part: int];
         rt.replay(item.index, rank, clip, artist)
     of CommandItem:
       let p = rt.regions[slot].segment.placement(item.index)
-      if p.visible and p.rank == rank and (clip.isNone or p.shown.intersects(clip.get)):
+      if p.visible and p.rank == rank and (clip.isNone or p.extent.intersects(clip.get)):
         rt.regions[slot].segment.paint(item.index, artist)
 
 proc replay(rt: var Runtime; slot: int; rank: tuple[layer, part: int];

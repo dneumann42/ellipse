@@ -57,7 +57,7 @@ type
     windowFormat: GPUTextureFormat
     textures: Table[pointer, Texture2D]
     shaders: Table[pointer, Shader2D]
-    builtin: Shader2D
+    builtin, builtinSdf: Shader2D
     white: Texture2D
     samplers: array[FilterMode, ptr GPUSampler]
     vertices: seq[Vertex2D]

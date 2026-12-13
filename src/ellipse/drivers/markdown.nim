@@ -344,4 +344,16 @@ proc registerMarkdownDriver*() =
   d.render = proc(n: Node): string {.closure.} =
     result = renderMarkdown(n)
   d.highlightQuery = MarkdownHighlightQuery
+  d.complete = proc(ctx: CompletionContext): seq[CompletionItem] {.closure.} =
+    if ctx.slot == skStatement:
+      result.add CompletionItem(label: "# heading", kind: ckForm,
+        detail: "form", insertText: "# heading", caretOffset: 2, boost: 50)
+      result.add CompletionItem(label: "## heading", kind: ckForm,
+        detail: "form", insertText: "## heading", caretOffset: 3, boost: 45)
+      result.add CompletionItem(label: "- item", kind: ckForm,
+        detail: "form", insertText: "- item", caretOffset: 2, boost: 40)
+      result.add CompletionItem(label: "code block", kind: ckForm,
+        detail: "form",
+        insertText: "\x60\x60\x60\n\n\x60\x60\x60",
+        caretOffset: 4, boost: 35)
   registerDriver(d)

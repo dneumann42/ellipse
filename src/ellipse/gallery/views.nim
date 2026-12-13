@@ -20,6 +20,15 @@ proc link(ui: var WidgetUi; id: WidgetId; label: string; fired: var bool): Widge
       hit = true
   if hit: fired = true
 
+proc iconAction(ui: var WidgetUi; g: var Gallery; id: WidgetId;
+                glyph: IconGlyph; label: string; shortcut = ""): WidgetNode =
+  var hit = false
+  result = IconButton(id, ui, glyph):
+    event Pressed:
+      hit = true
+  result = result.tip(ui, label, shortcut = shortcut)
+  if hit: g.note(label & " icon pressed")
+
 proc hint(ui: var WidgetUi; text: string): WidgetNode =
   Label(ui, text, size = 14, muted = true, height = 22)
 
@@ -188,7 +197,10 @@ widget QuantityField(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
 widget VolumeField(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.volume
   let field = g.volume.bound(value):
-    NumberField(widgetId("controls/volume"), ui, "controls/volume", value, 0.05, 0.0, 1.0)
+    row([Slider(widgetId("controls/volume/slider"), ui, "controls/volume/slider",
+                value, 0.0, 1.0, 0.05).withSizing(grow = 1),
+         NumberField(widgetId("controls/volume"), ui, "controls/volume",
+                     value, 0.05, 0.0, 1.0)], gap = 8'px)
   Labeled(ui, "Volume", field)
 
 widget AnimSpeedField(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
@@ -249,6 +261,30 @@ widget ControlsPage(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     row(gap = 16'px, align = AlignStart):
       AnimDemo(ui, g)
       AnimSpeedField(ui, g)
+  let iconButtons = ui.gui.build:
+    row(gap = 8'px, align = AlignCenter):
+      iconAction(ui, g, widgetId("gallery/icons/save"), iconSave, "Save", "Ctrl+S")
+      iconAction(ui, g, widgetId("gallery/icons/undo"), iconUndo, "Undo", "Ctrl+Z")
+      iconAction(ui, g, widgetId("gallery/icons/redo"), iconRedo, "Redo", "Ctrl+Y")
+      iconAction(ui, g, widgetId("gallery/icons/star"), iconStar, "Starred")
+  let iconInline = Button(widgetId("gallery/icons/inline-save"), ui,
+                          "Save " & iconSave)
+  let iconSizes = ui.gui.build:
+    row(gap = 16'px, align = AlignCenter):
+      Icon(ui, iconHeart, size = 16)
+      Icon(ui, iconHeart, size = 24)
+      Icon(ui, iconHeart, size = 36)
+  let tipButton = Button(widgetId("gallery/tip/save"), ui, "Save").tip(
+    ui, "Save the world\nYour palette travels with the file.",
+    shortcut = "Ctrl+S")
+  let tipSwatch = ui.gui.build:
+    box(widgetId("gallery/tip/swatch"), id = widgetId("gallery/tip/swatch"),
+        width = 36'px, height = 28'px, shrink = 0):
+      fill(ui.theme.danger, 4)
+  ui.withTip(widgetId("gallery/tip/swatch")):
+    column([Label(ui, "A swatch tip", size = 13, height = 21),
+            Label(ui, "Any widget tree can be a tip.", size = 13,
+                  height = 21, muted = true)], gap = 4'px)
   ui.gui.build:
     column(gap = 10'px):
       Section(ui, "Toggles"):
@@ -265,6 +301,13 @@ widget ControlsPage(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
       Section(ui, "Numbers"):
         numbers
         MixSummary(ui, g)
+      Section(ui, "Icons"):
+        row([iconButtons, iconInline, iconSizes], gap = 24'px,
+            align = AlignCenter)
+        ui.hint("Lucide icons, vendored under ISC: inline in labels via & iconName, fitted into boxes by Icon and IconButton.")
+      Section(ui, "Tooltips"):
+        row([tipButton, tipSwatch], gap = 16'px, align = AlignCenter)
+        ui.hint("Hover a control: text tips, shortcut chips and lazy widget trees.")
 
 widget NameField(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.artistName
@@ -625,6 +668,87 @@ widget ScrollPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
       header
       area
 
+widget ColorPreview(ui: var WidgetUi, g: Gallery) -> WidgetNode:
+  watches g.pickColor
+  let ink = quantize8(g.pickColor.value)
+  let theme = ui.theme
+  let command = CustomDraw(
+    signature: hash((int(ink.r * 255), int(ink.g * 255), int(ink.b * 255),
+      int(ink.a * 255), theme.field.r, theme.border.r, theme.text.r)),
+    paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
+      artist.paintCheckerboard(bounds, theme.field, theme.border)
+      let poly = @[vec2(bounds.x + 30, bounds.y + bounds.h - 24),
+                   vec2(bounds.x + 120, bounds.y + 24),
+                   vec2(bounds.x + 210, bounds.y + bounds.h - 24)]
+      artist.fillPolygon(poly, ink)
+      artist.strokePolygon(poly, theme.text, 2'f32)
+      artist.fillCircle(circle(vec2(bounds.x + bounds.w - 80, bounds.y + 56),
+                               30'f32), ink)
+      artist.strokeCircle(circle(vec2(bounds.x + bounds.w - 80, bounds.y + 56),
+                                 30'f32), theme.text, 2'f32))
+  ui.gui.build:
+    box(widgetId("color/preview"), id = widgetId("color/preview"),
+        width = 420'px, height = 150'px, shrink = 0):
+      command
+
+widget ColorReadout(ui: var WidgetUi, g: Gallery) -> WidgetNode:
+  watches g.pickColor
+  let ink = quantize8(g.pickColor.value)
+  let okl = srgbToOklch(ink)
+  let lum = relativeLuminance(ink)
+  let vsWhite = 1.05'f32 / (lum + 0.05'f32)
+  let vsBlack = (lum + 0.05'f32) / 0.05'f32
+  let textInk = if vsWhite >= vsBlack: "white" else: "black"
+  column([
+    Label(ui, &"Hex {formatHex(ink)} - Oklch L {okl.l * 100:.1f}% C {okl.c:.3f} h {okl.h:.0f} deg"),
+    ui.hint(&"Relative luminance {lum:.3f} - text on this color reads best in {textInk} (contrast {max(vsWhite, vsBlack):.1f}:1)")],
+    gap = 2'px)
+
+widget PaletteFileBar(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.palettePath
+  let field = g.palettePath.bound(path):
+    TextField(widgetId("color/palette-path"), ui, path, "Palette file", width = 280)
+  var save, load = false
+  let saveButton = ui.action(widgetId("color/palette-save"), "Save palette", save)
+  let loadButton = ui.action(widgetId("color/palette-load"), "Load palette", load)
+  if save:
+    try:
+      discard savePaletteToFile(g.palette.value, g.palettePath.value)
+      g.note("Palette saved to " & g.palettePath.value)
+    except IOError as error:
+      g.note("Palette save failed: " & error.msg)
+  if load:
+    let (ok, loaded, error) = tryLoadPalette(g.palettePath.value)
+    if ok:
+      g.palette := loaded
+      g.note("Palette loaded from " & g.palettePath.value)
+    else:
+      g.note("Palette load failed: " & error)
+  row([field, saveButton, loadButton], gap = 8'px, align = AlignCenter)
+
+widget ColorPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.pickColor, g.palette
+  var ink = g.pickColor.value
+  var pal = g.palette.value
+  let picker = ColorPicker(ui, "color/picker", ink, pal)
+  if ink != g.pickColor.value:
+    g.pickColor := ink
+  if pal != g.palette.value:
+    g.palette := pal
+  ui.scrollArea("color/page", g.colorScroll, 820, 560):
+    ui.gui.build:
+      column(gap = 10'px, padding = 4'px):
+        Section(ui, "Color picker"):
+          picker
+          ui.hint("Win98 Paint layout: click a swatch to pick it, Alt+click stores the current color in that slot, Add color appends it.")
+        ui.hint("The square is Saturation by Luminance (HSL) at the current hue: drag in the square for Sat/Lum, drag the rainbow strip for Hue -- or type Hue/Sat/Lum, Red/Green/Blue or Hex. Alpha keeps its slider.")
+        Section(ui, "Preview"):
+          ColorPreview(ui, g)
+          ColorReadout(ui, g)
+        Section(ui, "Palette file"):
+          PaletteFileBar(ui, g)
+          ui.hint("Plain text, one #RRGGBB per line (alpha as #RRGGBBAA). The default palette is PICO-8.")
+
 widget PageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.page
   let page = case g.page.value
@@ -635,6 +759,7 @@ widget PageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     of LivePage: LivePageView(ui)
     of TeamPage: TeamPageView(ui, g)
     of ScrollPage: ScrollPageView(ui, g)
+    of ColorPage: ColorPageView(ui, g)
   ui.gui.build:
     column(grow = 1):
       page
@@ -714,7 +839,7 @@ widget Shortcuts(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
         g.count := g.count.value - 1
         g.note("Count changed to " & $g.count.value)
       else: discard
-    if stroke.alt and stroke.kind == Letter and stroke.ch in {'1' .. '7'}:
+    if stroke.alt and stroke.kind == Letter and stroke.ch in {'1' .. '8'}:
       g.page := Page(ord(stroke.ch) - ord('1'))
   WidgetNode()
 

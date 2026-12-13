@@ -9,7 +9,7 @@ srcDir        = "src"
 
 # Dependencies
 
-requires "nim >= 2.4.2"
+requires "nim >= 2.4.3"
 requires "plugnim"
 requires "sdl3 >= 1.1"
 requires "vmath >= 3.0.0"
@@ -40,5 +40,14 @@ task lifecycleTest, "Run multi-process unload/reload lifecycle phases":
 task resourcesTest, "Check the resource manager, packs, async loading and fonts":
   exec "nim c -r -o:bin/testResources tests/testResources.nim"
 
+task colorPickerTest, "Check palettes, color math, the slider and the color picker":
+  exec "nim c -r -o:bin/testColorPicker tests/testColorPicker.nim"
+
 task resourcesTextureTest, "Check Texture2D loading and sprite rendering (needs a GPU)":
   exec "nim c -r -o:bin/testResourcesTexture2d tests/testResourcesTexture2d.nim"
+
+task iconFontTest, "Check icon-font faces, PUA resolution and the vendored Lucide set (headless)":
+  exec "nim c -r -o:bin/testIconFont tests/testIconFont.nim"
+
+task asepriteTest, "Check the Aseprite loader and Texture2D loading (needs a GPU)":
+  exec "nim c -r -o:bin/testAseprite tests/testAseprite.nim"

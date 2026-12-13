@@ -99,6 +99,36 @@ proc pixelScale*(artist: Artist2D): float32 =
   if logical.x <= 0 or logical.y <= 0: return 1
   min(size.x / logical.x, size.y / logical.y)
 
+proc passTransform(artist: Artist2D; pass: TargetPass; size: Vec2): ScalingTransform =
+  if pass.target == nil:
+    if pass.logical.isSome or pass.scaling.isSome:
+      scalingTransform(pass.logical.get(artist.logicalSize), size,
+                       pass.scaling.get(artist.scaling))
+    else:
+      scalingTransform(artist.logicalSize, size, artist.scaling)
+  elif pass.scaling.isSome:
+    scalingTransform(pass.logical.get(size), size, pass.scaling.get)
+  else:
+    scalingTransform(pass.logical.get(size), size, Stretch)
+
+proc logicalPixelSize*(artist: Artist2D): Vec2 =
+  ## Logical units spanned by one device pixel per axis in the active
+  ## pass. Half of this is the coverage feather of an anti-aliased edge.
+  artist.requireFrame()
+  let pass = artist.passes[^1]
+  let size =
+    if pass.target == nil:
+      if artist.window == nil: return vec2(1, 1)
+      var width, height: cint
+      if not getWindowSizeInPixels(artist.window, width, height) or
+          width <= 0 or height <= 0: return vec2(1, 1)
+      vec2(float32(width), float32(height))
+    else:
+      pass.target.texture.size
+  let scale = artist.passTransform(pass, size).scale
+  vec2(if scale.x > 0: 1 / scale.x else: 1'f32,
+       if scale.y > 0: 1 / scale.y else: 1'f32)
+
 proc cancelFrame*(artist: Artist2D) =
   artist.requireFrame()
   artist.recording = false
@@ -197,17 +227,7 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
   inc artist.frameStats.passes
   if last == recorded.first: return
   let size = if canvas == nil: windowSize else: canvas.size
-  let transform =
-    if canvas == nil:
-      if recorded.logical.isSome or recorded.scaling.isSome:
-        scalingTransform(recorded.logical.get(artist.logicalSize), size,
-                         recorded.scaling.get(artist.scaling))
-      else:
-        scalingTransform(artist.logicalSize, size, artist.scaling)
-    elif recorded.scaling.isSome:
-      scalingTransform(recorded.logical.get(size), size, recorded.scaling.get)
-    else:
-      scalingTransform(recorded.logical.get(size), size, Stretch)
+  let transform = artist.passTransform(recorded, size)
   let visible = transform.viewport
   proc scissor(logical: Option[bumpy.Rect]): sdl3.Rect =
     var left = visible.x

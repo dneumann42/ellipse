@@ -28,6 +28,13 @@ proc paint*[Widget](gui: var Gui; widget: LayoutNode[Widget];
                     command: sink DrawCommand) =
   gui.paint(widget.id, command)
 
+proc freshId*(gui: var Gui; label: string): WidgetId =
+  gui.runtime.freshId(label)
+
+proc paintAt*(gui: var Gui; at: int; id: WidgetId; command: sink DrawCommand) =
+  gui.requireBuild()
+  gui.runtime.paintAt(at, id, command)
+
 proc paint*(gui: var Gui; bounds: Rect; command: sink DrawCommand) =
   gui.requireBuild()
   gui.runtime.paint(bounds, command)

@@ -643,6 +643,81 @@ proc expandPaint(body, painter, widget: NimNode): NimNode =
       paint.copyLineInfo(statement)
       result.add paint
 
+proc yieldsLayoutValue(node: NimNode): bool =
+  ## True when `node` can stand where a layout node value is required: a
+  ## call, a variable, an `if`/`when` whose every branch ends in a value,
+  ## and so on. Assignments, declarations, loops and other statements yield
+  ## nothing, so using one there used to surface only as a generated
+  ## `block: ... has no type` from the compiler.
+  case node.kind
+  of nnkAsgn, nnkLetSection, nnkVarSection, nnkConstSection, nnkDiscardStmt,
+      nnkForStmt, nnkWhileStmt, nnkReturnStmt, nnkBreakStmt, nnkContinueStmt,
+      nnkRaiseStmt, nnkCommentStmt, nnkProcDef, nnkFuncDef, nnkIteratorDef,
+      nnkMacroDef, nnkTemplateDef, nnkTypeSection, nnkImportStmt,
+      nnkExportStmt:
+    result = false
+  of nnkIfStmt, nnkWhenStmt:
+    var hasElse = false
+    result = node.len > 0
+    for branch in node:
+      if branch.kind == nnkElse:
+        hasElse = true
+      let branchBody = branch[^1]
+      if branchBody.kind == nnkStmtList:
+        if branchBody.len == 0:
+          result = false
+          break
+        var last = branchBody[^1]
+        for i in countdown(branchBody.len - 1, 0):
+          if branchBody[i].kind != nnkCommentStmt:
+            last = branchBody[i]
+            break
+        if not yieldsLayoutValue(last):
+          result = false
+          break
+      elif not yieldsLayoutValue(branchBody):
+        result = false
+        break
+    result = result and hasElse
+  else:
+    result = true
+
+proc layoutStatementDescription(node: NimNode): string =
+  case node.kind
+  of nnkAsgn: "an assignment"
+  of nnkDiscardStmt: "`discard ...`"
+  of nnkLetSection, nnkVarSection, nnkConstSection: "a declaration"
+  of nnkIfStmt: "an `if` statement (no yielding `else` branch)"
+  of nnkWhenStmt: "a `when` statement (no yielding `else` branch)"
+  of nnkForStmt: "a `for` loop"
+  of nnkWhileStmt: "a `while` loop"
+  of nnkReturnStmt: "`return ...`"
+  of nnkBreakStmt: "`break`"
+  of nnkContinueStmt: "`continue`"
+  of nnkRaiseStmt: "`raise ...`"
+  else: "a statement"
+
+proc isLayoutEventSection(node: NimNode): bool =
+  node.kind == nnkCommand and node.len > 0 and
+    node[0].kind in {nnkIdent, nnkSym} and
+    (node[0].eqIdent("event") or node[0].eqIdent("emits"))
+
+proc assignmentTarget(node: NimNode): string =
+  if node.kind == nnkAsgn and node[0].kind in {nnkIdent, nnkSym}:
+    node[0].strVal
+  else:
+    ""
+
+proc requireLayoutRoot(body: NimNode) =
+  ## `body` is the one-expression statement list of a `ui` block.
+  if body.len == 1 and not yieldsLayoutValue(body[0]):
+    error("`ui` requires a single root layout expression, not " &
+      layoutStatementDescription(body[0]) &
+      ". End the block with a bare layout call or node variable; move " &
+      "assignments and other statements above the `ui` call, or build " &
+      "the node into a `var` under a statement-level `handleEvents` first.",
+      body[0])
+
 proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
   if node.kind notin {nnkCall, nnkCommand} or
       node[0].kind notin {nnkIdent, nnkSym}:
@@ -652,10 +727,58 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
   let isBox = node[0].eqIdent("box")
   let hasChildren = node.len > 1 and node[^1].kind == nnkStmtList
   if hasChildren and node[0].eqIdent("handleEvents"):
+    # A `handleEvents` reached from here sits in expression position (the
+    # root of a `ui` tree or a row/column/container child), so the block
+    # must yield a layout node: its last non-event statement is the value.
+    # Statement-position `handleEvents` (assigning `result = ...` in a
+    # widget body) never reaches `expandUi` and is unaffected.
+    let sourceBody = node[^1]
+    var lastIndex = -1
+    for i, stmt in sourceBody:
+      if not isLayoutEventSection(stmt):
+        lastIndex = i
+    if lastIndex < 0:
+      error("`handleEvents` inside `ui`/`gui.build` is a layout expression, " &
+        "but this block holds only `event`/`emits` sections and no layout " &
+        "expression to return. End the block with the layout node, e.g.:\n" &
+        "  handleEvents:\n    event Changed(e): ...\n    MyWidget(...)\n" &
+        "Or move `handleEvents` into statement position outside the build " &
+        "when it only performs side effects.", node)
+    let last = sourceBody[lastIndex]
+    if not yieldsLayoutValue(last):
+      let target = assignmentTarget(last)
+      if target == "result":
+        error("`handleEvents` inside `ui`/`gui.build` is a layout expression, " &
+          "so it must end with a bare layout expression, not `result = ...`. " &
+          "The assignment sets the enclosing proc's result and leaves the " &
+          "`handleEvents` block with no value -- previously reported only as " &
+          "the generated block 'has no type'. Drop `result =` so the call " &
+          "becomes the child/root value, e.g.:\n" &
+          "  handleEvents:\n    event MenuPicked(e): picked = e.label\n" &
+          "    MenuTree(ui, \"file\", \"File\"):\n      ...\n" &
+          "If statements must run after the handler fires, use statement " &
+          "position instead: build the node into a `var` under `handleEvents` " &
+          "outside the build, react to the handler's results, then pass " &
+          "that var to the layout.", last)
+      elif last.kind == nnkAsgn:
+        error("`handleEvents` inside `ui`/`gui.build` is a layout expression, " &
+          "so its last non-event statement must be a bare layout expression, " &
+          "not an assignment" &
+          (if target.len > 0: " to `" & target & "`" else: "") &
+          ". The block's value is its last statement, and an assignment has " &
+          "none. End the block with the bare call or the variable itself, or " &
+          "move the assignment above the build: declare the node `var`, assign " &
+          "it under a statement-level `handleEvents`, then use the var here.",
+          last)
+      else:
+        error("`handleEvents` inside `ui`/`gui.build` is a layout expression, " &
+          "so its last non-event statement must be a layout expression, not " &
+          layoutStatementDescription(last) &
+          ". End the block with e.g. `MenuTree(...)`, `box(...)` or a node " &
+          "variable; move other statements above the `ui`/`gui.build` call.",
+          last)
     result = node.copyNimTree()
-    let body = result[^1]
-    if body.len > 0:
-      body[^1] = expandUi(body[^1], state, painter)
+    result[^1][lastIndex] = expandUi(result[^1][lastIndex], state, painter)
     return
   if not isContainer and not isBox:
     # Any other call: expand layout DSL inside its arguments and its
@@ -689,6 +812,18 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
   if hasChildren and isContainer:
     let children = newNimNode(nnkBracket, node[^1])
     for child in node[^1]:
+      if child.kind == nnkCommentStmt:
+        continue
+      if not yieldsLayoutValue(child):
+        error("`" & node[0].strVal &
+          "` block holds one layout expression per line, not " &
+          layoutStatementDescription(child) &
+          ". A layout block cannot run statements between children: move " &
+          "declarations, assignments and side effects above the " &
+          "`ui`/`gui.build` call -- e.g. build the node into a `var` under " &
+          "a statement-level `handleEvents`, react to the handler's " &
+          "results, then use the var here -- or build a `seq` for dynamic " &
+          "children and pass it explicitly (`row(children)`).", child)
       children.add expandUi(child, state, painter)
     result.add children
   elif isBox and state.kind != nnkEmpty:
@@ -741,11 +876,13 @@ macro ui*(body: untyped): untyped =
 
   if body.kind != nnkStmtList or body.len != 1:
     error("ui requires an indented block with exactly one root layout expression", body)
+  requireLayoutRoot(body)
   expandUi(body[0], newEmptyNode())
 
 proc expandStateUi(state, body, painter: NimNode): NimNode =
   if body.kind != nnkStmtList or body.len != 1:
     error("ui requires an indented block with exactly one root layout expression", body)
+  requireLayoutRoot(body)
   let frame = genSym(nskLet, "frame")
   let tree = expandUi(body[0], newTree(nnkBracketExpr, frame), painter)
   result = quote do:

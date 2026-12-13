@@ -246,6 +246,7 @@ proc createArtist2D*(window: Window; logicalSize = vec2(1280, 720);
       result.samplers[mode] = makeSampler(result.device, addr info)
       if result.samplers[mode] == nil: failSDL("Create 2D sampler")
     result.builtin = result.createShader(builtinFragment)
+    result.builtinSdf = result.createShader(sdfFragment, sdfVertex)
     result.white = result.createTexture(1, 1, [rgba(255, 255, 255, 255)], Nearest)
   except SDLError:
     result.close()

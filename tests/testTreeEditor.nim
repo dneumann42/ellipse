@@ -237,7 +237,8 @@ suite "tree editor widget":
     check h.state.editorText().find("# trailing") >= 0
     check h.state.editorText().find("echo \"hi!\"") >= 0
     # Delete the import statement via structural selection.
-    check h.state.gotoRenderedPoint(2, 2)
+    # (Col 8 is the std leaf; col 2 is on the import keyword tag.)
+    check h.state.gotoRenderedPoint(2, 8)
     for _ in 0 ..< 6:
       if h.state.caretState.selected and
           cursorSummary(h.state).find(":import  ") >= 0:

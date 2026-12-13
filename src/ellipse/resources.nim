@@ -6,7 +6,8 @@ import sdl3_ttf
 import ./sdlErrors
 import ./drawing/artist2d
 import ./ui/widgets/font
-export artist2d, font
+import ./asepriteTexture
+export artist2d, font, asepriteTexture
 
 type
   ResourceErrorKind* = enum
@@ -488,8 +489,35 @@ proc addTexture2D*(pack: var ResourcePack, key, path: string, filter = Linear) =
 proc addArtistTexture*(pack: var ResourcePack, key, path: string) =
   pack.addTexture2D(key, path)
 
-proc addWidgetFont*(pack: var ResourcePack, key, path: string) =
-  add[WidgetFont](pack, key, path)
+proc addAsepriteTexture*(pack: var ResourcePack, key, path: string,
+                         filter = Linear, frame = 0) =
+  ## A Texture2D from an Aseprite file (.ase/.aseprite): `frame` composited
+  ## through the aseprite loader instead of SDL_image, which cannot read
+  ## the format. The Texture2D loader routes such paths there anyway;
+  ## this only spells the frame/filter params for a pack.
+  var params = texture2DParams(filter)
+  if frame != 0:
+    if params.len > 0:
+      params.add ';'
+    params.add "frame=" & $frame
+  add[Texture2D](pack, key, path, params)
+
+proc addWidgetFont*(pack: var ResourcePack, key, path: string;
+                    fallbacks: openArray[string] = [];
+                    icons: openArray[string] = []) =
+  ## WidgetFont pack entry. 'fallbacks'/'icons' are further font file
+  ## paths (text fallbacks, then icon faces whose Private Use Area
+  ## glyphs win over text faces); they ride in spec.params as repeatable
+  ## fallback=<path> / icon=<path> pairs, so paths must not contain
+  ## ';' or '='. Loaded fonts render icon codepoints inline in text
+  ## and fitted via WidgetFont.drawIcon.
+  var params = ""
+  proc addParam(name, value: string) =
+    if params.len > 0: params.add ';'
+    params.add name & "=" & value
+  for path in fallbacks: addParam("fallback", path)
+  for path in icons: addParam("icon", path)
+  add[WidgetFont](pack, key, path, params)
 
 proc rollbackInstalled(res: ResourceManager, packLoad: ResourcePackLoad) =
   for key in packLoad.installed:
@@ -1125,6 +1153,13 @@ proc loadFileDataRaw(res: ResourceManager, spec: ResourceSpec, raw: string): str
   raw
 
 proc loadArtistTexture(res: ResourceManager, spec: ResourceSpec): Texture2D =
+  if isAsepritePath(spec.path):
+    # SDL_image cannot read Aseprite; the aseprite loader composites a
+    # frame instead. Its params add frame= to the usual filter=.
+    if res.artist == nil:
+      failResource(LoadFailed, "ResourceManager has no Artist2D; " &
+        "create it with ResourceManager.init(artist)")
+    return res.artist.loadAsepriteTextureFromSpec(spec.path, spec.params)
   let filter = filterFromSpec(spec)
   if res.artist == nil:
     failResource(LoadFailed, "ResourceManager has no Artist2D; " &
@@ -1132,23 +1167,60 @@ proc loadArtistTexture(res: ResourceManager, spec: ResourceSpec): Texture2D =
   res.artist.loadTexture(spec.path, filter)
 
 proc loadArtistTextureRaw(res: ResourceManager, spec: ResourceSpec, raw: string): Texture2D =
+  if isAsepritePath(spec.path):
+    if res.artist == nil:
+      failResource(LoadFailed, "ResourceManager has no Artist2D; " &
+        "create it with ResourceManager.init(artist)")
+    return res.artist.loadAsepriteTextureRawFromSpec(spec.path, spec.params, raw)
   let filter = filterFromSpec(spec)
   if res.artist == nil:
     failResource(LoadFailed, "ResourceManager has no Artist2D; " &
       "create it with ResourceManager.init(artist)")
   res.artist.loadTextureIO(memStream(raw), true, filter)
 
+proc parseWidgetFontParams(params: string):
+    tuple[fallbacks, icons: seq[string]] =
+  ## 'fallback=<path>' / 'icon=<path>' pairs separated by ';', as
+  ## written by addWidgetFont. Paths with ';' or '=' cannot be packed.
+  if params.len == 0: return
+  for part in params.split(';'):
+    let trimmed = part.strip()
+    if trimmed.len == 0: continue
+    let eq = trimmed.find('=')
+    if eq < 0:
+      failResource(InvalidArgument, "Bad WidgetFont params '" & params &
+        "'; expected fallback=<path>|icon=<path> pairs separated by ';'")
+    let pname = trimmed[0 ..< eq].strip().toLowerAscii()
+    let value = trimmed[eq + 1 .. ^1].strip()
+    case pname
+    of "fallback": result.fallbacks.add value
+    of "icon": result.icons.add value
+    else:
+      failResource(InvalidArgument, "Unknown WidgetFont param '" & pname &
+        "' in '" & params & "'; supported: fallback, icon")
+
+proc readWidgetFontExtras(params: string):
+    tuple[fallbacks, icons: seq[string]] =
+  let parsed = params.parseWidgetFontParams()
+  for path in parsed.fallbacks: result.fallbacks.add readFile(path)
+  for path in parsed.icons: result.icons.add readFile(path)
+
 proc loadArtistWidgetFont(res: ResourceManager, spec: ResourceSpec): WidgetFont =
   if res.artist == nil:
     failResource(LoadFailed, "ResourceManager has no Artist2D; " &
       "create it with ResourceManager.init(artist)")
-  res.artist.loadWidgetFont(spec.path)
+  let extras = spec.params.readWidgetFontExtras()
+  res.artist.loadWidgetFontData(readFile(spec.path), extras.fallbacks,
+    extras.icons)
 
 proc loadArtistWidgetFontRaw(res: ResourceManager, spec: ResourceSpec, raw: string): WidgetFont =
   if res.artist == nil:
     failResource(LoadFailed, "ResourceManager has no Artist2D; " &
       "create it with ResourceManager.init(artist)")
-  res.artist.loadWidgetFontData(raw)
+  ## The worker thread fetched only the primary face; fallback/icon
+  ## paths from params are read here on the polling thread.
+  let extras = spec.params.readWidgetFontExtras()
+  res.artist.loadWidgetFontData(raw, extras.fallbacks, extras.icons)
 
 proc registerBuiltins(res: ResourceManager) =
   registerLoader[Texture](res, loadSdlTexture,
@@ -1194,6 +1266,12 @@ proc init*(T: typedesc[ResourceManager], renderer: Renderer = nil): T =
 
 proc init*(T: typedesc[ResourceManager], artist: Artist2D): T =
   newResourceManager(nil, artist)
+
+proc artist2D*(res: ResourceManager): Artist2D =
+  ## The artist Texture2D resources are uploaded with, or nil for a
+  ## renderer-only manager. Texture uploads (atlas sheets, canvases)
+  ## outside the loaders go through this artist.
+  if res.isNil: nil else: res.artist
 
 proc sprite*(res: ResourceManager, key: string, region: bumpy.Rect): Sprite =
   get[Texture2D](res, key).sprite(region)

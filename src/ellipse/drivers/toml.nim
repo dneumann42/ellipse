@@ -154,4 +154,10 @@ proc registerTomlDriver*() =
     result = baseCapture(n)
   d.render = proc(n: Node): string {.closure.} =
     result = if n.kind != Compound: renderTomlValue(n) else: renderToml(n)
+  d.complete = proc(ctx: CompletionContext): seq[CompletionItem] {.closure.} =
+    if ctx.slot == skStatement:
+      result.add CompletionItem(label: "key = value", kind: ckForm,
+        detail: "form", insertText: "key = value", caretOffset: 0, boost: 50)
+      result.add CompletionItem(label: "[section]", kind: ckForm,
+        detail: "form", insertText: "[section]", caretOffset: 1, boost: 45)
   registerDriver(d)

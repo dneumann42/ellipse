@@ -227,3 +227,88 @@ func triangulatePolygon(points: openArray[Vec2]): seq[uint32] =
       removed = true
       break
     if not removed: raise newException(ValueError, "Invalid polygon")
+
+## Anti-aliased shapes -------------------------------------------------------
+##
+## Axis-aligned rects, rounded rects, ellipses and circles (fills and
+## strokes, plus soft rounded-rect shadows) go through the analytic sdf
+## shader instead of polygon triangulation: one quad expanded past the
+## shape by the coverage feather, shape constants packed into the flat
+## vertex bounds, and shape-local coordinates in uv (see sdf.frag). Because
+## the constants ride in the vertices rather than fragment uniforms,
+## consecutive shapes still merge into a single batch. Rotated, flipped or
+## custom-shader draws keep the exact polygon paths above.
+
+proc sdfEligible(artist: Artist2D; options: DrawOptions): bool =
+  artist.builtinSdf != nil and options.shader == nil and
+    options.rotation == 0 and not options.flipX and not options.flipY
+
+proc aaMargin(artist: Artist2D): float32 =
+  ## Logical headroom past an edge for the one-pixel coverage ramp: the
+  ## ramp itself reaches half a device pixel past the edge, quad geometry
+  ## gets three times that so fwidth never samples a clipped quad.
+  let pixel = artist.logicalPixelSize()
+  1.5'f32 * max(pixel.x, pixel.y)
+
+proc outset(area: bumpy.Rect; margin: float32): bumpy.Rect =
+  rect(area.x - margin, area.y - margin,
+       area.w + 2 * margin, area.h + 2 * margin)
+
+proc clampedRadius(area: bumpy.Rect; radius: float32): float32 =
+  max(0'f32, min(radius, min(area.w, area.h) * 0.5'f32))
+
+proc emitSdfQuad(artist: Artist2D; quad: bumpy.Rect; center: Vec2; shape: Vec4;
+                 ink: chroma.Color; options: DrawOptions) =
+  var opts = options
+  opts.shader = artist.builtinSdf
+  artist.startBatch(artist.white, opts, quadIndices.len)
+  let base = uint32(artist.vertices.len)
+  let tint = shapeColor(ink, options)
+  for corner in corners(quad):
+    artist.vertices.add Vertex2D(position: corner, uv: corner - center,
+      color: tint, bounds: shape)
+  for index in quadIndices: artist.indices.add base + index
+
+proc fillRoundedRectSdf(artist: Artist2D; area: bumpy.Rect; radius: float32;
+                        ink: chroma.Color; options: DrawOptions) =
+  if not (area.w > 0 and area.h > 0): return
+  let half = area.wh * 0.5'f32
+  artist.emitSdfQuad(area.outset(artist.aaMargin()), area.xy + half,
+    vec4(half.x, half.y, area.clampedRadius(radius), 0), ink, options)
+
+proc strokeRoundedRectSdf(artist: Artist2D; area: bumpy.Rect; radius: float32;
+                          thickness: float32; ink: chroma.Color;
+                          options: DrawOptions) =
+  if not (area.w > 0 and area.h > 0) or not (thickness > 0): return
+  let half = area.wh * 0.5'f32
+  let reach = thickness * 0.5'f32
+  artist.emitSdfQuad(area.outset(reach + artist.aaMargin()), area.xy + half,
+    vec4(half.x, half.y, area.clampedRadius(radius), reach), ink, options)
+
+proc fillEllipseSdf(artist: Artist2D; center, radii: Vec2;
+                    ink: chroma.Color; options: DrawOptions) =
+  if not (radii.x > 0 and radii.y > 0): return
+  artist.emitSdfQuad(ellipseBounds(center, radii).outset(artist.aaMargin()),
+    center, vec4(radii.x, radii.y, -1, 0), ink, options)
+
+proc strokeEllipseSdf(artist: Artist2D; center, radii: Vec2;
+                      thickness: float32; ink: chroma.Color;
+                      options: DrawOptions) =
+  if not (radii.x > 0 and radii.y > 0) or not (thickness > 0): return
+  let reach = thickness * 0.5'f32
+  artist.emitSdfQuad(
+    ellipseBounds(center, radii).outset(reach + artist.aaMargin()),
+    center, vec4(radii.x, radii.y, -1, reach), ink, options)
+
+proc shadowRoundedRectSdf(artist: Artist2D; area: bumpy.Rect; radius: float32;
+                          blur: float32; ink: chroma.Color;
+                          options: DrawOptions) =
+  ## area is the shadow's own (already offset) rect. The quad reaches
+  ## three blur radii past it, where the Gaussian falloff has faded out.
+  if not (area.w > 0 and area.h > 0): return
+  let softness = max(blur, 0'f32)
+  let half = area.wh * 0.5'f32
+  artist.emitSdfQuad(area.outset(softness * 3 + artist.aaMargin()),
+    area.xy + half,
+    vec4(half.x, half.y, area.clampedRadius(radius), -softness), ink, options)
+

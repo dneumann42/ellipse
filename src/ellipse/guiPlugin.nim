@@ -2,7 +2,7 @@ import std/[math, monotimes, options, os, times]
 import sdl3
 import plugnim
 import ./applications
-import ./ui/widgets/[context, popups, debugOverlay]
+import ./ui/widgets/[context, popups, tooltip, debugOverlay]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
 import ./input/sdlKeyEvents
@@ -73,6 +73,7 @@ const
   GuiFallbackSize = vec2(1280.0'f32, 720.0'f32)
   GuiDefaultFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
   GuiSymbolFont = staticRead("../../assets/fonts/dejavu/DejaVuSans-Symbols.ttf")
+  GuiIconFont = staticRead("../../assets/fonts/lucide/lucide.ttf")
 
 var
   guiActive* = true
@@ -123,6 +124,8 @@ proc presentGuiCanvas(artist: Artist2D; ui: var WidgetUi) =
 proc clearGuiEdges(input: var WidgetInput) =
   input.pressed = none(Vec2)
   input.pointerReleased = none(Vec2)
+  input.pressedButton = pbNone
+  input.releasedButton = pbNone
   input.wheel = vec2(0, 0)
   input.keys.setLen(0)
   input.released.setLen(0)
@@ -136,12 +139,28 @@ proc readGuiInput(app: Application; input: var WidgetInput; event: Event): bool 
       input.pointer = point(event.motion.x, event.motion.y)
       return true
   of EVENT_MOUSE_BUTTON_DOWN, EVENT_MOUSE_BUTTON_UP:
-    if event.button.windowID == target and event.button.button == BUTTON_LEFT:
+    if event.button.windowID == target:
       let location = point(event.button.x, event.button.y)
+      let button =
+        if event.button.button == BUTTON_LEFT: pbLeft
+        elif event.button.button == BUTTON_MIDDLE: pbMiddle
+        elif event.button.button == BUTTON_RIGHT: pbRight
+        else: pbOther
       input.pointer = location
-      input.held = event.type == EVENT_MOUSE_BUTTON_DOWN
-      if input.held: input.pressed = some(location)
-      else: input.pointerReleased = some(location)
+      if event.type == EVENT_MOUSE_BUTTON_DOWN:
+        input.pressedButton = button
+        if button == pbLeft:
+          input.held = true
+          input.pressed = some(location)
+        elif button == pbMiddle:
+          input.middleHeld = true
+      else:
+        input.releasedButton = button
+        if button == pbLeft:
+          input.held = false
+          input.pointerReleased = some(location)
+        elif button == pbMiddle:
+          input.middleHeld = false
       return true
   of EVENT_MOUSE_WHEEL:
     if event.wheel.windowID == target:
@@ -152,6 +171,7 @@ proc readGuiInput(app: Application; input: var WidgetInput; event: Event): bool 
   of EVENT_WINDOW_FOCUS_LOST:
     if event.window.windowID == target:
       input.held = false
+      input.middleHeld = false
       return true
   of EVENT_TEXT_INPUT:
     if event.text.windowID == target and not event.text.text.isNil:
@@ -212,9 +232,21 @@ proc ensureGuiCanvas(ui: var WidgetUi; artist: Artist2D; app: Application) =
     ui.gui.requestFrame()
     return
   let ratio = drawableScale(needed, guiWindowSize)
-  let ratioChanged = guiCanvasPixelScale <= 0 or
+  var ratioChanged = guiCanvasPixelScale <= 0 or
     abs(ratio - guiCanvasPixelScale) > 0.1'f32 * guiCanvasPixelScale
   let outgrown = needed[0] > guiCanvasSize[0] or needed[1] > guiCanvasSize[1]
+  if guiCanvasPixelScale > 0 and not outgrown and
+      abs(ratio - guiCanvasPixelScale) > 0.01'f32 * guiCanvasPixelScale:
+    # The backing canvas still fits, so a scale drift (a fractional
+    # scaling step, a move between monitors) needs no realloc: the
+    # logical mapping adapts and a full repaint re-rasterises glyphs at
+    # the new size. Without this the old canvas would be upscaled on
+    # present, softening text and shapes until it happened to outgrow.
+    guiCanvasPixelScale = ratio
+    ui.gui.runtime.canvasScale = ratio
+    ui.gui.damageAll()
+    ui.gui.requestFrame()
+    ratioChanged = false
   let deferGrow = outgrown and not ratioChanged and
     guiLastLogicalChangeTicks > 0 and
     nowTicks - guiLastLogicalChangeTicks < 150_000_000
@@ -351,9 +383,12 @@ plugin GUI:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
     startEventPump()
     if ui.font == nil:
-      ui.font = artist.loadWidgetFontData(GuiDefaultFont, [GuiSymbolFont])
+      ui.font = artist.loadWidgetFontData(GuiDefaultFont,
+        fallbacks = [GuiSymbolFont], icons = [GuiIconFont])
     if ui.theme == WidgetTheme():
       ui.theme = darkWidgets()
+    if ui.tipDelay == initDuration(milliseconds = 0):
+      ui.tipDelay = defaultTipDelay
     let displayMode = getCurrentDisplayMode(
       getDisplayForWindow(app.window))
     if displayMode != nil and displayMode.refresh_rate > 0:
@@ -369,6 +404,13 @@ plugin GUI:
     if currentScene != guiLastScene:
       guiLastScene = currentScene
       ui.gui.damageAll()
+      ## Region slots are keyed by parent+name+occurrence (id-less
+      ## widgets) or explicit id, with constant deps - a slot reused
+      ## by the new scene would otherwise replay the previous scene's
+      ## segment (e.g. the menu title inside the editor toolbar).
+      ## Invalidate every region so each re-runs once under the new
+      ## scene; unvisited slots are released at finishRoot as usual.
+      ui.gui.invalidateAll()
       ui.gui.requestFrame()
     if not guiPumpStarted: startEventPump()
     clearGuiEdges(uiInput)
@@ -427,6 +469,9 @@ plugin GUI:
       of EVENT_WINDOW_RESIZED, EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         inc guiResizeEvents
         ui.gui.requestFrame()
+        changed = true
+      of EVENT_USER:
+        # Synthetic wakes (e.g. a finished file dialog) only need a frame.
         changed = true
       else:
         discard readGuiInput(app, uiInput, event)
@@ -490,7 +535,7 @@ plugin GUI:
         guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
 
   proc draw*(ui: var WidgetUi, root: WidgetNode, artist: Artist2D) {.order: 100.} =
-    let popups = ui.messages.len > 0 or ui.toasts.len > 0
+    let popups = ui.messages.len > 0 or ui.toasts.len > 0 or ui.hasTooltips()
     if popups:
       discard ui.gui.build:
         PopupLayer(ui)

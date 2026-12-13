@@ -1,5 +1,7 @@
 import std/[monotimes, os, strformat, times]
 import ellipse/drawing/artist2d/drawing
+import ellipse/ui/widgets/font
+import ellipse/ui/widgets/icons
 import sdl3
 
 proc testScaling() =
@@ -123,6 +125,125 @@ proc testClipping(artist: Artist2D) =
   doAssert pixels.pixel(12, 11, 0) == rgbx(255, 255, 255, 255)
   doAssert artist.lastFrameStats.draws == 2
 
+
+proc testAntiAliasedShapes(artist: Artist2D) =
+  ## Analytic (sdf) coverage: solid interiors stay bit-exact, edges get one
+  ## part-covered pixel row, and shadows fall off smoothly. Ranges rather
+  ## than exact values because blend rounding differs between drivers.
+  let canvas = artist.createCanvas(64, 48)
+  defer: artist.destroyCanvas(canvas)
+  artist.beginFrame()
+  artist.setTarget(canvas, some(transparent2D))
+  artist.fillRoundedRect(rect(2.5, 2.5, 20, 20), 5, white2D)
+  artist.strokeRoundedRect(rect(26.25, 2.25, 20, 20), 5, white2D, 3)
+  artist.fillRoundedRectShadow(rect(2.5, 26.5, 20, 14), 4, 4,
+    color(0, 0, 0, 0.5), vec2(0, 2))
+  artist.fillEllipse(vec2(48, 16), vec2(10, 6), white2D)
+  artist.fillRect(rect(26.25, 26.25, 20, 14), white2D)
+  artist.endFrame()
+  doAssert artist.lastFrameStats.draws == 1, "sdf shapes batch into one draw"
+  let pixels = artist.readPixels(canvas)
+  template alpha(x, y: int): int = pixels.pixel(64, x, y).a.int
+  # Rounded fill: exact interior, half-covered boundary row, clear outside.
+  doAssert alpha(12, 12) == 255
+  doAssert alpha(12, 2) in 100..155
+  doAssert alpha(12, 1) == 0
+  doAssert alpha(12, 3) == 255
+  doAssert alpha(2, 2) == 0
+  doAssert alpha(4, 4) == 255
+  # Stroke: the ring is painted, the hole is not, the fringe is partial.
+  doAssert alpha(36, 2) == 255
+  doAssert alpha(36, 0) in 10..245
+  doAssert alpha(36, 12) == 0
+  # Shadow: densest near the silhouette, easing out, gone far away. The
+  # falloff is sampled downward because the white rect owns the right side.
+  doAssert alpha(12, 36) in 100..140
+  doAssert alpha(21, 36) in 50..105
+  doAssert alpha(21, 36) < alpha(12, 36)
+  doAssert alpha(12, 44) in 15..60
+  doAssert alpha(12, 44) < alpha(21, 36)
+  doAssert alpha(40, 47) <= 3
+  # Ellipse: solid centre, feathered rim, empty bounding-box corners.
+  doAssert alpha(48, 16) == 255
+  doAssert alpha(57, 16) >= 180
+  doAssert alpha(58, 16) <= 80
+  doAssert alpha(57, 16) > alpha(58, 16)
+  doAssert alpha(38, 10) == 0
+  # Fractional rect: boundary row part-covered, neighbours exact.
+  doAssert alpha(36, 26) in 170..245
+  doAssert alpha(36, 25) == 0
+  doAssert alpha(36, 27) == 255
+
+proc testWidgetFonts(artist: Artist2D) =
+  ## Glyphs rasterised at whole device pixels: fully covered stem cores
+  ## (crisp) ringed by anti-aliased edge pixels (smooth), never a bare
+  ## aliased bitmap.
+  let font = loadWidgetFontData(artist,
+    readFile("assets/fonts/inter/Inter-Regular.ttf"),
+    [readFile("assets/fonts/dejavu/DejaVuSans-Symbols.ttf")])
+  defer: font.close()
+  let canvas = artist.createCanvas(128, 32)
+  defer: artist.destroyCanvas(canvas)
+  artist.beginFrame()
+  artist.setTarget(canvas, some(transparent2D))
+  font.drawWidgetText(artist, "Haggis 09", rect(0, 0, 128, 32), 16, white2D)
+  artist.endFrame()
+  let pixels = artist.readPixels(canvas)
+  var solid, feathered, ink = 0
+  for sample in pixels:
+    if sample.a == 255: inc solid
+    elif sample.a > 0: inc feathered
+    if sample.a > 0: inc ink
+  doAssert solid > 0, "hinted stems should have fully covered cores"
+  doAssert feathered >= 20, "glyph edges should be anti-aliased"
+  doAssert ink > solid
+
+proc testIconFonts(artist: Artist2D) =
+  ## drawIcon fits the ink box into its rect, centred on both axes,
+  ## preserving aspect; inline icons join text runs through the
+  ## same glyph cache. Unknown codepoints never reach here (covered
+  ## headless in testIconFont) - the fallback glyph draws instead.
+  let font = loadWidgetFontData(artist,
+    readFile("assets/fonts/inter/Inter-Regular.ttf"),
+    fallbacks = [readFile("assets/fonts/dejavu/DejaVuSans-Symbols.ttf")],
+    icons = [readFile("assets/fonts/lucide/lucide.ttf")])
+  defer: font.close()
+  let canvas = artist.createCanvas(128, 64)
+  defer: artist.destroyCanvas(canvas)
+  artist.beginFrame()
+  artist.setTarget(canvas, some(transparent2D))
+  font.drawIcon(artist, iconSave, rect(0, 0, 32, 32), white2D)
+  font.drawIcon(artist, iconRectangleHorizontal,
+    rect(40, 8, 48, 16), white2D)
+  font.drawWidgetText(artist, "A" & iconSave & "B",
+    rect(0, 40, 128, 24), 16, white2D)
+  artist.endFrame()
+  let pixels = artist.readPixels(canvas)
+  proc inkBox(x0, y0, x1, y1: int): tuple[minX, minY, maxX, maxY, count: int] =
+    result = (x1, y1, x0, y0, 0)
+    for y in y0 ..< y1:
+      for x in x0 ..< x1:
+        if pixels.pixel(128, x, y).a > 0:
+          result.minX = min(result.minX, x)
+          result.minY = min(result.minY, y)
+          result.maxX = max(result.maxX, x)
+          result.maxY = max(result.maxY, y)
+          inc result.count
+  func centre(lo, hi: float32): float32 = (lo + hi) / 2
+  let save = inkBox(0, 0, 32, 32)
+  doAssert save.count > 100, "fitted save icon drew almost nothing"
+  doAssert save.maxX - save.minX >= 24, "save ink should fill the 32px box"
+  doAssert abs(centre(save.minX.float32, save.maxX.float32) - 15.5'f32) <= 2'f32
+  doAssert abs(centre(save.minY.float32, save.maxY.float32) - 15.5'f32) <= 2'f32
+  let wide = inkBox(40, 8, 88, 24)
+  doAssert wide.count > 40
+  doAssert wide.maxY - wide.minY >= 12, "wide icon should fill the 16px height"
+  doAssert wide.maxX - wide.minX in 18 .. 30, "wide icon aspect should be preserved"
+  doAssert abs(centre(wide.minX.float32, wide.maxX.float32) - 63.5'f32) <= 2'f32
+  doAssert abs(centre(wide.minY.float32, wide.maxY.float32) - 15.5'f32) <= 2'f32
+  let inlineInk = inkBox(0, 40, 128, 64)
+  doAssert inlineInk.count > 150, "A + inline icon + B should all draw"
+
 proc testTypedDrawing(artist: Artist2D) =
   let canvas = artist.createCanvas(16, 16)
   defer: artist.destroyCanvas(canvas)
@@ -220,6 +341,9 @@ proc main() =
   let artist = createArtist2D(nil, debug = existsEnv("ELLIPSE_GPU_DEBUG"))
   defer: artist.close()
   testClipping(artist)
+  testAntiAliasedShapes(artist)
+  testWidgetFonts(artist)
+  testIconFonts(artist)
   testRendering(artist, readFile(paramStr(1)))
   testTypedDrawing(artist)
   benchmark(artist)

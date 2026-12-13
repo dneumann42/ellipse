@@ -3,6 +3,31 @@ import ellipse/ui/gui
 
 defineEvent Ping(value: int)
 
+# `handleEvents` used as a layout child/root must yield a layout node, and
+# row/column blocks hold one expression per line. These used to reach the
+# compiler as a generated block reported as 'has no type'; expandUi now
+# rejects them at the offending line (see layouts.nim for the messages).
+static:
+  var layoutState: LayoutState
+  doAssert not compiles(block:
+    discard ui(layoutState):
+      row:
+        handleEvents:
+          event Ping(e): discard
+          result = box("x"))
+  doAssert not compiles(block:
+    discard ui(layoutState):
+      row:
+        handleEvents:
+          event Ping(e): discard
+          var node: LayoutNode[string]
+          node = box("x"))
+  doAssert not compiles(block:
+    discard ui(layoutState):
+      row:
+        box("x")
+        if true: discard)
+
 widget Leaf(id: WidgetId, state: ptr LayoutState, fire: bool) -> LayoutNode[string]:
   emits Ping
   emits Miss()
@@ -144,6 +169,27 @@ proc runTests() =
         Leaf(id, addr state, true)
       discard state.resolve(tree)
       check seen == id
+
+    test "statement handleEvents builds a node var for a layout child":
+      var state: LayoutState
+      var total = 0
+      let id = widgetId("leaf")
+      proc draw(): LayoutNode[string] =
+        state.beginFrame(rect(0, 0, 100, 100))
+        var picked = 0
+        var node: LayoutNode[string]
+        handleEvents:
+          event Ping(e):
+            picked = e.value
+          node = Leaf(id, addr state, true)
+        if picked > 0:
+          total += picked
+        result = ui(state):
+          row:
+            node
+      let tree = draw()
+      check total == 2
+      check state.resolve(tree)[id].bounds == rect(0, 0, 20, 100)
 
     test "focus uses resolved layout and previous tab order":
       var state: LayoutState

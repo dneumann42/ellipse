@@ -267,7 +267,7 @@ suite "char and word motion":
     h.checkTextHas("initNotepad(pat)")
     h.checkValid()
 
-  test "caret enters empty params; Backspace inside an empty pair is rejected":
+  test "caret enters empty params; Backspace inside an empty pair deletes the pair":
     if not hasNifler: skip()
     let src2 = "var notepad = initNotepad()\nproc load() =\n  echo 1\n"
     var h = startNim(src2)
@@ -282,18 +282,28 @@ suite "char and word motion":
     discard h.sim.typeText("x")
     h.checkTextHas("proc load(x) =")
     h.checkValid()
-    # Backspace with nothing typed in the pair would delete the
-    # bracket itself: rejected whole, caret stays in the pair.
+    # Backspace with nothing typed in the pair deletes both
+    # brackets (keeping the — empty — contents) as one edit; the
+    # caret lands where the pair was. One keypress, no rejection.
     var h2 = startNim(src2)
     check h2.gotoNeedle("initNotepad")
     for _ in 0 ..< 12:
       discard h2.sim.sendKey("Right")
     check h2.state.cursorRuneOffset() == 26
     discard h2.sim.sendKey("Backspace")
-    check h2.text().splitLines()[0] == "var notepad = initNotepad()"
-    check h2.state.cursorRuneOffset() == 26
-    check h2.state.message.len > 0
+    check h2.text().splitLines()[0] == "var notepad = initNotepad"
+    check h2.state.cursorRuneOffset() == 25
+    check h2.state.message.len == 0
     h2.checkValid()
+    # Forward Delete just before the closer does the same.
+    var h3 = startNim(src2)
+    check h3.gotoNeedle("initNotepad")
+    for _ in 0 ..< 12:
+      discard h3.sim.sendKey("Right")
+    discard h3.sim.sendKey("Delete")
+    check h3.text().splitLines()[0] == "var notepad = initNotepad"
+    check h3.state.message.len == 0
+    h3.checkValid()
 
   test "deleting the only digit typed into an empty call removes the argument":
     if not hasNifler: skip()

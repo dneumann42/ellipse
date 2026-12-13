@@ -2,7 +2,7 @@ import ./[context, button, popover]
 
 widget ComboBox(ui: var WidgetUi, key: string, labels: openArray[string],
                           selected: var int, placeholder = "Pick one",
-                          width = 250'f32) -> WidgetNode {.Focusable.}:
+                          width = 250'f32, height = 36'px) -> WidgetNode {.Focusable.}:
   ## A single-choice dropdown. The options float under the field; a click
   ## off both closes them, as do Escape and picking one.
   emits Picked
@@ -16,7 +16,7 @@ widget ComboBox(ui: var WidgetUi, key: string, labels: openArray[string],
   let open = ui.popup == id
   let label = if selected in 0 ..< labels.len: labels[selected] else: placeholder
   let trigger = ui.gui.build:
-    box(id, id = id, width = px(width), height = 36'px):
+    box(id, id = id, width = px(width), height = height):
       fill(ui.controlFill(id, false))
       outline(if open: ui.theme.accent else: ui.controlBorder(id))
       ui.textPaint(label, 16, ui.theme.text, insetArea(10, 0, 30, 0))

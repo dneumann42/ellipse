@@ -7,7 +7,7 @@
 
 import std/tables
 import chroma
-import ./[context, label, popover]
+import ./[context, label, popover, tooltip]
 
 type
   DialogHeader* = object
@@ -30,6 +30,9 @@ proc headerButton(ui: var WidgetUi; id: WidgetId; glyph: int): WidgetNode =
   let theme = ui.theme
   let over = ui.hovered(id)
   let ink = if over: theme.text else: theme.muted
+  ui.tooltip(id, if glyph == 0: "Close"
+                 elif glyph == 1: "Expand to a full-window dialog"
+                 else: "Restore the dialog size")
   ui.gui.build:
     box(id, id = id, width = 32'px, height = px(headerHeight), shrink = 0):
       fill(theme.field, 0)
@@ -128,7 +131,7 @@ widget Modal(ui: var WidgetUi, key: string, title: string,
 
   let fade = ui.fadeIn(id, 0.14'f32)
   ui.gui.paint(id, PaintRect(fill: color(0, 0, 0, 0.45'f32 * fade)))
-  ui.panelPaint(panelId, if full: 0'f32 else: 12'f32, alpha = fade)
+  ui.panelPaint(panelId, if full: 0'f32 else: 12'f32)  ## opaque panel; fade drives backdrop + slide only
   ui.gui.floatLayer(LayerSpec[WidgetId](key: id, panelId: panelId, node: panel,
     point: AttachCenter, anchorPoint: AttachCenter,
     offsetX: (if full: 0'f32 else: place.dx),

@@ -10,7 +10,7 @@
 ## expands (again: selects the first child), Left collapses (again:
 ## selects the parent), Enter/Space picks.
 
-import ./[context, label, scrollbar]
+import ./[context, label, scrollbar, tooltip]
 
 defineEvent TreePicked(id: WidgetId, nodeId: string, label: string)
 defineEvent TreeReordered(id: WidgetId, nodeId: string, fromIndex: int,
@@ -20,24 +20,26 @@ type
   TreeNode* = object
     label*: string
     id*: string         ## stable identity; "" derives the index path
+    tip*: string        ## hover tooltip for the row; "" for none
     children*: seq[TreeNode]
 
   TreeRow* = object
     ## One visible row of a flattened tree (see visibleTreeRows).
     nodeId*: string
     label*: string
+    tip*: string
     parentId*: string   ## "" for top-level rows
     depth*: int
     hasChildren*: bool
     expanded*: bool
 
 func treeNode*(label: string; children: openArray[TreeNode] = @[];
-               id = ""): TreeNode =
+               id = ""; tip = ""): TreeNode =
   ## A branch (or leaf, with a chain around @[]).
-  TreeNode(label: label, id: id, children: @children)
+  TreeNode(label: label, id: id, tip: tip, children: @children)
 
-func treeLeaf*(label: string; id = ""): TreeNode =
-  TreeNode(label: label, id: id)
+func treeLeaf*(label: string; id = ""; tip = ""): TreeNode =
+  TreeNode(label: label, id: id, tip: tip)
 
 proc flattenTree(items: openArray[TreeNode]; expanded: openArray[string];
                  depth: int; path, parentId: string;
@@ -46,9 +48,9 @@ proc flattenTree(items: openArray[TreeNode]; expanded: openArray[string];
     let here = if path.len == 0: $index else: path & "/" & $index
     let nodeId = if item.id.len > 0: item.id else: here
     let open = item.children.len > 0 and nodeId in expanded
-    rows.add TreeRow(nodeId: nodeId, label: item.label, parentId: parentId,
-                     depth: depth, hasChildren: item.children.len > 0,
-                     expanded: open)
+    rows.add TreeRow(nodeId: nodeId, label: item.label, tip: item.tip,
+                     parentId: parentId, depth: depth,
+                     hasChildren: item.children.len > 0, expanded: open)
     if open:
       flattenTree(item.children, expanded, depth + 1, here, nodeId, rows)
 
@@ -183,6 +185,8 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
   for index in first ..< lastRow:
     let entry = rows[index]
     let rowId = childId(key, $index)
+    if entry.tip.len > 0:
+      ui.tooltip(rowId, entry.tip)
     registerFocus(rowId)
     ui.noteFocusStop(rowId)
     let prior = ui.gui.widgetBounds(rowId).get(rect(0, 0, 0, 0))
@@ -273,7 +277,7 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
     let theme = ui.theme
     let shade = if isSelected: theme.accent
                 elif ui.hovered(rowId): theme.border
-                else: color(0, 0, 0, 0)
+                else: theme.panel  ## opaque rows: no see-through to the window
     let ink = if isSelected: theme.onAccent else: theme.text
     let twistyX = 10'f32 + entry.depth.float32 * indentStep
     let textX = twistyX + 22'f32
@@ -308,7 +312,8 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
       body.add Label(ui, "No nodes to display.", muted = true)
     else:
       let empty = ui.gui.build:
-        box(WidgetId(), width = px(width), height = page)
+        box(WidgetId(), width = px(width), height = page):
+          fill(ui.theme.panel, 0)
       body.add empty
   let current = scroll
   let theme = ui.theme

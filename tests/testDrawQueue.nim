@@ -74,6 +74,51 @@ suite "UI draw queue":
     queue.submit(state, nil)
     check calls == @[(rect(5, 6, 30, 40), 1'f32), (rect(6, 7, 28, 38), 0'f32)]
 
+  test "a soft shadow placement reaches past its panel":
+    var state: LayoutState
+    var queue: DrawQueue
+    state.beginFrame(rect(0, 0, 200, 200))
+    queue.enqueue(rect(20, 20, 40, 30), PaintRoundedShadow(
+      shadowFill: color(0, 0, 0, 0.3), shadowRadius: 6, shadowBlur: 10,
+      shadowOffset: vec2(0, 5)))
+    queue.place(state)
+    let reach = 10'f32 * 3 + 4
+    check queue.placement(0).visible
+    check queue.placement(0).area == rect(20, 20, 40, 30)
+    check queue.placement(0).extent ==
+      rect(20 - reach, 25 - reach, 40 + 2 * reach, 30 + 2 * reach)
+    queue.clipPlacements(rect(0, 0, 30, 200))
+    check queue.placement(0).visible
+    check queue.placement(0).extent == rect(0, 0, 30, 89)
+    queue.clipPlacements(rect(150, 150, 10, 10))
+    check not queue.placement(0).visible
+
+  test "an inserted background replays before the content already queued":
+    var state: LayoutState
+    var queue: DrawQueue
+    state.beginFrame(rect(0, 0, 200, 30))
+    let bg = state.box("bg", width = 100'px, height = 30'px)
+    let a = state.box("a", width = 20'px, height = 30'px)
+    let b = state.box("b", width = 20'px, height = 30'px)
+    queue.enqueue(a, PaintRect(fill: color(1, 0, 0)))        ## content
+    queue.addChild(7)                                          ## a child region
+    queue.enqueue(b, PaintRect(fill: color(0, 1, 0)))        ## later content
+    queue.insert(0, bg.id, PaintRect(fill: color(0, 0, 1)))  ## background, late
+    check queue.len == 3
+    var order: seq[tuple[kind: DrawItemKind, index: int]]
+    for item in queue.items: order.add item
+    check order == @[(CommandItem, 0), (CommandItem, 1),
+                     (ChildItem, 7), (CommandItem, 2)]
+    discard state.resolve(row([bg, a, b]))
+    check queue.destinations(state) == @[
+      (0, rect(0, 0, 100, 30)), (1, rect(100, 0, 20, 30)),
+      (2, rect(120, 0, 20, 30))]
+    ## Inserting into an empty queue and past the end appends.
+    var empty: DrawQueue
+    empty.insert(5, bg.id, PaintRect(fill: color(0, 0, 1)))
+    check empty.len == 1
+    check empty.destinations(state)[0] == (0, rect(0, 0, 100, 30))
+
 suite "GUI frames":
   test "build and paint resolve against final bounds and reset between frames":
     var gui: Gui

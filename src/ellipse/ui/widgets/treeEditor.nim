@@ -65,6 +65,31 @@
 ##   PageUp/PageDown, C-v/M-v  page motions
 ##   Esc / C-g              clear selection, cancel pending line
 ##
+## Right/Left, C-f/C-b     step onto and along keyword tags:
+##                          compounds render their keyword as a
+##                          caret stop (var/let/proc/if/...), so
+##                          keywords encoded as tags are editable
+##                          tokens like any leaf
+## M-/ / C-/                open completion for this position:
+##                          tag replacements on a keyword (only
+##                          tags that work there are offered),
+##                          types in a type slot (they outrank
+##                          names), names/operators on a leaf,
+##                          statement forms on a pending line.
+##                          Typing on a tag stop, or the first
+##                          character of a pending line, opens
+##                          it automatically. Typing filters;
+##                          C-n/C-p and M-n/M-p move; Tab (and
+##                          Enter, except un-navigated on a
+##                          pending line) accepts; Esc closes.
+##                          Accepting a form lands with its
+##                          placeholder token selected.
+## Typing an opener bracket inserts the matching closer with
+## the caret between; Backspace just after an opener, or
+## Delete just before a closer, deletes the pair together
+## (contents kept); typing a closer that is already there
+## steps over it.
+##
 ## RET/C-j inserts a newline in the caret leaf where it accepts
 ## one (string/comment text); elsewhere it opens a pending line
 ## below, so Enter is never a dead key. Kills that cross leaves are applied
@@ -76,7 +101,7 @@ import std/[algorithm, hashes, math, monotimes, options, sequtils, strutils, tab
 import bumpy
 import chroma
 import nifkit
-import niftree/[tree, driver, editor, queries]
+import niftree/[tree, driver, editor, queries, validate]
 import ./context
 
 defineEvent CursorMoved(id: WidgetId, path: string)
@@ -102,6 +127,10 @@ type
     ## One line of a node's extent in widget-local pixels.
     line*: int
     x0*, x1*: float32
+
+  TagStop = tuple[idx: seq[int], seg: TreeSeg, word: string]
+    ## A caret stop on a compound's keyword tag ("var" of a var decl):
+    ## the compound's indices, the keyword's segment, and its word.
 
   TreeRun* = object
     c0*, c1*: int
@@ -137,6 +166,20 @@ type
                              ## the true caret offset in a gap (set
                              ## by display-range edits, cleared on
                              ## any caret motion)
+    onTag: bool              ## caret rests on a keyword tag stop:
+                             ## caretIdx is the compound, caretInNode
+                             ## the offset in its keyword word
+    tagStops: seq[TagStop]   ## keyword tag stops in the current display
+    complActive: bool        ## a completion popup is open
+    complItems: seq[CompletionItem]  ## filtered + ranked candidates
+    complAll: seq[CompletionItem]    ## all trial-valid candidates
+    complSelected: int
+    complFilter: string      ## typed query filtering complItems
+    complNavigated: bool     ## the user moved the selection (arrows)
+    complIdx: seq[int]       ## anchor node: leaf, or compound for tags
+    complRange: tuple[a, b: int]  ## display rune range replaced on accept
+    complSlot: SlotKind
+    complTrialCache: Table[string, bool]
     selIdx: seq[int]         ## structural selection override indices
     selActive: bool        ## a structural selection is active (may be root)
     goalCol: int             ## vertical-motion goal column (-1 = none)
@@ -205,6 +248,23 @@ proc callDedupe(ms: seq[CaptureMatch]): seq[CaptureMatch] {.gcsafe.} =
   {.cast(gcsafe).}:
     result = dedupeCaptures(ms)
 
+proc callTagWord(d: Driver; n: Node): string {.gcsafe.} =
+  {.cast(gcsafe).}:
+    result = if d.isNil or d.tagWordOf.isNil: "" else: d.tagWordOf(n)
+
+proc callTagWordKnown(d: Driver): bool {.gcsafe.} =
+  ## True when the driver defines tagWordOf (so only its verdicts
+  ## count for tag stops); false means fall back to segment shape.
+  not d.isNil and not d.tagWordOf.isNil
+
+proc callComplete(d: Driver; ctx: CompletionContext): seq[CompletionItem] {.gcsafe.} =
+  {.cast(gcsafe).}:
+    result = if d.isNil or d.complete.isNil: @[] else: d.complete(ctx)
+
+proc callSlotOf(d: Driver; ctx: CompletionContext): SlotKind {.gcsafe.} =
+  {.cast(gcsafe).}:
+    result = if d.isNil or d.slotOf.isNil: ctx.slot else: d.slotOf(ctx)
+
 proc makeCursor(driver: Driver; tree: Node): Cursor {.gcsafe.} =
   {.cast(gcsafe).}:
     result = newCursor(tree, driver)
@@ -222,6 +282,20 @@ proc displayRunes(s: TreeEditorState): seq[Rune] {.gcsafe.}
 proc applyDisplayRange(s: TreeEditorState; firstOff, lastOff: int;
                        replacement: string; frame: int;
                        storeKill: bool): string
+proc tagAtCaret*(s: TreeEditorState): string {.gcsafe.}
+proc tagStopAt(s: TreeEditorState; idx: seq[int]): Option[TagStop] {.gcsafe.}
+proc tagStopAtOffset(s: TreeEditorState; offset: int): Option[TagStop] {.gcsafe.}
+proc syncCaretToTag(s: TreeEditorState; idx: seq[int]; offset: int) {.gcsafe.}
+proc closeCompletion(s: TreeEditorState) {.gcsafe.}
+proc openCompletion(s: TreeEditorState; initialFilter: string): bool {.gcsafe.}
+proc applyDisplayRanges(s: TreeEditorState;
+                        ranges: seq[tuple[a, b: int]];
+                        replacements: seq[string]; frame: int;
+                        storeKill: bool): string
+proc runeColByteLen(runes: seq[Rune]; col: int): int {.gcsafe.}
+proc offsetToLineByteCol(s: TreeEditorState; runeOff: int):
+    tuple[line, byteCol: int]
+proc moveChar(s: TreeEditorState; dir: int): bool
 
 proc newTreeEditorState*(driver: Driver; path: string; tree: Node;
                          limits: CodecLimits): TreeEditorState {.gcsafe.} =
@@ -307,8 +381,13 @@ proc cursorSummary*(s: TreeEditorState): string {.gcsafe.} =
     "  ·  " & t
   if s.pending:
     result &= "  ·  pending"
+  elif s.onTag:
+    result &= "  ·  tag " & s.tagAtCaret()
   elif not s.selActive:
     result &= "  ·  caret " & $s.caretInNode
+  if s.complActive and s.complItems.len > 0 and
+      s.complSelected >= 0 and s.complSelected < s.complItems.len:
+    result &= "  ·  complete: " & s.complItems[s.complSelected].label
 
 proc indicesKey(idx: openArray[int]): string =
   result = ""
@@ -421,8 +500,43 @@ proc syncCaretTo(s: TreeEditorState; idx: seq[int]; offset: int) {.gcsafe.} =
   s.caretIdx = idx
   s.selIdx = @[]; s.selActive = false
   s.caretGap = 0
+  s.onTag = false
   s.caretInNode = clamp(offset, 0, textRuneLen(s.caretNode()))
   s.goalCol = -1
+
+proc syncCaretToTag(s: TreeEditorState; idx: seq[int]; offset: int) {.gcsafe.} =
+  ## Moves the caret onto the keyword tag stop of the compound at idx
+  ## (caretIdx stays the compound; caretInNode offsets into its word).
+  s.caretIdx = idx
+  s.selIdx = @[]; s.selActive = false
+  s.caretGap = 0
+  s.onTag = true
+  let stop = s.tagStopAt(idx)
+  let maxOff = if stop.isSome: stop.get.word.runeLen else: 0
+  s.caretInNode = clamp(offset, 0, maxOff)
+  s.goalCol = -1
+
+proc tagStopAt(s: TreeEditorState; idx: seq[int]): Option[TagStop] {.gcsafe.} =
+  for st in s.tagStops:
+    if st.idx == idx: return some(st)
+  none(TagStop)
+
+proc tagStopAtOffset(s: TreeEditorState; offset: int): Option[TagStop] {.gcsafe.} =
+  ## The tag stop whose keyword segment contains a display rune
+  ## offset (the segment end counts: word motion lands there).
+  if s.lineStarts.len == 0: return
+  for st in s.tagStops:
+    if st.seg.line < 0 or st.seg.line >= s.lineStarts.len: continue
+    let a = s.lineStarts[st.seg.line] + st.seg.c0
+    let b = s.lineStarts[st.seg.line] + st.seg.c1
+    if offset >= a and offset <= b: return some(st)
+  none(TagStop)
+
+proc idxLess(a, b: seq[int]): bool =
+  ## Lexicographic path order (document order for index paths).
+  for i in 0 ..< min(a.len, b.len):
+    if a[i] != b[i]: return a[i] < b[i]
+  a.len < b.len
 
 proc setSelection*(s: TreeEditorState; idx: seq[int]) =
   ## Restores caret from a saved index path (snapshot restore).
@@ -537,6 +651,17 @@ proc redoRevision*(s: TreeEditorState): bool {.gcsafe.} =
     if s.cursor.redo():
       s.showRevision()
       result = true
+
+proc caretOnTag*(s: TreeEditorState): bool {.gcsafe.} =
+  ## True when the caret rests on a keyword tag stop.
+  not s.isNil and s.onTag
+
+proc tagAtCaret*(s: TreeEditorState): string {.gcsafe.} =
+  ## The keyword word under a tag-stop caret ("" otherwise).
+  if s.isNil or not s.onTag: return ""
+  s.ensureCache()
+  let stop = s.tagStopAt(s.caretIdx)
+  if stop.isSome: result = stop.get.word
 
 proc caretState*(s: TreeEditorState):
     tuple[idx: seq[int], offset: int, selected: bool, pending: bool] =
@@ -726,6 +851,12 @@ proc caretBaseOffset(s: TreeEditorState): int {.gcsafe.} =
   ## Display rune offset of the caret within its leaf's segment
   ## (without any gap adjustment).
   if s.lineStarts.len == 0: return 0
+  if s.onTag:
+    let stop = s.tagStopAt(s.caretIdx)
+    if stop.isSome and stop.get.seg.line >= 0 and
+        stop.get.seg.line < s.lineStarts.len:
+      return s.lineStarts[stop.get.seg.line] + stop.get.seg.c0 +
+        s.caretInNode
   let segs = s.segments.getOrDefault(indicesKey(s.caretIdx))
   if segs.len == 0: return 0
   let (rs, _) = s.segRangeOffset(segs)
@@ -775,6 +906,69 @@ proc bracketGaps(s: TreeEditorState): seq[int] {.gcsafe.} =
 proc inBracketGap(s: TreeEditorState): bool {.gcsafe.} =
   ## The caret currently rests inside an empty bracket pair.
   s.caretGap != 0 and bracketGapAt(s, s.caretDisplayOffset())
+
+proc inComment(s: TreeEditorState): bool =
+  ## True when the caret node sits inside a comment compound.
+  var n = s.cursor.rootNode
+  if n.isNil: return false
+  if n.nodeType == "comment": return true
+  for i in s.caretIdx:
+    if i < 0 or i >= n.children.len: return false
+    n = n.children[i]
+    if n.isNil: return false
+    if n.nodeType == "comment": return true
+  false
+
+proc bracketPairs(s: TreeEditorState): seq[tuple[o, c: int]] {.gcsafe.} =
+  ## Matched bracket pairs (display rune offsets of opener and
+  ## closer) in the displayed text. String, char and line-comment
+  ## spans are skipped so brackets inside them do not pair; the
+  ## display always parses (outside a pending line), so pairs are
+  ## well-nested. Trial parsing ultimately validates pair edits.
+  s.ensureCache()
+  let runes = s.displayRunes()
+  let hashComment = s.driver.isNil or
+    s.driver.name in ["nim", "toml", "nif", "markdown"]
+  var stack: seq[tuple[r: Rune, at: int]] = @[]
+  var i = 0
+  while i < runes.len:
+    let r = runes[i]
+    if r == Rune('"'):
+      if i + 2 < runes.len and runes[i + 1] == Rune('"') and
+          runes[i + 2] == Rune('"'):
+        i += 3
+        while i + 2 < runes.len and not (
+            runes[i] == Rune('"') and runes[i + 1] == Rune('"') and
+            runes[i + 2] == Rune('"')):
+          inc i
+        i += 3
+      else:
+        inc i
+        while i < runes.len and runes[i] != Rune('"') and
+            runes[i] != Rune('\n'):
+          if runes[i] == Rune('\\'):
+            inc i
+          inc i
+        inc i
+      continue
+    if hashComment and r == Rune('#'):
+      while i < runes.len and runes[i] != Rune('\n'):
+        inc i
+      continue
+    if r == Rune('\'') and i + 2 < runes.len and
+        runes[i + 2] == Rune('\'') and runes[i + 1] != Rune('\n'):
+      i += 3
+      continue
+    if r in [Rune('('), Rune('['), Rune('{')]:
+      stack.add (r, i)
+    elif r in [Rune(')'), Rune(']'), Rune('}')]:
+      let want = if r == Rune(')'): Rune('(')
+        elif r == Rune(']'): Rune('[')
+        else: Rune('{')
+      if stack.len > 0 and stack[^1].r == want:
+        result.add (stack[^1].at, i)
+        stack.setLen(stack.len - 1)
+    inc i
 
 proc gapToOffset(s: TreeEditorState; base, target: int): int {.gcsafe.} =
   ## Caret gap from `base` toward `target`, extending only over
@@ -1177,6 +1371,34 @@ proc collectRuns(n: Node; s: TreeEditorState; lines: seq[string];
   for c in n.children:
     collectRuns(c, s, lines, trail & n)
 
+proc walkTags(s: TreeEditorState; n: Node; idx: seq[int];
+                trail: seq[Node]) =
+  ## Collects keyword tag stops: compounds whose rendered first word
+  ## is their keyword (keywordSeg) and which the driver claims via
+  ## tagWordOf — or, for drivers without tagWordOf, whose first word
+  ## is the node type itself. The agreement check keeps wrapper nodes
+  ## (stmts spans starting at a child keyword) out.
+  if n.kind == Compound:
+    let seg = s.keywordSeg(n, trail)
+    if seg.isSome:
+      let sg = seg.get
+      if sg.line >= 0 and sg.line < s.lineRunes.len and sg.c1 > sg.c0:
+        let word = s.lineRunes[sg.line][sg.c0 ..< sg.c1].mapIt($it).join("")
+        var incl = false
+        if callTagWordKnown(s.driver):
+          var dw = ""
+          try:
+            dw = callTagWord(s.driver, n)
+          except CatchableError:
+            dw = ""
+          incl = dw.len > 0 and dw == word
+        else:
+          incl = word == n.nodeType
+        if incl:
+          s.tagStops.add (idx, sg, word)
+  for i, c in n.children:
+    walkTags(s, c, idx & i, trail & n)
+
 proc ensureCache(s: TreeEditorState) {.gcsafe.} =
   ## Builds displayed lines, node segments and color runs from the
   ## displayed source and the live tree's spans. While a pending line
@@ -1207,13 +1429,16 @@ proc ensureCache(s: TreeEditorState) {.gcsafe.} =
   s.spanAllocPos = 0
   walkLiveSpans(s.cursor.rootNode, @[], @[], s)
   s.spanAllocPos = 0
+  s.tagStops = @[]
+  walkTags(s, s.cursor.rootNode, @[], @[])
+  s.spanAllocPos = 0
   collectRuns(s.cursor.rootNode, s, s.lines, @[])
   block:
     # The caret stop vanished on reparse or became invisible (e.g.
     # an empty clone that does not round-trip); fall back to the
     # first visible stop under the nearest ancestor that has one.
     let vis = s.visibleStopsIn()
-    var caretVisible = false
+    var caretVisible = s.onTag and s.tagStopAt(s.caretIdx).isSome
     for st in vis:
       if st.idx == s.caretIdx: caretVisible = true; break
     if not caretVisible:
@@ -1483,7 +1708,7 @@ proc outlineFromRects(rects: seq[RectF]): seq[Vec2] =
 type
   SpliceKind = enum
     skNone, skLeafText, skDelete, skDuplicate, skSwapNext, skSwapPrev,
-    skInsertAfter, skInsertBefore
+    skInsertAfter, skInsertBefore, skTagText
 
 proc spliceSpanText(text: string; sp: Span; replacement: string): string =
   let a = clamp(sp.startByte, 0, text.len)
@@ -1583,7 +1808,8 @@ proc isWholeLineSpan(text: string; sp: Span): bool =
 
 proc structuralEdit(s: TreeEditorState; frame: int;
                     op: proc(c: Cursor) {.closure.};
-                    kind: SpliceKind = skNone):
+                    kind: SpliceKind = skNone;
+                    tagText: string = ""):
     tuple[ok: bool, msg: string] =
   ## Applies a cursor edit. In splice mode the change is then spliced
   ## into the displayed source at span offsets and the result reparsed;
@@ -1605,6 +1831,17 @@ proc structuralEdit(s: TreeEditorState; frame: int;
   let oldIndices = s.cursorIndices()
   let oldTree = deepCopy(s.cursor.rootNode)
   let nodeSpan = s.spanForIndices(oldIndices)
+  var tagSpan: Span
+  if kind == skTagText:
+    s.ensureCache()
+    let stop = s.tagStopAt(oldIndices)
+    if stop.isSome:
+      let sg = stop.get.seg
+      let ba = s.lineByteStarts[sg.line] +
+        runeColByteLen(s.lineRunes[sg.line], sg.c0)
+      let bb = s.lineByteStarts[sg.line] +
+        runeColByteLen(s.lineRunes[sg.line], sg.c1)
+      tagSpan = Span(startByte: ba, endByte: bb)
   when defined(treeDebugSpan):
     echo "EDITSPAN kind=", kind, " span=", nodeSpan.startByte, "..",
       nodeSpan.endByte, " idx=", oldIndices
@@ -1669,6 +1906,8 @@ proc structuralEdit(s: TreeEditorState; frame: int;
       let at = lineEndByteOf(oldDisplay, nodeSpan.endByte)
       newDisplay = oldDisplay[0 ..< at] & "\n" &
         indentBlock(rendered, indent) & oldDisplay[at ..< oldDisplay.len]
+    of skTagText:
+      newDisplay = spliceSpanText(oldDisplay, tagSpan, tagText)
     of skInsertBefore:
       if not isWholeLineSpan(oldDisplay, nodeSpan):
         return rollback("inserting before applies to whole-line nodes only")
@@ -1805,6 +2044,46 @@ proc caretLeafRunes(s: TreeEditorState): seq[Rune] =
 proc insertAtCaret(s: TreeEditorState; text: string; frame: int): string =
   if s.selActive:
     s.syncCaretTo(s.firstVisibleStopOf(s.selIdx), 0)
+  if s.onTag:
+    # Typing on a keyword tag never edits the tag character-wise;
+    # processKeys routes it to completion. Direct callers (Enter)
+    # reach openLine instead, so this is only a safety net.
+    return "press M-/ to complete a replacement keyword"
+  block:
+    # Paired brackets: typing an opener inserts the matching closer
+    # with the caret between them (one keypress lays out the pair);
+    # typing a closer that is already there steps over it. Neither
+    # applies inside string/char/comment text, where brackets are
+    # literal characters.
+    let insertedRunes = text.toRunes()
+    let cn = s.caretNode()
+    if insertedRunes.len == 1 and not cn.isNil and
+        cn.kind notin {String, Char} and not s.inComment():
+      let ch = insertedRunes[0]
+      let closer = if ch == Rune('('): Rune(')')
+        elif ch == Rune('['): Rune(']')
+        elif ch == Rune('{'): Rune('}')
+        else: Rune(0)
+      if closer.ord > 0:
+        let caret = s.caretDisplayOffset()
+        let pair = $ch & $closer
+        result = s.applyDisplayRanges(@[(caret, caret)], @[pair],
+          frame, false)
+        if result.len == 0:
+          let (ln, bc) = s.offsetToLineByteCol(caret + 1)
+          discard s.gotoRenderedPoint(ln, bc)
+        return
+      if ch in [Rune(')'), Rune(']'), Rune('}')]:
+        let caret = s.caretDisplayOffset()
+        let runes = s.displayRunes()
+        if caret < runes.len and runes[caret] == ch:
+          for (o, c2) in s.bracketPairs():
+            if c2 == caret:
+              if not s.moveChar(1):
+                # No following leaf to hop to: rest the caret just
+                # past the closer via the gap (cleared by motions).
+                s.caretGap += 1
+              return ""
   if s.inBracketGap():
     # Inside an empty bracket pair there is no leaf to splice into:
     # insert as a display-range edit (reparses, creating the first
@@ -1884,6 +2163,26 @@ proc selectCaretLeafToken(s: TreeEditorState): bool =
   s.rejectFrame = -10000
   result = true
 proc deleteCharLeft(s: TreeEditorState; frame: int): string =
+  if s.onTag:
+    # Backspace on a keyword tag opens tag completion (the tag word
+    # itself is replaced atomically on accept).
+    if s.openCompletion(""): return ""
+    return "no completions here"
+  block:
+    # Paired brackets: Backspace just after an opener (including
+    # inside an empty pair) deletes the opener and its matching
+    # closer together, keeping the contents between them.
+    let cn = s.caretNode()
+    if not cn.isNil and cn.kind notin {String, Char} and
+        not s.inComment():
+      let caret = s.caretDisplayOffset()
+      let runes = s.displayRunes()
+      if caret > 0 and caret <= runes.len and
+          runes[caret - 1] in [Rune('('), Rune('['), Rune('{')]:
+        for (o, c2) in s.bracketPairs():
+            if o == caret - 1:
+              return s.applyDisplayRanges(
+                @[(o, o + 1), (c2, c2 + 1)], @["", ""], frame, false)
   let wasGap = s.inBracketGap()
   if wasGap:
     let caret = s.caretDisplayOffset()
@@ -1910,6 +2209,23 @@ proc deleteCharLeft(s: TreeEditorState; frame: int): string =
     result = ""
 
 proc deleteCharRight(s: TreeEditorState; frame: int): string =
+  if s.onTag:
+    if s.openCompletion(""): return ""
+    return "no completions here"
+  block:
+    # Paired brackets: Delete just before a closer deletes it and
+    # its matching opener together, keeping the contents.
+    let cn = s.caretNode()
+    if not cn.isNil and cn.kind notin {String, Char} and
+        not s.inComment():
+      let caret = s.caretDisplayOffset()
+      let runes = s.displayRunes()
+      if caret >= 0 and caret < runes.len and
+          runes[caret] in [Rune(')'), Rune(']'), Rune('}')]:
+        for (o, c2) in s.bracketPairs():
+          if c2 == caret:
+            return s.applyDisplayRanges(
+              @[(o, o + 1), (c2, c2 + 1)], @["", ""], frame, false)
   let wasGap = s.inBracketGap()
   if wasGap:
     let caret = s.caretDisplayOffset()
@@ -1971,6 +2287,46 @@ proc moveChar(s: TreeEditorState; dir: int): bool =
   ## Left from the following leaf's start does the same); a second
   ## step leaves the pair again.
   s.selIdx = @[]; s.selActive = false
+  if s.onTag:
+    # Caret on a keyword tag: step within the word, then exit to the
+    # first (forward) or last (backward) leaf under the compound, or
+    # to the neighbouring stop when the compound has none visible.
+    let stop = s.tagStopAt(s.caretIdx)
+    if stop.isSome:
+      let wordLen = stop.get.word.runeLen
+      s.caretInNode = clamp(s.caretInNode, 0, wordLen)
+      s.goalCol = -1
+      let stops = s.visibleLeafStops()
+      proc under(stIdx: seq[int]): bool =
+        stIdx.len >= s.caretIdx.len and
+          stIdx[0 ..< s.caretIdx.len] == s.caretIdx
+      if dir > 0:
+        if s.caretInNode < wordLen:
+          inc s.caretInNode
+          return true
+        for st in stops:
+          if under(st.idx):
+            s.syncCaretTo(st.idx, 0)
+            return true
+        for st in stops:
+          if idxLess(s.caretIdx, st.idx):
+            s.syncCaretTo(st.idx, 0)
+            return true
+        return false
+      else:
+        if s.caretInNode > 0:
+          dec s.caretInNode
+          return true
+        for i in countdown(stops.len - 1, 0):
+          if under(stops[i].idx):
+            s.syncCaretTo(stops[i].idx, textRuneLen(stops[i].node))
+            return true
+        for i in countdown(stops.len - 1, 0):
+          if idxLess(stops[i].idx, s.caretIdx):
+            s.syncCaretTo(stops[i].idx, textRuneLen(stops[i].node))
+            return true
+        return false
+    s.onTag = false  # stale stop: fall through as a leaf caret
   let len = textRuneLen(s.caretNode())
   s.caretInNode = clamp(s.caretInNode, 0, len)
   let inGap = bracketGapAt(s, s.caretDisplayOffset())
@@ -2009,7 +2365,25 @@ proc moveChar(s: TreeEditorState; dir: int): bool =
         result = true
         break
       if not result:
-        result = s.hopLeaf(1)
+        # A keyword tag between here and the next stop is a stop of
+        # its own: land on it before hopping to that stop.
+        var ni = -1
+        for i, st in stops:
+          if st.idx == s.caretIdx:
+            ni = i
+            break
+        if ni >= 0 and ni + 1 < stops.len:
+          let nxt = stops[ni + 1]
+          for plen in countdown(nxt.idx.len, 1):
+            let ts = s.tagStopAt(nxt.idx[0 ..< plen])
+            if ts.isSome:
+              let (ts0, te0) = s.segRangeOffset(@[ts.get.seg])
+              if ts0 > base and (nextStart < 0 or te0 <= nextStart):
+                s.syncCaretToTag(ts.get.idx, 0)
+                result = true
+                break
+        if not result:
+          result = s.hopLeaf(1)
   else:
     if inGap and s.caretInNode >= len:
       # Anchored on the preceding leaf: backward exits the pair
@@ -2048,6 +2422,17 @@ proc moveChar(s: TreeEditorState; dir: int): bool =
             s.caretGap = gaps[gi] - s.caretBaseOffset()
             landed = true
             break
+      if not landed:
+        # A keyword tag between the previous stop and this leaf is
+        # a stop of its own: land on its end before hopping back.
+        for plen in countdown(s.caretIdx.len, 1):
+          let ts = s.tagStopAt(s.caretIdx[0 ..< plen])
+          if ts.isSome:
+            let (ts0, te0) = s.segRangeOffset(@[ts.get.seg])
+            if te0 <= curStart and ts0 > prevEnd:
+              s.syncCaretToTag(ts.get.idx, ts.get.word.runeLen)
+              landed = true
+              break
       result = landed or s.hopLeaf(-1)
 
 proc moveWord(s: TreeEditorState; dir: int): bool =
@@ -2062,6 +2447,12 @@ proc moveWord(s: TreeEditorState; dir: int): bool =
   s.caretGap = 0
   let t = s.wordEdgeDisplay(caret, dir)
   if t == caret: return false
+  let ts = s.tagStopAtOffset(t)
+  if ts.isSome:
+    let (ts0, _) = s.segRangeOffset(@[ts.get.seg])
+    s.syncCaretToTag(ts.get.idx,
+      clamp(t - ts0, 0, ts.get.word.runeLen))
+    return true
   let (idx, node, inLeaf) = s.leafForOffsetDir(t, dir)
   if node.isNil: return false
   s.syncCaretTo(idx, inLeaf)
@@ -2075,6 +2466,14 @@ proc moveLineBy(s: TreeEditorState; delta: int) =
   let tline = clamp(line + delta, 0, s.lines.len - 1)
   let tcol = clamp(s.goalCol, 0, s.lineRunes[tline].len)
   let target = s.lineStarts[tline] + tcol
+  let ts = s.tagStopAtOffset(target)
+  if ts.isSome:
+    let goal = s.goalCol
+    let (ts0, _) = s.segRangeOffset(@[ts.get.seg])
+    s.syncCaretToTag(ts.get.idx,
+      clamp(target - ts0, 0, ts.get.word.runeLen))
+    s.goalCol = goal
+    return
   let (idx, node, inLeaf) = s.leafForOffsetDir(target, delta)
   if node.isNil: return
   let goal = s.goalCol
@@ -2339,10 +2738,23 @@ proc offsetToLineByteCol(s: TreeEditorState; runeOff: int):
   let col = clamp(runeOff - s.lineStarts[line], 0, s.lineRunes[line].len)
   result = (line, runeColByteLen(s.lineRunes[line], col))
 
-proc applyDisplayRange(s: TreeEditorState; firstOff, lastOff: int;
-                       replacement: string; frame: int;
+proc applyDisplayRanges(s: TreeEditorState;
+                       ranges: seq[tuple[a, b: int]];
+                       replacements: seq[string]; frame: int;
                        storeKill: bool): string =
-  ## Replaces a display-text rune range with `replacement`,
+  ## Replaces several sorted, non-overlapping display-text rune
+  ## ranges at once (paired-bracket deletion is the two-range case),
+  ## committing only if the result parses and validates; on failure
+  ## tree, text, caret, selection and kill state are all restored
+  ## and the rejection message is returned. Kills that cross leaf
+  ## boundaries (line kills, word kills) go through here so they
+  ## either apply completely or not at all. With storeKill the
+  ## replaced text becomes the yank text and any killed subtree is
+  ## forgotten. On success the caret sits at the end of the first
+  ## replacement (the deletion point for a kill), recording a gap
+  ## when that point falls between leaves.
+  ## (The single-range form is applyDisplayRange below.)
+
   ## committing only if the result parses and validates; on failure
   ## tree, text, caret, selection and kill state are all restored
   ## and the rejection message is returned. Kills that cross leaf
@@ -2354,26 +2766,40 @@ proc applyDisplayRange(s: TreeEditorState; firstOff, lastOff: int;
   ## when that point falls between leaves.
   s.ensureCache()
   let totalRunes = s.displayText.toRunes().len
-  let a = clamp(firstOff, 0, totalRunes)
-  let b = clamp(lastOff, a, totalRunes)
-  if a == b and replacement.len == 0: return ""
-  let b0 = s.byteOffsetOfRune(a)
-  let b1 = s.byteOffsetOfRune(b)
+  var norm: seq[tuple[a, b: int]] = @[]
+  var empty = ranges.len == 0
+  for (ra, rb) in ranges:
+    let a = clamp(ra, 0, totalRunes)
+    let b = clamp(rb, a, totalRunes)
+    norm.add (a, b)
+    if a != b: empty = false
+  if empty and replacements.join("").len == 0: return ""
   let oldDisplay = s.displayText
   let oldTree = deepCopy(s.cursor.rootNode)
   let oldIdx = s.caretIdx
   let oldOff = s.caretInNode
   let oldGap = s.caretGap
+  let oldOnTag = s.onTag
   let oldSelIdx = s.selIdx
   let oldSelActive = s.selActive
   let savedKillText = s.killText
   let savedKillNode = s.killNode
   let savedAnchor = s.killAnchorIdx
+  var newDisplay = ""
+  var killed = ""
+  var prevByte = 0
+  for i, (a, b) in norm:
+    let b0 = s.byteOffsetOfRune(a)
+    let b1 = s.byteOffsetOfRune(b)
+    newDisplay.add oldDisplay[prevByte ..< b0]
+    if i < replacements.len:
+      newDisplay.add replacements[i]
+    killed.add oldDisplay[b0 ..< b1]
+    prevByte = b1
+  newDisplay.add oldDisplay[prevByte ..< oldDisplay.len]
   if storeKill:
-    s.killText = oldDisplay[b0 ..< b1]
+    s.killText = killed
     s.killNode = nil
-  let newDisplay = oldDisplay[0 ..< b0] & replacement &
-    oldDisplay[b1 ..< oldDisplay.len]
   var res: ParseResult
   var ok = false
   try:
@@ -2396,6 +2822,7 @@ proc applyDisplayRange(s: TreeEditorState; firstOff, lastOff: int;
     s.caretIdx = oldIdx
     s.caretInNode = oldOff
     s.caretGap = oldGap
+    s.onTag = oldOnTag
     s.selIdx = oldSelIdx
     s.selActive = oldSelActive
     s.rejectFrame = frame
@@ -2409,13 +2836,22 @@ proc applyDisplayRange(s: TreeEditorState; firstOff, lastOff: int;
   s.markActive = false
   s.mouseAnchor = false
   s.ensureCache()
-  let target = a + replacement.toRunes().len
+  let firstA = if norm.len > 0: norm[0].a else: 0
+  let firstRep = if replacements.len > 0: replacements[0] else: ""
+  let target = firstA + firstRep.toRunes().len
   let (ln, bc) = s.offsetToLineByteCol(target)
   discard s.gotoRenderedPoint(ln, bc)
   s.caretGap = s.gapToOffset(s.caretBaseOffset(), target)
   s.goalCol = -1
   s.recordHistory(groupable = true)
   result = ""
+
+proc applyDisplayRange(s: TreeEditorState; firstOff, lastOff: int;
+                       replacement: string; frame: int;
+                       storeKill: bool): string =
+  ## Single-range form of applyDisplayRanges.
+  result = s.applyDisplayRanges(@[(firstOff, lastOff)], @[replacement],
+    frame, storeKill)
 
 proc killToLineEnd(s: TreeEditorState; frame: int): string =
   ## Emacs C-k with no compound selection: kill to the end of the
@@ -2652,6 +3088,627 @@ proc moveLine(s: TreeEditorState; frame: int; dir: int): string =
   else:
     result = r.msg
 
+# ------------------------------------------------------------- completion
+##
+## Code-aware completion over the live tree, in the spirit of (but
+## much cheaper than) an LSP round-trip: candidates come from the
+## driver (Driver.complete / slotOf, see niftree/driver.nim) plus
+## generic gatherers (schema tags for a tag stop, definition and
+## type names collected from the tree, string values for string
+## leaves). Every candidate is trial-validated in place before it
+## is offered — tree-copy edits for leaf tokens, splice + reparse
+## for tags, forms and type forms — so the popup only ever lists
+## replacements that keep the document valid syntax. Ranking is
+## context-first: in a type slot every ckType outranks every other
+## kind; on a pending line ckForm forms come first; within a kind
+## the typed query's match quality decides.
+##
+## Keys while open (M-/ or C-/ opens; typing on a tag stop or as
+## the first character of a pending line opens automatically):
+##   Text        append to the filter query (no tree edit)
+##   C-n/C-p, M-n/M-p  move the selection (wrapping)
+##   Tab, M-/, C-/    accept the selected candidate
+##   Enter       accept (except on a pending line without arrow
+##               navigation, where it materializes the line as
+##               typed, as before)
+##   Backspace   edit the filter; empty filter closes and falls
+##               through to the normal delete
+##   Esc/C-g     close (on a pending line, also cancels the line)
+##   anything else  close and fall through to its normal action
+## On a pending line, typed characters mirror into the pending
+## text as they filter, so closing the popup keeps them.
+
+proc closeCompletion(s: TreeEditorState) {.gcsafe.} =
+  s.complActive = false
+  s.complItems = @[]
+  s.complAll = @[]
+  s.complSelected = 0
+  s.complFilter = ""
+  s.complNavigated = false
+  s.complIdx = @[]
+  s.complRange = (0, 0)
+
+proc completionState*(s: TreeEditorState):
+    tuple[active: bool, items: seq[CompletionItem], selected: int,
+          filter: string] {.gcsafe.} =
+  ## Snapshot of the open completion popup (for status bars/tests).
+  if s.isNil or not s.complActive: return (false, @[], 0, "")
+  result = (true, s.complItems, s.complSelected, s.complFilter)
+
+proc trailTo(s: TreeEditorState; idx: seq[int]): seq[Node] =
+  result = @[s.cursor.rootNode]
+  var n = s.cursor.rootNode
+  for i in idx:
+    if n.isNil or i < 0 or i >= n.children.len: return @[s.cursor.rootNode]
+    n = n.children[i]
+    result.add n
+
+proc validNameText(t: string): bool =
+  if t.len == 0: return false
+  if t[0] notin Letters + {'_', '$'}: return false
+  for c in t:
+    if c notin Letters + Digits + {'_', '$'}: return false
+  true
+
+proc addUniqueName(names: var seq[string]; seen: var Table[string, bool];
+                   t: string) =
+  if t.len > 0 and not seen.getOrDefault(t):
+    seen[t] = true
+    names.add t
+
+proc collectDefNames(root: Node): seq[string] =
+  ## Definition-ish names in document order: first ident child of
+  ## every compound (decl/routine/param/type names) plus symbol
+  ## definitions. These are the generic ckName candidates.
+  var seen = initTable[string, bool]()
+  for n in root.descendants:
+    if n.kind == Compound and n.children.len > 0:
+      let c0 = n.children[0]
+      if c0.kind in {Ident, SymbolDef} and validNameText(c0.text):
+        addUniqueName(result, seen, c0.text)
+    if n.kind == SymbolDef and validNameText(n.text):
+      addUniqueName(result, seen, n.text)
+
+proc collectTypeNames(root: Node): seq[string] =
+  ## Names bound by type declarations (type-node first children).
+  var seen = initTable[string, bool]()
+  for n in root.descendants:
+    if n.nodeType == "type" and n.children.len > 0:
+      let c0 = n.children[0]
+      if c0.kind in {Ident, SymbolDef} and validNameText(c0.text):
+        addUniqueName(result, seen, c0.text)
+
+proc collectStrings(root: Node): seq[string] =
+  ## String leaf payloads in document order (generic candidates for
+  ## a string leaf).
+  var seen = initTable[string, bool]()
+  for n in root.descendants:
+    if n.kind == String and n.text.len > 0 and
+        not seen.getOrDefault(n.text):
+      seen[n.text] = true
+      result.add n.text
+
+proc fuzzyScore(text, filter: string): int =
+  ## -1 no match; else exact > prefix > substring > subsequence.
+  if filter.len == 0: return 0
+  let t = text.toLowerAscii
+  let f = filter.toLowerAscii
+  if t == f: return 1000
+  if t.startsWith(f): return 700 - (t.len - f.len)
+  let at = t.find(f)
+  if at >= 0: return 400 - at
+  var ti = 0
+  var gaps = 0
+  var last = -2
+  for fc in f:
+    var found = false
+    while ti < t.len:
+      if t[ti] == fc:
+        found = true
+        if last >= 0: gaps += ti - last - 1
+        last = ti
+        inc ti
+        break
+      inc ti
+    if not found: return -1
+  200 - gaps - (t.len - f.len)
+
+proc complFilterText(it: CompletionItem): string =
+  if it.filterText.len > 0: it.filterText else: it.label
+
+proc complKindBoost(slot: SlotKind; kind: CompletionKind): int =
+  ## Context beats match quality across kinds: in a type slot every
+  ## type outranks every non-type; on a pending line forms first.
+  case slot
+  of skType:
+    if kind == ckType: 10000 else: 0
+  of skStatement:
+    if kind == ckForm: 10000 else: 0
+  else:
+    0
+
+type ComplScored = tuple[score, ord: int, item: CompletionItem]
+
+proc complRefilter(s: TreeEditorState) =
+  var scored: seq[ComplScored] = @[]
+  for i, it in s.complAll:
+    let ms = fuzzyScore(complFilterText(it), s.complFilter)
+    if ms < 0: continue
+    scored.add (it.boost + complKindBoost(s.complSlot, it.kind) + ms,
+      i, it)
+  scored.sort(proc(a, b: ComplScored): int =
+    if a.score != b.score: cmp(b.score, a.score) else: cmp(a.ord, b.ord))
+  s.complItems = @[]
+  for sc in scored:
+    s.complItems.add sc.item
+  s.complSelected = clamp(s.complSelected, 0, max(0, s.complItems.len - 1))
+
+proc trialParseOk(s: TreeEditorState; source: string): bool =
+  ## Parse + validate a trial source without touching the editor.
+  var res: ParseResult
+  try:
+    res = callParse(s.driver, ParseInput(path: s.path, source: source,
+      stage: Parse, limits: s.limits))
+  except CatchableError:
+    return false
+  if res.tree.isNil or res.hasErrors: return false
+  try:
+    discard makeCursor(s.driver, res.tree)
+  except CatchableError:
+    return false
+  true
+
+proc complCacheKey(s: TreeEditorState; idx: seq[int]; what,
+                     key: string): string =
+  ## Trial results are cached per (version, anchor) in the state
+  ## table; the version stamp in the key invalidates them on edit.
+  $s.version & "|" & indicesKey(idx) & "|" & what & "|" & key
+
+proc trialTagOk(s: TreeEditorState; idx: seq[int]; tag, label: string): bool =
+  ## True when setting tag on the compound at idx keeps the tree
+  ## valid (tree-copy trial) and, in splice mode, the rendered
+  ## replacement spliced into the display still parses with the
+  ## label as its first word (the accept path splices only the word).
+  let key = s.complCacheKey(idx, "tag", tag & "|" & label)
+  if s.complTrialCache.hasKey(key):
+    return s.complTrialCache[key]
+  var ok = false
+  let copy = deepCopy(s.cursor.rootNode)
+  try:
+    let cur = makeCursor(s.driver, copy)
+    if cur.gotoIndices(idx):
+      cur.setTag(tag)
+      ok = true
+  except CatchableError:
+    ok = false
+  if ok and s.spliceMode:
+    let nodeCopy = nodeAtIndices(copy, idx)
+    var rendered = ""
+    try:
+      rendered = callRender(s.driver, nodeCopy)
+    except CatchableError:
+      rendered = ""
+    if rendered.len == 0 or firstIdentWord(rendered) != label:
+      ok = false
+    else:
+      let sp = s.spanForIndices(idx)
+      ok = s.trialParseOk(spliceSpanText(s.displayText, sp, rendered))
+  s.complTrialCache[key] = ok
+  result = ok
+
+proc trialLeafCheapOk(s: TreeEditorState; idx: seq[int];
+                      payload: string): bool =
+  ## Tree-copy replaceText trial for a leaf-token candidate.
+  let copy = deepCopy(s.cursor.rootNode)
+  try:
+    let cur = makeCursor(s.driver, copy)
+    if not cur.gotoIndices(idx): return false
+    cur.replaceText(payload)
+    result = true
+  except CatchableError:
+    discard
+
+proc trialSpliceOk(s: TreeEditorState; a, b: int;
+                   replacement: string): bool =
+  ## Display-range trial: replace runes [a, b) and try to parse.
+  let b0 = s.byteOffsetOfRune(a)
+  let b1 = s.byteOffsetOfRune(b)
+  s.trialParseOk(s.displayText[0 ..< b0] & replacement &
+    s.displayText[b1 ..< s.displayText.len])
+
+proc pendingFormSource(s: TreeEditorState; item: CompletionItem): string =
+  ## The display text with the pending line replaced by the form's
+  ## snippet (continuation lines prefixed with the line's indent).
+  let ins = if item.insertText.len > 0: item.insertText else: item.label
+  let ls = lineStartByteOf(s.displayText, s.pendingBytePos)
+  let indent = s.displayText[ls ..< s.pendingBytePos]
+  var lines = ins.split("\n")
+  for i in 1 ..< lines.len:
+    lines[i] = indent & lines[i]
+  let joined = lines.join("\n")
+  let b1 = s.pendingBytePos + runeStringOf(s.pendingText).len
+  result = s.displayText[0 ..< s.pendingBytePos] & joined &
+    s.displayText[b1 ..< s.displayText.len]
+
+proc byteToRuneOffset(text: string; bytePos: int): int =
+  result = 0
+  var b = 0
+  for ch in text.runes:
+    if b >= bytePos: break
+    b += ch.toUTF8.len
+    inc result
+
+type ComplBuild = tuple[ctx: CompletionContext, idx: seq[int], a, b: int]
+
+proc buildComplContext(s: TreeEditorState): ComplBuild =
+  ## The completion context for the current caret: pending line,
+  ## tag stop, empty bracket gap, or leaf token. Driver slotOf
+  ## refines the slot except for editor-determined statement/tag.
+  s.ensureCache()
+  var ctx: CompletionContext
+  ctx.driverName = if s.driver.isNil: "" else: s.driver.name
+  ctx.source = s.displayText
+  let root = s.cursor.rootNode
+  if s.pending:
+    var idx = s.pendingSavedIdx
+    while idx.len > 0:
+      let n = nodeAtIndices(root, idx)
+      if not n.isNil and n.nodeType == "stmts": break
+      idx.setLen(idx.len - 1)
+    ctx.slot = skStatement
+    ctx.caretIdx = idx
+    ctx.trail = s.trailTo(idx)
+    ctx.childIndex = -1
+    ctx.leafKind = Compound
+    ctx.nodeType = if ctx.trail.len > 0: ctx.trail[^1].nodeType else: ""
+    ctx.query = runeStringOf(s.pendingText)
+    let startOff = byteToRuneOffset(s.displayText, s.pendingBytePos)
+    result = (ctx, idx, startOff, startOff + s.pendingText.len)
+  elif s.onTag:
+    ctx.slot = skTag
+    ctx.caretIdx = s.caretIdx
+    ctx.trail = s.trailTo(s.caretIdx)
+    if ctx.trail.len > 0:
+      ctx.nodeType = ctx.trail[^1].nodeType
+    if ctx.trail.len > 1:
+      ctx.parentType = ctx.trail[^2].nodeType
+    ctx.childIndex = if s.caretIdx.len > 0: s.caretIdx[^1] else: -1
+    ctx.leafKind = Compound
+    ctx.leafText = s.tagAtCaret()
+    ctx.query = ctx.leafText
+    var a = 0
+    var b = 0
+    let stop = s.tagStopAt(s.caretIdx)
+    if stop.isSome:
+      a = s.lineStarts[stop.get.seg.line] + stop.get.seg.c0
+      b = s.lineStarts[stop.get.seg.line] + stop.get.seg.c1
+    result = (ctx, s.caretIdx, a, b)
+  elif s.inBracketGap():
+    ctx.slot = skExpr
+    ctx.caretIdx = s.caretIdx
+    ctx.trail = s.trailTo(s.caretIdx)
+    if ctx.trail.len > 0:
+      ctx.nodeType = ctx.trail[^1].nodeType
+    if ctx.trail.len > 1:
+      ctx.parentType = ctx.trail[^2].nodeType
+    ctx.childIndex = -1
+    let node = s.caretNode()
+    if not node.isNil:
+      ctx.leafKind = node.kind
+      ctx.leafText = node.text
+    ctx.slot = callSlotOf(s.driver, ctx)
+    let caret = s.caretDisplayOffset()
+    result = (ctx, s.caretIdx, caret, caret)
+  else:
+    let node = s.caretNode()
+    ctx.slot = skExpr
+    ctx.caretIdx = s.caretIdx
+    ctx.trail = s.trailTo(s.caretIdx)
+    if ctx.trail.len > 1:
+      ctx.parentType = ctx.trail[^2].nodeType
+    if not node.isNil:
+      ctx.nodeType = node.nodeType
+      ctx.field = node.field
+      ctx.leafKind = node.kind
+      ctx.leafText = if node.kind in {Int, UInt, Float}:
+        runeStringOf(s.caretLeafRunes()) else: node.text
+    elif ctx.trail.len > 0:
+      ctx.nodeType = ctx.trail[^1].nodeType
+    ctx.childIndex = if s.caretIdx.len > 0: s.caretIdx[^1] else: -1
+    ctx.query = ctx.leafText
+    ctx.slot = callSlotOf(s.driver, ctx)
+    var a = 0
+    var b = 0
+    let segs = s.segments.getOrDefault(indicesKey(s.caretIdx))
+    if segs.len > 0:
+      let (rs, re) = s.segRangeOffset(segs)
+      a = rs
+      b = re
+    result = (ctx, s.caretIdx, a, b)
+
+proc openCompletionInner(s: TreeEditorState; initialFilter: string): bool =
+  ## Builds, trial-validates and ranks the candidate list for the
+  ## current caret. Returns false (with a message) when nothing is
+  ## offerable here.
+  if s.complActive: return true
+  if s.inComment() and not s.pending:
+    # Comment text is plain editable text (typing works there);
+    # completion would only quote-wrap it. Tags are never comments.
+    s.message = "no completions in comments"
+    return false
+  if s.complTrialCache.len > 512:
+    s.complTrialCache = initTable[string, bool]()
+  s.ensureCache()
+  let build = s.buildComplContext()
+  let ctx = build.ctx
+  var items: seq[CompletionItem] = @[]
+  for it in callComplete(s.driver, ctx):
+    items.add it
+  let root = s.cursor.rootNode
+  case ctx.slot
+  of skTag:
+    if not s.driver.isNil and not s.driver.schema.isNil:
+      var specs: seq[NodeSpec] = @[]
+      try:
+        specs = s.driver.schema()
+      except CatchableError:
+        specs = @[]
+      let (tags, _) = specTags(specs)
+      for t in tags:
+        if t.len > 0:
+          items.add CompletionItem(label: t, kind: ckTag, detail: "keyword",
+            caretOffset: -1, tag: t)
+  of skType:
+    for tn in collectTypeNames(root):
+      items.add CompletionItem(label: tn, kind: ckType, detail: "type",
+        caretOffset: -1, boost: 80)
+    for nm in collectDefNames(root):
+      items.add CompletionItem(label: nm, kind: ckName, detail: "name",
+        caretOffset: -1, boost: 10)
+  of skName, skExpr:
+    if ctx.childIndex >= 0 and ctx.leafKind == String:
+      for st in collectStrings(root):
+        if st != ctx.leafText:
+          items.add CompletionItem(label: st, kind: ckName,
+            detail: "string", caretOffset: -1, boost: 20)
+    elif ctx.childIndex >= 0:
+      for nm in collectDefNames(root):
+        if nm != ctx.leafText:
+          items.add CompletionItem(label: nm, kind: ckName,
+            detail: "name", caretOffset: -1, boost: 20)
+    else:
+      # Bracket gap: names and types to insert between the brackets.
+      for nm in collectDefNames(root):
+        items.add CompletionItem(label: nm, kind: ckName, detail: "name",
+          caretOffset: -1, boost: 20)
+      for tn in collectTypeNames(root):
+        items.add CompletionItem(label: tn, kind: ckType, detail: "type",
+          caretOffset: -1, boost: 15)
+  of skStatement:
+    for nm in collectDefNames(root):
+      items.add CompletionItem(label: nm, kind: ckName, detail: "name",
+        insertText: nm, caretOffset: -1, boost: 5)
+  var seen = initTable[string, bool]()
+  var dedup: seq[CompletionItem] = @[]
+  for it in items:
+    let k = $it.kind & "|" & it.label & "|" & it.tag & "|" & it.insertText
+    if not seen.getOrDefault(k):
+      seen[k] = true
+      dedup.add it
+  s.complIdx = build.idx
+  s.complRange = (build.a, build.b)
+  s.complSlot = ctx.slot
+  let isGap = ctx.slot == skExpr and ctx.childIndex < 0 and
+    not s.pending and not s.onTag
+  let isOperatorCtx = ctx.parentType in ["infix", "prefix", "postfix"] and
+    ctx.childIndex == 0
+  var kept: seq[CompletionItem] = @[]
+  for it in dedup:
+    let payload = if it.insertText.len > 0: it.insertText else: it.label
+    var ok = false
+    case it.kind
+    of ckTag:
+      ok = s.trialTagOk(build.idx, it.tag, it.label)
+    of ckForm:
+      if ctx.slot == skStatement:
+        let key = s.complCacheKey(build.idx, "form", it.label)
+        if s.complTrialCache.hasKey(key):
+          ok = s.complTrialCache[key]
+        else:
+          ok = s.trialParseOk(s.pendingFormSource(it))
+          s.complTrialCache[key] = ok
+    else:
+      if isGap:
+        ok = s.trialSpliceOk(build.a, build.a, payload)
+      elif it.insertText.len > 0 and it.insertText != it.label:
+        ok = s.trialSpliceOk(build.a, build.b, payload)
+      else:
+        ok = s.trialLeafCheapOk(build.idx, payload)
+        if ok and isOperatorCtx:
+          ok = s.trialSpliceOk(build.a, build.b, payload)
+    if ok:
+      kept.add it
+  if kept.len == 0:
+    s.message = "no completions here"
+    s.complIdx = @[]
+    s.complRange = (0, 0)
+    return false
+  s.complAll = kept
+  s.complActive = true
+  s.complFilter = initialFilter
+  s.complSelected = 0
+  s.complNavigated = false
+  s.complRefilter()
+  if ctx.slot == skStatement and s.pending and initialFilter.len > 0:
+    s.insertPendingText(initialFilter)
+  s.message = ""
+  result = true
+
+proc openCompletion(s: TreeEditorState; initialFilter: string): bool {.gcsafe.} =
+  {.cast(gcsafe).}:
+    result = s.openCompletionInner(initialFilter)
+
+proc acceptPendingForm(s: TreeEditorState; item: CompletionItem;
+                       frame: int): string =
+  ## Replaces the pending line with a form snippet: parses the
+  ## result, commits it like tryMaterialize, and lands the caret at
+  ## the snippet's caret offset (its placeholder).
+  let newDisplay = s.pendingFormSource(item)
+  var res: ParseResult
+  try:
+    res = callParse(s.driver, ParseInput(path: s.path, source: newDisplay,
+      stage: Parse, limits: s.limits))
+  except CatchableError:
+    return "form rejected: result does not parse"
+  if res.tree.isNil or res.hasErrors:
+    return "form rejected: result does not parse"
+  try:
+    discard makeCursor(s.driver, res.tree)
+  except CatchableError:
+    return "form rejected: result does not parse"
+  let ins = if item.insertText.len > 0: item.insertText else: item.label
+  let startOff = byteToRuneOffset(s.displayText, s.pendingBytePos)
+  let caretOff = startOff + (if item.caretOffset >= 0: item.caretOffset
+    else: ins.toRunes.len)
+  s.cursor.root = res.tree
+  s.cursor.path = @[res.tree]
+  s.displayText = newDisplay
+  s.pending = false
+  s.pendingText = @[]
+  s.markActive = false
+  s.mouseAnchor = false
+  inc s.version
+  s.ensureCache()
+  let (ln, bc) = s.offsetToLineByteCol(caretOff)
+  discard s.gotoRenderedPoint(ln, bc)
+  # Land with the placeholder token selected, so typing replaces
+  # it outright instead of needing a kill first (a kill may also
+  # succeed where the placeholder is deletable, e.g. a proc name).
+  if not s.onTag and s.caretInNode == 0:
+    discard s.selectCaretLeafToken()
+  s.recordHistory()
+  result = ""
+
+proc acceptSelectedCompletion(s: TreeEditorState; frame: int): string =
+  ## Applies the selected candidate as one validated edit (one
+  ## history revision) and closes the popup.
+  if not s.complActive or s.complItems.len == 0:
+    return "no completion selected"
+  let item = s.complItems[clamp(s.complSelected, 0, s.complItems.len - 1)]
+  let idx = s.complIdx
+  let (ra, rb) = s.complRange
+  s.closeCompletion()
+  case item.kind
+  of ckTag:
+    discard s.cursor.gotoIndices(idx)
+    let r = s.structuralEdit(frame,
+      proc(c: Cursor) = c.setTag(item.tag), skTagText, item.label)
+    if r.ok:
+      s.caretIdx = idx
+      s.onTag = true
+      s.caretInNode = item.label.toRunes.len
+      s.selIdx = @[]
+      s.selActive = false
+      s.markActive = false
+      s.mouseAnchor = false
+      s.message = ""
+    result = if r.ok: "" else: r.msg
+  of ckForm:
+    result = s.acceptPendingForm(item, frame)
+  else:
+    var ins = if item.insertText.len > 0: item.insertText else: item.label
+    let anchor = nodeAtIndices(s.cursor.rootNode, idx)
+    if not anchor.isNil and anchor.kind == String and not s.inComment():
+      let q = $chr(34)
+      let bs = $chr(92)
+      ins = q & ins.replace(bs, bs & bs).replace(q, bs & q) & q
+    result = s.applyDisplayRange(ra, rb, ins, frame, false)
+    if result.len == 0 and item.caretOffset >= 0:
+      let (ln, bc) = s.offsetToLineByteCol(ra + item.caretOffset)
+      discard s.gotoRenderedPoint(ln, bc)
+      if not s.onTag and s.caretInNode == 0:
+        discard s.selectCaretLeafToken()
+
+proc processCompletionKey(s: TreeEditorState; stroke: KeyEvent;
+                         frame: int): tuple[handled: bool, msg: string] =
+  ## Keys while the popup is open; see the section header. Returns
+  ## handled=false to let the key fall through after closing.
+  if not s.complActive: return (false, "")
+  if stroke.kind == Letter and stroke.ch in ['n', 'p'] and
+      (stroke.ctrl xor stroke.alt):
+    # C-M-n/C-M-p (both modifiers) keep their list-motion meaning.
+    if s.complItems.len > 0:
+      let dir = if stroke.ch == 'n': 1 else: -1
+      s.complNavigated = true
+      s.complSelected = (s.complSelected + dir) mod s.complItems.len
+      if s.complSelected < 0:
+        s.complSelected += s.complItems.len
+    return (true, "")
+  let isBackspace = stroke.kind == Backspace or
+    (stroke.kind == Letter and stroke.ch == 'h' and stroke.ctrl and
+     not stroke.alt)
+  let isCancel = stroke.kind == Escape or
+    (stroke.kind == Letter and stroke.ch == 'g' and stroke.ctrl and
+     not stroke.alt)
+  if isBackspace:
+    if s.complFilter.len > 0:
+      let rs = s.complFilter.toRunes()
+      s.complFilter = runeStringOf(rs[0 ..< rs.len - 1])
+      if s.complSlot == skStatement and s.pending and
+          s.pendingText.len > 0:
+        s.backspacePending()
+      s.complSelected = 0
+      s.complNavigated = false
+      s.complRefilter()
+      return (true, "")
+    s.closeCompletion()
+    return (false, "")
+  if isCancel:
+    let wasPending = s.pending
+    s.closeCompletion()
+    # On a pending line Escape also cancels the line itself.
+    if wasPending: return (false, "")
+    return (true, "")
+  case stroke.kind
+  of Text:
+    if not stroke.ctrl and not stroke.alt:
+      s.complFilter &= stroke.text
+      if s.complSlot == skStatement and s.pending:
+        s.insertPendingText(stroke.text)
+      s.complSelected = 0
+      s.complNavigated = false
+      s.complRefilter()
+      return (true, "")
+    s.closeCompletion()
+    return (false, "")
+  of Tab:
+    if s.complItems.len > 0:
+      return (true, s.acceptSelectedCompletion(frame))
+    s.closeCompletion()
+    return (true, "")
+  of Enter:
+    if s.complSlot != skStatement or s.complNavigated:
+      if s.complItems.len > 0:
+        return (true, s.acceptSelectedCompletion(frame))
+      s.closeCompletion()
+      return (true, "")
+    # Pending line, no navigation: Enter keeps its meaning
+    # (materialize the line as typed; the filter already mirrors
+    # into the pending text).
+    s.closeCompletion()
+    return (false, "")
+  of Letter:
+    if stroke.ch == '/' and (stroke.ctrl or stroke.alt):
+      if s.complItems.len > 0:
+        return (true, s.acceptSelectedCompletion(frame))
+      s.closeCompletion()
+      return (true, "")
+    s.closeCompletion()
+    return (false, "")
+  else:
+    s.closeCompletion()
+    return (false, "")
+
 proc classifyHistoryInput(s: TreeEditorState; stroke: KeyEvent): HistoryInput =
   if s.pending or s.selActive or s.markActive or stroke.alt:
     return HistorySeparate
@@ -2699,6 +3756,28 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
     # SDL emits a letter key before its text event for ordinary typing.
     if stroke.kind != Letter or stroke.ctrl or stroke.alt:
       s.beginHistoryInput(stroke)
+    let ck = s.processCompletionKey(stroke, frame)
+    if ck.handled:
+      if ck.msg.len > 0: result.rejected = sanitizeMsg(ck.msg)
+      else: result.changed = true
+      continue
+    if s.pending and not s.complActive and stroke.kind == Text and
+        not stroke.ctrl and not stroke.alt:
+      # The first character of a fresh pending line opens form
+      # completion: it filters the forms (mirrored into the pending
+      # text) instead of merely extending the line.
+      let trs = stroke.text.toRunes()
+      if trs.len == 1 and isWordRune(trs[0]) and s.pendingText.len == 0:
+        if s.openCompletion(stroke.text):
+          result.changed = true
+          continue
+    if s.pending and not s.complActive and stroke.kind == Letter and
+        stroke.ch == '/' and (stroke.ctrl or stroke.alt):
+      # Open form completion on the pending line before
+      # processPendingKey gets a chance to discard the empty line.
+      if s.openCompletion(""):
+        result.changed = true
+        continue
     let pk = s.processPendingKey(stroke, frame)
     if pk.handled:
       if pk.msg.len > 0: result.rejected = pk.msg else: result.changed = true
@@ -2804,6 +3883,11 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
           note(s.openLine(frame, above = true))
         of 'g':
           s.selIdx = @[]; s.selActive = false
+        of '/':
+          if s.openCompletion(""):
+            result.changed = true
+          else:
+            result.rejected = sanitizeMsg(s.message)
         else: discard
       elif stroke.alt:
         case stroke.ch
@@ -2827,6 +3911,11 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
             let stops = s.visibleLeafStops()
             if stops.len > 0:
               s.syncCaretTo(stops[^1].idx, textRuneLen(stops[^1].node))
+        of '/':
+          if s.openCompletion(""):
+            result.changed = true
+          else:
+            result.rejected = sanitizeMsg(s.message)
         else: discard
       else: discard
     of Text:
@@ -2834,6 +3923,12 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
       let (ra, rb, rActive) = s.regionRange()
       if rActive and rb > ra:
         note(s.applyDisplayRange(ra, rb, typed, frame, false))
+      elif s.onTag:
+        # Typing on a keyword tag searches its replacements.
+        if s.openCompletion(typed):
+          result.changed = true
+        else:
+          result.rejected = sanitizeMsg(s.message)
       else:
         note(s.insertAtCaret(typed, frame))
     of Enter:
@@ -2922,6 +4017,11 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
         note(s.killWord(frame, 1))
       else:
         note(s.deleteCharRight(frame))
+    of Tab:
+      # Tab accepts a completion when the popup is open (handled
+      # earlier); otherwise it (re)opens completion here. Focus
+      # traversal only reaches this widget when focus stayed put.
+      note(if s.openCompletion(""): "" else: s.message)
     else: discard
   let afterKey = indicesKey(s.caretIdx) & "|" & $s.caretInNode &
     "|" & indicesKey(s.selIdx) & "|" & $s.selActive &
@@ -2962,6 +4062,16 @@ proc gotoRenderedPoint*(s: TreeEditorState; line, byteCol: int): bool {.gcsafe.}
   let runeCol = byteColToRuneCol(s.lines[ln],
     clamp(byteCol, 0, s.lines[ln].len))
   let target = s.lineStarts[ln] + runeCol
+  let ts = s.tagStopAtOffset(target)
+  if ts.isSome:
+    let (ts0, _) = s.segRangeOffset(@[ts.get.seg])
+    s.syncCaretToTag(ts.get.idx,
+      clamp(target - ts0, 0, ts.get.word.runeLen))
+    discard s.cursor.gotoIndices(s.caretIdx)
+    s.markActive = false
+    s.mouseAnchor = false
+    s.message = ""
+    return true
   let (idx, node, inLeaf) = s.leafForOffset(target)
   if node.isNil: return false
   s.syncCaretTo(idx, inLeaf)
@@ -3000,19 +4110,26 @@ proc caretFromPoint(ui: var WidgetUi; s: TreeEditorState; id: WidgetId;
       best = d
       col = c
   let target = s.lineStarts[line] + col
+  let ts = s.tagStopAtOffset(target)
   let (idx, node, inLeaf) = s.leafForOffset(target)
-  if node.isNil: return (false, false)
+  if node.isNil and ts.isNone: return (false, false)
   let beforeIdx = s.caretIdx
   let beforeOff = s.caretInNode
   let beforeGap = s.caretGap
   let beforeSel = s.selIdx
   let beforeActive = s.selActive
-  s.syncCaretTo(idx, inLeaf)
-  if bracketGapAt(s, target):
-    s.caretGap = target - s.caretBaseOffset()
+  let beforeOnTag = s.onTag
+  if ts.isSome:
+    let (ts0, _) = s.segRangeOffset(@[ts.get.seg])
+    s.syncCaretToTag(ts.get.idx,
+      clamp(target - ts0, 0, ts.get.word.runeLen))
+  else:
+    s.syncCaretTo(idx, inLeaf)
+    if bracketGapAt(s, target):
+      s.caretGap = target - s.caretBaseOffset()
   discard s.cursor.gotoIndices(s.caretIdx)
   result = (true, beforeIdx != s.caretIdx or beforeOff != s.caretInNode or
-    beforeGap != s.caretGap or
+    beforeGap != s.caretGap or beforeOnTag != s.onTag or
     beforeSel != s.selIdx or beforeActive != s.selActive)
   if result.moved:
     s.message = ""
@@ -3022,6 +4139,7 @@ proc handleClick(ui: var WidgetUi; s: TreeEditorState; id: WidgetId): bool =
   ## mark there, so a following drag selects a region.
   let press = ui.input.pressed
   if press.isNone or not ui.over(id, press.get): return false
+  s.closeCompletion()
   if s.pending:
     discard s.tryMaterialize()
     if s.pending: s.cancelPending()
@@ -3046,6 +4164,48 @@ proc handleDrag(ui: var WidgetUi; s: TreeEditorState; id: WidgetId): bool =
     s.markActive = true
 
 # ------------------------------------------------------------------ paint
+
+proc paintCompletionPopup(artist: Artist2D; bounds: Rect;
+                          caretPos: Vec2;
+                          items: seq[CompletionItem]; selected, rows: int;
+                          panelW: float32; theme: WidgetTheme;
+                          font: WidgetFont) =
+  ## The completion popup: a panel under the caret line (above it
+  ## when the widget bottom would clip it), selected row lit.
+  if rows <= 0: return
+  let rowH = 19'f32
+  let panelH = rowH * rows.float32 + 6'f32
+  var px = bounds.x + caretPos.x
+  px = clamp(px, bounds.x + 2'f32,
+    max(bounds.x + 2'f32, bounds.x + bounds.w - panelW - 2'f32))
+  var py = bounds.y + caretPos.y + treeLineHeight + 2'f32
+  if py + panelH > bounds.y + bounds.h - 2'f32:
+    py = max(bounds.y + 2'f32, bounds.y + caretPos.y - panelH - 2'f32)
+  artist.fillRect(rect(px, py, panelW, panelH), theme.field)
+  artist.fillRect(rect(px, py, panelW, panelH),
+    color(theme.accent.r, theme.accent.g, theme.accent.b, 0.16'f32))
+  artist.fillRect(rect(px, py, panelW, 1'f32), theme.accent)
+  artist.fillRect(rect(px, py + panelH - 1'f32, panelW, 1'f32),
+    theme.accent)
+  artist.fillRect(rect(px, py, 1'f32, panelH), theme.accent)
+  artist.fillRect(rect(px + panelW - 1'f32, py, 1'f32, panelH),
+    theme.accent)
+  for i in 0 ..< rows:
+    let it = items[i]
+    let top = py + 3'f32 + i.float32 * rowH
+    if i == selected:
+      artist.fillRect(rect(px + 2'f32, top, panelW - 4'f32,
+        rowH - 1'f32),
+        color(theme.accent.r, theme.accent.g, theme.accent.b, 0.35'f32))
+    if it.label.len > 0:
+      font.drawWidgetRunes(artist, it.label.toRunes(),
+        rect(px + 8'f32, top, max(0'f32, panelW - 16'f32), rowH),
+        treeFontSize, theme.text)
+    if it.detail.len > 0:
+      let dw = font.textWidthRunes(it.detail.toRunes(), treeFontSize)
+      font.drawWidgetRunes(artist, it.detail.toRunes(),
+        rect(px + panelW - 8'f32 - dw, top, dw, rowH),
+        treeFontSize, theme.muted)
 
 proc captureColor(theme: WidgetTheme; capture: string): Color =
   ## Theme syntax palette first; a zero palette entry falls back to the
@@ -3094,6 +4254,8 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
       s.mouseAnchor = false
   else:
     s.endHistoryGroup()
+    s.closeCompletion()
+  ui.tabClaimed = isFocused and s.complActive
   let moved = indicesKey(s.caretIdx) & "|" & $s.caretInNode &
     "|" & (indicesKey(s.selIdx) & "|" & $s.selActive) != beforeKey
   let area = ui.gui.widgetBounds(id)
@@ -3118,7 +4280,11 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
   let snapScroll = s.scrollLine
   let snapLineStarts = s.lineStarts
   let (regA, regB, regActive) = s.regionRange()
-  let snapSegs = s.segments.getOrDefault(indicesKey(s.pillIndices()))
+  var snapSegs = s.segments.getOrDefault(indicesKey(s.pillIndices()))
+  if s.onTag:
+    # The pill hugs the keyword itself, not the whole compound.
+    let ts = s.tagStopAt(s.caretIdx)
+    if ts.isSome: snapSegs = @[ts.get.seg]
   var snapSegsPx: seq[PillSeg] = @[]
   if s.pending:
     snapSegsPx = @[PillSeg(line: s.pendingLine, x0: treePadX, x1: treePadX)]
@@ -3222,6 +4388,19 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
     s.caretAnimInit = false
     s.caretPosAnim.snapTo(caretTargetPos)
     s.caretGrowAnim.snapTo(0'f32)
+  let complSnapItems = if s.complActive: s.complItems else: @[]
+  let complSnapSel = s.complSelected
+  let complSnapFilter = s.complFilter
+  let complRows = min(complSnapItems.len, 8)
+  var complSnapW = 0'f32
+  var complHash = 0
+  for i in 0 ..< complRows:
+    let it = complSnapItems[i]
+    complHash = hash((complHash, it.label, it.detail, i == complSnapSel))
+    complSnapW = max(complSnapW, font.textWidthRunes(
+      (it.label & "  " & it.detail).toRunes(), treeFontSize))
+  complSnapW += 20'f32
+  complHash = hash((complHash, complSnapFilter))
   let command = CustomDraw(signature: hash((s.version, snapScroll, regA, regB,
       regActive, isFocused,
       flashing, caretLine, caretCol, snapSegsPx.len,
@@ -3234,7 +4413,8 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
       theme.syntax.punctuation.r, theme.syntax.operator.r,
       morphHash,
       int(snapCaretPos.x * 8),
-      int(snapCaretPos.y * 8), int(snapCaretGrow * 100))),
+      int(snapCaretPos.y * 8), int(snapCaretGrow * 100),
+      complHash, complSnapSel, complRows)),
     paint: proc(artist: Artist2D; bounds: Rect;
       options: DrawOptions) =
     let paintRows = max(1, int((bounds.h - 12'f32) / treeLineHeight))
@@ -3328,7 +4508,8 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
           color(theme.accent.r, theme.accent.g, theme.accent.b, 0.45'f32))
         artist.fillRect(rect(cx - 1'f32 * grow,
           midY - (treeLineHeight - 4) * grow / 2, 2'f32 * grow,
-          (treeLineHeight - 4) * grow), color(1, 1, 1, 0.95'f32)))
+          (treeLineHeight - 4) * grow), color(1, 1, 1, 0.95'f32))
+    paintCompletionPopup(artist, bounds, snapCaretPos, complSnapItems, complSnapSel, complRows, complSnapW, theme, font))
   let boxHeight = if height > 0:
     height
   elif grow > 0:

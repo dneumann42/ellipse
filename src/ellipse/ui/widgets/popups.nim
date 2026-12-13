@@ -4,7 +4,7 @@
 ## once answered.
 
 import std/[monotimes, times]
-import ./[context, label, button, textField, modal, popover]
+import ./[context, label, button, textField, modal, popover, tooltip]
 
 proc messageBox*(ui: var WidgetUi; message: string; buttons: openArray[string];
                  title = ""; detail = ""; default = 0; cancelIndex = -1;
@@ -136,6 +136,7 @@ proc toastLayer(ui: var WidgetUi) =
 widget PopupLayer(ui: var WidgetUi) -> WidgetNode:
   ## Shows the queued message boxes (latest on top) and toasts, and hands
   ## answered ones to their callbacks. Returns an empty node.
+  ui.tooltipLayer()
   for i in 0 ..< ui.messages.len:
     ui.messageDialog(i)
   var done, open: seq[MessageRequest]
