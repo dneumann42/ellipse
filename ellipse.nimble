@@ -58,6 +58,9 @@ task resourcesTest, "Check the resource manager, packs, async loading and fonts"
 task colorPickerTest, "Check palettes, color math, the slider and the color picker":
   exec "nim c -r -o:bin/testColorPicker tests/testColorPicker.nim"
 
+task cursorTest, "Check widget cursor declarations and hit-testing (headless)":
+  exec "nim c -r -o:bin/testCursors tests/testCursors.nim"
+
 task resourcesTextureTest, "Check Texture2D loading and sprite rendering (needs a GPU)":
   exec "nim c -r -o:bin/testResourcesTexture2d tests/testResourcesTexture2d.nim"
 

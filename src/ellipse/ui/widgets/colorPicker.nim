@@ -186,6 +186,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   let squareBounds = ui.gui.widgetBounds(squareId)
   # pressIn even before first layout: registers the PressBox wake,
   # else the field stays dead until other input reruns it (see Slider)
+  ui.noteCursor(squareId, ckCrosshair)
   let squarePress = ui.pressIn(squareId)
   let squareHeld = if squarePress.isNone: ui.capturing(squareId) else: none(Vec2)
   if squareBounds.isSome and (squarePress.isSome or squareHeld.isSome):
@@ -196,7 +197,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
         lumPct = (1 - clamp01((point.y - sb.y) / sb.h).float64) * 100
     if squarePress.isSome:
       ui.pointerUsed = true
-      ui.capture(squareId)
+      ui.capture(squareId, ckCrosshair)
       applyPoint(squarePress.get)
     else:
       applyPoint(squareHeld.get)
@@ -205,6 +206,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
 
   let stripId = childId(key, "hue-strip")
   let stripBounds = ui.gui.widgetBounds(stripId)
+  ui.noteCursor(stripId, ckNsResize)
   let stripPress = ui.pressIn(stripId)
   let stripHeld = if stripPress.isNone: ui.capturing(stripId) else: none(Vec2)
   if stripBounds.isSome and (stripPress.isSome or stripHeld.isSome):
@@ -214,7 +216,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
         hueDeg = (1 - clamp01((point.y - sb.y) / sb.h).float64) * 360
     if stripPress.isSome:
       ui.pointerUsed = true
-      ui.capture(stripId)
+      ui.capture(stripId, ckNsResize)
       applyStrip(stripPress.get)
     else:
       applyStrip(stripHeld.get)

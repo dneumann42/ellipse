@@ -166,6 +166,152 @@ suite "animated drivers":
     a.snapTo(3'f32)
     check a.value == 3'f32 and a.target == 3'f32 and not a.moving
 
+  test "kick injects velocity, spring rides it out and settles":
+    var a = initAnimated(0'f32, amSpring, stiffness = 210, damping = 14)
+    a.kick(300'f32)
+    check a.velocity == 300'f32
+    var peak = 0'f32
+    for _ in 1 .. 400:
+      discard a.update(1 / 60)
+      peak = max(peak, a.value)
+    check peak > 5'f32
+    check a.value == 0 and not a.moving
+
+  test "damping ratio converts to a damping coefficient":
+    check abs(springDampingFor(100, 1) - 20) < 0.001'f32
+    check abs(springDampingFor(100, 0.5) - 10) < 0.001'f32
+
+suite "scroll spring":
+  test "wheel glides to the target and lands exactly, retarget-safe":
+    var s: ScrollSpring
+    s.scrollSpringSnap(0'f32, 200'f32)
+    check s.scrollSpringWheel(96'f32, 200'f32)
+    check s.target == 96'f32
+    var prev = 0'f32
+    for _ in 1 .. 10:
+      discard s.scrollSpringStep(1 / 60, 200'f32)
+      check s.shownOffset > prev          # still travelling, no teleport
+      prev = s.shownOffset
+    let mid = s.shownOffset
+    check s.scrollSpringWheel(96'f32, 200'f32)   # retarget mid-flight
+    check s.target == 192'f32
+    check abs(s.shownOffset - mid) < 0.001'f32   # value continuous
+    var guard = 0
+    while s.scrollSpringStep(1 / 60, 200'f32) and guard < 600:
+      inc guard
+    check guard < 600
+    check s.shownOffset == 192'f32 and not s.bouncing
+
+  test "wheel past a bound kicks overscroll that springs back to the bound":
+    var s: ScrollSpring
+    s.scrollSpringSnap(0'f32, 200'f32)
+    check s.scrollSpringWheel(-96'f32, 200'f32)
+    check s.target == 0'f32               # destination never leaves bounds
+    var deepest = 0'f32
+    var moving = true
+    var guard = 0
+    while moving and guard < 600:
+      moving = s.scrollSpringStep(1 / 60, 200'f32)
+      deepest = min(deepest, s.shownOffset)
+      inc guard
+    check guard < 600
+    check deepest < -4'f32 and deepest > -160'f32
+    check s.shownOffset == 0'f32 and not s.bouncing
+
+  test "wheel away mid-bounce drops the bounce params":
+    var s: ScrollSpring
+    s.scrollSpringSnap(0'f32, 200'f32)
+    discard s.scrollSpringWheel(-96'f32, 200'f32)  # overscroll tug at the top
+    for _ in 1 .. 2:
+      discard s.scrollSpringStep(1 / 60, 200'f32)
+    check s.bouncing and s.shownOffset < 0'f32
+    check s.scrollSpringWheel(96'f32, 200'f32)     # reverse before it settles
+    check s.target == 96'f32 and not s.bouncing
+    var peak = 0'f32
+    var moving = true
+    var guard = 0
+    while moving and guard < 600:
+      moving = s.scrollSpringStep(1 / 60, 200'f32)
+      peak = max(peak, s.shownOffset)
+      check not s.bouncing                         # travel away never re-latches
+      inc guard
+    check guard < 600
+    check peak - s.target < 1'f32                  # follow travel: no overshoot
+    check s.shownOffset == 96'f32
+
+    var t: ScrollSpring                           # same at the bottom bound
+    t.scrollSpringSnap(200'f32, 200'f32)
+    discard t.scrollSpringWheel(96'f32, 200'f32)
+    for _ in 1 .. 2:
+      discard t.scrollSpringStep(1 / 60, 200'f32)
+    check t.bouncing and t.shownOffset > 200'f32
+    discard t.scrollSpringWheel(-96'f32, 200'f32)
+    check t.target == 104'f32 and not t.bouncing
+    var trough = 200'f32
+    moving = true
+    guard = 0
+    while moving and guard < 600:
+      moving = t.scrollSpringStep(1 / 60, 200'f32)
+      trough = min(trough, t.shownOffset)
+      check not t.bouncing
+      inc guard
+    check guard < 600
+    check t.target - trough < 1'f32
+    check t.shownOffset == 104'f32
+
+  test "repeated overscroll kicks resist and stay bounded":
+    check scrollResist(0) == 1'f32
+    check abs(scrollResist(48) - 0.5'f32) < 0.001'f32
+    check abs(scrollResist(144) - 0.25'f32) < 0.001'f32
+    var s: ScrollSpring
+    s.scrollSpringSnap(200'f32, 200'f32)
+    var furthest = 200'f32
+    for _ in 1 .. 6:
+      discard s.scrollSpringWheel(96'f32, 200'f32)
+      discard s.scrollSpringStep(1 / 60, 200'f32)
+      furthest = max(furthest, s.shownOffset)
+    var moving = true
+    var guard = 0
+    while moving and guard < 900:
+      moving = s.scrollSpringStep(1 / 60, 200'f32)
+      furthest = max(furthest, s.shownOffset)
+      inc guard
+    check furthest > 208'f32 and furthest < 380'f32
+    check s.shownOffset == 200'f32
+
+  test "limit shrink under the destination parks instead of travelling":
+    var s: ScrollSpring
+    s.scrollSpringSnap(150'f32, 200'f32)
+    check not s.scrollSpringStep(1 / 60, 100'f32)  # content replaced shorter
+    check s.target == 100'f32
+    check s.shownOffset == 100'f32    # parked at the new bound, no glide
+    check not s.bouncing
+
+  test "limit shrink during an overscroll tug leaves the tug riding":
+    var s: ScrollSpring
+    s.scrollSpringSnap(0'f32, 200'f32)
+    discard s.scrollSpringWheel(-96'f32, 200'f32)
+    discard s.scrollSpringStep(1 / 60, 200'f32)
+    discard s.scrollSpringStep(1 / 60, 100'f32)  # shrank, destination 0 in range
+    check s.target == 0'f32
+    var deepest = s.shownOffset
+    var moving = true
+    var guard = 0
+    while moving and guard < 600:
+      moving = s.scrollSpringStep(1 / 60, 100'f32)
+      deepest = min(deepest, s.shownOffset)
+      inc guard
+    check deepest < 0'f32
+    check s.shownOffset == 0'f32
+
+  test "snap parks display and destination (drag tracking)":
+    var s: ScrollSpring
+    s.scrollSpringSnap(42'f32, 200'f32)
+    check s.shownOffset == 42'f32 and s.target == 42'f32
+    check not s.scrollSpringStep(1 / 60, 200'f32)
+    s.scrollSpringSnap(999'f32, 200'f32)   # destination clamps, display parks
+    check s.target == 200'f32 and s.shownOffset == 999'f32
+
 # ------------------------------------------------------------ runtime
 
 var animTarget = 0'f32
@@ -255,6 +401,103 @@ suite "runtime animation":
     var ui = fresh()
     check ui.gui.animationSpeed() == 2.5'f32
     delEnv("ELLIPSE_ANIM_SPEED")
+
+# ------------------------------------------------------------- modal fade
+
+var modalShown, modalClosing: bool
+var closedCount, dismissedCount: int
+
+proc modalPage(ui: var WidgetUi): WidgetNode =
+  result = Label(ui, "app")
+  if modalShown:
+    handleEvents:
+      event DialogClosed:
+        inc closedCount
+      event DialogDismissed:
+        inc dismissedCount
+      discard Modal(ui, "anim/modal", "Title", [Label(ui, "Body")],
+                    [Button(widgetId("anim/modal/ok"), ui, "OK")],
+                    closing = modalClosing)
+
+proc panelY(ui: WidgetUi): float32 =
+  ui.gui.widgetBounds(widgetId("anim/modal/panel")).get.y
+
+proc advanceUntilClosed(ui: var WidgetUi; cap = 40): int =
+  result = 0
+  while closedCount == 0 and result < cap:
+    clockNs += stepNs
+    discard ui.frame(modalPage)
+    inc result
+    if closedCount > 0: modalShown = false
+
+suite "modal fade":
+  setup:
+    clockNs = 0
+    modalShown = false
+    modalClosing = false
+    closedCount = 0
+    dismissedCount = 0
+
+  test "entrance fade replays on every reopen":
+    var ui = fresh()
+    modalShown = true
+    discard ui.frame(modalPage)               # dt 0: fade still at 0
+    let firstY = ui.panelY
+    ui.advance(modalPage, 20)
+    let settledY = ui.panelY
+    check abs((firstY - settledY) - 12'f32) < 0.01'f32
+    modalShown = false                        # stop calling: instant close
+    discard ui.frame(modalPage)
+    check ui.gui.widgetBounds(widgetId("anim/modal/panel")).isNone
+    modalShown = true
+    discard ui.frame(modalPage)               # dt 0 again
+    check abs((ui.panelY - settledY) - 12'f32) < 0.01'f32
+    ui.advance(modalPage, 20)
+    check ui.panelY == settledY
+
+  test "closing fades out, slides down and emits DialogClosed once":
+    var ui = fresh()
+    modalShown = true
+    discard ui.frame(modalPage)
+    ui.advance(modalPage, 20)
+    let settledY = ui.panelY
+    modalClosing = true
+    ui.gui.invalidateAll()   # external toggle == a watched change for the caller
+    ui.advance(modalPage, 4)
+    check ui.gui.widgetBounds(widgetId("anim/modal/panel")).isSome
+    check ui.panelY > settledY + 3'f32        # sliding back down
+    check dismissedCount == 0                 # closing is not a dismissal
+    discard ui.advanceUntilClosed()
+    check closedCount == 1
+    discard ui.frame(modalPage)               # caller stopped calling
+    check closedCount == 1
+    check ui.gui.widgetBounds(widgetId("anim/modal/panel")).isNone
+
+  test "reopening mid-exit reverses the fade without DialogClosed":
+    var ui = fresh()
+    modalShown = true
+    discard ui.frame(modalPage)
+    ui.advance(modalPage, 20)
+    let settledY = ui.panelY
+    modalClosing = true
+    ui.gui.invalidateAll()
+    ui.advance(modalPage, 3)
+    check ui.panelY > settledY
+    modalClosing = false
+    ui.gui.invalidateAll()
+    ui.advance(modalPage, 20)
+    check ui.panelY == settledY
+    check closedCount == 0
+
+  test "disabled animations snap the exit closed in one frame":
+    var ui = fresh()
+    ui.gui.setAnimationsEnabled(false)
+    modalShown = true
+    discard ui.frame(modalPage)
+    modalClosing = true
+    ui.gui.invalidateAll()
+    discard ui.frame(modalPage)
+    check closedCount == 1
 
 # ------------------------------------------------------------- carets
 

@@ -67,14 +67,17 @@ suite "UI layouts":
     check placed[3].bounds == rect(115, 0, 40, 10)
 
   test "shrink factors are weighted by basis and redistribute at minimums":
-    let weighted = row([box(1, width = 80).withSizing(shrink = 0.5),
-      box(2, width = 40), box(3, width = 20).withSizing(shrink = 0)])
+    let weighted = row([box(1, width = 80).withSizing(shrink = 0.5,
+        limits = SizeLimits(min: px(0))),
+      box(2, width = 40).withSizing(limits = SizeLimits(min: px(0))),
+      box(3, width = 20).withSizing(shrink = 0)])
     let placed = weighted.layout(rect(0, 0, 100, 10))
     check placed[0].bounds == rect(0, 0, 60, 10)
     check placed[1].bounds == rect(60, 0, 20, 10)
     check placed[2].bounds == rect(80, 0, 20, 10)
     let bounded = column([box(1, height = 100).withSizing(limits = SizeLimits(min: 70)),
-      box(2, height = 50)]).layout(rect(0, 0, 10, 90))
+      box(2, height = 50).withSizing(limits = SizeLimits(min: px(0)))]).layout(
+        rect(0, 0, 10, 90))
     check bounded[0].bounds == rect(0, 0, 10, 70)
     check bounded[1].bounds == rect(0, 70, 10, 20)
 
@@ -96,7 +99,7 @@ suite "UI layouts":
     let empty = column[int]([], padding = Insets(left: 3, right: 4))
     let placed = row([empty, box(1, width = 12)], gap = 2,
       padding = Insets(left: 20, top: 30)).layout(rect(5, 7, 10, 10))
-    check placed[0].bounds == rect(27, 37, 0, 0)
+    check placed[0].bounds == rect(34, 37, 12, 0)
 
   test "invalid geometry and sizing raise ValueError":
     for bounds in [rect(0, 0, -1, 1), rect(0, 0, 1, Inf),
@@ -133,8 +136,10 @@ suite "UI layouts":
       discard column([wide]).layout(rect(0, 0, 10, 10))
 
   test "the same tree resolves at exact, smaller, and larger sizes":
-    let tree = row([box(1, width = 20).withSizing(grow = 1, limits = SizeLimits(max: 24)),
-                    box(2, width = 10).withSizing(grow = 1, limits = SizeLimits(max: 12))],
+    let tree = row([box(1, width = 20).withSizing(grow = 1,
+        limits = SizeLimits(min: px(0), max: 24)),
+                    box(2, width = 10).withSizing(grow = 1,
+        limits = SizeLimits(min: px(0), max: 12))],
                    justify = JustifyCenter)
     check tree.layout(rect(0, 0, 30, 8))[1].bounds == rect(20, 0, 10, 8)
     check tree.layout(rect(0, 0, 15, 8))[1].bounds == rect(10, 0, 5, 8)
@@ -452,3 +457,46 @@ suite "declarative layouts":
     check rowFour[1].bounds == rect(116, 2, 50, 40)
     check row([box("x", width = 8, height = 8)], padding = (0'px, 3'px)).layout(
       viewport)[0].bounds == rect(3, 0, 8, 200)
+
+suite "automatic minimum size and overflow":
+  test "visible-overflow items do not shrink below content":
+    let placed = column([box(1, height = 100), box(2, height = 100),
+      box(3, height = 10)]).layout(rect(0, 0, 10, 40))
+    check placed[0].bounds == rect(0, 0, 10, 100)
+    check placed[1].bounds == rect(0, 100, 10, 100)
+    check placed[2].bounds == rect(0, 200, 10, 10)
+
+  test "explicit min-height 0 restores shrinking below content":
+    let placed = row([box(1, width = 80).withSizing(
+        limits = SizeLimits(min: px(0))),
+      box(2, width = 40).withSizing(limits = SizeLimits(min: px(0)))]).layout(
+        rect(0, 0, 60, 10))
+    check placed[0].bounds.w == 40
+    check placed[1].bounds == rect(40, 0, 20, 10)
+
+  test "a scroll container's automatic minimum is zero":
+    let inner = column([box(1, height = 100), box(2, height = 100)],
+      height = 50'px, overflowY = OvAuto)
+    let placed = column([inner, box(3, height = 10)]).layout(rect(0, 0, 10, 40))
+    check placed[0].bounds.h == 100
+    check placed[1].bounds.h == 100
+    check placed[2].bounds.y < 50
+
+  test "an explicitly sized container reserves its intrinsic size":
+    let inner = column([box(1, height = 100), box(2, height = 100)],
+      height = 50'px)
+    let placed = column([inner, box(3, height = 10)]).layout(rect(0, 0, 10, 40))
+    check placed[2].bounds.y == 200
+
+  test "max size caps the automatic minimum":
+    let placed = row([box(1, width = 100).withSizing(
+      limits = SizeLimits(max: 40))]).layout(rect(0, 0, 20, 10))
+    check placed[0].bounds == rect(0, 0, 40, 10)
+
+  test "computed overflow turns a visible axis beside a scroller auto":
+    check computedOverflow(OvVisible, OvAuto) == (x: OvAuto, y: OvAuto)
+    check computedOverflow(OvAuto, OvVisible) == (x: OvAuto, y: OvAuto)
+    check computedOverflow(OvClip, OvHidden) == (x: OvAuto, y: OvHidden)
+    check computedOverflow(OvVisible, OvVisible) ==
+      (x: OvVisible, y: OvVisible)
+    check computedOverflow(OvScroll, OvScroll) == (x: OvScroll, y: OvScroll)

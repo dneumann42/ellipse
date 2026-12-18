@@ -101,6 +101,7 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
       continue
     if item.enabled: inc selectableIndex
     let rowId = childId(key, $i)
+    if item.enabled: ui.noteCursor(rowId, ckPointer)
     let hovered = ui.hovered(rowId)
     if item.children.len > 0:
       if hovered:
@@ -112,15 +113,17 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
       (hovered or open or (depth == 0 and selectableIndex == cursor and item.enabled))
     if item.enabled and item.children.len == 0 and ui.clicked(rowId):
       picked = item.label
+    let vst = ui.visualState(rowId, item.enabled)
     let theme = ui.theme
-    let ink = if not item.enabled: theme.muted
+    let ink = if not item.enabled or vst == wsDisabled: theme.muted
               elif highlighted: theme.onAccent else: theme.text
     let hint = if highlighted: theme.onAccent else: theme.muted
     let marker = if item.children.len > 0: "›" else: item.shortcut
     let markerSize = if item.children.len > 0: 17'f32 else: 13'f32
     let markerWidth = ui.font.textWidth(marker, markerSize)
     let hl = ui.animColor(widgetId(rowId.widgetIdLabel & "/hl"),
-      if highlighted: theme.accent
+      if vst == wsDepressed: shade(theme.accent, 0.65'f32)
+      elif highlighted: theme.accent
       else: color(theme.accent.r, theme.accent.g, theme.accent.b, 0),
       parent = rowId)
     let node = ui.gui.build:
@@ -175,6 +178,7 @@ widget MenuTree(ui: var WidgetUi, key: string, title: string,
   if id notin ui.menuBar: ui.menuBar.add id
   let subKey = if ui.subMenu != WidgetId(): ui.subMenu.subLayer else: WidgetId()
   registerFocus(id, 0, popKey, subKey)
+  ui.noteCursor(id, ckPointer)
 
   if ui.popup == id:
     let press = ui.pressedAt()
@@ -247,10 +251,15 @@ widget MenuTree(ui: var WidgetUi, key: string, title: string,
     ui.closeMenu()
     emit MenuPicked(label: picked)
   let theme = ui.theme
+  let vst = ui.visualState(id)
   let bg = ui.animColor(widgetId(id.widgetIdLabel & "/bg"),
-    if open: theme.accent elif ui.hovered(id): theme.border
+    if vst == wsDisabled: withAlpha(theme.field, 0.45'f32)
+    elif open: theme.accent
+    elif vst == wsDepressed: shade(theme.field, 0.72'f32)
+    elif ui.hovered(id): theme.border
     else: theme.field, parent = id)
-  let ink = if open: theme.onAccent else: theme.text
+  let ink = if vst == wsDisabled: theme.muted
+            elif open: theme.onAccent else: theme.text
   ui.gui.build:
     box(id, id = id, width = px(ui.font.textWidth(title, 16) + 24), height = height,
         shrink = 0):

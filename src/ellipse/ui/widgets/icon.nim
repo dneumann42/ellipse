@@ -19,7 +19,7 @@ widget IconButton(ui: var WidgetUi, glyph: IconGlyph, selected = false,
                   padding = 6'f32) -> WidgetNode {.Focusable, Interactive.}:
   ## needs .tip(...) for an accessible name
   let bg = ui.controlFill(id, selected)
-  let ink = if not enabled: ui.theme.muted
+  let ink = if interaction.disabled: ui.theme.muted
             elif selected: ui.theme.onAccent else: ui.theme.text
   let font = ui.font
   let command = CustomDraw(

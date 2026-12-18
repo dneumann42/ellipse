@@ -1,6 +1,7 @@
 import std/tables
 import bumpy, vmath
 import ../widgetIds
+import ./interest
 
 type
   SpatialEntry* = object
@@ -9,6 +10,7 @@ type
     layer*: int
     depth*: int
     kind*: int
+    cursor*: CursorKind
     id*: WidgetId
 
   SpatialGrid* = object

@@ -6,6 +6,7 @@ import ./ui/widgets/[context, popups, tooltip, debugOverlay]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
 import ./input/sdlKeyEvents
+import ./platform/cursors
 import ./platform/fdwatch
 
 proc popPumpEvents(): seq[Event]
@@ -361,6 +362,7 @@ proc startEventPump() =
   createThread(guiPumpThread, eventPump)
 
 proc stopEventPump*() =
+  destroyCursors()
   stopFdWatch()
   if not guiPumpStarted: return
   lockMutex(guiPumpMutex)
@@ -381,6 +383,7 @@ proc stopEventPump*() =
 
 plugin GUI:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
+    activateCursors()
     startEventPump()
     if ui.font == nil:
       ui.font = artist.loadWidgetFontData(GuiDefaultFont,
@@ -458,6 +461,12 @@ plugin GUI:
           ui.gui.debug = not ui.gui.debug
           changed = true
         else: discard readGuiInput(app, uiInput, event)
+      of EVENT_WINDOW_MOUSE_ENTER:
+        if event.window.windowID == getWindowID(app.window):
+          cursorPointerEntered()
+      of EVENT_WINDOW_MOUSE_LEAVE:
+        if event.window.windowID == getWindowID(app.window):
+          cursorPointerLeft()
       of EVENT_WINDOW_EXPOSED:
         ui.gui.damageAll()
         ui.gui.requestFrame()
@@ -496,6 +505,7 @@ plugin GUI:
     let ensureDone = getMonoTime().ticks
     guiDiagnostics.ensureNs = ensureDone - stageStart
     ui.routeInput(uiInput)
+    syncCursor(ui)
     if guiDiagnostics.enabled():
       guiDiagnostics.stageEventNs = getMonoTime().ticks - stageStart
       guiDiagnostics.routeNs = getMonoTime().ticks - ensureDone
@@ -546,6 +556,7 @@ plugin GUI:
     else:
       discard ui.gui.renderDamage(artist, guiCanvas, root, background)
     if guiDiagnostics.enabled(): guiDiagnostics.stagePaintNs = getMonoTime().ticks - paintStart
+    syncCursor(ui)
     discard ui.gui.takePresent()
     if guiDirectWindow:
       ui.drawDebugOverlay(artist, guiViewport())

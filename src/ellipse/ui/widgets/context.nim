@@ -21,6 +21,13 @@ type
     hovered*, hoverEntered*, hoverLeft*: bool
     pressedNow*, releasedNow*, heldInside*: bool
     focused*, gainedFocus*, lostFocus*, activated*: bool
+    depressed*: bool ## pointer is down on this widget (held, incl. the press frame)
+    disabled*: bool ## not enabled: no interaction, muted paint
+
+  WidgetState* = enum
+    ## the one visual state an interactive widget is in; priority when
+    ## several apply at once: disabled > depressed > focused > hovered
+    wsNormal, wsHovered, wsDepressed, wsFocused, wsDisabled
 
   PointerButton* = enum
     pbNone = 0
@@ -110,6 +117,9 @@ type
     prevInteraction: Table[WidgetId, InteractionState]
     interactionCache: Table[WidgetId, InteractionState]
     pressCapture: WidgetId
+    clickCapture: WidgetId
+    dragCursor: CursorKind
+      ## cursor shown while capture() holds the pointer (dragging)
     menuCursorState, menuItemsState: int
     menuBarState: seq[WidgetId]
     dialogsState: Table[WidgetId, DialogPlacement]
@@ -122,6 +132,14 @@ type
     numberValues*: Table[WidgetId, string]
     pickerHues*: Table[WidgetId, float32]
       ## last chromatic hue per picker; a grey's hue is noise, keep the old one
+    columnDrags*: Table[WidgetId, Vec2]
+      ## column resize drags: (press x, width at press) per header cell
+    forcedState*: Option[WidgetState]
+      ## preview/testing override: while set (during a build; cleared by
+      ## beginWidgets) every widget sampled through the interaction
+      ## helpers reports this state and nothing fires. wsNormal means
+      ## no override (real hover/press behave normally). the gallery's
+      ## controls page uses it to show all states from one combobox
     pointerUsed*: bool
     tabClaimed*: bool
       ## focused widget claims Tab (e.g. completion open); read in
@@ -255,8 +273,24 @@ proc noteFocusStop*(ui: var WidgetUi; id: WidgetId) =
   ui.gui.runtime.note(PressBox, id)
   ui.gui.runtime.note(FocusBox, id)
 
+proc noteCursor*(ui: var WidgetUi; id: WidgetId; kind: CursorKind) =
+  ## mouse cursor over this widget's box, like CSS `cursor:` - resolved
+  ## by the runtime's hit test, so it applies even on frames where this
+  ## region is skipped. call unconditionally for the widget's resting
+  ## state (enabled/visible); don't call when it isn't clickable
+  ui.gui.runtime.note(CursorBox, id, ord(kind))
+
+func activeForced*(ui: WidgetUi): Option[WidgetState] =
+  ## the forced preview state, with wsNormal collapsed to no override
+  if ui.forcedState.isSome and ui.forcedState.get != wsNormal:
+    ui.forcedState
+  else:
+    none(WidgetState)
+
 proc focused*(ui: var WidgetUi; id: WidgetId): bool =
   ui.gui.runtime.note(FocusBox, id)
+  let forced = ui.activeForced()
+  if forced.isSome: return forced.get == wsFocused
   focused(id)
 
 proc viewport*(ui: var WidgetUi): Rect =
@@ -330,19 +364,42 @@ proc animRect*(ui: var WidgetUi; key: WidgetId; target: bumpy.Rect;
   result = ui.animStep(entry.anim, target)
   ui.rectAnims[key] = entry
 
+proc fadeStep(ui: var WidgetUi; key: WidgetId; target, start: float32;
+              duration: float32; curve: Curve): float32 =
+  var entry = ui.floatAnims.getOrDefault(key)
+  if not entry.anim.initialized:
+    entry = AnimEntry[float32](anim: initAnimated(start, amTween,
+      curve = curve, duration = duration, epsilon = 0.001'f32))
+    entry.anim.setTarget(target)
+  result = ui.animStep(entry.anim, target)
+  ui.floatAnims[key] = entry
+  ui.fadeSeen[key] = ui.gui.frameIndex
+
 proc fadeIn*(ui: var WidgetUi; key: WidgetId; duration = 0.18'f32;
              curve = EaseOutCubic): float32 =
   ## call every frame while shown. forgotten only after a long idle
   ## stretch, so a much-later reappearance fades again — a settled
   ## fade must not restart on a plain re-run
-  var entry = ui.floatAnims.getOrDefault(key)
-  if not entry.anim.initialized:
-    entry = AnimEntry[float32](anim: initAnimated(0'f32, amTween,
-      curve = curve, duration = duration, epsilon = 0.001'f32))
-    entry.anim.setTarget(1'f32)
-  result = ui.animStep(entry.anim, 1'f32)
-  ui.floatAnims[key] = entry
-  ui.fadeSeen[key] = ui.gui.frameIndex
+  ui.fadeStep(key, 1'f32, 0'f32, duration, curve)
+
+proc forgetFade*(ui: var WidgetUi; key: WidgetId) =
+  ui.floatAnims.del(key)
+  ui.fadeSeen.del(key)
+
+proc dialogFade*(ui: var WidgetUi; key: WidgetId; closing: bool;
+                duration = 0.14'f32; curve = EaseOutCubic): float32 =
+  ## modal entrance/exit fade (key is the layer key). replays on every
+  ## reopen: a layer absent in last frame's layout means the dialog was
+  ## truly closed, so the settled entry is forgotten and the tween
+  ## restarts. a layer present all along (open, owner region merely
+  ## skipped) snaps back to open instead of replaying when its entry
+  ## was pruned. closing tweens back to 0 from the current value.
+  let wasPlaced = ui.gui.layerPanel(key).isSome
+  if not closing and not wasPlaced:
+    ui.forgetFade(key)
+  let target = if closing: 0'f32 else: 1'f32
+  let start = if wasPlaced or closing: 1'f32 else: 0'f32
+  ui.fadeStep(key, target, start, duration, curve)
 
 proc pruneAnimTable[T](ui: var WidgetUi;
                        table: var Table[WidgetId, AnimEntry[T]]) =
@@ -403,18 +460,28 @@ func routeInputOf(input: WidgetInput; focusBefore: WidgetId): RouteInput =
     buttonReleased: if input.releasedButton != pbNone: some(input.pointer)
                     else: input.pointerReleased,
     held: input.held or input.middleHeld, wheel: input.wheel != vec2(0, 0),
+    wheelDelta: input.wheel,
     keys: input.keys.len + input.released.len,
     text: input.hasText, focusBefore: focusBefore)
 
+proc eatWheel(ui: var WidgetUi) =
+  if ui.gui.runtime.wheelEaten:
+    ui.input.state.wheel = vec2(0, 0)
+    ui.gui.runtime.wheelEaten = false
+
 proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
   ui.gui.runtime.route(routeInputOf(input, ui.gui.focusedId))
+  eatWheel(ui)
   ui.routed = true
 
 proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: WidgetInput) =
   ui.gui.beginFrame(viewport)
+  ui.gui.runtime.barPanel = ui.theme.panel
+  ui.gui.runtime.barBorder = ui.theme.border
   ui.visible = visible
   ui.input.state = input
   ui.interactionCache.clear()
+  ui.forcedState = none(WidgetState)
   ui.input.reads = {}
   ui.pointerUsed = false
   ui.menuKeysDone = false
@@ -440,7 +507,10 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
     ui.fadeSeen.del(key)
     ui.floatAnims.del(key)
   let focusBefore = ui.gui.focusedId
-  if not input.held: ui.draggingState = WidgetId()
+  if not input.held:
+    ui.draggingState = WidgetId()
+    ui.dragCursor = ckDefault
+  if input.pointerReleased.isSome: ui.clickCapture = WidgetId()
   if input.pressed.isSome and visible.contains(input.pressed.get):
     let point = input.pressed.get
     ui.gui.focusPress(point.x, point.y)
@@ -458,6 +528,7 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
     ui.gui.runtime.routeFocus(focusBefore, ui.gui.focusedId)
   else:
     ui.gui.runtime.route(routeInputOf(input, focusBefore))
+    eatWheel(ui)
   ui.routed = false
   if ui.seen and ui.theme != ui.lastTheme:
     ui.gui.invalidateAll()
@@ -479,13 +550,60 @@ proc over*(ui: var WidgetUi; id: WidgetId; point: Vec2): bool =
     not ui.gui.occluded(id, point)
 
 proc hovered*(ui: var WidgetUi; id: WidgetId): bool =
+  let forced = ui.activeForced()
+  if forced.isSome:
+    ui.gui.runtime.note(HoverBox, id)
+    return forced.get in {wsHovered, wsDepressed}
   ui.over(id, ui.input.state.pointer)
 
+func cursorSuppressed*(ui: WidgetUi): bool =
+  ## forced disabled previews declare no pointer cursor
+  ui.activeForced() == some(wsDisabled)
+
+proc effDisabled(ui: var WidgetUi; id: WidgetId): bool =
+  if ui.interactionCache.hasKey(id):
+    return ui.interactionCache[id].disabled
+  ui.activeForced() == some(wsDisabled)
+
+proc effDepressed(ui: var WidgetUi; id: WidgetId): bool =
+  if ui.interactionCache.hasKey(id):
+    return ui.interactionCache[id].depressed
+  let forced = ui.activeForced()
+  if forced.isSome:
+    return forced.get == wsDepressed
+  (ui.pressCapture == id or ui.clickCapture == id or
+   ui.draggingState == id) and ui.input.state.held
+
+proc visualState*(ui: var WidgetUi; id: WidgetId; enabled = true): WidgetState =
+  ## resting visual state for custom paint: disabled > depressed >
+  ## focused > hovered > normal. pass enabled=false for widgets that
+  ## can be turned off - they report wsDisabled and don't interact.
+  ## a forced state (see forcedState) wins over real sampling, except
+  ## a real disabled, which always shows as disabled
+  if not enabled: return wsDisabled
+  if ui.interactionCache.hasKey(id) and ui.interactionCache[id].disabled:
+    return wsDisabled
+  let forced = ui.activeForced()
+  if forced.isSome: return forced.get
+  if ui.effDepressed(id): return wsDepressed
+  if ui.focused(id): return wsFocused
+  if ui.hovered(id): return wsHovered
+  wsNormal
+
+func shade*(ink: chroma.Color; factor: float32): chroma.Color =
+  ## scale rgb, keep alpha - the depressed/disabled paint primitive
+  color(clamp(ink.r * factor, 0'f32, 1'f32),
+        clamp(ink.g * factor, 0'f32, 1'f32),
+        clamp(ink.b * factor, 0'f32, 1'f32), ink.a)
+
 proc clicked*(ui: var WidgetUi; id: WidgetId): bool =
+  if not ui.cursorSuppressed(): ui.noteCursor(id, ckPointer)
   ui.gui.runtime.note(PressBox, id)
+  if ui.activeForced().isSome: return false
   if not ui.pointerUsed and ui.input.state.pressed.isSome and
       ui.covers(id, ui.input.state.pressed.get):
     ui.pointerUsed = true
+    ui.clickCapture = id
     return true
 
 proc activated*(ui: var WidgetUi; id: WidgetId): bool =
@@ -493,6 +611,10 @@ proc activated*(ui: var WidgetUi; id: WidgetId): bool =
   ## interactionOf, so a direct clicked re-check would miss
   if ui.interactionCache.hasKey(id):
     return ui.interactionCache[id].activated
+  if ui.activeForced().isSome:
+    if not ui.cursorSuppressed(): ui.noteCursor(id, ckPointer)
+    ui.gui.runtime.note(PressBox, id)
+    return false
   ui.clicked(id) or keyActivated(id)
 
 proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): InteractionState =
@@ -503,9 +625,11 @@ proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): Interaction
     let focNow = ui.focused(id)
     let prev = ui.prevInteraction.getOrDefault(id)
     if not enabled:
+      result.disabled = true
       if ui.input.state.pointerReleased.isSome and ui.pressCapture == id:
         ui.pressCapture = WidgetId()
     else:
+      if not ui.cursorSuppressed(): ui.noteCursor(id, ckPointer)
       result.hovered = overNow
       result.focused = focNow
       result.pressedNow = ui.clicked(id)
@@ -519,11 +643,29 @@ proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): Interaction
       if ui.pressCapture == id:
         ui.gui.runtime.note(HeldAny)
       result.heldInside = ui.pressCapture == id and result.hovered
+      result.depressed = ui.pressCapture == id
       result.hoverEntered = result.hovered and not prev.hovered
       result.hoverLeft = prev.hovered and not result.hovered
       result.gainedFocus = gainedFocus(id)
       result.lostFocus = prev.focused and not result.focused
-    ui.prevInteraction[id] = result
+    let activeForced = ui.activeForced()
+    if enabled and activeForced.isSome:
+      # preview: report the forced visuals, fire nothing, and don't
+      # pollute prevInteraction (edges resume from real state after)
+      let forced = activeForced.get
+      result.disabled = forced == wsDisabled
+      result.hovered = forced in {wsHovered, wsDepressed}
+      result.focused = forced == wsFocused
+      result.depressed = forced == wsDepressed
+      result.heldInside = result.depressed
+      result.pressedNow = false
+      result.activated = false
+      result.releasedNow = false
+      result.hoverEntered = false
+      result.hoverLeft = false
+      result.gainedFocus = false
+      result.lostFocus = false
+    if ui.activeForced().isNone: ui.prevInteraction[id] = result
     ui.interactionCache[id] = result
 
 func hasKey*(input: WidgetInput; kind: KeyEventKind): bool =
@@ -567,13 +709,25 @@ proc textPaint*(ui: WidgetUi; label: string; size: float32; ink: chroma.Color;
     font.drawWidgetText(artist, label, bounds, size, ink))
 
 proc controlFill*(ui: var WidgetUi; id: WidgetId; selected: bool): chroma.Color =
-  let target = if selected: ui.theme.accent
-               elif ui.over(id, ui.input.state.pointer): ui.theme.border
-               else: ui.theme.field
+  ## resting fill: disabled dims, depressed darkens, hovered lifts,
+  ## selected accents - custom interactive widgets get all four states
+  ## for free by painting with this (and controlBorder for the outline)
+  let base = if selected: ui.theme.accent else: ui.theme.field
+  let forced = ui.activeForced()
+  let hov = if ui.interactionCache.hasKey(id): ui.interactionCache[id].hovered
+            elif forced.isSome: forced.get in {wsHovered, wsDepressed}
+            else: ui.over(id, ui.input.state.pointer)
+  let target = if ui.effDisabled(id): withAlpha(base, 0.45'f32)
+               elif ui.effDepressed(id): shade(base, 0.72'f32)
+               elif selected: base
+               elif hov: ui.theme.border
+               else: base
   ui.animColor(widgetId(id.widgetIdLabel & "/fill"), target, parent = id)
 
 proc controlBorder*(ui: var WidgetUi; id: WidgetId): chroma.Color =
-  let target = if ui.focused(id): ui.theme.accent else: ui.theme.border
+  let target = if ui.effDisabled(id): withAlpha(ui.theme.border, 0.45'f32)
+               elif ui.effDepressed(id) or ui.focused(id): ui.theme.accent
+               else: ui.theme.border
   ui.animColor(widgetId(id.widgetIdLabel & "/border"), target, parent = id)
 
 func childId*(key: string; child: string): WidgetId = widgetId(key & "/" & child)
@@ -590,23 +744,35 @@ proc pressIn*(ui: var WidgetUi; id: WidgetId): Option[Vec2] =
     return none(Vec2)
   ui.pressIn(id, bounds.get)
 
-proc capture*(ui: var WidgetUi; id: WidgetId) =
+proc capture*(ui: var WidgetUi; id: WidgetId; cursor = ckPointer) =
+  ## pointer is held by this widget until release; `cursor` stays up
+  ## for the whole drag, even outside the widget's box
   ui.gui.runtime.note(HeldAny)
+  ui.dragCursor = cursor
   if ui.draggingState != id:
     ui.draggingState = id
     ui.gui.runtime.contextWrite(ord(DraggingField))
+
+func dragCursorHeld*(ui: WidgetUi): Option[CursorKind] =
+  if ui.draggingState != WidgetId() and ui.input.state.held:
+    some(ui.dragCursor)
+  else:
+    none(CursorKind)
 
 proc capturing*(ui: var WidgetUi; id: WidgetId): Option[Vec2] =
   if ui.draggingState != id: return none(Vec2)
   ui.gui.runtime.note(HeldAny)
   if ui.input.state.held: some(ui.input.state.pointer) else: none(Vec2)
 
-proc takeWheel*(ui: var WidgetUi; area: bumpy.Rect): Vec2 =
+proc takeWheel*(ui: var WidgetUi; id: WidgetId; area: bumpy.Rect): Vec2 =
+  ## id is the claiming widget: like clicks, wheel only lands when no
+  ## higher layer (modal/popover) covers the pointer
   ui.gui.runtime.note(WheelArea)
   let wheel = ui.input.state.wheel
   if wheel == vec2(0, 0): return
   let point = ui.input.state.pointer
-  if ui.visible.contains(point) and area.contains(point):
+  if ui.visible.contains(point) and area.contains(point) and
+      not ui.gui.occluded(id, point):
     ui.input.state.wheel = vec2(0, 0)
     result = wheel
 

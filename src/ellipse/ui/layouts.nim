@@ -18,7 +18,7 @@ type
     AlignStretch, AlignStart, AlignCenter, AlignEnd
 
   LengthUnit = enum
-    Pixels, FontPoints, ViewportFraction, ContainerFraction
+    Pixels, FontPoints, ViewportFraction, ContainerFraction, Automatic
 
   Length* = object
     unit: LengthUnit
@@ -27,8 +27,13 @@ type
   Insets* = object
     left*, top*, right*, bottom*: Length
 
+  OverflowMode* = enum
+    OvVisible, OvHidden, OvClip, OvScroll, OvAuto, OvInherit
+
   SizeLimits* = object
-    min*: Length
+    ## min Automatic = CSS min-size:auto (automatic minimum size);
+    ## explicit px(0) = CSS min-height:0 escape hatch
+    min*: Length = Length(unit: Automatic)
     max*: Length = Length(amount: Inf)
 
   LayoutMetrics = object
@@ -42,6 +47,8 @@ type
     padding: Insets
     gap: Length
     width, height: Length
+    overflowX: OverflowMode
+    overflowY: OverflowMode
 
   PixelStyle = object
     direction: Direction
@@ -49,6 +56,8 @@ type
     align: Align
     left, top, right, bottom, gap: float32
     width, height: float32
+    overflowX: OverflowMode
+    overflowY: OverflowMode
 
   LineItem = object
     basis: float32
@@ -64,6 +73,12 @@ type
 func checkSize(value: float32; name: string) =
   if not (value >= 0 and value < Inf):
     raise newException(ValueError, name & " must be finite and nonnegative")
+
+func autoLength*(): Length =
+  Length(unit: Automatic)
+
+func isAutomatic*(length: Length): bool =
+  length.unit == Automatic
 
 func px*(amount: SomeNumber): Length =
   Length(amount: amount.float32)
@@ -131,12 +146,22 @@ template `'ch`*(value: static string): Length =
   const length = containerFraction(parseFloat(value))
   length
 
+func computedOverflow*(x, y: OverflowMode): tuple[x, y: OverflowMode] =
+  ## CSS computed overflow: a Visible/Clip axis beside a scrollable
+  ## axis computes to Auto
+  result = (x, y)
+  let scrollableX = x notin {OvVisible, OvClip, OvInherit}
+  let scrollableY = y notin {OvVisible, OvClip, OvInherit}
+  if scrollableY and x in {OvVisible, OvClip}: result.x = OvAuto
+  if scrollableX and y in {OvVisible, OvClip}: result.y = OvAuto
+
 func pixels(length: Length; extent, fontSize: float32): float32 =
   case length.unit
   of Pixels: length.amount
   of FontPoints: length.amount * fontSize
   of ViewportFraction: length.amount * extent
   of ContainerFraction: length.amount * extent
+  of Automatic: 0
 
 func pixelSize(width, height: Length; metrics: LayoutMetrics): tuple[width, height: float32] =
   result.width = width.pixels(metrics.viewport.w, metrics.fontSize)
@@ -164,7 +189,8 @@ func pixelStyle(style: LineStyle; metrics: LayoutMetrics): PixelStyle =
     left: padding.left.pixels(viewport.w, font), right: padding.right.pixels(viewport.w, font),
     top: padding.top.pixels(viewport.h, font), bottom: padding.bottom.pixels(viewport.h, font),
     gap: style.gap.pixels(extent, font),
-    width: style.width.pixels(viewport.w, font), height: style.height.pixels(viewport.h, font))
+    width: style.width.pixels(viewport.w, font), height: style.height.pixels(viewport.h, font),
+    overflowX: style.overflowX, overflowY: style.overflowY)
   result.gap.checkSize("gap")
   result.left.checkSize("left padding")
   result.top.checkSize("top padding")
@@ -355,27 +381,40 @@ func box*[Widget](widget: sink Widget; width = px(0);
   height.amount.checkSize("box height")
   LayoutNode[Widget](isBox: true, id: id, widget: widget, width: width, height: height)
 
+func resolveOverflow(overflow, overflowX, overflowY: OverflowMode):
+    tuple[x, y: OverflowMode] =
+  (x: if overflowX == OvInherit: overflow else: overflowX,
+   y: if overflowY == OvInherit: overflow else: overflowY)
+
 func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                   padding = Insets(); justify = JustifyStart;
                   align = AlignStretch; width = px(0);
-                  height = px(0)): LayoutNode[Widget] =
+                  height = px(0); overflow = OvVisible;
+                  overflowX = OvInherit; overflowY = OvInherit):
+    LayoutNode[Widget] =
   ## 0 width/height = size from children+gap+padding; nonzero fixes it
   width.amount.checkSize("row width")
   height.amount.checkSize("row height")
+  let resolved = resolveOverflow(overflow, overflowX, overflowY)
   LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
     direction: RowDirection, gap: gap, padding: padding, justify: justify,
-    align: align, width: width, height: height))
+    align: align, width: width, height: height,
+    overflowX: resolved.x, overflowY: resolved.y))
 
 func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                      padding = Insets(); justify = JustifyStart;
                      align = AlignStretch; width = px(0);
-                     height = px(0)): LayoutNode[Widget] =
+                     height = px(0); overflow = OvVisible;
+                     overflowX = OvInherit; overflowY = OvInherit):
+    LayoutNode[Widget] =
   ## 0 width/height = size from children+gap+padding; nonzero fixes it
   width.amount.checkSize("column width")
   height.amount.checkSize("column height")
+  let resolved = resolveOverflow(overflow, overflowX, overflowY)
   LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
     direction: ColumnDirection, gap: gap, padding: padding, justify: justify,
-    align: align, width: width, height: height))
+    align: align, width: width, height: height,
+    overflowX: resolved.x, overflowY: resolved.y))
 
 func withSizing*[Widget](node: sink LayoutNode[Widget]; grow = 0'f32;
                          shrink = 1'f32; limits = SizeLimits()): LayoutNode[Widget] =
@@ -393,12 +432,14 @@ func withSizing*[Widget](node: sink LayoutNode[Widget]; grow = 0'f32;
   result.limits = limits
 
 func lengthOf*(unit: int; amount: float32): Length =
-  ## wire codes: 0 px, 1 pt, 2 viewport fraction, 3 container fraction
+  ## wire codes: 0 px, 1 pt, 2 viewport fraction, 3 container fraction,
+  ## 4 automatic (CSS min-size:auto; amount ignored)
   result = Length(amount: amount)
   case unit
   of 1: result.unit = FontPoints
   of 2: result.unit = ViewportFraction
   of 3: result.unit = ContainerFraction
+  of 4: result.unit = Automatic
   else: discard
 
 proc setNodeSize*[Widget](node: var LayoutNode[Widget];
@@ -468,6 +509,7 @@ type
 
   MeasuredLayout = ref object
     width, height: float32
+    intrinsicWidth, intrinsicHeight: float32
     isBox: bool
     style: PixelStyle
     items: seq[LineItem]
@@ -517,6 +559,13 @@ proc currentEventLog*(state: LayoutState): seq[EventRecord] =
 proc widgetTrace*(state: LayoutState): seq[WidgetTrace] =
   state.events.widgetTrace()
 
+func itemOverflow[Widget](node: LayoutNode[Widget]; horizontal: bool):
+    OverflowMode =
+  if node.isBox: OvVisible
+  else:
+    let computed = computedOverflow(node.style.overflowX, node.style.overflowY)
+    if horizontal: computed.x else: computed.y
+
 func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
                      metrics: LayoutMetrics):
     MeasuredLayout =
@@ -525,7 +574,13 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
     if previous != nil and previous.isBox and
         previous.width == width and previous.height == height:
       return previous
-    return MeasuredLayout(isBox: true, width: width, height: height)
+    ## a fraction length is a definite size, not content: its
+    ## automatic minimum is 0, like CSS min-content of an empty box
+    return MeasuredLayout(isBox: true, width: width, height: height,
+      intrinsicWidth: if node.width.unit in {ContainerFraction,
+        ViewportFraction}: 0 else: width,
+      intrinsicHeight: if node.height.unit in {ContainerFraction,
+        ViewportFraction}: 0 else: height)
 
   let style = pixelStyle(node.style, metrics)
   let wasContainer = previous != nil and not previous.isBox
@@ -554,8 +609,17 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
                        else: 0
     let crossFraction = if crossLength.unit == ContainerFraction: crossLength.amount
                         else: 0
-    let minimum = child.limits.min.pixels(extent, metrics.fontSize)
     let maximum = child.limits.max.pixels(extent, metrics.fontSize)
+    let minimum =
+      if child.limits.min.unit == Automatic:
+        ## CSS automatic minimum size: content size, but 0 when the
+        ## item's computed overflow on this axis is not Visible (a
+        ## scroll/clip container may shrink below its content)
+        if itemOverflow(child, horizontal) != OvVisible: 0'f32
+        else: min(if horizontal: measured.intrinsicWidth
+                  else: measured.intrinsicHeight, maximum)
+      else:
+        child.limits.min.pixels(extent, metrics.fontSize)
     checkLimits(minimum, maximum)
     let item = LineItem(basis: basis, crossSize: crossSize, crossSet: crossSet,
       mainFraction: mainFraction, crossFraction: crossFraction,
@@ -576,9 +640,11 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
   for item in items:
     main += clamp(item.basis, item.minSize, item.maxSize)
     cross = max(cross, item.crossSize)
+  let intrinsicWidth = (if horizontal: main else: cross) + style.left + style.right
+  let intrinsicHeight = (if horizontal: cross else: main) + style.top + style.bottom
   result = MeasuredLayout(style: style, items: items, children: children,
-    width: (if horizontal: main else: cross) + style.left + style.right,
-    height: (if horizontal: cross else: main) + style.top + style.bottom)
+    width: intrinsicWidth, height: intrinsicHeight,
+    intrinsicWidth: intrinsicWidth, intrinsicHeight: intrinsicHeight)
   if style.width > 0:
     result.width = style.width + style.left + style.right
   if style.height > 0:
@@ -1157,6 +1223,7 @@ type
     grow*, shrink*: float32
     limits*: SizeLimits
     padding*: Insets
+    overflowX*, overflowY*: OverflowMode
 
 func insetPixels*(insets: Insets; viewport: Rect; fontSize: float32):
     tuple[left, top, right, bottom: float32] =
@@ -1176,6 +1243,8 @@ func nodeShape*[Widget](node: LayoutNode[Widget]): NodeShape =
   result.heightSet = height.unit != Pixels or height.amount > 0
   if not node.isBox:
     result.padding = node.style.padding
+    result.overflowX = node.style.overflowX
+    result.overflowY = node.style.overflowY
 
 func usesViewport*[Widget](node: LayoutNode[Widget]): bool =
   if node.limits.min.unit == ViewportFraction or
@@ -1196,6 +1265,12 @@ func usesViewport*[Widget](node: LayoutNode[Widget]): bool =
   for child in node.children:
     if child.usesViewport: return true
   false
+
+func intrinsicOf*(memo: LayoutMemo): WidgetSize =
+  ## content size before any explicit width/height override; the
+  ## CSS automatic minimum size of this subtree
+  if memo.measured == nil: return
+  (width: memo.measured.intrinsicWidth, height: memo.measured.intrinsicHeight)
 
 proc measureInto*[Widget](memo: var LayoutMemo; node: LayoutNode[Widget];
                           viewport: Rect; fontSize: float32): WidgetSize =

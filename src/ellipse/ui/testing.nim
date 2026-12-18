@@ -240,3 +240,9 @@ proc wheel*(s: UiSim; delta: Vec2): HashSet[string] =
 
 proc focused*(s: UiSim): WidgetId =
   result = s.ui.gui.focusedId()
+
+proc cursor*(s: UiSim): CursorKind =
+  ## cursor a host would show at the simulated pointer: drag-capture
+  ## cursor while held, else the runtime's hit-tested declaration
+  let held = s.ui.dragCursorHeld()
+  if held.isSome: held.get else: s.ui.gui.runtime.cursorAt(s.pointer)

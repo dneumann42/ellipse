@@ -12,7 +12,10 @@ type Harness = object
   artist: Artist2D
   canvas: Canvas
 
+var galleryNowNs: int64
+
 proc frame(h: var Harness; input: WidgetInput): HashSet[string] =
+  galleryNowNs += 16_666_667
   h.ui.gui.runtime.flashes.setLen(0)
   h.ui.beginWidgets(view, view, input)
   let tree = h.ui.gui.build:
@@ -48,13 +51,35 @@ proc typeText(h: var Harness; text: string): HashSet[string] =
   h.frame(WidgetInput(pointer: h.pointer, keys: @[KeyEvent(kind: Text, text: text)]))
 
 proc settle(h: var Harness) =
-  for i in 0 ..< 4:
-    if not h.ui.gui.frameWanted(): break
+  ## run frames (fake clock, 60fps) until nothing is pending - scroll
+  ## springs and fades land here. A future wake counts as pending:
+  ## frameWanted alone would call it idle between fake-clock ticks.
+  for i in 0 ..< 240:
     discard h.idle()
+    if h.ui.gui.nextWake().isNone and not h.ui.gui.frameWanted(): break
+
+proc pumpClosed(h: var Harness) =
+  ## drive frames (real time passing) until the closing dialog is gone
+  for _ in 0 ..< 100:
+    if not h.ui.gui.modalOpen(): break
+    sleep(20)
+    discard h.idle()
+  doAssert not h.ui.gui.modalOpen(), "dialog exit never finished"
+
+proc scrollTo(h: var Harness; key: string) =
+  ## wheel the page (either direction) until the widget is in the viewport
+  for _ in 0 ..< 32:
+    let y = h.center(key).y
+    if y >= 100 and y < 700: break
+    let dir = if y < 100: 2'f32 else: -2'f32
+    discard h.frame(WidgetInput(pointer: vec2(600, 300), wheel: vec2(0, dir)))
+    h.settle()
 
 proc start(withGpu = false): Harness =
+  galleryNowNs = 0
   result.g = initGallery()
   result.ui = WidgetUi()
+  result.ui.gui.runtime.clock.source = proc(): int64 = galleryNowNs
   result.ui.gui.debug = true
   result.pointer = vec2(-1, -1)
 
@@ -79,6 +104,7 @@ suite "gallery state":
     discard h.click("gallery/nav/1")
     h.settle()
     check h.g.page.value == Controls
+    h.scrollTo("counter/plus")
     let ran = h.click("counter/plus")
     check h.g.count.value == 1
     check "Counter" in ran
@@ -103,7 +129,9 @@ suite "gallery state":
     let ran = h.frame(WidgetInput(pointer: target))
     check ran == toHashSet(["Button"])
     let still = h.frame(WidgetInput(pointer: target + vec2(3, 2)))
-    check still.len == 0
+    # at 60fps the hover fade's next-frame wake lands here: still only
+    # the hovered button is touched
+    check still.len == 0 or still == toHashSet(["Button"])
 
   test "filtering, selecting and ordering keep every view in step":
     var h = start()
@@ -149,7 +177,7 @@ suite "gallery state":
     for name in h.frame(WidgetInput(pointer: blank)): ran.incl name
     h.settle()
     check "InventoryTable" notin ran
-    check "DataTable" notin ran
+    check "Table" notin ran
     check "ScrollPanel" notin ran
 
   test "dragging the table scrollbar scrolls only the table":
@@ -171,7 +199,7 @@ suite "gallery state":
     h.settle()
     let after = h.frame(WidgetInput(pointer: grab + vec2(0, 200)))
     check h.g.inventoryScroll.offset == moved
-    check "DataTable" notin after
+    check "Table" notin after
     check "Sidebar" notin ran
     check "OrderSummary" notin ran
 
@@ -201,6 +229,35 @@ suite "gallery state":
     let after = h.ui.gui.widgetBounds(widgetId("counter/plus")).get
     check after.y == before.y - 144
     check h.ui.gui.runtime.scrollMetrics(widgetId("scroll/page")).offset == 144
+
+  test "wheeling away mid-overscroll-bounce follows without bouncing":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/6")
+    h.settle()
+    let view = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
+    let inside = view.xy + vec2(view.w - 40, view.h / 2)
+    h.pointer = inside
+    discard h.frame(WidgetInput(pointer: inside))
+    h.settle()
+    ## tug past the top, then wheel down again before the bounce
+    ## settles: the new travel is follow, not another bounce
+    discard h.frame(WidgetInput(pointer: inside, wheel: vec2(0, 3)))
+    check h.ui.gui.runtime.scrollSpringOf(widgetId("scroll/page")).bouncing
+    discard h.frame(WidgetInput(pointer: inside))
+    discard h.frame(WidgetInput(pointer: inside, wheel: vec2(0, -3)))
+    let spring = h.ui.gui.runtime.scrollSpringOf(widgetId("scroll/page"))
+    check spring.target == 144'f32 and not spring.bouncing
+    var peak = spring.shownOffset
+    for _ in 1 .. 120:
+      discard h.idle()
+      peak = max(peak,
+        h.ui.gui.runtime.scrollMetrics(widgetId("scroll/page")).offset)
+    check peak - spring.target < 1'f32
+    h.settle()
+    check not h.ui.gui.runtime.scrollSpringOf(
+      widgetId("scroll/page")).bouncing
 
   test "clipped controls ignore the pointer and visible ones respond":
     var h = start()
@@ -251,18 +308,68 @@ suite "gallery state":
     check "ScrollContent" notin ran
     check "Counter" notin ran
 
+  test "the controls page scrolls at natural height instead of squashing":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/1")
+    h.settle()
+    check h.g.page.value == Controls
+    let swatch0 = h.ui.gui.widgetBounds(widgetId("gallery/tip/swatch")).get
+    check swatch0.y + swatch0.h > 720
+    let inside = vec2(600, 300)
+    h.pointer = inside
+    discard h.frame(WidgetInput(pointer: inside))
+    h.settle()
+    for _ in 0 ..< 12:
+      let tipNow = h.ui.gui.widgetBounds(widgetId("gallery/tip/save")).get
+      if tipNow.y >= 0 and tipNow.y + tipNow.h <= 720: break
+      discard h.frame(WidgetInput(pointer: inside, wheel: vec2(0, -10)))
+      h.settle()
+    let swatch1 = h.ui.gui.widgetBounds(widgetId("gallery/tip/swatch")).get
+    check swatch1.y < swatch0.y
+    check swatch1.y + swatch1.h <= 721
+    let tip = h.ui.gui.widgetBounds(widgetId("gallery/tip/save")).get
+    check tip.y >= 0 and tip.y + tip.h <= 720
+    discard h.click("gallery/tip/save")
+    h.settle()
+    for _ in 0 ..< 12:
+      if h.ui.gui.widgetBounds(widgetId("gallery/tip/swatch")).get.y ==
+          swatch0.y: break
+      discard h.frame(WidgetInput(pointer: inside, wheel: vec2(0, 10)))
+      h.settle()
+    check h.ui.gui.widgetBounds(widgetId("gallery/tip/swatch")).get.y ==
+      swatch0.y
+
+  test "switching tabs starts the page scroller at the top":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/6")   # Scrolling tab, fresh at top
+    h.settle()
+    let yTop = h.ui.gui.widgetBounds(widgetId("scroll/star/0")).get.y
+    discard h.click("gallery/nav/1")   # Controls
+    h.settle()
+    discard h.frame(WidgetInput(pointer: vec2(600, 300), wheel: vec2(0, -2)))
+    h.settle()                          # page scrolled down 96px
+    discard h.click("gallery/nav/6")   # back to Scrolling
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("scroll/star/0")).get.y == yTop
+
   test "dialogs are watched state":
     var h = start()
     discard h.idle()
     h.settle()
-    discard h.click("gallery/nav/5")
+    discard h.click("gallery/nav/9")
     h.settle()
     discard h.click("team/alert")
     h.settle()
     check h.g.dialog.value == AlertDialog
     discard h.click("dialog/accept")
     h.settle()
+    h.pumpClosed()
     check h.g.dialog.value == NoDialog
+    check h.g.shownDialog == NoDialog
     check h.g.answer.value == "Alert acknowledged"
     discard h.click("team/add")
     h.settle()
@@ -274,7 +381,243 @@ suite "gallery state":
     check h.g.members.value.len == 0
     discard h.click("dialog/cancel")
     h.settle()
+    h.pumpClosed()
     check h.g.dialog.value == NoDialog
+    check h.g.shownDialog == NoDialog
+
+  test "the dialogs tab shows the launchers and scrolls":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/9")
+    h.settle()
+    check h.g.page.value == DialogsPage
+    for key in ["team/add", "team/alert", "team/confirm", "team/prompt",
+                "team/copy", "dialogs/tail"]:
+      doAssert h.ui.gui.widgetBounds(widgetId(key)).isSome, key
+    let tail = h.ui.gui.widgetBounds(widgetId("dialogs/tail")).get
+    check tail.y + tail.h > 720
+
+  test "wheel over an open dialog does not scroll the page behind it":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/9")
+    h.settle()
+    discard h.click("team/alert")
+    h.settle()
+    check h.g.dialog.value == AlertDialog
+    let before = h.ui.gui.widgetBounds(widgetId("dialogs/tail")).get
+    discard h.frame(WidgetInput(pointer: vec2(640, 360), wheel: vec2(0, -3)))
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("dialogs/tail")).get.y == before.y
+    discard h.click("dialog/accept")
+    h.settle()
+    h.pumpClosed()
+    discard h.frame(WidgetInput(pointer: vec2(640, 360), wheel: vec2(0, -3)))
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("dialogs/tail")).get.y < before.y
+
+  test "the controls state combobox forces the whole section":
+    var h = start()
+    h.g.page := Controls
+    discard h.idle()
+    h.settle()
+    check h.g.vsync.value
+    discard h.click("controls/state")
+    h.settle()
+    discard h.click("controls/state/4")
+    h.settle()
+    check h.g.controlState.value == 4
+    h.pointer = h.center("controls/vsync")
+    discard h.idle()
+    check h.ui.gui.runtime.cursorAt(h.pointer) == ckDefault
+    discard h.click("controls/vsync")
+    check h.g.vsync.value
+    discard h.click("controls/state")
+    h.settle()
+    discard h.click("controls/state/0")
+    h.settle()
+    check h.g.controlState.value == 0
+    h.pointer = h.center("controls/vsync")
+    discard h.idle()
+    check h.ui.gui.runtime.cursorAt(h.pointer) == ckPointer
+    discard h.click("controls/vsync")
+    check not h.g.vsync.value
+
+  test "the controls tab shows every control":
+    var h = start()
+    h.g.page := Controls
+    discard h.idle()
+    h.settle()
+    for key in ["controls/buttons/save", "controls/buttons/disabled",
+                "controls/buttons/star", "controls/text", "controls/notes",
+                "controls/number", "controls/tabs/0", "controls/menu/file",
+                "controls/table/header0", "controls/tree/0",
+                "controls/picker/square", "controls/scrolllist/scrollbar",
+                "controls/volume/slider"]:
+      doAssert h.ui.gui.widgetBounds(widgetId(key)).isSome, key
+    discard h.click("controls/buttons/save")
+    h.settle()
+    check h.g.activity.value[0].endsWith("Button: Save")
+    h.scrollTo("controls/menu/file")
+    discard h.click("controls/menu/file")
+    h.settle()
+    discard h.click("controls/menu/file/0")
+    h.settle()
+    check h.g.activity.value[0].endsWith("Menu: New")
+
+  test "the cards tab shows panel and card variants":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/8")
+    h.settle()
+    check h.g.page.value == Cards
+    for key in ["cards/shadow-outline", "cards/outline", "cards/fill-only",
+                "cards/outline-only", "cards/plain", "cards/accent",
+                "cards/r0", "cards/r6", "cards/r12", "cards/r20",
+                "cards/card-action", "cards/slider"]:
+      doAssert h.ui.gui.widgetBounds(widgetId(key)).isSome, key
+    discard h.click("cards/card-action")
+    h.settle()
+    check h.g.activity.value[0].endsWith("Card action pressed")
+
+  test "the tables tab sorts, selects, filters and renders edge cases":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/10")
+    h.settle()
+    check h.g.page.value == TablesPage
+    for key in ["tables/main/header0", "tables/main/header1",
+                "tables/main/header2", "tables/main/filter",
+                "tables/main/scrollbar", "tables/visible", "tables/filter",
+                "tables/filtered/row0", "tables/numeric/header1",
+                "tables/numeric/row3", "tables/empty/header0",
+                "tables/ragged/row0", "tables/wide/header0",
+                "tables/wide/scrollbar-x"]:
+      doAssert h.ui.gui.widgetBounds(widgetId(key)).isSome, key
+    check h.ui.gui.widgetBounds(widgetId("tables/empty/row0")).isNone
+    # preset before first build: Units descending (column 2)
+    check h.g.tablesSort.value.active
+    check h.g.tablesSort.value.column == 2
+    check h.g.tablesSort.value.descending
+    # clicking the active header flips the direction
+    discard h.click("tables/main/header2")
+    h.settle()
+    check h.g.tablesSort.value.column == 2
+    check not h.g.tablesSort.value.descending
+    # the Category header is a combobox that filters the column
+    discard h.click("tables/main/filter")
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("tables/main/filter/2")).isSome
+    discard h.click("tables/main/filter/2")
+    h.settle()
+    check h.g.tablesCategory.value == 2
+    # back to original order, then select: Picked fires once, not twice
+    discard h.click("tables/clear-sort")
+    h.settle()
+    check not h.g.tablesSort.value.active
+    discard h.click("tables/main/row0")
+    h.settle()
+    check h.g.tablesRow.value == h.g.visibleItems("", 2)[0]
+    check "Labels 2" in h.g.tablesPicked.value
+    check "Office" in h.g.tablesPicked.value
+    let notes = h.g.activity.value.len
+    discard h.click("tables/main/row0")
+    h.settle()
+    check h.g.activity.value.len == notes
+    # numeric sorting: 2 < 9 < 10 < 100, not lexicographic
+    h.scrollTo("tables/numeric/header1")
+    discard h.click("tables/numeric/header1")
+    h.settle()
+    check h.g.numericSort.value.active
+    check h.g.numericSort.value.column == 1
+    check not h.g.numericSort.value.descending
+    # row ids are grid (display) indices: 2 first, then the 9s, 100 last -
+    # picking the first row proves the display order, not just positions
+    discard h.click("tables/numeric/row0")
+    h.settle()
+    check h.g.activity.value[0].endsWith("Numeric table row: Alan Turing")
+    let two = h.ui.gui.widgetBounds(widgetId("tables/numeric/row0")).get
+    let nine = h.ui.gui.widgetBounds(widgetId("tables/numeric/row1")).get
+    let hundred = h.ui.gui.widgetBounds(widgetId("tables/numeric/row5")).get
+    check two.y < nine.y and nine.y < hundred.y
+    h.scrollTo("tables/numeric/row5")
+    discard h.click("tables/numeric/row5")
+    h.settle()
+    check h.g.activity.value[0].endsWith("Numeric table row: Grace Hopper")
+    # the filtering demo hands the table only the matching rows
+    h.scrollTo("tables/filter")
+    discard h.click("tables/filter")
+    discard h.typeText("tape")
+    h.settle()
+    check h.g.tablesFilterText.value == "tape"
+    check h.ui.gui.widgetBounds(widgetId("tables/filtered/row0")).isSome
+    discard h.typeText("zzzz")
+    h.settle()
+    check h.g.visibleItems(h.g.tablesFilterText.value, 0).len == 0
+    check h.ui.gui.widgetBounds(widgetId("tables/filtered/row0")).isNone
+    # dragging a header's right edge resizes the column
+    h.scrollTo("tables/wide/header0")
+    let cell = h.ui.gui.widgetBounds(widgetId("tables/wide/header0")).get
+    let grab = vec2(cell.x + cell.w - 4, cell.y + cell.h / 2)
+    h.pointer = grab
+    discard h.frame(WidgetInput(pointer: grab, pressed: some(grab), held: true))
+    for step in 1 .. 4:
+      let point = grab + vec2(step.float32 * 15, 0)
+      discard h.frame(WidgetInput(pointer: point, held: true))
+    discard h.frame(WidgetInput(pointer: grab + vec2(60, 0)))
+    h.settle()
+    check h.g.wideWidths.value[0] > 230'f32
+    # a sideways wheel slides the wide table through its viewport:
+    # positive x scrolls right, pixel-smooth (no column snap)
+    let wideHead = h.center("tables/wide/header0")
+    h.pointer = wideHead
+    discard h.frame(WidgetInput(pointer: wideHead, wheel: vec2(3, 0)))
+    h.settle()
+    check h.g.wideScrollX.offset == 144'f32
+    discard h.frame(WidgetInput(pointer: wideHead, wheel: vec2(-3, 0)))
+    h.settle()
+    check h.g.wideScrollX.offset == 0'f32
+
+  test "the color picker paints on the color tab":
+    doAssert initSubSystem(INIT_VIDEO), $getError()
+    defer: sdl3.quit()
+    var h = start()
+    h.artist = createArtist2D(nil, vec2(1280, 720))
+    defer: h.artist.close()
+    h.canvas = h.artist.createCanvas(1280, 720)
+    h.ui.font = h.artist.loadWidgetFontData(
+      readFile(currentSourcePath.parentDir / ".." /
+        "assets/fonts/inter/Inter-Regular.ttf"),
+      [readFile(currentSourcePath.parentDir / ".." /
+        "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")])
+    h.ui.gui.debug = false
+    h.g.page := ColorPage
+    h.ui.gui.damageAll()
+    discard h.idle()
+    h.settle()
+    h.ui.gui.damageAll()
+    discard h.idle()
+    let square = h.ui.gui.widgetBounds(
+      widgetId("color/picker/square")).get
+    let pixels = h.artist.readPixels(h.canvas)
+    var colorsFound = 0
+    var seen: seq[ColorRGBX]
+    for y in int(square.y) ..< int(square.y + square.h):
+      for x in int(square.x) ..< int(square.x + square.w):
+        let c = pixels[y * 1280 + x]
+        var found = false
+        for s in seen:
+          if s == c:
+            found = true
+            break
+        if not found:
+          seen.add c
+          inc colorsFound
+    check colorsFound > 100
 
 proc consistent(h: var Harness; what: string) =
   let partial = h.artist.readPixels(h.canvas)
@@ -330,13 +673,40 @@ proc screenshots(directory: string) =
   h.settle()
   h.shoot(directory / "live.rgba")
   discard h.click("gallery/nav/5")
-  discard h.click("team/add")
   h.settle()
   h.shoot(directory / "team.rgba")
+  discard h.click("gallery/nav/9")
+  discard h.click("team/add")
+  h.settle()
+  h.shoot(directory / "dialogs.rgba")
   discard h.click("dialog/cancel")
+  h.pumpClosed()
   discard h.click("gallery/nav/2")
   h.settle()
   h.shoot(directory / "text.rgba")
+  discard h.click("gallery/nav/10")
+  h.settle()
+  h.shoot(directory / "tables.rgba")
+  h.pointer = vec2(600, 300)
+  for _ in 0 ..< 6:
+    discard h.frame(WidgetInput(pointer: vec2(600, 300), wheel: vec2(0, -2)))
+    h.settle()
+  h.shoot(directory / "tables2.rgba")
+  h.g.wideScrollX.offset = 300
+  h.g.wideRow := 0   # dirty the demo so it rebuilds at the new offset
+  h.settle()
+  h.shoot(directory / "tables3.rgba")
+  h.g.wideScrollX.offset = 110
+  h.g.wideRow := 1
+  h.settle()
+  h.shoot(directory / "tables5.rgba")
+  h.g.wideScrollX.offset = 0
+  h.g.wideRow := -1
+  h.settle()
+  for _ in 0 ..< 12:
+    discard h.frame(WidgetInput(pointer: vec2(600, 300), wheel: vec2(0, -2)))
+    h.settle()
+  h.shoot(directory / "tables4.rgba")
   discard h.click("gallery/nav/6")
   h.settle()
   let view = h.ui.gui.widgetBounds(widgetId("scroll/page")).get

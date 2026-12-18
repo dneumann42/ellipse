@@ -672,13 +672,57 @@ proc ellipse_data_table*(app: pointer; key: cstring; tableB: pointer;
     let ts = h.tableStateOf(k)
     s.pickFlag[k] = false
     s.pickIndex[k] = -1
+    ## the primitives compose the table; the host owns sort/selection state
+    var ws: seq[float32]
+    for col in tb.cols: ws.add col.width
+    let order = sortedTableOrder(tb.rows, ts.sort)
+    var selectedPos = -1
+    for pos, idx in order:
+      if idx == ts.selected: selectedPos = pos
+    let headBody: TableHeaderBody =
+      proc(u: var WidgetUi; col: int;
+           shift, width: float32): WidgetNode {.closure.} =
+        var w = width
+        let headerId = childId(k, "header" & $col)
+        if tb.cols[col].sortable:
+          var pressed = false
+          var cell: WidgetNode
+          handleEvents:
+            event Pressed:
+              pressed = true
+            cell = TableHeaderCell(headerId, u, tb.cols[col].title, w,
+              active = ts.sort.active and ts.sort.column == col,
+              descending = ts.sort.descending, shift = shift,
+              leading = TableAdornerBody(nil),
+              trailing = TableAdornerBody(nil))
+          if pressed:
+            toggleTableSort(ts.sort, col)
+            ts.scroll.offset = 0
+          result = cell
+        else:
+          result = TableHeaderCell(headerId, u, tb.cols[col].title, w,
+            sortable = false, shift = shift,
+            leading = TableAdornerBody(nil),
+            trailing = TableAdornerBody(nil))
+    let cellBody: TableCellBody =
+      proc(u: var WidgetUi; row, col: int;
+           shift, width: float32): WidgetNode {.closure.} =
+        let idx = order[row]
+        let text = if col < tb.rows[idx].len: tb.rows[idx][col] else: ""
+        TableCell(u, width, text, selected = idx == ts.selected,
+                  shift = shift)
+    var pickedPos = -1
     var node: WidgetNode
     handleEvents:
       event Picked(e):
-        s.pickFlag[k] = true
-        s.pickIndex[k] = int64(e.index)
-      node = DataTable(h.ui, k, tb.cols, tb.rows, ts.sort, ts.selected,
-        ts.scroll, visibleRows = int(visibleRows))
+        pickedPos = e.index
+      node = Table(h.ui, k, ws, tb.rows.len, ts.scrollX, ts.scroll,
+        selected = selectedPos, visibleRows = int(visibleRows),
+        headerCell = headBody, cell = cellBody)
+    if pickedPos in 0 ..< order.len and ts.selected != order[pickedPos]:
+      ts.selected = order[pickedPos]
+      s.pickFlag[k] = true
+      s.pickIndex[k] = int64(ts.selected)
     result = h.addNode(node)
 
 proc ellipse_table_selected*(app: pointer; key: cstring): int64 {.exportc, dynlib.} =

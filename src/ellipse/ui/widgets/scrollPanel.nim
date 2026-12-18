@@ -13,7 +13,7 @@ widget ScrollPanel(ui: var WidgetUi, key: string, items: openArray[string],
   let origin = previous.get(rect(0, 0, 0, 0))
   let body = if horizontal: rect(origin.x, origin.y, page, origin.h)
              else: rect(origin.x, origin.y, origin.w, page)
-  let wheel = ui.takeWheel(body)
+  let wheel = ui.takeWheel(id, body)
   position.offset -= (if horizontal and wheel.x != 0: wheel.x else: wheel.y) * itemSize
   ui.scrollbar(trackId, previousTrack.get(rect(0, 0, 0, 0)), content, page, position, horizontal)
   position.offset = clamp(position.offset, 0'f32, max(0'f32, content - page))

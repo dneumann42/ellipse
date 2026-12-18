@@ -199,6 +199,9 @@ proc widthOf(font: WidgetFont; chars: seq[Rune]; first, last: int;
 
 proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
                 width: float32; rows, maxLines: int; grow = 0'f32): WidgetNode =
+  let vst = ui.visualState(id)
+  if vst != wsDisabled and not ui.cursorSuppressed():
+    ui.noteCursor(id, ckText)
   var edit = ui.edits.getOrDefault(id)
   let cacheHit = cacheMatches(edit, value)
   var characters = if cacheHit: edit.cachedRunes else: value.toRunes()
@@ -257,14 +260,15 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     max(heightRows, int((area.get.h - 12) / lineHeight))
   else:
     heightRows
-  let isFocused = focused(id)
+  let isFocused = ui.focused(id)
   if isFocused:
     edit.scroll = clamp(edit.scroll, max(0, caretLine - shownRows + 1), caretLine)
   let first = clamp(edit.scroll, 0, max(0, lines.len - shownRows))
   let theme = ui.theme
   let font = ui.font
   let height = max(36'f32, lineHeight * heightRows.float32 + 12)
-  let ink = if value.len > 0: theme.text else: theme.muted
+  let ink = if vst == wsDisabled: theme.muted
+            elif value.len > 0: theme.text else: theme.muted
   if isFocused and area.isSome and ui.input.pressed.isSome and
       ui.over(id, ui.input.pressed.get) and value.len > 0:
     let point = ui.input.pressed.get
@@ -361,7 +365,9 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
         caretW, caretH), theme.accent))
   let node = ui.gui.build:
     box(id, id = id, width = px(width), height = px(height)):
-      fill(theme.field)
+      fill(if vst == wsDisabled: withAlpha(theme.field, 0.5'f32)
+           elif vst == wsDepressed: shade(theme.field, 0.82'f32)
+           else: theme.field)
       outline(ui.controlBorder(id))
       command
   if grow > 0:

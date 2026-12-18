@@ -2228,7 +2228,14 @@ proc moveToLineStartEnd(s: TreeEditorState; atEnd: bool) =
 proc expandSel(s: TreeEditorState): bool =
   let p = s.pillIndices()
   if p.len == 0: return false
-  s.selIdx = p[0 ..< p.len - 1]; s.selActive = true
+  if not s.selActive and s.onTag:
+    ## caret sits in the compound's own tag word (caretIdx is the
+    ## compound): first expansion selects that compound itself,
+    ## not its parent
+    s.selIdx = p
+  else:
+    s.selIdx = p[0 ..< p.len - 1]
+  s.selActive = true
   s.markActive = false
   s.mouseAnchor = false
   result = true
@@ -3842,6 +3849,7 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
   emits EditRejected
   let s = state
   s.ensureCache()
+  ui.noteCursor(id, ckText)
   let isFocused = focused(id)
   var changed = false
   var rejected = ""
@@ -3884,8 +3892,9 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
   let snapLineStarts = s.lineStarts
   let (regA, regB, regActive) = s.regionRange()
   var snapSegs = s.segments.getOrDefault(indicesKey(s.pillIndices()))
-  if s.onTag:
-    # pill on keyword only here, not whole compound
+  if s.onTag and not s.selActive:
+    # pill on keyword only here, not whole compound; a structural
+    # selection expands to the compound's own segments instead
     let ts = s.tagStopAt(s.caretIdx)
     if ts.isSome: snapSegs = @[ts.get.seg]
   var snapSegsPx: seq[PillSeg] = @[]

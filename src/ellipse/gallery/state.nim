@@ -11,7 +11,7 @@ export memberform
 type
   Page* = enum
     Overview, Controls, TextPage, DataPage, LivePage, TeamPage, ScrollPage,
-    ColorPage
+    ColorPage, Cards, DialogsPage, TablesPage
 
   GalleryDialog* = enum
     NoDialog, MemberDialog, AlertDialog, ConfirmDialog, PromptDialog
@@ -26,11 +26,13 @@ type
 
   Gallery* = object
     page*: Watched[Page]
+    shownPage*: Page ## last-shown page, for scroll reset on switch
     themeIndex*: Watched[int]
     count*: Watched[int]
     largeCount*: Watched[bool]
     vsync*, wifi*: Watched[bool]
     backend*: Watched[int]
+    controlState*: Watched[int]
     modules*: Watched[Selection]
     quantity*: Watched[int]
     volume*: Watched[float]
@@ -45,6 +47,7 @@ type
     members*: Watched[seq[Member]]
     form*: Watched[MemberForm]
     dialog*: Watched[GalleryDialog]
+    shownDialog*: GalleryDialog ## last-shown kind, kept while its exit fade runs
     folder*: Watched[string]
     answer*: Watched[string]
     activity*: Watched[seq[string]]
@@ -54,14 +57,51 @@ type
     palette*: Watched[Palette]
     palettePath*: Watched[string]
     inventory*: seq[Item]
+    controlText*, controlNotes*: Watched[string]
+    controlNumber*: Watched[float]
+    controlTab*: Watched[int]
+    tableSort*: Watched[TableSort]
+    tableRow*: Watched[int]
+    tableScroll*: ScrollPosition
+    tablesSort*: Watched[TableSort]
+    tablesRow*: Watched[int]
+    tablesScroll*: ScrollPosition
+    tablesVisible*: Watched[int]
+    tablesPicked*: Watched[string]
+    tablesCategory*: Watched[int]
+    wideWidths*: Watched[seq[float32]]
+    wideRow*: Watched[int]
+    wideScrollX*, wideScrollY*: ScrollPosition
+    membersSort*: Watched[TableSort]
+    membersRow*: Watched[int]
+    tablesFilterText*: Watched[string]
+    tablesFilterSort*: Watched[TableSort]
+    tablesFilterRow*: Watched[int]
+    tablesFilterScroll*: ScrollPosition
+    numericSort*: Watched[TableSort]
+    numericRow*: Watched[int]
+    numericScroll*: ScrollPosition
+    raggedSort*: Watched[TableSort]
+    raggedRow*: Watched[int]
+    raggedScroll*: ScrollPosition
+    emptySort*: Watched[TableSort]
+    emptyRow*: Watched[int]
+    emptyScroll*: ScrollPosition
+    controlTreeItems*: seq[TreeNode]
+    controlTreeExpanded*: seq[string]
+    controlTreeSelected*: string
+    controlTreeScroll*: ScrollPosition
+    controlTreeDrag*: TreeDragState
+    controlListScroll*: ScrollPosition
     inventoryScroll*, membersScroll*, listScroll*, stripScroll*: ScrollPosition
     colorScroll*: ScrollPosition
     pageScroll*, nestedScroll*: ScrollPosition
     stars*: seq[Watched[bool]]
 
 const
-  pageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling", "Color"]
+  pageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling", "Color", "Cards", "Dialogs", "Tables"]
   backendNames* = ["OpenGL", "Vulkan", "Software"]
+  controlStateNames* = ["Normal", "Hovered", "Depressed", "Focused", "Disabled"]
   moduleNames* = ["Render", "Audio", "Input", "Networking", "Logging"]
   themeNames* = ["Classic (system)", "Light", "High contrast", "Warm sepia", "Dark"]
   categoryNames* = ["All categories", "Hardware", "Office", "Workshop"]
@@ -73,13 +113,36 @@ proc initGallery*(): Gallery =
   form.reset()
   result = Gallery(page: watched(Overview), themeIndex: watched(4), count: watched(0),
     largeCount: watched(false), vsync: watched(true), wifi: watched(false),
-    backend: watched(1), modules: watched[Selection]({0, 2}), quantity: watched(2),
+    backend: watched(1), controlState: watched(0),
+    modules: watched[Selection]({0, 2}), quantity: watched(2),
     volume: watched(0.5), animOn: watched(false), animSpeed: watched(1.0),
     artistName: watched("Ada Lovelace"), notes: watched(""),
     filter: watched(""), category: watched(0), sort: watched(TableSort()),
     selected: watched(-1), order: watched(newSeq[OrderLine]()),
     members: watched(newSeq[Member]()), form: watched(form), dialog: watched(NoDialog),
     folder: watched("Untitled"), answer: watched(""),
+    controlText: watched(""), controlNotes: watched(""),
+    controlNumber: watched(2.5), controlTab: watched(0),
+    tableSort: watched(TableSort()), tableRow: watched(-1),
+    tablesSort: watched(TableSort(column: 2, active: true, descending: true)),
+    tablesRow: watched(-1), tablesVisible: watched(8), tablesPicked: watched(""),
+    tablesCategory: watched(0),
+    wideWidths: watched(@[230'f32, 170, 110, 110, 110, 140]),
+    wideRow: watched(-1),
+    membersSort: watched(TableSort()), membersRow: watched(-1),
+    tablesFilterText: watched(""), tablesFilterSort: watched(TableSort()),
+    tablesFilterRow: watched(-1),
+    numericSort: watched(TableSort()), numericRow: watched(-1),
+    raggedSort: watched(TableSort()), raggedRow: watched(-1),
+    emptySort: watched(TableSort()), emptyRow: watched(-1),
+    controlTreeExpanded: @["docs"],
+    controlTreeItems: @[
+      treeNode("Documents", @[
+        treeLeaf("Resume.txt", id = "docs/resume"),
+        treeLeaf("Budget.owl", id = "docs/budget")], id = "docs"),
+      treeNode("Pictures", @[
+        treeLeaf("cat.png", id = "pics/cat")], id = "pics"),
+      treeLeaf("Notes.txt", id = "notes")],
     pickColor: watched(pico8Colors()[11]), palette: watched(pico8Palette()),
     palettePath: watched("pico8.palette.txt"),
     activity: watched(@["Gallery opened"]), treeInfo: watched(""), tree: nil)

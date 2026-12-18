@@ -1,5 +1,5 @@
 import std/hashes
-import ../drawQueue
+import ../[animation, drawQueue]
 import ./[refresh, interest]
 
 type
@@ -10,6 +10,11 @@ type
   RegionLayer* = object
     order*: int
     spec*: LayerSpec[WidgetId]
+
+  BarState* = ref object
+    offset*, content*, page*: float32
+    panel*, border*: Color
+    scrollAlways*: bool
 
   Region* = object
     id*: WidgetId
@@ -76,10 +81,17 @@ type
     hostWidth*, hostHeight*: Length
     hostGrow*, hostShrink*: float32
     hostLimits*: SizeLimits
-    scroll*: float32
+    scrollSpring*: ScrollSpring ## display = spring value; may overscroll past bounds
+    scrollStep*: float32 ## wheel px per notch for this region; 0 = default 48
     scrollShown*: tuple[offset, content, page: float32]
     clipped*: bool
     clip*: Rect
+    ovModeY*: OverflowMode
+    filling*: bool
+    barShown*: bool
+    barHeld*: bool
+    barGrab*: float32
+    barState*: BarState
 
 func scopeOf*(id: WidgetId): string =
   "@" & $eventIdentity(id)
@@ -90,6 +102,7 @@ func union*(a, b: Rect): Rect =
   rect(x0, y0, max(a.x + a.w, b.x + b.w) - x0, max(a.y + a.h, b.y + b.h) - y0)
 
 func placeholderFor*(id: WidgetId; content: LayoutNode[WidgetId]; size: WidgetSize;
+                     intrinsic: WidgetSize;
                      inset: tuple[left, top, right, bottom: float32]): LayoutNode[WidgetId] =
   let shape = content.nodeShape
   let limits = shape.limits
@@ -97,14 +110,18 @@ func placeholderFor*(id: WidgetId; content: LayoutNode[WidgetId]; size: WidgetSi
     return box(id, shape.width, shape.height, id).withSizing(shape.grow, shape.shrink, limits)
   let innerWidth = max(0'f32, size.width - inset.left - inset.right)
   let innerHeight = max(0'f32, size.height - inset.top - inset.bottom)
+  let innerIntrinsicWidth = max(0'f32, intrinsic.width - inset.left - inset.right)
+  let innerIntrinsicHeight = max(0'f32, intrinsic.height - inset.top - inset.bottom)
   let width = if shape.widthFraction: shape.width
               elif shape.widthSet: px(innerWidth)
               else: px(0)
   let height = if shape.heightFraction: shape.height
                elif shape.heightSet: px(innerHeight)
                else: px(0)
-  let inner = box(id, px(innerWidth), px(innerHeight), id).withSizing(grow = 1)
-  column([inner], width = width, height = height, padding = shape.padding).withSizing(
+  let inner = box(id, px(innerIntrinsicWidth), px(innerIntrinsicHeight), id).withSizing(
+    grow = 1, limits = SizeLimits(min: px(0)))
+  column([inner], width = width, height = height, padding = shape.padding,
+    overflowX = shape.overflowX, overflowY = shape.overflowY).withSizing(
     shape.grow, shape.shrink, limits)
 
 func intersect*(a, b: Rect): Rect =

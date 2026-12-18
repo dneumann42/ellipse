@@ -8,6 +8,7 @@ import bumpy
 import chroma
 import ../applications
 import ../input/sdlKeyEvents
+import ../platform/cursors
 import ../platform/fdwatch
 import ../ui/widgets/[context, popups, tooltip, debugOverlay]
 import ../drawing/artist2d
@@ -74,6 +75,7 @@ proc newOwlHost*(appId, title: string; width, height: float32;
   result.ui.theme = darkWidgets()
   result.ui.tipDelay = defaultTipDelay
   discard startTextInput(result.app.window)
+  activateCursors()
   if getEnv("ELLIPSE_DEBUG").len > 0 and getEnv("ELLIPSE_DEBUG") != "0":
     result.ui.gui.debug = true
   result.refreshWindowSize()
@@ -267,6 +269,12 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
             h.ui.gui.debug = not h.ui.gui.debug
           else:
             discard h.readInputEvent(ev, input)
+        of EVENT_WINDOW_MOUSE_ENTER:
+          if ev.window.windowID == getWindowID(h.app.window):
+            cursorPointerEntered()
+        of EVENT_WINDOW_MOUSE_LEAVE:
+          if ev.window.windowID == getWindowID(h.app.window):
+            cursorPointerLeft()
         of EVENT_WINDOW_EXPOSED:
           h.ui.gui.damageAll()
           h.ui.gui.requestFrame()
@@ -299,6 +307,7 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
     h.needsDamage = false
   h.ensureCanvas()
   h.ui.routeInput(input)
+  syncCursor(h.ui)
   h.ui.beginWidgets(h.viewportRect, h.viewportRect, input)
   h.building = true
   h.activateBuild()
@@ -335,6 +344,7 @@ proc presentFrame*(h: OwlHost; root: WidgetNode) =
   if getEnv("ELLIPSE_OWL_TRACE").len > 0:
     stderr.writeLine("owl-host present frame=", h.ui.gui.frameIndex,
       " presented=", presented, " events=", h.ui.gui.eventLog().len)
+  syncCursor(h.ui)
   h.building = false
 
 proc abortFrame*(h: OwlHost) =
@@ -346,4 +356,5 @@ proc abortFrame*(h: OwlHost) =
   h.needsDamage = true
 
 proc destroyHost*(h: OwlHost) =
+  destroyCursors()
   h.app = Application()

@@ -100,13 +100,10 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
               stops = newSeq[Color]()) -> WidgetNode {.Focusable.}:
   ## step 0 = continuous, keys move 1% of range. `stops` = gradient track
   emits SliderChanged
+  let enabled = enabled and ui.visualState(id, enabled) != wsDisabled
   let original = value
   if classify(value) in {fcNan, fcInf, fcNegInf}:
     value = minimum
-  # don't clamp/quantize on render: a picker deriving values from a
-  # color would rewrite it every frame (341.88 snapping to 342).
-  # paint uses the clamped copy; only interaction writes back.
-  let clampedValue = clamp(value, minimum, maximum)
   let range = maximum - minimum
   let keyUnit = if step > 0: step else: range / 100
   proc quantize(v: float): float =
@@ -125,7 +122,7 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
     let press = ui.pressIn(id)
     if press.isSome and bounds.isSome:
       ui.pointerUsed = true
-      ui.capture(id)
+      ui.capture(id, ckEwResize)
       value = quantize(minimum + fractionAt(press.get) * range)
     else:
       let held = ui.capturing(id)
@@ -148,6 +145,13 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
       value = quantize(value + (if wheel.y > 0: unit else: -unit))
   if value != original:
     emit SliderChanged(id: id, value: value)
+  # don't clamp/quantize on render: a picker deriving values from a
+  # color would rewrite it every frame (341.88 snapping to 342).
+  # paint uses the clamped copy; only interaction writes back. Clamp
+  # after interaction so the thumb moves on the click frame itself,
+  # not a frame later (a stationary hold reruns nothing until release).
+  let clampedValue = clamp(value, minimum, maximum)
+  if enabled and not ui.cursorSuppressed(): ui.noteCursor(id, ckEwResize)
   let fraction = (if range > 0: float32((clampedValue - minimum) / range) else: 0'f32)
   let stopsSnapshot = stops
   var stopsHash = hash(stops.len)
@@ -155,7 +159,7 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
     stopsHash = stopsHash !& hash((stop.r, stop.g, stop.b, stop.a))
   let isFocused = focused(id)
   let isHovered = ui.hovered(id)
-  let isDragging = enabled and ui.dragging == id
+  let isDragging = enabled and ui.visualState(id, enabled) == wsDepressed
   let paintStops = stopsSnapshot
   let themeSnapshot = ui.theme
   let signature = hash((int(fraction * 1000), stopsHash, enabled, isFocused,

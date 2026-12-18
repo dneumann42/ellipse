@@ -461,6 +461,171 @@ suite "scene canvas":
     check seenViewport == rect(100, 0, 200, 200)
     check ui.gui.widgetBounds(widgetId("canvas/face")).get == rect(100, 0, 100, 100)
 
+var scrollPageRuns: int
+var scrollMode = OvAuto
+
+proc scrollerPage(ui: var WidgetUi): WidgetNode =
+  ui.region(widgetId("page")):
+    inc scrollPageRuns
+    ui.gui.build:
+      column(grow = 1, overflowY = scrollMode):
+        fixed("page/a", 100, 100)
+        fixed("page/b", 100, 100)
+        fixed("page/c", 100, 100)
+        fixed("page/d", 100, 100)
+        fixed("page/e", 100, 100)
+
+proc scrollerRoot(ui: var WidgetUi): WidgetNode =
+  ui.gui.build:
+    column(grow = 1):
+      scrollerPage(ui)
+
+proc settlePageScroll(ui: var WidgetUi; target: float32; cap = 120): int =
+  ## advance the fake clock until the page spring lands exactly on target
+  for i in 0 ..< cap:
+    if ui.gui.runtime.scrollMetrics(widgetId("page")).offset == target:
+      return i
+    clockNs += 16_666_667
+    discard ui.frame(scrollerRoot)
+  cap
+
+suite "overflow scrollers":
+  test "overflow-y auto makes a filling scroller that wheel-scrolls by moving boxes":
+    var ui = fresh()
+    scrollMode = OvAuto
+    scrollPageRuns = 0
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(scrollerRoot)
+    let metrics = ui.gui.runtime.scrollMetrics(widgetId("page"))
+    check metrics.content == 500
+    check metrics.page == 300
+    check metrics.offset == 0
+    check ui.gui.widgetBounds(widgetId("page/e")).get == rect(0, 400, 387, 100)
+    let runsBefore = scrollPageRuns
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
+      scrollerRoot)
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150)), scrollerRoot)
+    # smooth: not teleported - the spring is still gliding (clock frozen)
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset < 96
+    check ui.gui.runtime.scrollTargetOf(widgetId("page")) == 96
+    discard ui.settlePageScroll(96)
+    check scrollPageRuns == runsBefore
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 96
+    check ui.gui.widgetBounds(widgetId("page/e")).get == rect(0, 304, 387, 100)
+    check ui.gui.occluded(widgetId("page/e"), vec2(50, 350))
+    discard ui.frame(rect(0, 0, 400, 200), scrollerRoot)
+    discard ui.frame(rect(0, 0, 400, 200), scrollerRoot)
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).page == 200
+
+  test "overflow-y hidden scrolls without a bar":
+    var ui = fresh()
+    scrollMode = OvHidden
+    scrollPageRuns = 0
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(scrollerRoot)
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).content == 500
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
+      scrollerRoot)
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150)), scrollerRoot)
+    discard ui.settlePageScroll(96)
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 96
+
+  test "overflow-y clip neither scrolls nor shows a bar":
+    var ui = fresh()
+    scrollMode = OvClip
+    scrollPageRuns = 0
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
+      scrollerRoot)
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150)), scrollerRoot)
+    let metrics = ui.gui.runtime.scrollMetrics(widgetId("page"))
+    check metrics.content == 0
+    check metrics.page == 0
+    check ui.gui.widgetBounds(widgetId("page/e")).get == rect(0, 400, 400, 100)
+    check ui.gui.occluded(widgetId("page/e"), vec2(50, 350))
+
+  test "wheel past the top tugs out and springs back to exactly 0":
+    var ui = fresh()
+    scrollMode = OvAuto
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, 3)),
+      scrollerRoot)
+    check ui.gui.runtime.scrollTargetOf(widgetId("page")) == 0
+    var deepest = 0'f32
+    for _ in 0 ..< 180:
+      clockNs += 16_666_667
+      discard ui.frame(scrollerRoot)
+      deepest = min(deepest, ui.gui.runtime.scrollMetrics(widgetId("page")).offset)
+    check deepest < -8'f32 and deepest > -160'f32 # a tug, not a fling
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 0
+
+  test "wheel past the bottom tugs out and springs back to the limit":
+    var ui = fresh()
+    scrollMode = OvAuto
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -10)),
+      scrollerRoot)
+    check ui.gui.runtime.scrollTargetOf(widgetId("page")) == 200
+    var furthest = 0'f32
+    for _ in 0 ..< 180:
+      clockNs += 16_666_667
+      discard ui.frame(scrollerRoot)
+      furthest = max(furthest, ui.gui.runtime.scrollMetrics(widgetId("page")).offset)
+    check furthest > 208'f32 and furthest < 400'f32
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 200
+
+  test "the fill bar drag tracks the pointer instantly (no glide)":
+    var ui = fresh()
+    scrollMode = OvAuto
+    discard ui.frame(scrollerRoot)
+    discard ui.frame(scrollerRoot)
+    let grab = vec2(395, 290)
+    discard ui.frame(WidgetInput(pointer: grab, pressed: some(grab), held: true),
+      scrollerRoot)
+    let mid = vec2(395, 150)
+    discard ui.frame(WidgetInput(pointer: mid, held: true), scrollerRoot)
+    check abs(ui.gui.runtime.scrollMetrics(widgetId("page")).offset - 100) < 0.01
+    discard ui.frame(WidgetInput(pointer: mid), scrollerRoot)
+    check abs(ui.gui.runtime.scrollMetrics(widgetId("page")).offset - 100) < 0.01
+
+var modalShown = false
+
+proc scrollerWithModal(ui: var WidgetUi): WidgetNode =
+  result = scrollerRoot(ui)
+  if modalShown:
+    discard Modal(ui, "page/modal", "Title", [Label(ui, "Body")],
+                  [Button(widgetId("page/modal/ok"), ui, "OK")])
+
+suite "modal wheel masking":
+  setup:
+    clockNs = 0
+    modalShown = false
+
+  test "a modal masks the wheel from the filling scroller behind it":
+    var ui = fresh()
+    scrollMode = OvAuto
+    scrollPageRuns = 0
+    modalShown = true
+    discard ui.frame(scrollerWithModal)
+    discard ui.frame(scrollerWithModal)
+    check ui.gui.modalOpen()
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
+      scrollerWithModal)
+    discard ui.frame(scrollerWithModal)
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 0
+    modalShown = false
+    discard ui.frame(scrollerWithModal)
+    discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
+      scrollerWithModal)
+    discard ui.frame(scrollerWithModal)
+    discard ui.settlePageScroll(96)
+    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 96
+
 type
   Spec = ref object
     id: int

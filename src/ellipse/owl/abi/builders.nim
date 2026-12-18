@@ -189,7 +189,7 @@ proc tableBuilderOf*(h: OwlHost; b: pointer): TableBuilder =
 proc ellipse_table_add_column*(app: pointer; b: pointer; title: cstring;
                                width: cfloat; sortable: cint) {.exportc, dynlib.} =
   guarded(app):
-    hostOf(app).tableBuilderOf(b).cols.add TableColumn(title: cs(title),
+    hostOf(app).tableBuilderOf(b).cols.add TableColH(title: cs(title),
       width: float32(width), sortable: sortable != 0)
 
 proc ellipse_table_begin_row*(app: pointer; b: pointer) {.exportc, dynlib.} =

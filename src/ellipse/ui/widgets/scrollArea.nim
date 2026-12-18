@@ -3,21 +3,50 @@ import ./[context, scrollbar]
 
 widget ScrollTrack(ui: var WidgetUi, key: string, position: var ScrollPosition,
                    height: float32, step = 48'f32) -> WidgetNode:
+  ## external bar for a scrollArea region. The runtime region owns the
+  ## scroll spring (wheel routing + stepping, same machine as filling
+  ## scrollers); this widget paints the bar from the live display
+  ## offset, handles bar drags with direct tracking, and mirrors the
+  ## logical offset/spring back into `position` for callers that read
+  ## it (position.offset is the target, position.shownOffset the display).
+  ## A non-zero position.offset before the first run is honored once as
+  ## the initial placement.
   let view = widgetId(key)
   let trackId = childId(key, "track")
   ui.gui.runtime.note(ScrollRead, view)
+  ui.gui.runtime.note(WheelBox, view) # wheel dirties this region same-frame
+  ui.gui.runtime.setScrollStep(view, step)
   let metrics = ui.gui.runtime.scrollMetrics(view)
-  let wheel = ui.takeWheelOver(view)
-  position.offset -= wheel.y * step
-  ui.scrollbar(trackId, ui.gui.widgetBounds(trackId).get(rect(0, 0, 0, 0)),
-    metrics.content, metrics.page, position)
-  position.offset = clamp(position.offset, 0'f32, max(0'f32, metrics.content - metrics.page))
-  ui.gui.runtime.scrollTo(view, position.offset)
-  let current = position
-  let theme = ui.theme
   let content = metrics.content
   let page = metrics.page
-  let bar = CustomDraw(signature: hash((current.offset, content, page)),
+  let limit = max(0'f32, content - page)
+  if not ui.gui.runtime.hasScrollSpring(view):
+    ui.gui.runtime.scrollTo(view, clamp(position.offset, 0'f32, limit))
+  let trackBounds = ui.gui.widgetBounds(trackId).get(rect(0, 0, 0, 0))
+  let geom = scrollbarGeom(trackBounds, content, page, metrics.offset)
+  if geom.slide > 0:
+    template dragOffset(point: Vec2): float32 =
+      let at = point.y - trackBounds.y
+      clamp((at - position.grab) / geom.slide, 0'f32, 1'f32) * limit
+    let press = ui.pressIn(trackId, trackBounds)
+    if press.isSome:
+      let at = press.get.y - trackBounds.y
+      position.grab = if at >= geom.cur and at < geom.cur + geom.thumb:
+        at - geom.cur else: geom.thumb / 2
+      ui.capture(trackId, ckNsResize)
+      ui.pointerUsed = true
+      ui.gui.runtime.scrollTo(view, dragOffset(press.get))
+    else:
+      let held = ui.capturing(trackId)
+      if held.isSome:
+        ui.gui.runtime.scrollTo(view, dragOffset(held.get))
+  if ui.gui.runtime.hasScrollSpring(view):
+    position.offset = ui.gui.runtime.scrollTargetOf(view)
+    position.spring = ui.gui.runtime.scrollSpringOf(view)
+  position.smooth = true
+  let current = position
+  let theme = ui.theme
+  let bar = CustomDraw(signature: hash((current.shownOffset, current.offset, content, page)),
     paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
       artist.scrollbarPaint(bounds, content, page, current, theme))
   ui.gui.build:

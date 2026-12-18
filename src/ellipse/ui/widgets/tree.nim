@@ -134,7 +134,7 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
   let page = pageRows.float32 * rowHeight
   let content = rows.len.float32 * rowHeight
   let priorTrack = ui.gui.widgetBounds(trackId).get(rect(0, 0, 0, 0))
-  let wheel = ui.takeWheel(rect(priorTrack.x - width - 4'f32, priorTrack.y,
+  let wheel = ui.takeWheel(id, rect(priorTrack.x - width - 4'f32, priorTrack.y,
                                 width + 13'f32, priorTrack.h))
   scroll.offset -= wheel.y * rowHeight
   ui.scrollbar(trackId, priorTrack, content, page, scroll)
@@ -181,7 +181,7 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
         drag = TreeDragState(active: true, nodeId: entry.nodeId,
           parentId: entry.parentId, fromIndex: siblingIndex,
           targetIndex: siblingIndex, insertAt: index)
-        ui.capture(rowId)
+        ui.capture(rowId, ckMove)
       if ui.activated(rowId):
         pick(entry.nodeId, entry.label)
     if ui.focused(rowId):
@@ -252,6 +252,8 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
     let isFocused = ui.focused(rowId)
     let theme = ui.theme
     let shade = if isSelected: theme.accent
+                elif ui.visualState(rowId) == wsDepressed:
+                  withAlpha(theme.accent, 0.4'f32)
                 elif ui.hovered(rowId): theme.border
                 else: theme.panel  ## opaque rows: no see-through to the window
     let ink = if isSelected: theme.onAccent else: theme.text

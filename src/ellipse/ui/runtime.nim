@@ -1,4 +1,5 @@
 import std/[algorithm, hashes, monotimes, options, os, sequtils, strutils, tables, times]
+import ./animation
 import ./drawQueue
 import ./runtime/[clock, damage, interest, refresh, regions, schedule, spatial]
 
@@ -34,6 +35,7 @@ type
     buttonReleased*: Option[Vec2] ## any button up this frame
     held*: bool
     wheel*: bool
+    wheelDelta*: Vec2
     keys*: int
     text*: bool
     focusBefore*: WidgetId
@@ -70,12 +72,16 @@ type
     continuous: int
     pointer: Vec2
     hasPointer: bool
+    heldCursor: CursorKind
+    cursorHeld: bool
     held: bool
     rootBounds: Rect
     metricsKey: tuple[viewport: Rect, fontSize: float32]
     remeasure: bool
     fontChanged: bool
     canvasScale*: float32
+    barPanel*, barBorder*: Color
+    wheelEaten*: bool
     lastPaintFull*: bool
     soloRan: bool
     rootFinished: bool
@@ -450,17 +456,8 @@ proc measureRegion(rt: var Runtime; slot: int) =
   let size = region.memo.measureInto(region.content, viewport, rt.layout.fontSize)
   region.measured = true
   region.measuredAt = rt.frame
-  if region.scrolled:
-    let width = if region.viewport.w > 0: region.viewport.w else: size.width
-    let placeholder = box(region.id, px(width), px(region.viewport.h), region.id)
-    region.boxContent = false
-    region.inset = (0'f32, 0'f32, 0'f32, 0'f32)
-    region.anchor = region.id
-    region.changedShape = region.placeholder.isEmpty or
-      placeholder.nodeShape != region.placeholder.nodeShape
-    region.size = size
-    region.placeholder = placeholder
-    return
+  let shape = region.content.nodeShape
+  region.ovModeY = computedOverflow(shape.overflowX, shape.overflowY).y
   if region.hosted:
     let placeholder = box(region.id, region.hostWidth, region.hostHeight,
                           region.id).withSizing(region.hostGrow,
@@ -473,17 +470,62 @@ proc measureRegion(rt: var Runtime; slot: int) =
     region.size = size
     region.placeholder = placeholder
     return
-  let shape = region.content.nodeShape
+  if region.scrolled and not region.filling:
+    let width = if region.viewport.w > 0: region.viewport.w else: size.width
+    let limits = if shape.limits.min.isAutomatic:
+                   SizeLimits(min: px(0), max: shape.limits.max)
+                 else: shape.limits
+    let placeholder = box(region.id, px(width), px(region.viewport.h),
+      region.id).withSizing(shape.grow, shape.shrink, limits)
+    region.boxContent = false
+    region.inset = (0'f32, 0'f32, 0'f32, 0'f32)
+    region.anchor = region.id
+    region.changedShape = region.placeholder.isEmpty or
+      placeholder.nodeShape != region.placeholder.nodeShape
+    region.size = size
+    region.placeholder = placeholder
+    return
+  if region.ovModeY in {OvAuto, OvScroll, OvHidden} and not shape.isBox:
+    ## CSS overflow on the content root: filling scroll container.
+    ## The viewport syncs from placed bounds in layoutRegion; the
+    ## placeholder is the parent-allocated box, content scrolls inside
+    region.scrolled = true
+    region.filling = true
+    region.boxContent = false
+    region.inset = shape.padding.insetPixels(viewport, rt.layout.fontSize)
+    let placeholder = placeholderFor(region.id, region.content, size,
+      intrinsicOf(region.memo), region.inset)
+    region.anchor = region.id
+    region.changedShape = region.placeholder.isEmpty or size != region.size or
+      placeholder.nodeShape != region.placeholder.nodeShape
+    region.size = size
+    region.placeholder = placeholder
+    return
   region.boxContent = shape.isBox
   region.inset = if shape.isBox: (0'f32, 0'f32, 0'f32, 0'f32)
                  else: shape.padding.insetPixels(viewport, rt.layout.fontSize)
   let placeholder = if shape.isBox: region.content
-                    else: placeholderFor(region.id, region.content, size, region.inset)
+                    else: placeholderFor(region.id, region.content, size,
+                      intrinsicOf(region.memo), region.inset)
   region.anchor = if shape.isBox: region.content.id else: region.id
   region.changedShape = region.placeholder.isEmpty or size != region.size or
     placeholder.nodeShape != region.placeholder.nodeShape
   region.size = size
   region.placeholder = placeholder
+
+proc paintFillBar(artist: Artist2D; bounds: Rect; state: BarState) =
+  if state.page <= 0 or bounds.w <= 9 or bounds.h <= 0: return
+  let track = rect(bounds.x + bounds.w - 9, bounds.y, 9'f32, bounds.h)
+  artist.fillRoundedRect(track, 4, state.panel)
+  if state.content <= state.page:
+    if state.scrollAlways:
+      artist.fillRoundedRect(track, 4, state.border)
+    return
+  let thumb = min(bounds.h, max(20'f32, bounds.h * state.page / state.content))
+  let offset = (bounds.h - thumb) *
+    clamp(state.offset / (state.content - state.page), 0'f32, 1'f32)
+  artist.fillRoundedRect(rect(track.x, track.y + offset, track.w, thumb), 4,
+    state.border)
 
 proc finishRun(rt: var Runtime; slot: int; content: sink LayoutNode[WidgetId]) =
   rt.drain()
@@ -518,6 +560,24 @@ proc finishRun(rt: var Runtime; slot: int; content: sink LayoutNode[WidgetId]) =
   if slot == RootSlot: return
   let previousAnchor = region.anchor
   rt.measureRegion(slot)
+  if region.filling and region.ovModeY in {OvAuto, OvScroll}:
+    if region.barState == nil: region.barState = BarState()
+    let state = region.barState
+    state.panel = rt.barPanel
+    state.border = rt.barBorder
+    state.scrollAlways = region.ovModeY == OvScroll
+    state.offset = region.scrollSpring.shownOffset
+    state.content = region.size.height
+    state.page = region.bounds.h
+    let bar = CustomDraw(signature: hash(0),
+      paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
+        paintFillBar(artist, bounds, state))
+    region.segment.enqueue(region.id, bar)
+    # the bar is drawn into this region's own bounds, not a box of its
+    # own: declare its cursor here (finishRun runs outside a build, so
+    # note() would hit the parent region)
+    var barInterest = (kind: CursorBox, id: region.id, key: ord(ckNsResize))
+    if barInterest notin region.interests: region.interests.add barInterest
   if region.changedShape and region.returnTo != region.parent:
     rt.patchParent(slot, previousAnchor)
 
@@ -571,7 +631,12 @@ proc patchParent(rt: var Runtime; slot: int; previousAnchor: WidgetId) =
 
 proc noteScroll(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
-  let shown = (region.scroll, region.size.height, region.bounds.h)
+  let shown: tuple[offset, content, page: float32] =
+    (region.scrollSpring.shownOffset, region.size.height, region.bounds.h)
+  if region.barState != nil:
+    region.barState.offset = shown.offset
+    region.barState.content = shown.content
+    region.barState.page = shown.page
   if shown == region.scrollShown: return
   region.scrollShown = shown
   for other in 0 ..< rt.regions.len:
@@ -621,22 +686,75 @@ func currentViewport*(rt: Runtime): Rect =
   else:
     rt.layout.viewport
 
+func scrollLimitOf(region: Region): float32 =
+  if region.placed: max(0'f32, region.size.height - region.bounds.h)
+  else: high(float32)
+
+proc setScrollStep*(rt: var Runtime; id: WidgetId; step: float32) =
+  let slot = rt.slotOf(id)
+  if slot >= 0: rt.regions[slot].scrollStep = step
+
+func hasScrollSpring*(rt: Runtime; id: WidgetId): bool =
+  let slot = rt.slotOf(id)
+  slot >= 0 and rt.regions[slot].scrollSpring.anim.initialized
+
+func scrollTargetOf*(rt: Runtime; id: WidgetId): float32 =
+  let slot = rt.slotOf(id)
+  if slot < 0: 0'f32 else: rt.regions[slot].scrollSpring.target
+
+func scrollSpringOf*(rt: Runtime; id: WidgetId): ScrollSpring =
+  let slot = rt.slotOf(id)
+  if slot < 0: ScrollSpring() else: rt.regions[slot].scrollSpring
+
 proc scrollMetrics*(rt: Runtime; id: WidgetId): tuple[offset, content, page: float32] =
+  ## offset is the live display offset (may overscroll past either end)
   let slot = rt.slotOf(id)
   if slot < 0 or not rt.regions[slot].scrolled: return
-  rt.regions[slot].scrollShown
+  let region = rt.regions[slot]
+  (region.scrollSpring.shownOffset, region.size.height, region.bounds.h)
 
 proc scrollTo*(rt: var Runtime; id: WidgetId; offset: float32) =
+  ## snap display+destination (scrollbar drags, programmatic parking);
+  ## wheel motion goes through the spring in routeFillBars instead
   let slot = rt.slotOf(id)
   if slot < 0 or not rt.regions[slot].scrolled: return
   template region: untyped = rt.regions[slot]
-  let limit = if region.placed: max(0'f32, region.size.height - region.bounds.h) else: high(float32)
-  let target = clamp(offset, 0'f32, limit)
-  if target == region.scroll: return
-  region.scroll = target
+  region.scrollSpring.scrollSpringInit(region.scrollSpring.shownOffset)
+  let limit = region.scrollLimitOf
+  if region.scrollSpring.shownOffset == offset and
+      region.scrollSpring.target == clamp(offset, 0'f32, limit):
+    return
+  region.scrollSpring.scrollSpringSnap(offset, limit)
   region.relayout = true
   rt.markLayoutPath(slot)
   rt.wanted = true
+
+proc scrollWheelSlot(rt: var Runtime; slot: int; delta: float32): bool =
+  template region: untyped = rt.regions[slot]
+  region.scrollSpring.scrollSpringInit(region.scrollSpring.shownOffset)
+  result = region.scrollSpring.scrollSpringWheel(delta, region.scrollLimitOf)
+  if result: rt.wanted = true
+
+proc stepScrolls(rt: var Runtime) =
+  ## advance every live scroll spring one frame (in update, before
+  ## layout, so boxes move this frame); wake again while any is moving
+  var moving = false
+  let enabled = rt.animationsEnabled()
+  let dt = rt.animationDt()
+  for slot in 1 ..< rt.regions.len:
+    template region: untyped = rt.regions[slot]
+    if not region.live or not region.scrolled: continue
+    if not region.scrollSpring.anim.initialized: continue
+    let limit = region.scrollLimitOf
+    let was = region.scrollSpring.shownOffset
+    if enabled:
+      if region.scrollSpring.scrollSpringStep(dt, limit): moving = true
+    else:
+      region.scrollSpring.scrollSpringSnap(region.scrollSpring.target, limit)
+    if region.scrollSpring.shownOffset != was:
+      region.relayout = true
+      rt.markLayoutPath(slot)
+  if moving: rt.wakeNextFrame()
 
 proc enterRegion*(rt: var Runtime; id: WidgetId; policy: Refresh; deps: Hash;
                   hasDeps: bool; island = false): RegionEntry =
@@ -929,9 +1047,12 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
         (rt.remeasure and region.measuredAt != rt.frame):
       rt.measureRegion(slot)
     if region.scrolled:
-      region.scroll = clamp(region.scroll, 0'f32, max(0'f32, region.size.height - bounds.h))
-      let area = rect(bounds.x, bounds.y - region.scroll, bounds.w,
-        max(region.size.height, bounds.h))
+      ## display may overscroll past either bound (spring); hard-cap the
+      ## placement shift so a wild kick can't fling content off-screen
+      let shown = clamp(region.scrollSpring.shownOffset, -bounds.h, region.size.height)
+      let reserve = if region.filling and region.barShown: 13'f32 else: 0'f32
+      let area = rect(bounds.x, bounds.y - shown,
+        max(0'f32, bounds.w - reserve), max(region.size.height, bounds.h))
       region.memo.placeInto(region.content, area, placed)
     else:
       region.memo.placeInto(region.content, bounds, placed)
@@ -1002,6 +1123,8 @@ proc clipFor(rt: Runtime; slot: int; bounds: Rect): tuple[on: bool, area: Rect] 
   let host = rt.owners.getOrDefault(rt.regions[slot].anchor, rt.regions[slot].parent)
   if host >= 0 and host != slot and not rt.regions[slot].floating and rt.regions[host].clipped:
     result = (true, rt.regions[host].clip)
+  if rt.regions[slot].ovModeY notin {OvVisible, OvInherit}:
+    result = (true, if result.on: intersect(result.area, bounds) else: bounds)
   if rt.regions[slot].hosted:
     result = (true, if result.on: intersect(result.area, bounds) else: bounds)
   if rt.regions[slot].scrolled:
@@ -1020,6 +1143,17 @@ proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect) =
       rt.measureRegion(slot)
     region.relayout = true
     rt.markDirty(slot, Resized)
+  if region.filling and region.scrolled:
+    let vp = (bounds.w, bounds.h)
+    if region.viewport != vp:
+      region.viewport = vp
+    let shown = region.ovModeY in {OvAuto, OvScroll} and
+      (region.ovModeY == OvScroll or region.size.height > bounds.h)
+    if shown != region.barShown:
+      region.barShown = shown
+      region.relayout = true
+      region.redraw = true
+      if slot notin rt.redraws: rt.redraws.add slot
   let clip = rt.clipFor(slot, bounds)
   if clip.on != region.clipped or (clip.on and clip.area != region.clip):
     region.clipped = clip.on
@@ -1184,6 +1318,8 @@ proc placeDrawing(rt: var Runtime; slot: int) =
   rt.refreshSubtree(slot)
   inc rt.stats.replaced
 
+proc fillTrack(bounds: Rect): Rect
+
 proc refreshGrid(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
   var entries: seq[SpatialEntry]
@@ -1195,23 +1331,53 @@ proc refreshGrid(rt: var Runtime; slot: int) =
     if hit.isSome: areas.add hit.get
   for entry in region.interests:
     case entry.kind
-    of HoverBox, PressBox, WheelBox:
-      let bounds = rt.layout.widgetBounds(entry.id)
-      if bounds.isSome:
-        let clip = rt.layout.clipOf(entry.id)
-        let area = if clip.isSome: intersect(bounds.get, clip.get) else: bounds.get
-        if area.w > 0 and area.h > 0:
-          entries.add SpatialEntry(owner: slot, area: area, kind: ord(entry.kind),
-            id: entry.id)
+    of HoverBox, PressBox, WheelBox, CursorBox:
+      var area = rect(0, 0, 0, 0)
+      if entry.kind == CursorBox and entry.id == region.id and
+          region.filling and region.barShown:
+        # fill scrollbar: the painted strip, not the whole region
+        area = fillTrack(region.bounds)
+        if region.clipped: area = intersect(area, region.clip)
+      else:
+        let bounds = rt.layout.widgetBounds(entry.id)
+        if bounds.isSome:
+          let clip = rt.layout.clipOf(entry.id)
+          area = if clip.isSome: intersect(bounds.get, clip.get) else: bounds.get
+      if area.w > 0 and area.h > 0:
+        entries.add SpatialEntry(owner: slot, area: area, kind: ord(entry.kind),
+          layer: rt.layout.layerOf(entry.id), depth: region.depth,
+          cursor: if entry.kind == CursorBox: CursorKind(entry.key)
+                  else: ckDefault,
+          id: entry.id)
     of PointerArea, WheelArea:
       for area in areas:
         if area.w > 0 and area.h > 0:
-          entries.add SpatialEntry(owner: slot, area: area, kind: ord(entry.kind))
+          entries.add SpatialEntry(owner: slot, area: area, kind: ord(entry.kind),
+            layer: rt.layout.layerOf(region.id), depth: region.depth)
     else: discard
   rt.grid.set(slot, entries)
 
+proc cursorAt*(rt: Runtime; point: Vec2): CursorKind =
+  ## cursor of the topmost declared box at point (layer, then depth);
+  ## boxes under a higher layer's hit rect don't count (modal backdrop)
+  if rt.cursorHeld: return rt.heldCursor
+  result = ckDefault
+  var best = (-1, -1)
+  for entry in rt.grid.query(point):
+    if InterestKind(entry.kind) != CursorBox or entry.cursor == ckDefault:
+      continue
+    if rt.layout.occluded(entry.id, point.x, point.y): continue
+    let rank = (entry.layer, entry.depth)
+    if rank >= best:
+      best = rank
+      result = entry.cursor
+
+proc currentCursor*(rt: Runtime): CursorKind =
+  if not rt.hasPointer: ckDefault else: rt.cursorAt(rt.pointer)
+
 proc update*(rt: var Runtime) =
   if rt.regions.len == 0: return
+  rt.stepScrolls()
   rt.layoutRegion(RootSlot, rt.rootBounds)
   var layers: seq[RegionLayer]
   for slot in rt.layerOwners:
@@ -1365,8 +1531,79 @@ proc routeFocus*(rt: var Runtime; before, after: WidgetId) =
   rt.dirtyFocus(after)
   rt.wanted = true
 
+func inside(bounds: Rect; point: Vec2): bool =
+  point.x >= bounds.x and point.x < bounds.x + bounds.w and
+    point.y >= bounds.y and point.y < bounds.y + bounds.h
+
+proc fillTrack(bounds: Rect): Rect =
+  rect(bounds.x + bounds.w - 9, bounds.y, 9'f32, bounds.h)
+
+proc routeFillBars(rt: var Runtime; input: RouteInput) =
+  rt.cursorHeld = false
+  for slot in 1 ..< rt.regions.len:
+    if not rt.regions[slot].live or not rt.regions[slot].filling or
+        not rt.regions[slot].scrolled or not rt.regions[slot].placed:
+      continue
+    let bounds = rt.regions[slot].bounds
+    let scrollable = rt.regions[slot].size.height - bounds.h
+    if scrollable <= 0: continue
+    let thumb = min(bounds.h, max(20'f32, bounds.h * bounds.h /
+      rt.regions[slot].size.height))
+    let slide = bounds.h - thumb
+    if slide <= 0: continue
+    let track = fillTrack(bounds)
+    if rt.regions[slot].barHeld:
+      rt.cursorHeld = true
+      rt.heldCursor = ckNsResize
+      if rt.layout.occluded(rt.regions[slot].id, input.pointer.x, input.pointer.y):
+        rt.regions[slot].barHeld = false
+        rt.cursorHeld = false
+      elif input.pointerReleased.isSome or not input.held:
+        rt.regions[slot].barHeld = false
+        rt.cursorHeld = false
+      else:
+        let at = input.pointer.y - track.y
+        rt.scrollTo(rt.regions[slot].id,
+          clamp((at - rt.regions[slot].barGrab) / slide, 0'f32, 1'f32) * scrollable)
+      continue
+    if input.pressed.isSome and track.inside(input.pressed.get) and
+        not rt.layout.occluded(rt.regions[slot].id,
+          input.pressed.get.x, input.pressed.get.y):
+      let at = input.pressed.get.y - track.y
+      let current = slide * clamp(rt.regions[slot].scrollSpring.shownOffset,
+        0'f32, scrollable) / scrollable
+      rt.regions[slot].barGrab = if at >= current and at < current + thumb:
+        at - current else: thumb / 2
+      rt.regions[slot].barHeld = true
+      rt.cursorHeld = true
+      rt.heldCursor = ckNsResize
+      rt.scrollTo(rt.regions[slot].id,
+        clamp((at - rt.regions[slot].barGrab) / slide, 0'f32, 1'f32) * scrollable)
+      rt.wanted = true
+  if input.wheelDelta == vec2(0, 0): return
+  var candidates: seq[int]
+  for slot in 1 ..< rt.regions.len:
+    let region = rt.regions[slot]
+    if not region.live or not region.scrolled or not region.placed or
+        region.floating:
+      continue
+    if not region.bounds.inside(input.pointer): continue
+    if region.clipped and not region.clip.inside(input.pointer): continue
+    ## a layer above (modal/popover) masks the wheel exactly like clicks
+    if rt.layout.occluded(region.id, input.pointer.x, input.pointer.y): continue
+    candidates.add slot
+  ## deepest scrolled region under the pointer takes the wheel (filling
+  ## CSS scrollers and scrollArea views alike - one spring machine)
+  for slot in rt.byDepth(candidates, deepest = true):
+    let stepPx = if rt.regions[slot].scrollStep > 0: rt.regions[slot].scrollStep
+                 else: 48'f32
+    if rt.scrollWheelSlot(slot, -input.wheelDelta.y * stepPx):
+      rt.wheelEaten = true
+      break
+
 proc route*(rt: var Runtime; input: RouteInput) =
   rt.ensureRoot()
+  rt.routeFillBars(input)
   let previous = rt.pointer
   let moved = not rt.hasPointer or input.pointer != rt.pointer
   if moved:

@@ -78,10 +78,16 @@ type
     scroll*: ScrollPosition
     drag*: TreeDragState
 
+  TableColH* = object
+    title*: string
+    width*: float32
+    sortable*: bool
+
   TableStateH* = ref object
     sort*: TableSort
     selected*: int
     scroll*: ScrollPosition
+    scrollX*: ScrollPosition
 
   MenuBuilder* = ref object
     items*: seq[MenuItem]
@@ -92,7 +98,7 @@ type
     rows*: seq[tuple[id, label, tip: string; depth: int]]
 
   TableBuilder* = ref object
-    cols*: seq[TableColumn]
+    cols*: seq[TableColH]
     rows*: seq[seq[string]]
     cur*: seq[string]
     inRow*: bool

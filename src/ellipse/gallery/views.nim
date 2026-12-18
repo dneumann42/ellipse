@@ -175,6 +175,23 @@ widget BackendPicker(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   result = Labeled(ui, "Renderer backend", picker)
   if g.backend.value != before: g.note("Backend set to " & backendNames[g.backend.value])
 
+const controlStates = [wsNormal, wsHovered, wsDepressed, wsFocused, wsDisabled]
+
+func forcedControlState(index: int): Option[WidgetState] =
+  if index in 0 .. high(controlStates): some(controlStates[index])
+  else: none(WidgetState)
+
+widget ControlStatePicker(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.controlState
+  let before = g.controlState.value
+  let picker = g.controlState.bound(index):
+    ComboBox(widgetId("controls/state"), ui, "controls/state",
+             controlStateNames, index)
+  result = Labeled(ui, "Widget state", picker)
+  if g.controlState.value != before:
+    ui.gui.invalidateAll()
+    g.note("Widget state: " & controlStateNames[g.controlState.value])
+
 widget ModulePicker(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.modules
   let picker = g.modules.bound(selection):
@@ -239,7 +256,227 @@ widget MixSummary(ui: var WidgetUi, g: Gallery) -> WidgetNode:
   watches g.quantity, g.volume
   ui.hint(&"{g.quantity.value} × {g.volume.value:.2f} = {float(g.quantity.value) * g.volume.value:.2f}")
 
+widget DialogLaunchers(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  var member, alert, confirm, prompt, copy = false
+  let buttons = ui.gui.build:
+    row(gap = 8'px):
+      ui.action(widgetId("team/add"), "Add team member...", member, selected = true)
+      ui.action(widgetId("team/alert"), "Alert", alert)
+      ui.action(widgetId("team/confirm"), "Confirm", confirm)
+      ui.action(widgetId("team/prompt"), "Prompt", prompt)
+      ui.action(widgetId("team/copy"), "Copy & toast", copy)
+  if member:
+    g.form.change(form): form.reset()
+    g.dialog := MemberDialog
+  if alert: g.dialog := AlertDialog
+  if confirm: g.dialog := ConfirmDialog
+  if prompt:
+    g.folder := "Untitled"
+    g.dialog := PromptDialog
+  if copy:
+    discard setClipboardText("Copied from the gallery")
+    ui.toast("Copied to clipboard")
+    g.note("Copied to the clipboard")
+  buttons
+
+widget ButtonsDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  var saved, linked = false
+  let saveBtn = ui.action(widgetId("controls/buttons/save"), "Save", saved)
+  let selectedBtn = Button(widgetId("controls/buttons/selected"), ui,
+                           "Selected", selected = true)
+  let disabledBtn = Button(widgetId("controls/buttons/disabled"), ui,
+                           "Disabled", enabled = false)
+  let docLink = ui.link(widgetId("controls/buttons/link"), "Documentation", linked)
+  let starBtn = IconButton(widgetId("controls/buttons/star"), ui, iconStar,
+                           selected = true)
+  let undoBtn = IconButton(widgetId("controls/buttons/undo-off"), ui, iconUndo,
+                           enabled = false)
+  if saved: g.note("Button: Save")
+  if linked: g.note("Button: Documentation link")
+  row([saveBtn, selectedBtn, disabledBtn, docLink, starBtn, undoBtn],
+      gap = 10'px, align = AlignCenter)
+
+widget TextEntryDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.controlText, g.controlNotes, g.controlNumber
+  let field = g.controlText.bound(text):
+    TextField(widgetId("controls/text"), ui, text, "Type here", width = 220)
+  let notes = g.controlNotes.bound(text):
+    MultilineField(widgetId("controls/notes"), ui, text, "Multi-line notes",
+                   width = 260, rows = 3)
+  let number = g.controlNumber.bound(value):
+    NumberField(widgetId("controls/number"), ui, "controls/number", value,
+                0.5, 0.0, 10.0, decimals = 1, width = 110)
+  row([Labeled(ui, "Text", field), Labeled(ui, "Notes", notes),
+       Labeled(ui, "Number", number)], gap = 16'px, align = AlignStart)
+
+widget TabsDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.controlTab
+  const names = ["Alpha", "Beta", "Gamma"]
+  let tabs = g.controlTab.bound(index):
+    TabStrip(ui, "controls/tabs", names, index)
+  row([tabs, Label(ui, "selected: " & names[g.controlTab.value], muted = true)],
+      gap = 12'px, align = AlignCenter)
+
+widget MenuDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  var picked = ""
+  var fileMenu, editMenu: WidgetNode
+  handleEvents:
+    event MenuPicked(e):
+      picked = e.label
+    fileMenu = MenuTree(ui, "controls/menu/file", "File",
+      [menuItem("New", "Ctrl+N"), menuSeparator(),
+       menuItem("Open", "Ctrl+O"), menuItem("Recent", enabled = false)])
+    editMenu = MenuTree(ui, "controls/menu/edit", "Edit",
+      [menuItem("Undo", "Ctrl+Z"),
+       subMenu("More", [menuItem("Deep cut")])])
+  if picked.len > 0: g.note("Menu: " & picked)
+  row([fileMenu, editMenu], gap = 8'px, align = AlignCenter)
+
+proc sortHeader(ui: var WidgetUi; id: WidgetId; title: string;
+                width: var float32; sort: var TableSort;
+                scroll: var ScrollPosition; column: int;
+                leading: TableAdornerBody = nil;
+                trailing: TableAdornerBody = nil;
+                resizable = false; shift = 0'f32): WidgetNode =
+  ## sortable header cell: a press toggles `sort` and jumps back to the
+  ## first row, like the old DataTable headers did internally
+  var pressed = false
+  var cell: WidgetNode
+  handleEvents:
+    event Pressed:
+      pressed = true
+    cell = TableHeaderCell(id, ui, title, width,
+      active = sort.active and sort.column == column,
+      descending = sort.descending, resizable = resizable,
+      leading = leading, trailing = trailing, shift = shift)
+  if pressed:
+    toggleTableSort(sort, column)
+    scroll.offset = 0
+  cell
+
+proc plainHeader(ui: var WidgetUi; id: WidgetId; title: string;
+                 width: var float32;
+                 leading: TableAdornerBody = nil;
+                 trailing: TableAdornerBody = nil;
+                 resizable = false; shift = 0'f32): WidgetNode =
+  TableHeaderCell(id, ui, title, width, sortable = false,
+                  resizable = resizable, leading = leading,
+                  trailing = trailing, shift = shift)
+
+proc cellBody(rows: seq[seq[string]];
+              order: seq[int]; selectedPos: int;
+              rightAlignCol = -1): TableCellBody =
+  ## <td> factory over string rows by display order (empty = identity);
+  ## built inside each row's region so the row background paints
+  ## underneath. missing values pad blank.
+  result = proc(ui: var WidgetUi; row, col: int;
+                shift, width: float32): WidgetNode {.closure.} =
+    let orig = if order.len == rows.len: order[row] else: row
+    let text = if col < rows[orig].len: rows[orig][col] else: ""
+    TableCell(ui, width, text, selected = row == selectedPos, shift = shift,
+      align = (if col == rightAlignCol: taRight else: taLeft))
+
+proc displayPos(order: openArray[int]; original: int): int =
+  ## where `original` (an index into the un-sorted rows) sits on screen
+  for pos, idx in order:
+    if idx == original: return pos
+  -1
+
+widget TableDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.tableSort, g.tableRow
+  let rows = @[@["Ada", "92", "1.2 MB"], @["Babbage", "87", "3.4 MB"],
+               @["Hopper", "98", "0.8 MB"], @["Turing", "90", "2.1 MB"]]
+  let order = sortedTableOrder(rows, g.tableSort.value)
+  var widths = @[150'f32, 90, 90]
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      if col == 0:
+        result = gp[].tableSort.bound(sort):
+          sortHeader(u, childId("controls/table", "header0"), "Name",
+                     w, sort, gp[].tableScroll, 0, shift = shift)
+      elif col == 1:
+        result = gp[].tableSort.bound(sort):
+          sortHeader(u, childId("controls/table", "header1"), "Score",
+                     w, sort, gp[].tableScroll, 1, shift = shift)
+      else:
+        result = plainHeader(u, childId("controls/table", "header2"), "Size",
+                             w, shift = shift)
+  var scrollX: ScrollPosition
+  var pickedPos = -1
+  var table: WidgetNode
+  handleEvents:
+    event Picked(e):
+      pickedPos = e.index
+    table = Table(ui, "controls/table", widths, rows.len, scrollX,
+                  g.tableScroll,
+                  selected = displayPos(order, g.tableRow.value),
+                  visibleRows = 4, headerCell = headBody,
+                  cell = cellBody(rows, order,
+                                  displayPos(order, g.tableRow.value)))
+  if pickedPos in 0 ..< order.len:
+    g.tableRow := order[pickedPos]
+    g.note("Table row: " & rows[order[pickedPos]][0])
+  table
+
+proc moveTreeNode(items: var seq[TreeNode]; nodeId: string; toIndex: int): bool =
+  for i, item in items:
+    if item.id == nodeId:
+      let node = items[i]
+      items.delete(i)
+      items.insert(node, min(toIndex, items.len))
+      return true
+  for item in items.mitems:
+    if moveTreeNode(item.children, nodeId, toIndex): return true
+  false
+
+widget TreeDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  var picked, reordered = ""
+  var moveId = ""
+  var moveTo = -1
+  var tree: WidgetNode
+  handleEvents:
+    event TreePicked(e):
+      picked = e.label
+    event TreeReordered(e):
+      reordered = e.nodeId
+      moveId = e.nodeId
+      moveTo = e.toIndex
+    tree = Tree(widgetId("controls/tree"), ui, "controls/tree",
+                g.controlTreeItems, g.controlTreeExpanded,
+                g.controlTreeSelected, g.controlTreeScroll,
+                proc(nodeId: string): bool {.closure.} = nodeId != "docs",
+                g.controlTreeDrag, visibleRows = 5, width = 280)
+  if moveId.len > 0: discard moveTreeNode(g.controlTreeItems, moveId, moveTo)
+  if picked.len > 0: g.note("Tree: " & picked)
+  if reordered.len > 0: g.note("Tree moved: " & reordered)
+  tree
+
+widget ColorDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.pickColor, g.palette
+  let picker = g.pickColor.bound(ink):
+    g.palette.bound(pal):
+      ColorPicker(ui, "controls/picker", ink, pal, pickerWidth = 300)
+  picker
+
+widget ScrollListDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  ScrollPanel(ui, "controls/scrolllist",
+    ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta"],
+    g.controlListScroll, visible = 4)
+
 widget ControlsPage(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  # the picker itself stays unforced so it can always be operated
+  let statePicker = ControlStatePicker(ui, g)
+  ui.forcedState = forcedControlState(g.controlState.value)
+  let buttons = ButtonsDemo(ui, g)
+  let textEntry = TextEntryDemo(ui, g)
+  let tabs = TabsDemo(ui, g)
+  let menus = MenuDemo(ui, g)
+  let table = TableDemo(ui, g)
+  let tree = TreeDemo(ui, g)
+  let color = ColorDemo(ui, g)
+  let scrollList = ScrollListDemo(ui, g)
   let toggles = ui.gui.build:
     row(gap = 16'px, align = AlignCenter):
       VsyncToggle(ui, g)
@@ -285,10 +522,19 @@ widget ControlsPage(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     column([Label(ui, "A swatch tip", size = 13, height = 21),
             Label(ui, "Any widget tree can be a tip.", size = 13,
                   height = 21, muted = true)], gap = 4'px)
+  ui.forcedState = none(WidgetState)
   ui.gui.build:
     column(gap = 10'px):
+      Section(ui, "Widget state"):
+        statePicker
+        ui.hint("Forces every control below into the selected state. Pick Normal to use them for real.")
+      Section(ui, "Buttons"):
+        buttons
+        ui.hint("Button, IconButton and TextLink, in their resting, selected and disabled forms. The Widget state picker above restyles all of them.")
       Section(ui, "Toggles"):
         toggles
+      Section(ui, "Text entry"):
+        textEntry
       Section(ui, "Animation"):
         animation
         ui.hint("The dot springs and its colour lerps while the speed scales every animation (cursors included).")
@@ -298,9 +544,21 @@ widget ControlsPage(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
       Section(ui, "Dropdowns"):
         dropdowns
         RendererSummary(ui, g)
+      Section(ui, "Tabs and menus"):
+        tabs
+        menus
       Section(ui, "Numbers"):
         numbers
         MixSummary(ui, g)
+      Section(ui, "Data table"):
+        table
+      Section(ui, "Tree"):
+        tree
+        ui.hint("Twisty toggles, arrows move, leaves drag to reorder.")
+      Section(ui, "Color"):
+        color
+      Section(ui, "Scrolling list"):
+        scrollList
       Section(ui, "Icons"):
         row([iconButtons, iconInline, iconSizes], gap = 24'px,
             align = AlignCenter)
@@ -383,24 +641,40 @@ widget MatchCount(ui: var WidgetUi, g: Gallery) -> WidgetNode:
   ui.hint(&"Showing {shown} of {g.inventory.len} items")
 
 widget InventoryTable(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
-  watches g.filter, g.category, g.selected
+  watches g.filter, g.category, g.selected, g.sort
   let visible = g.visibleItems(g.filter.value, g.category.value)
   var rows: seq[seq[string]]
-  var position = -1
-  for i, index in visible:
+  for index in visible:
     let item = g.inventory[index]
     rows.add @[item.name, item.category, $item.units]
-    if index == g.selected.value: position = i
-  let picked = position
-  var columns = @[TableColumn(title: "Item", width: 230, sortable: true),
-                  TableColumn(title: "Category", width: 170, sortable: true),
-                  TableColumn(title: "Units", width: 110, sortable: true)]
-  result = g.sort.bound(sort):
-    DataTable(ui, "data/inventory", columns, rows, sort, position, g.inventoryScroll,
-              visibleRows = 7)
-  if position != picked and position in 0 ..< visible.len:
-    g.selected := visible[position]
-    g.note("Selected " & g.inventory[visible[position]].name)
+  let order = sortedTableOrder(rows, g.sort.value)
+  var origOrder: seq[int]
+  for idx in order: origOrder.add visible[idx]
+  var widths = @[230'f32, 170, 110]
+  let selectedPos = displayPos(origOrder, g.selected.value)
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      let titles = ["Item", "Category", "Units"]
+      result = gp[].sort.bound(sort):
+        sortHeader(u, childId("data/inventory", "header" & $col), titles[col],
+                   w, sort, gp[].inventoryScroll, col, shift = shift)
+  var scrollX: ScrollPosition
+  var pickedPos = -1
+  var table: WidgetNode
+  handleEvents:
+    event Picked(e):
+      pickedPos = e.index
+    table = Table(ui, "data/inventory", widths, rows.len, scrollX,
+                  g.inventoryScroll, selected = selectedPos,
+                  visibleRows = 7, headerCell = headBody,
+                  cell = cellBody(rows, order, selectedPos, rightAlignCol = 2))
+  if pickedPos in 0 ..< origOrder.len and
+      origOrder[pickedPos] != g.selected.value:
+    g.selected := origOrder[pickedPos]
+    g.note("Selected " & g.inventory[origOrder[pickedPos]].name)
+  table
 
 widget SelectionCard(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.selected
@@ -511,57 +785,81 @@ widget LivePageView(ui: var WidgetUi) -> WidgetNode:
         cards
 
 widget MembersTable(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
-  watches g.members
+  watches g.members, g.membersSort, g.membersRow
   if g.members.value.len == 0:
     return ui.hint("Team members you add appear here.")
   var rows: seq[seq[string]]
   for member in g.members.value:
     rows.add @[member.name, member.email, roleNames[member.role], teamNames[member.team],
                $member.hours]
-  var sort = TableSort()
-  var selected = -1
-  DataTable(ui, "team/members", [TableColumn(title: "Name", width: 170, sortable: true),
-    TableColumn(title: "Email", width: 230), TableColumn(title: "Role", width: 160, sortable: true),
-    TableColumn(title: "Team", width: 120, sortable: true),
-    TableColumn(title: "Hours", width: 90, sortable: true)], rows, sort, selected,
-    g.membersScroll, visibleRows = clamp(rows.len, 2, 6))
+  let order = sortedTableOrder(rows, g.membersSort.value)
+  var widths = @[170'f32, 230, 160, 120, 90]
+  let selectedPos = displayPos(order, g.membersRow.value)
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      let titles = ["Name", "Email", "Role", "Team", "Hours"]
+      let headerId = childId("team/members", "header" & $col)
+      if col == 1:
+        result = plainHeader(u, headerId, titles[col], w, shift = shift)
+      else:
+        result = gp[].membersSort.bound(sort):
+          sortHeader(u, headerId, titles[col], w, sort,
+                     gp[].membersScroll, col, shift = shift)
+  var scrollX: ScrollPosition
+  var pickedPos = -1
+  var table: WidgetNode
+  handleEvents:
+    event Picked(e):
+      pickedPos = e.index
+    table = Table(ui, "team/members", widths, rows.len, scrollX,
+                  g.membersScroll, selected = selectedPos,
+                  visibleRows = clamp(rows.len, 2, 6),
+                  headerCell = headBody,
+                  cell = cellBody(rows, order, selectedPos, rightAlignCol = 4))
+  if pickedPos in 0 ..< order.len:
+    g.membersRow := order[pickedPos]
+  table
 
 widget AnswerLine(ui: var WidgetUi, g: Gallery) -> WidgetNode:
   watches g.answer
   ui.hint(if g.answer.value.len == 0: "Dialog answers appear here." else: "Last answer: " & g.answer.value)
 
-widget DialogLaunchers(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
-  var member, alert, confirm, prompt, copy = false
-  let buttons = ui.gui.build:
-    row(gap = 8'px):
-      ui.action(widgetId("team/add"), "Add team member...", member, selected = true)
-      ui.action(widgetId("team/alert"), "Alert", alert)
-      ui.action(widgetId("team/confirm"), "Confirm", confirm)
-      ui.action(widgetId("team/prompt"), "Prompt", prompt)
-      ui.action(widgetId("team/copy"), "Copy & toast", copy)
-  if member:
-    g.form.change(form): form.reset()
-    g.dialog := MemberDialog
-  if alert: g.dialog := AlertDialog
-  if confirm: g.dialog := ConfirmDialog
-  if prompt:
-    g.folder := "Untitled"
-    g.dialog := PromptDialog
-  if copy:
-    discard setClipboardText("Copied from the gallery")
-    ui.toast("Copied to clipboard")
-    g.note("Copied to the clipboard")
-  buttons
-
 widget TeamPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  ui.gui.build:
+    column(gap = 10'px):
+      Section(ui, "Team"):
+        MembersTable(ui, g)
+        ui.hint("Members are added through the Add team member dialog on the Dialogs page.")
+
+widget DialogsPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  let tail = ui.gui.build:
+    box(widgetId("dialogs/tail"), id = widgetId("dialogs/tail"),
+        width = 520'px, height = 120'px, shrink = 0):
+      fill(ui.theme.panel, 10)
+      ui.textPaint("End of the dialogs page", 16, ui.theme.text,
+                   insetArea(14, 10, 14, 0))
   ui.gui.build:
     column(gap = 10'px):
       Section(ui, "Dialogs are state"):
         DialogLaunchers(ui, g)
         AnswerLine(ui, g)
         ui.hint("Each dialog is a watched value; the modal appears because a widget watches it.")
-      Section(ui, "Team"):
-        MembersTable(ui, g)
+        ui.hint("Open one, close it, open it again: the fade and slide replay every time.")
+      Section(ui, "The four kinds"):
+        ui.hint("Add team member: a form body with validation - Accept stays open until the draft is valid.")
+        ui.hint("Alert: a single OK, dismissable by Escape or by clicking the backdrop.")
+        ui.hint("Confirm: a destructive action - Cancel and dismissal both keep the files.")
+        ui.hint("Prompt: a text field, Enter accepts while it is focused.")
+        ui.hint("Copy & toast: no dialog - copies to the clipboard and floats a toast instead.")
+      Section(ui, "Closing animates too"):
+        ui.hint("Accept, Cancel, Escape and backdrop click all run the same exit fade.")
+        ui.hint("While the exit runs, the app behind stays blocked - clicks and wheel alike - until DialogClosed.")
+      Section(ui, "Wheel over a modal"):
+        ui.hint("Hover the open dialog and scroll: this page does not move. The modal masks the wheel the same way it masks clicks.")
+        ui.hint("Close the dialog and the same wheel scrolls this page again; the tail card sits at the bottom.")
+      tail
 
 const
   symbolLines = ["✓ done   ✗ failed   ⚠ warning   ⚙ settings   ★ starred   ♥ liked",
@@ -730,13 +1028,12 @@ widget ColorPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.pickColor, g.palette
   var ink = g.pickColor.value
   var pal = g.palette.value
-  let picker = ColorPicker(ui, "color/picker", ink, pal)
-  if ink != g.pickColor.value:
-    g.pickColor := ink
-  if pal != g.palette.value:
-    g.palette := pal
+  # the picker is built inside the scroll region: built outside and
+  # handed in as a node, it does not paint at all (verified by pixel
+  # probe: bounds resolve, but no commands reach the canvas)
   ui.scrollArea("color/page", g.colorScroll, 820, 560):
-    ui.gui.build:
+    let picker = ColorPicker(ui, "color/picker", ink, pal)
+    let content = ui.gui.build:
       column(gap = 10'px, padding = 4'px):
         Section(ui, "Color picker"):
           picker
@@ -748,9 +1045,444 @@ widget ColorPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
         Section(ui, "Palette file"):
           PaletteFileBar(ui, g)
           ui.hint("Plain text, one #RRGGBB per line (alpha as #RRGGBBAA). The default palette is PICO-8.")
+    if ink != g.pickColor.value:
+      g.pickColor := ink
+    if pal != g.palette.value:
+      g.palette := pal
+    content
+
+type PanelVariant = enum
+  pvShadowOutline, pvOutline, pvFillOnly, pvOutlineOnly, pvPlain, pvAccent
+
+proc panelCard(ui: var WidgetUi; key, title, body: string;
+               variant: PanelVariant): WidgetNode {.gcsafe.} =
+  ## one box, six paints: shadow/outline/fill picked per variant
+  let id = widgetId(key)
+  let theme = ui.theme
+  let accent = variant == pvAccent
+  let titleInk = if accent: theme.onAccent else: theme.text
+  let bodyInk = if accent: theme.onAccent else: theme.muted
+  ui.gui.build:
+    box(id, id = id, width = px(260), height = px(104), shrink = 0):
+      if variant == pvShadowOutline:
+        PaintRoundedShadow(shadowFill: color(0, 0, 0, 0.32'f32),
+                           shadowRadius: 12'f32, shadowBlur: 14'f32,
+                           shadowOffset: vec2(0, 4))
+        fill(theme.panel, 10)
+        outline(theme.border)
+      elif variant == pvOutline:
+        fill(theme.panel, 10)
+        outline(theme.border)
+      elif variant == pvFillOnly:
+        fill(theme.panel, 10)
+      elif variant == pvOutlineOnly:
+        outline(theme.border)
+      elif variant == pvAccent:
+        fill(theme.accent, 10)
+        outline(shade(theme.accent, 0.75'f32))
+      ui.textPaint(title, 16, titleInk, localArea(rect(14, 10, 232, 24)))
+      ui.textPaint(body, 14, bodyInk, localArea(rect(14, 40, 232, 52)))
+
+proc radiusPanel(ui: var WidgetUi; key: string; radius: float32): WidgetNode {.gcsafe.} =
+  let id = widgetId(key)
+  let theme = ui.theme
+  ui.gui.build:
+    box(id, id = id, width = px(190), height = px(72), shrink = 0):
+      fill(theme.panel, radius)
+      OutlineRoundedRect(roundedStroke: theme.border, cornerRadius: radius,
+                         area: insetArea(0.5, 0.5, 0.5, 0.5))
+      ui.textPaint($int(radius) & "px radius", 15, theme.text,
+                   localArea(rect(12, 24, 166, 24)))
+
+widget CardsPage(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  let panelRow1 = ui.gui.build:
+    row(gap = 12'px, align = AlignStart):
+      panelCard(ui, "cards/shadow-outline", "Shadow + outline",
+                "Panel with drop shadow, fill and border - the popover and dialog look.",
+                pvShadowOutline)
+      panelCard(ui, "cards/outline", "Outline",
+                "Panel fill with a border, no shadow.", pvOutline)
+      panelCard(ui, "cards/fill-only", "Fill only",
+                "Panel fill with no border and no shadow.", pvFillOnly)
+  let panelRow2 = ui.gui.build:
+    row(gap = 12'px, align = AlignStart):
+      panelCard(ui, "cards/outline-only", "Outline only",
+                "Border with nothing behind it.", pvOutlineOnly)
+      panelCard(ui, "cards/plain", "Plain",
+                "No fill, no outline, no shadow - just the content.", pvPlain)
+      panelCard(ui, "cards/accent", "Accent",
+                "Accent fill with a darker outline.", pvAccent)
+  let radii = ui.gui.build:
+    row(gap = 12'px, align = AlignStart):
+      radiusPanel(ui, "cards/r0", 0)
+      radiusPanel(ui, "cards/r6", 6)
+      radiusPanel(ui, "cards/r12", 12)
+      radiusPanel(ui, "cards/r20", 20)
+  var fired = false
+  let plainCard = Card(ui, "Plain card",
+    Label(ui, "Card is a title row and a body - no paint of its own.", height = 40))
+  let actionCard = Card(ui, "Card with actions",
+    Label(ui, "Actions sit at the top-right, opposite the title.", height = 40),
+    ui.action(widgetId("cards/card-action"), "Action", fired))
+  let sliderRow = g.volume.bound(value):
+    row([Slider(widgetId("cards/slider"), ui, "cards/slider", value,
+                0.0, 1.0, 0.05).withSizing(grow = 1),
+         Label(ui, &"{value * 100:.0f}%", muted = true)],
+        gap = 10'px, align = AlignCenter).withSizing(grow = 1)
+  let controlsCard = Card(ui, "Card with controls", sliderRow)
+  if fired: g.note("Card action pressed")
+  let statCards = ui.gui.build:
+    row(gap = 12'px):
+      StatCard(ui, "Frames", "60 fps", "last second")
+      StatCard(ui, "Regions", "128", "12 skipped")
+      StatCard(ui, "Damage", "3 rects", "this frame")
+  ui.gui.build:
+    column(gap = 10'px):
+      Section(ui, "Panels"):
+        panelRow1
+        panelRow2
+        radii
+        ui.hint("One box per card, paint picked per variant: shadow, fill and outline combine freely (fill(ink, radius), outline(ink), PaintRoundedShadow).")
+      Section(ui, "Cards"):
+        row([plainCard, actionCard, controlsCard], gap = 16'px, align = AlignStart)
+        ui.hint("Card itself paints nothing - put it on a panel from the row above, or leave it plain like this.")
+      Section(ui, "Stat cards"):
+        statCards
+        ui.hint("StatCard is the Overview header strip: label, big value, muted hint, no panel either.")
+
+const tablesColumnTitles = ["Item", "Category", "Units", "Status"]
+
+widget TablesReadout(ui: var WidgetUi, g: Gallery) -> WidgetNode:
+  watches g.tablesSort, g.tablesRow, g.tablesPicked
+  let sort = g.tablesSort.value
+  let sortLine = if not sort.active: "No sort · rows in their original order."
+    elif sort.column in 0 ..< tablesColumnTitles.len:
+      "Sorted by " & tablesColumnTitles[sort.column] & " " &
+        (if sort.descending: "descending" else: "ascending")
+    else: "Sorted by an unknown column."
+  let row = g.tablesRow.value
+  let selectionLine = if row < 0: "Nothing selected."
+    elif row < g.inventory.len:
+      "Selected original row " & $row & ": " & g.inventory[row].name & " · " &
+        g.inventory[row].category & ", " & $g.inventory[row].units & " units"
+    else: "Selected row " & $row & "."
+  let pickedLine = if g.tablesPicked.value.len == 0:
+      "No Picked event yet · click a row."
+    else: "Last Picked: " & g.tablesPicked.value
+  column([ui.hint(sortLine), ui.hint(selectionLine), ui.hint(pickedLine)], gap = 2'px)
+
+widget TablesMainTable(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.tablesSort, g.tablesRow, g.tablesVisible, g.tablesCategory
+  let visible = g.visibleItems("", g.tablesCategory.value)
+  var rows: seq[seq[string]]
+  for index in visible:
+    let item = g.inventory[index]
+    let status = if item.units == 0: "Out"
+                 elif item.units < 25: "Low" else: "In stock"
+    rows.add @[item.name, item.category, $item.units, status]
+  let order = sortedTableOrder(rows, g.tablesSort.value)
+  var origOrder: seq[int]
+  for idx in order: origOrder.add visible[idx]
+  var widths = @[210'f32, 190, 110, 110]
+  let selectedPos = displayPos(origOrder, g.tablesRow.value)
+  let itemActive = g.tablesSort.value.active and g.tablesSort.value.column == 0
+  let unitsActive = g.tablesSort.value.active and g.tablesSort.value.column == 2
+  let beforeCat = g.tablesCategory.value
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      if col == 0:
+        result = gp[].tablesSort.bound(sort):
+          sortHeader(u, childId("tables/main", "header0"), "Item", w,
+                     sort, gp[].tablesScroll, 0, shift = shift,
+                     leading = proc(u2: var WidgetUi): WidgetNode {.closure.} =
+                       Icon(u2, iconPackage, size = 16, muted = not itemActive))
+      elif col == 1:
+        result = TableHeaderCell(childId("tables/main", "header1"), u, "",
+                                  w, sortable = false, shift = shift,
+                                  leading = proc(u2: var WidgetUi): WidgetNode {.closure.} =
+                                    gp[].tablesCategory.bound(sel):
+                                      ComboBox(widgetId("tables/main/filter"), u2,
+                                               "tables/main/filter",
+                                               categoryNames, sel,
+                                               width = w - 36,
+                                               height = 36'px),
+                                  trailing = TableAdornerBody(nil))
+      elif col == 2:
+        result = gp[].tablesSort.bound(sort):
+          sortHeader(u, childId("tables/main", "header2"), "Units", w,
+                     sort, gp[].tablesScroll, 2, shift = shift,
+                     trailing = proc(u2: var WidgetUi): WidgetNode {.closure.} =
+                       Icon(u2, iconTrendingUp, size = 16, muted = not unitsActive))
+      else:
+        result = TableHeaderCell(childId("tables/main", "header3"), u, "Status",
+                                  w, sortable = false, shift = shift,
+                                  leading = TableAdornerBody(nil),
+                                  trailing = proc(u2: var WidgetUi): WidgetNode {.closure.} =
+                                    Icon(u2, iconTriangleAlert, size = 16)).tip(
+          u, childId("tables/main", "header3"), "Some stock counts are zero")
+  var scrollX: ScrollPosition
+  var pickedPos = -1
+  var table: WidgetNode
+  handleEvents:
+    event Picked(e):
+      pickedPos = e.index
+    table = Table(ui, "tables/main", widths, rows.len, scrollX, g.tablesScroll,
+                  selected = selectedPos,
+                  visibleRows = g.tablesVisible.value,
+                  headerCell = headBody,
+                  cell = cellBody(rows, order, selectedPos, rightAlignCol = 2))
+  if g.tablesCategory.value != beforeCat:
+    g.tablesRow := -1
+    g.tablesScroll.offset = 0
+  if pickedPos in 0 ..< origOrder.len and
+      origOrder[pickedPos] != g.tablesRow.value:
+    g.tablesRow := origOrder[pickedPos]
+    g.tablesPicked := $origOrder[pickedPos] & ": " &
+      rows[order[pickedPos]].join(" · ")
+    g.note("Table picked: " & g.inventory[origOrder[pickedPos]].name)
+  table
+
+widget TablesControls(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.tablesVisible
+  var clearSort, unitsDesc, clearSelection = false
+  let field = g.tablesVisible.bound(value):
+    IntNumberField(ui, "tables/visible", value, 1, 2, 14)
+  let buttons = ui.gui.build:
+    row(gap = 8'px, align = AlignCenter):
+      ui.action(widgetId("tables/clear-sort"), "Clear sort", clearSort)
+      ui.action(widgetId("tables/units-desc"), "Units descending", unitsDesc)
+      ui.action(widgetId("tables/clear-selection"), "Clear selection", clearSelection)
+  if clearSort: g.tablesSort := TableSort()
+  if unitsDesc:
+    g.tablesSort := TableSort(column: 2, active: true, descending: true)
+    g.tablesScroll.offset = 0
+  if clearSelection: g.tablesRow := -1
+  ui.gui.build:
+    row(gap = 16'px, align = AlignCenter):
+      column([ui.hint("Rows per page (visibleRows)"), field], gap = 2'px)
+      buttons
+
+widget TablesFilterBar(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.tablesFilterText
+  let field = g.tablesFilterText.bound(text):
+    TextField(widgetId("tables/filter"), ui, text, "Filter items", width = 280)
+  Labeled(ui, "Filter (type zzzz to empty the table)", field)
+
+widget TablesFilterCount(ui: var WidgetUi, g: Gallery) -> WidgetNode:
+  watches g.tablesFilterText
+  let shown = g.visibleItems(g.tablesFilterText.value, 0).len
+  ui.hint(if shown == 0: "0 rows handed over · the table shows its empty message."
+    else: &"Handing {shown} of {g.inventory.len} rows to the table")
+
+widget TablesFilteredTable(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.tablesFilterText, g.tablesFilterSort, g.tablesFilterRow
+  let visible = g.visibleItems(g.tablesFilterText.value, 0)
+  var rows: seq[seq[string]]
+  for index in visible:
+    let item = g.inventory[index]
+    rows.add @[item.name, item.category, $item.units]
+  let order = sortedTableOrder(rows, g.tablesFilterSort.value)
+  var origOrder: seq[int]
+  for idx in order: origOrder.add visible[idx]
+  var widths = @[230'f32, 170, 110]
+  let selectedPos = displayPos(origOrder, g.tablesFilterRow.value)
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      let titles = ["Item", "Category", "Units"]
+      result = gp[].tablesFilterSort.bound(sort):
+        sortHeader(u, childId("tables/filtered", "header" & $col), titles[col],
+                   w, sort, gp[].tablesFilterScroll, col, shift = shift)
+  var scrollX: ScrollPosition
+  var pickedPos = -1
+  var table: WidgetNode
+  handleEvents:
+    event Picked(e):
+      pickedPos = e.index
+    table = Table(ui, "tables/filtered", widths, rows.len, scrollX,
+                  g.tablesFilterScroll, selected = selectedPos,
+                  visibleRows = 5, headerCell = headBody,
+                  cell = cellBody(rows, order, selectedPos, rightAlignCol = 2))
+  if pickedPos in 0 ..< origOrder.len:
+    g.tablesFilterRow := origOrder[pickedPos]
+    g.note("Filtered table row: " & rows[order[pickedPos]][0])
+  table
+
+const wideSuppliers = ["Acme", "Globex", "Initech", "Umbrella"]
+
+widget WideTableDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.wideWidths, g.wideRow
+  let titles = ["Item", "Category", "Units", "Status", "Location", "Supplier"]
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      result = gp[].wideWidths.bound(ws):
+        var cell: WidgetNode
+        cell = TableHeaderCell(childId("tables/wide", "header" & $col), u,
+                               titles[col], w, sortable = false,
+                               resizable = true, shift = shift,
+                               leading = TableAdornerBody(nil),
+                               trailing = TableAdornerBody(nil))
+        ws[col] += w - width
+        cell
+  let ws = g.wideWidths.value
+  var rows: seq[seq[string]]
+  for index in 0 ..< min(24, g.inventory.len):
+    let item = g.inventory[index]
+    let status = if item.units == 0: "Out"
+                 elif item.units < 25: "Low" else: "In stock"
+    rows.add @[item.name, item.category, $item.units, status,
+               "Aisle " & $(index div 8 + 1), wideSuppliers[index mod 4]]
+  var pickedPos = -1
+  var table: WidgetNode
+  handleEvents:
+    event Picked(e):
+      pickedPos = e.index
+    table = Table(ui, "tables/wide", ws, rows.len, g.wideScrollX,
+                  g.wideScrollY, selected = g.wideRow.value,
+                  viewportWidth = 640'f32, visibleRows = 6,
+                  headerCell = headBody,
+                  cell = cellBody(rows, @[], g.wideRow.value, rightAlignCol = 2))
+  if pickedPos in 0 ..< rows.len:
+    g.wideRow := pickedPos
+    g.note("Wide table row: " & rows[pickedPos][0])
+  table
+
+widget NumericTableDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.numericSort, g.numericRow
+  let rows = @[@["Ada Lovelace", "9"], @["Charles Babbage", "10"],
+               @["Grace Hopper", "100"], @["Alan Turing", "2"],
+               @["Katherine Johnson", "9"], @["Edsger Dijkstra", "20"]]
+  let order = sortedTableOrder(rows, g.numericSort.value)
+  var widths = @[200'f32, 110]
+  let selectedPos = displayPos(order, g.numericRow.value)
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      let titles = ["Name", "Score"]
+      result = gp[].numericSort.bound(sort):
+        sortHeader(u, childId("tables/numeric", "header" & $col), titles[col],
+                   w, sort, gp[].numericScroll, col, shift = shift)
+  var scrollX: ScrollPosition
+  var pickedPos = -1
+  var table: WidgetNode
+  handleEvents:
+    event Picked(e):
+      pickedPos = e.index
+    table = Table(ui, "tables/numeric", widths, rows.len, scrollX,
+                  g.numericScroll, selected = selectedPos,
+                  visibleRows = 6, headerCell = headBody,
+                  cell = cellBody(rows, order, selectedPos, rightAlignCol = 1))
+  if pickedPos in 0 ..< order.len:
+    g.numericRow := order[pickedPos]
+    g.note("Numeric table row: " & rows[order[pickedPos]][0])
+  table
+
+widget RaggedTableDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.raggedSort, g.raggedRow
+  let rows = @[@["Ada"], @["Babbage", "87", "past the last column"],
+               @["Hopper", "98"], @["A name far too long for its column", "90"],
+               @["Turing", "90"]]
+  let order = sortedTableOrder(rows, g.raggedSort.value)
+  var widths = @[180'f32, 100]
+  let selectedPos = displayPos(order, g.raggedRow.value)
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      let titles = ["Name", "Score"]
+      result = gp[].raggedSort.bound(sort):
+        sortHeader(u, childId("tables/ragged", "header" & $col), titles[col],
+                   w, sort, gp[].raggedScroll, col, shift = shift)
+  var scrollX: ScrollPosition
+  var pickedPos = -1
+  var table: WidgetNode
+  handleEvents:
+    event Picked(e):
+      pickedPos = e.index
+    table = Table(ui, "tables/ragged", widths, rows.len, scrollX,
+                  g.raggedScroll, selected = selectedPos,
+                  visibleRows = 5, headerCell = headBody,
+                  cell = cellBody(rows, order, selectedPos, rightAlignCol = 1))
+  if pickedPos in 0 ..< order.len:
+    g.raggedRow := order[pickedPos]
+    g.note("Ragged table row: " & rows[order[pickedPos]][0])
+  table
+
+widget EmptyTableDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.emptySort
+  var widths = @[180'f32, 100]
+  let gp = addr g
+  let headBody: TableHeaderBody =
+    proc(u: var WidgetUi; col: int; shift, width: float32): WidgetNode {.closure.} =
+      var w = width
+      let titles = ["Name", "Score"]
+      result = gp[].emptySort.bound(sort):
+        sortHeader(u, childId("tables/empty", "header" & $col), titles[col],
+                   w, sort, gp[].emptyScroll, col, shift = shift)
+  var scrollX: ScrollPosition
+  Table(ui, "tables/empty", widths, 0, scrollX, g.emptyScroll,
+        visibleRows = 3, headerCell = headBody,
+        cell = proc(u: var WidgetUi; row, col: int;
+                    shift, width: float32): WidgetNode {.closure.} =
+          WidgetNode())
+
+widget TablesPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  let main = TablesMainTable(ui, g)
+  let readout = TablesReadout(ui, g)
+  let controls = TablesControls(ui, g)
+  let wide = WideTableDemo(ui, g)
+  let numeric = NumericTableDemo(ui, g)
+  let filterBar = TablesFilterBar(ui, g)
+  let filterCount = TablesFilterCount(ui, g)
+  let filtered = TablesFilteredTable(ui, g)
+  let empty = EmptyTableDemo(ui, g)
+  let ragged = RaggedTableDemo(ui, g)
+  let edgeCases = ui.gui.build:
+    row(gap = 24'px, align = AlignStart):
+      column([ui.hint("Empty: no rows handed in"), empty], gap = 4'px)
+      column([ui.hint("Ragged: short, extra and over-long cells"), ragged], gap = 4'px)
+  ui.gui.build:
+    column(gap = 10'px):
+      Section(ui, "Sort, select, scroll"):
+        main
+        readout
+        controls
+        ui.hint("Headers are integrated cells, not buttons: hover lifts them, the sorted column tints, the arrow marks direction.")
+        ui.hint("Category's header is a combobox that filters the column. Item wears its icon left, Units right; Status has an alert icon.")
+        ui.hint("Wheel over the table scrolls just the table; drag the thumb on the right too.")
+        ui.hint("Tab stops on the built rows: Enter or Space selects the focused one, accent outline and all.")
+        ui.hint("Selection is the original row index, so resorting keeps it on the same data. Picked fires only on change.")
+      Section(ui, "Horizontal scrolling, resizable columns"):
+        wide
+        ui.hint("The bottom bar (or a sideways wheel) slides smoothly through the 640px viewport, partial columns clipped at both edges.")
+        ui.hint("Drag any header's right edge to resize it; widths are caller-owned, so they survive sorting and scrolling.")
+      Section(ui, "Numeric sorting, stable ties"):
+        numeric
+        ui.hint("A pair compares as numbers when both cells parse as floats (2 < 9 < 10 < 100), else as text.")
+        ui.hint("Equal scores keep their original order in both directions: Ada (9) stays ahead of Katherine (9).")
+      Section(ui, "Filtering is the caller's job"):
+        filterBar
+        filterCount
+        filtered
+        ui.hint("The table renders exactly the rows it is handed; narrowing the inventory happens in the widget above.")
+      Section(ui, "Empty and ragged rows"):
+        edgeCases
+        ui.hint("Short rows leave the missing cells blank; cells past the last column never paint; long text clips.")
 
 widget PageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.page
+  ## one region hosts every tab's filling scroller, so its scroll state
+  ## would carry across tabs: switching pages starts at the top (snap,
+  ## no spring travel across the new document)
+  if g.shownPage != g.page.value:
+    g.shownPage = g.page.value
+    ui.gui.runtime.scrollTo(ui.gui.runtime.currentRegion(), 0'f32)
   let page = case g.page.value
     of Overview: OverviewPage(ui, g)
     of Controls: ControlsPage(ui, g)
@@ -760,8 +1492,11 @@ widget PageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     of TeamPage: TeamPageView(ui, g)
     of ScrollPage: ScrollPageView(ui, g)
     of ColorPage: ColorPageView(ui, g)
+    of Cards: CardsPage(ui, g)
+    of DialogsPage: DialogsPageView(ui, g)
+    of TablesPage: TablesPageView(ui, g)
   ui.gui.build:
-    column(grow = 1):
+    column(grow = 1, overflowY = OvAuto):
       page
 
 proc closeDialog(g: var Gallery; answer: string) =
@@ -776,12 +1511,17 @@ widget MemberEditor(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
 widget ActiveDialog(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   watches g.dialog, g.folder
   let kind = g.dialog.value
-  if kind == NoDialog: return WidgetNode()
+  if kind != NoDialog: g.shownDialog = kind
+  let shown = g.shownDialog
+  if shown == NoDialog: return WidgetNode()
+  ## watched value cleared, exit fade still running: keep rendering the
+  ## last dialog with closing = true until Modal reports DialogClosed
+  let closing = kind == NoDialog
   var body, footer: seq[WidgetNode]
   var title = ""
-  var accept, cancel, dismissed = false
+  var accept, cancel, dismissed, gone = false
   let enter = ui.input.hasKey(Enter)
-  case kind
+  case shown
   of MemberDialog:
     title = "Add team member"
     body.add MemberEditor(ui, g)
@@ -802,15 +1542,22 @@ widget ActiveDialog(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     footer.add ui.action(widgetId("dialog/accept"), "Create", accept, selected = true)
     if enter and focused(widgetId("dialog/folder")): accept = true
   of NoDialog: discard
-  if kind != AlertDialog:
+  if shown != AlertDialog:
     footer.insert(ui.action(widgetId("dialog/cancel"), "Cancel", cancel), 0)
   handleEvents:
     event DialogDismissed:
       dismissed = true
+    event DialogClosed:
+      gone = true
     discard Modal(ui, "gallery/dialog", title, body, footer,
-                  width = if kind == MemberDialog: 760'f32 else: 460'f32)
-  if accept:
-    case kind
+                  width = if shown == MemberDialog: 760'f32 else: 460'f32,
+                  closing = closing)
+  if gone:
+    g.shownDialog = NoDialog
+  elif closing:
+    discard
+  elif accept:
+    case shown
     of MemberDialog:
       var ok = false
       g.form.change(form):
@@ -825,7 +1572,7 @@ widget ActiveDialog(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     of PromptDialog: g.closeDialog("Created folder " & g.folder.value)
     of NoDialog: discard
   elif cancel or dismissed:
-    g.closeDialog(if kind == ConfirmDialog: "Kept the files" else: "Cancelled")
+    g.closeDialog(if shown == ConfirmDialog: "Kept the files" else: "Cancelled")
   WidgetNode()
 
 widget Shortcuts(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
@@ -839,8 +1586,9 @@ widget Shortcuts(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
         g.count := g.count.value - 1
         g.note("Count changed to " & $g.count.value)
       else: discard
-    if stroke.alt and stroke.kind == Letter and stroke.ch in {'1' .. '8'}:
-      g.page := Page(ord(stroke.ch) - ord('1'))
+    if stroke.alt and stroke.kind == Letter and stroke.ch in {'1' .. '9', '0'}:
+      let index = if stroke.ch == '0': 9 else: ord(stroke.ch) - ord('1')
+      if index <= ord(high(Page)): g.page := Page(index)
   WidgetNode()
 
 widget GalleryApp(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
@@ -854,6 +1602,6 @@ widget GalleryApp(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   ui.gui.build:
     column(gap = 16'px, padding = 20'px):
       Header(ui, g)
-      row(gap = 20'px, grow = 1):
+      row(gap = 20'px, grow = 1, limits = SizeLimits(min: px(0))):
         Sidebar(ui, g)
         PageView(ui, g)
