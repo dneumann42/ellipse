@@ -1,4 +1,40 @@
+# Nim / nimble build state
 nimble.develop
 nimble.paths
-nimbledeps
+nimbledeps/
 nimcache/
+.nimcache/
+
+# Build outputs: nimble tasks write here (-o:bin/...). Binaries are
+# never committed; rebuild with the matching nimble task instead.
+/bin/
+*.so
+*.out
+
+# Programs compiled without -o:bin land next to their source as
+# extensionless executables (e.g. `nim c tests/testFoo.nim`).
+/test[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*
+/test[0-9]*
+/gallery
+/tests/test*
+!/tests/*.nim
+!/tests/*.sh
+!/tests/*.md
+/tests/owl/test*
+!/tests/owl/*.nim
+!/tests/owl/*.sh
+!/tests/owl/*.md
+/src/ellipse.out
+/src/ellipse/aseprite
+/src/ellipse/asepriteTexture
+/src/ellipse/ui/runtime.out
+/src/ellipse/ui/widgets/button
+
+# Owl (the language) scratch/cache when running ellipse.owl from
+# this directory; the compiled libellipse_owl.so also lands in bin/.
+.owlcache/
+
+# Misc
+__pycache__/
+*~
+.DS_Store

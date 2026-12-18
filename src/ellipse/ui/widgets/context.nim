@@ -1,5 +1,3 @@
-## Shared state for immediate-mode controls, scoped to one UI surface.
-
 import std/[algorithm, hashes, macros, monotimes, options, tables, times, unicode]
 import bumpy, chroma
 import ../[gui, watched]
@@ -11,10 +9,7 @@ type
   WidgetNode* = LayoutNode[WidgetId]
 
   SyntaxPalette* = object
-    ## Optional per-capture syntax colors for tree editors. A zero color
-    ## means "use the built-in default" (see captureColor in treeEditor),
-    ## so themes predating this field keep working; heading/comment fall
-    ## back to the theme's accent/muted.
+    ## zero color = built-in default, so old themes keep working
     string*, number*, constant*, keyword*, property*, function*, variable*,
       typ*, comment*, heading*, punctuation*, operator*: chroma.Color
 
@@ -70,7 +65,6 @@ type
     grabX*, grabY*, grabDx*, grabDy*: float32
 
   MessageRequest* = object
-    ## One queued `messageBox` (alert, confirm, ask, prompt).
     serial*: int
     title*, message*, detail*: string
     buttons*: seq[string]
@@ -94,9 +88,7 @@ type
   IslandBody* = proc(ui: var WidgetUi): WidgetNode {.closure.}
 
   TooltipBody* = proc(ui: var WidgetUi): WidgetNode {.closure.}
-    ## Lazy tooltip contents: built only while the tooltip is shown,
-    ## so an arbitrary widget tree can live in a tip without paying
-    ## (or registering focus/hover) while it is hidden.
+    ## built only while shown — no hover/focus registered while hidden
 
   TooltipEntry* = object
     body*: TooltipBody
@@ -129,25 +121,20 @@ type
     fadeSeen: Table[WidgetId, int]
     numberValues*: Table[WidgetId, string]
     pickerHues*: Table[WidgetId, float32]
-      ## Last chromatic hue (degrees) per color picker, so raising
-      ## the saturation of a grey keeps the hue it had (see colorPicker).
+      ## last chromatic hue per picker; a grey's hue is noise, keep the old one
     pointerUsed*: bool
     tabClaimed*: bool
-      ## Set by a focused widget (e.g. the tree editor while its
-      ## completion popup is open) to keep Tab from traversing focus;
-      ## the widget clears it when it no longer claims Tab. Read in
-      ## beginWidgets, so a claim takes effect from the next frame.
+      ## focused widget claims Tab (e.g. completion open); read in
+      ## beginWidgets, so a claim only takes effect from the next frame
     menuKeysDone*: bool
     messages*: seq[MessageRequest]
     messageSerial*: int
     toasts*: seq[ToastNote]
     tips*: Table[WidgetId, TooltipEntry]
-      ## Live tooltip registrations by anchor (see widgets/tooltip).
     tipSeq*: int
       ## Registration counter, so overlapping tips resolve last-wins.
     tipDelay*: Duration
-      ## Hover delay before a tooltip shows; zero is instant. The GUI
-      ## plugin installs `defaultTipDelay` (450ms) on load.
+      ## 0 = instant; plugin installs 450ms
     routed: bool
     seen: bool
     lastTheme: WidgetTheme
@@ -182,9 +169,8 @@ proc middleHeld*(input: var TrackedInput): bool =
   input.state.middleHeld
 
 func pointerHeld*(ui: WidgetUi): bool =
-  ## The raw held state, without noting a HeldAny interest — for
-  ## checks that must not make their region re-run on every press
-  ## (tooltip suppression while dragging).
+  ## raw held, but doesn't note HeldAny — use where that interest
+  ## would rerun the region on every press (tooltip suppression)
   ui.input.state.held
 
 proc pointerReleased*(input: var TrackedInput): Option[Vec2] =
@@ -274,8 +260,7 @@ proc focused*(ui: var WidgetUi; id: WidgetId): bool =
   focused(id)
 
 proc viewport*(ui: var WidgetUi): Rect =
-  ## The window this region believes in. Inside a hosted canvas (see
-  ## SceneCanvas) that is the canvas widget's rect, not the real window.
+  ## hosted canvas: the canvas rect, not the real window
   ui.gui.runtime.note(ViewportRead)
   ui.gui.runtime.currentViewport()
 
@@ -283,15 +268,7 @@ proc flushReads*(ui: var WidgetUi) =
   for kind in ui.input.reads: ui.gui.runtime.note(kind)
   ui.input.reads = {}
 
-# ------------------------------------------------------------- animation
-#
-# Widgets drive `Animated[T]` values through these helpers: each call
-# aims the value at its target, advances it by this frame's
-# speed-scaled delta, and - while it is still moving - schedules the
-# building region for the next frame tick (`wakeNextFrame`), so an
-# animating cursor/colour/fade repaints every frame and a settled one
-# costs nothing. With animations disabled (or speed 0) values snap
-# straight to their targets.
+# moving anims wake next frame; settled ones don't. disabled = snap.
 
 proc animDt*(ui: var WidgetUi): float32 = ui.gui.animationDt()
 
@@ -299,7 +276,6 @@ proc keepAnimating*(ui: var WidgetUi) =
   ui.gui.wakeNextFrame()
 
 proc animStep*[T](ui: var WidgetUi; a: var Animated[T]; target: T): T =
-  ## One frame of `a` toward `target`; returns the current value.
   if not ui.gui.animationsEnabled():
     a.snapTo(target)
     return a.value
@@ -310,9 +286,7 @@ proc animStep*[T](ui: var WidgetUi; a: var Animated[T]; target: T): T =
 
 proc animColor*(ui: var WidgetUi; key: WidgetId; target: chroma.Color;
                 rate = 20'f32; parent = WidgetId()): chroma.Color =
-  ## `target` colour damped from wherever this key's colour is now -
-  ## the hover/focus/highlight lerp. `parent` is the owning widget,
-  ## used only to forget the entry once that widget is gone.
+  ## parent is only for pruning the entry once that widget is gone
   var entry = ui.colorAnims.getOrDefault(key)
   if not entry.anim.initialized:
     entry = AnimEntry[chroma.Color](parent: parent,
@@ -358,11 +332,9 @@ proc animRect*(ui: var WidgetUi; key: WidgetId; target: bumpy.Rect;
 
 proc fadeIn*(ui: var WidgetUi; key: WidgetId; duration = 0.18'f32;
              curve = EaseOutCubic): float32 =
-  ## 0 when `key` first appears, easing to 1 over `duration` - the
-  ## entry fade for popovers, modals and toasts. Call every frame
-  ## while the thing is shown; the entry is forgotten only after a
-  ## long stretch of frames without it, so a reappearance much
-  ## later fades in again (a settled fade never restarts).
+  ## call every frame while shown. forgotten only after a long idle
+  ## stretch, so a much-later reappearance fades again — a settled
+  ## fade must not restart on a plain re-run
   var entry = ui.floatAnims.getOrDefault(key)
   if not entry.anim.initialized:
     entry = AnimEntry[float32](anim: initAnimated(0'f32, amTween,
@@ -423,12 +395,19 @@ func hasText(input: WidgetInput): bool =
   for ev in input.keys:
     if ev.kind == Text and ev.text.len > 0: return true
 
-proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
-  ui.gui.runtime.route(RouteInput(pointer: input.pointer, pressed: input.pressed,
+func routeInputOf(input: WidgetInput; focusBefore: WidgetId): RouteInput =
+  RouteInput(pointer: input.pointer, pressed: input.pressed,
     pointerReleased: input.pointerReleased,
+    buttonPressed: if input.pressedButton != pbNone: some(input.pointer)
+                   else: input.pressed,
+    buttonReleased: if input.releasedButton != pbNone: some(input.pointer)
+                    else: input.pointerReleased,
     held: input.held or input.middleHeld, wheel: input.wheel != vec2(0, 0),
     keys: input.keys.len + input.released.len,
-    text: input.hasText, focusBefore: ui.gui.focusedId))
+    text: input.hasText, focusBefore: focusBefore)
+
+proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
+  ui.gui.runtime.route(routeInputOf(input, ui.gui.focusedId))
   ui.routed = true
 
 proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: WidgetInput) =
@@ -454,8 +433,7 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   let animFrame = ui.gui.frameIndex
   var deadFades: seq[WidgetId]
   for key, seen in ui.fadeSeen:
-    # Long window on purpose: a settled fade must survive its owner
-    # region sitting idle, or it would visibly re-fade on next run.
+    # long window on purpose: settled fade must survive an idle owner, else it visibly re-fades
     if seen < animFrame - 3600:
       deadFades.add key
   for key in deadFades:
@@ -479,11 +457,7 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   if ui.routed:
     ui.gui.runtime.routeFocus(focusBefore, ui.gui.focusedId)
   else:
-    ui.gui.runtime.route(RouteInput(pointer: input.pointer, pressed: input.pressed,
-      pointerReleased: input.pointerReleased,
-      held: input.held or input.middleHeld, wheel: input.wheel != vec2(0, 0),
-      keys: input.keys.len + input.released.len,
-      text: input.hasText, focusBefore: focusBefore))
+    ui.gui.runtime.route(routeInputOf(input, focusBefore))
   ui.routed = false
   if ui.seen and ui.theme != ui.lastTheme:
     ui.gui.invalidateAll()
@@ -515,11 +489,8 @@ proc clicked*(ui: var WidgetUi; id: WidgetId): bool =
     return true
 
 proc activated*(ui: var WidgetUi; id: WidgetId): bool =
-  ## Consults the per-frame interaction cache first: an Interactive
-  ## widget (Button) has already sampled this id via `interactionOf`
-  ## and consumed the press (`pointerUsed`), so a direct `clicked`
-  ## re-check would wrongly report false. Checking the cache keeps
-  ## `Button(...); if ui.activated(id): ...` working.
+  ## cache first: Button already consumed the press via
+  ## interactionOf, so a direct clicked re-check would miss
   if ui.interactionCache.hasKey(id):
     return ui.interactionCache[id].activated
   ui.clicked(id) or keyActivated(id)
@@ -596,15 +567,12 @@ proc textPaint*(ui: WidgetUi; label: string; size: float32; ink: chroma.Color;
     font.drawWidgetText(artist, label, bounds, size, ink))
 
 proc controlFill*(ui: var WidgetUi; id: WidgetId; selected: bool): chroma.Color =
-  ## Fill colour lerped between field/border/accent by hover and
-  ## selection, so controls tint smoothly instead of snapping.
   let target = if selected: ui.theme.accent
                elif ui.over(id, ui.input.state.pointer): ui.theme.border
                else: ui.theme.field
   ui.animColor(widgetId(id.widgetIdLabel & "/fill"), target, parent = id)
 
 proc controlBorder*(ui: var WidgetUi; id: WidgetId): chroma.Color =
-  ## Border colour lerped toward the accent while focused.
   let target = if ui.focused(id): ui.theme.accent else: ui.theme.border
   ui.animColor(widgetId(id.widgetIdLabel & "/border"), target, parent = id)
 

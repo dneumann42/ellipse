@@ -1,0 +1,710 @@
+; Ellipse raw bindings for Owl. GENERATED from ellipse/src/ellipse/owl/abi/*.nim
+; by ellipse/tools/gen_owl_abi.py - do not edit by hand.
+;
+; App code should use ellipse.Ellipse (owl/ellipse.owl), not these names
+; directly. All ellipse_* functions take the app handle first
+; (except the app-less helpers noted in ellipse.owl).
+
+native-library "ellipse_owl"
+
+export [
+    ellipse-owl-abi-version, ellipse-last-error, ellipse-clear-error
+    ellipse-app-new, ellipse-app-new-full, ellipse-app-attach-layer
+    ellipse-app-request-layer-size
+    ellipse-texture-from-rgba
+    ellipse-app-new-headless, ellipse-app-free, ellipse-app-poll
+    ellipse-app-present, ellipse-app-abort-frame, ellipse-app-should-quit
+    ellipse-app-request-quit, ellipse-app-set-title, ellipse-app-width
+    ellipse-app-height
+    ellipse-app-invalidate-all
+    ellipse-app-damage-all
+    ellipse-app-request-frame
+    ellipse-app-frame-wanted, ellipse-app-set-debug, ellipse-theme-color
+    ellipse-theme-set, ellipse-theme-set-colors
+    ellipse-system-theme-light
+    ellipse-set-clipboard, ellipse-get-clipboard, ellipse-parse-color
+    ellipse-color-r, ellipse-color-g, ellipse-color-b, ellipse-color-a
+    ellipse-text-width, ellipse-has-icon, ellipse-icon-codepoint
+    ellipse-app-data-dir
+    ellipse-container-set-gap
+    ellipse-container-set-padding
+    ellipse-container-set-justify
+    ellipse-container-set-align
+    ellipse-row-begin, ellipse-column-begin, ellipse-row-end
+    ellipse-column-end, ellipse-box-begin, ellipse-box-end, ellipse-spacer
+    ellipse-section-begin, ellipse-section-end, ellipse-toolbar-begin
+    ellipse-toolbar-end, ellipse-card-row-begin, ellipse-card-row-end
+    ellipse-card-begin
+    ellipse-card-actions-begin
+    ellipse-card-end, ellipse-dialog-begin, ellipse-footer-begin
+    ellipse-footer-end, ellipse-dialog-end, ellipse-modal-begin
+    ellipse-modal-end, ellipse-node-set-size, ellipse-node-set-grow
+    ellipse-node-set-limits, ellipse-node-set-gap, ellipse-node-set-padding
+    ellipse-node-set-justify, ellipse-node-set-align, ellipse-dismissed
+    ellipse-dismiss-reason, ellipse-string-list-new, ellipse-string-list-add
+    ellipse-string-list-count
+    ellipse-string-list-get, ellipse-string-list-free, ellipse-color-list-new
+    ellipse-color-list-add, ellipse-color-list-free, ellipse-points-new
+    ellipse-points-add, ellipse-points-free, ellipse-menu-builder-new
+    ellipse-menu-add
+    ellipse-menu-add-separator
+    ellipse-menu-submenu-begin
+    ellipse-menu-submenu-end
+    ellipse-menu-builder-free
+    ellipse-tree-builder-new, ellipse-tree-add
+    ellipse-tree-builder-free
+    ellipse-table-builder-new
+    ellipse-table-add-column, ellipse-table-begin-row, ellipse-table-set-cell
+    ellipse-table-end-row
+    ellipse-table-builder-free
+    ellipse-hovered, ellipse-activated, ellipse-focused, ellipse-clicked
+    ellipse-press-in, ellipse-press-x, ellipse-press-y, ellipse-capture
+    ellipse-capturing, ellipse-capture-x, ellipse-capture-y, ellipse-wheel-over
+    ellipse-wheel-x, ellipse-wheel-y, ellipse-pressed-button
+    ellipse-released-button, ellipse-pointer-held, ellipse-middle-held
+    ellipse-take-wheel, ellipse-pointer-x, ellipse-pointer-y
+    ellipse-key-pressed, ellipse-key-released, ellipse-take-key
+    ellipse-focus-key
+    ellipse-widget-has-bounds
+    ellipse-widget-x, ellipse-widget-y, ellipse-widget-w, ellipse-widget-h
+    ellipse-sim-pointer, ellipse-sim-press, ellipse-sim-release
+    ellipse-sim-text, ellipse-sim-key, ellipse-sim-quit, ellipse-label
+    ellipse-badge, ellipse-stat-card, ellipse-button, ellipse-icon-button
+    ellipse-icon, ellipse-text-link, ellipse-checkbox, ellipse-switch
+    ellipse-text-field, ellipse-multiline-field, ellipse-number-field
+    ellipse-int-number-field, ellipse-slider, ellipse-bool-value
+    ellipse-bool-set, ellipse-bool-changed, ellipse-text-value
+    ellipse-text-set, ellipse-text-changed, ellipse-text-committed
+    ellipse-float-value, ellipse-float-set, ellipse-float-changed
+    ellipse-int-value, ellipse-int-set, ellipse-int-changed
+    ellipse-picked-index, ellipse-picked, ellipse-scroll-begin
+    ellipse-scroll-end, ellipse-canvas-begin, ellipse-canvas-end
+    ellipse-scroll-offset, ellipse-scroll-set, ellipse-combo-box
+    ellipse-multi-select, ellipse-selection-value, ellipse-selection-set
+    ellipse-palette-new, ellipse-palette-pico8, ellipse-palette-add
+    ellipse-palette-count, ellipse-palette-get, ellipse-palette-name
+    ellipse-palette-set-name, ellipse-palette-free, ellipse-palette-parse
+    ellipse-palette-format, ellipse-palette-save, ellipse-palette-load
+    ellipse-color-picker, ellipse-color-value, ellipse-color-set
+    ellipse-color-changed, ellipse-tab-strip, ellipse-tabbed-begin
+    ellipse-tabbed-end, ellipse-tree
+    ellipse-tree-state-expanded
+    ellipse-tree-state-expand
+    ellipse-tree-state-collapse
+    ellipse-tree-selected
+    ellipse-tree-set-selected
+    ellipse-tree-expanded-count
+    ellipse-tree-expanded-at, ellipse-tree-pick-id, ellipse-tree-pick-label
+    ellipse-tree-reordered, ellipse-tree-reorder-id
+    ellipse-tree-reorder-from
+    ellipse-tree-reorder-to, ellipse-data-table, ellipse-table-selected
+    ellipse-table-set-selected
+    ellipse-table-sort-column
+    ellipse-table-sort-active
+    ellipse-table-sort-descending
+    ellipse-table-set-sort, ellipse-scroll-panel, ellipse-scroll-track
+    ellipse-labeled, ellipse-menu, ellipse-menu-tree, ellipse-menu-picked
+    ellipse-menu-pick, ellipse-popover, ellipse-tooltip, ellipse-tooltip-rows
+    ellipse-tip-begin, ellipse-tip-end, ellipse-toast, ellipse-message-box
+    ellipse-message-poll, ellipse-message-answer, ellipse-message-text
+    ellipse-open-file, ellipse-save-file, ellipse-open-folder
+    ellipse-file-dialog-poll
+    ellipse-file-dialog-count
+    ellipse-file-dialog-path
+    ellipse-file-dialog-filter
+    ellipse-file-dialog-outcome
+    ellipse-file-dialog-message
+    ellipse-tree-editor-new, ellipse-tree-editor-text
+    ellipse-tree-editor-set-text
+    ellipse-tree-editor-free, ellipse-tree-editor
+    ellipse-tree-editor-rejected
+    ellipse-texture-load, ellipse-texture-free, ellipse-draw-fill
+    ellipse-draw-rect, ellipse-draw-outline, ellipse-draw-ellipse
+    ellipse-draw-arc, ellipse-draw-line, ellipse-draw-triangle
+    ellipse-draw-polygon, ellipse-draw-shadow, ellipse-draw-text
+    ellipse-draw-texture, ellipse-draw-icon
+]
+
+bind ellipse-owl-abi-version ["libellipse_owl.so" "ellipse_owl_abi_version"] \
+    () -> int
+bind ellipse-last-error ["libellipse_owl.so" "ellipse_last_error"] (app ptr) \
+    -> text
+bind ellipse-clear-error ["libellipse_owl.so" "ellipse_clear_error"] \
+    (app ptr) -> none
+bind ellipse-app-new ["libellipse_owl.so" "ellipse_app_new"] \
+    (app-id cstr title cstr width int height int flags int) -> ptr
+bind ellipse-app-new-full ["libellipse_owl.so" "ellipse_app_new_full"] (
+    app-id cstr title cstr width int height int layer-enabled int edge int
+    level int thickness int length int exclusive int margin-start int
+    margin-end int anchor-end int keyboard int namespace cstr output cstr
+    transparent int primary-font cstr icon-font cstr bold-font cstr
+    defer-attach int
+) -> ptr
+bind ellipse-app-attach-layer \
+    ["libellipse_owl.so" "ellipse_app_attach_layer"] (app ptr) -> int
+bind ellipse-app-request-layer-size \
+    ["libellipse_owl.so" "ellipse_app_request_layer_size"] \
+    (app ptr width int height int) -> int
+bind ellipse-texture-from-rgba \
+    ["libellipse_owl.so" "ellipse_texture_from_rgba"] \
+    (app ptr width int height int data ptr count long) -> ptr
+bind ellipse-app-new-headless \
+    ["libellipse_owl.so" "ellipse_app_new_headless"] \
+    (title cstr width int height int) -> ptr
+bind ellipse-app-free ["libellipse_owl.so" "ellipse_app_free"] (app ptr) -> \
+    none
+bind ellipse-app-poll ["libellipse_owl.so" "ellipse_app_poll"] \
+    (app ptr timeout-ms int) -> int
+bind ellipse-app-present ["libellipse_owl.so" "ellipse_app_present"] \
+    (app ptr) -> int
+bind ellipse-app-abort-frame ["libellipse_owl.so" "ellipse_app_abort_frame"] \
+    (app ptr) -> int
+bind ellipse-app-should-quit ["libellipse_owl.so" "ellipse_app_should_quit"] \
+    (app ptr) -> int
+bind ellipse-app-request-quit \
+    ["libellipse_owl.so" "ellipse_app_request_quit"] (app ptr) -> none
+bind ellipse-app-set-title ["libellipse_owl.so" "ellipse_app_set_title"] \
+    (app ptr title cstr) -> none
+bind ellipse-app-width ["libellipse_owl.so" "ellipse_app_width"] (app ptr) -> \
+    float
+bind ellipse-app-height ["libellipse_owl.so" "ellipse_app_height"] (app ptr) \
+    -> float
+bind ellipse-app-invalidate-all \
+    ["libellipse_owl.so" "ellipse_app_invalidate_all"] (app ptr) -> none
+bind ellipse-app-damage-all ["libellipse_owl.so" "ellipse_app_damage_all"] \
+    (app ptr) -> none
+bind ellipse-app-request-frame \
+    ["libellipse_owl.so" "ellipse_app_request_frame"] (app ptr) -> none
+bind ellipse-app-frame-wanted \
+    ["libellipse_owl.so" "ellipse_app_frame_wanted"] (app ptr) -> int
+bind ellipse-app-set-debug ["libellipse_owl.so" "ellipse_app_set_debug"] \
+    (app ptr on int) -> none
+bind ellipse-theme-color ["libellipse_owl.so" "ellipse_theme_color"] \
+    (app ptr field int) -> uint
+bind ellipse-theme-set ["libellipse_owl.so" "ellipse_theme_set"] \
+    (app ptr mode int) -> none
+bind ellipse-theme-set-colors \
+    ["libellipse_owl.so" "ellipse_theme_set_colors"] (app ptr background uint
+        panel uint field uint border uint text uint muted uint accent uint
+        on-accent uint danger uint) -> none
+bind ellipse-system-theme-light \
+    ["libellipse_owl.so" "ellipse_system_theme_light"] () -> int
+bind ellipse-set-clipboard ["libellipse_owl.so" "ellipse_set_clipboard"] \
+    (text cstr) -> int
+bind ellipse-get-clipboard ["libellipse_owl.so" "ellipse_get_clipboard"] () \
+    -> text
+bind ellipse-parse-color ["libellipse_owl.so" "ellipse_parse_color"] \
+    (text cstr) -> uint
+bind ellipse-color-r ["libellipse_owl.so" "ellipse_color_r"] (packed uint) -> \
+    int
+bind ellipse-color-g ["libellipse_owl.so" "ellipse_color_g"] (packed uint) -> \
+    int
+bind ellipse-color-b ["libellipse_owl.so" "ellipse_color_b"] (packed uint) -> \
+    int
+bind ellipse-color-a ["libellipse_owl.so" "ellipse_color_a"] (packed uint) -> \
+    int
+bind ellipse-text-width ["libellipse_owl.so" "ellipse_text_width"] \
+    (app ptr text cstr size float) -> float
+bind ellipse-has-icon ["libellipse_owl.so" "ellipse_has_icon"] (name cstr) -> \
+    int
+bind ellipse-icon-codepoint ["libellipse_owl.so" "ellipse_icon_codepoint"] \
+    (name cstr) -> int
+bind ellipse-app-data-dir ["libellipse_owl.so" "ellipse_app_data_dir"] \
+    (app-id cstr) -> text
+bind ellipse-container-set-gap \
+    ["libellipse_owl.so" "ellipse_container_set_gap"] \
+    (app ptr unit int amount float) -> none
+bind ellipse-container-set-padding \
+    ["libellipse_owl.so" "ellipse_container_set_padding"] (app ptr left-u int
+        left-a float top-u int top-a float right-u int right-a float bottom-u
+        int bottom-a float) -> none
+bind ellipse-container-set-justify \
+    ["libellipse_owl.so" "ellipse_container_set_justify"] \
+    (app ptr justify int) -> none
+bind ellipse-container-set-align \
+    ["libellipse_owl.so" "ellipse_container_set_align"] (app ptr align int) \
+    -> none
+bind ellipse-row-begin ["libellipse_owl.so" "ellipse_row_begin"] (app ptr gap-u
+    int gap-a float justify int align int width-u int width-a float height-u
+    int height-a float) -> int
+bind ellipse-column-begin ["libellipse_owl.so" "ellipse_column_begin"] (app ptr
+    gap-u int gap-a float justify int align int width-u int width-a float
+    height-u int height-a float) -> int
+bind ellipse-row-end ["libellipse_owl.so" "ellipse_row_end"] (app ptr) -> ptr
+bind ellipse-column-end ["libellipse_owl.so" "ellipse_column_end"] (app ptr) \
+    -> ptr
+bind ellipse-box-begin ["libellipse_owl.so" "ellipse_box_begin"] \
+    (app ptr key cstr width-u int width-a float height-u int height-a float) \
+    -> ptr
+bind ellipse-box-end ["libellipse_owl.so" "ellipse_box_end"] (app ptr) -> ptr
+bind ellipse-spacer ["libellipse_owl.so" "ellipse_spacer"] \
+    (app ptr width-u int width-a float height-u int height-a float) -> ptr
+bind ellipse-section-begin ["libellipse_owl.so" "ellipse_section_begin"] \
+    (app ptr title cstr) -> int
+bind ellipse-section-end ["libellipse_owl.so" "ellipse_section_end"] \
+    (app ptr) -> ptr
+bind ellipse-toolbar-begin ["libellipse_owl.so" "ellipse_toolbar_begin"] \
+    (app ptr align int) -> int
+bind ellipse-toolbar-end ["libellipse_owl.so" "ellipse_toolbar_end"] \
+    (app ptr) -> ptr
+bind ellipse-card-row-begin ["libellipse_owl.so" "ellipse_card_row_begin"] \
+    (app ptr) -> int
+bind ellipse-card-row-end ["libellipse_owl.so" "ellipse_card_row_end"] \
+    (app ptr) -> ptr
+bind ellipse-card-begin ["libellipse_owl.so" "ellipse_card_begin"] \
+    (app ptr title cstr) -> int
+bind ellipse-card-actions-begin \
+    ["libellipse_owl.so" "ellipse_card_actions_begin"] (app ptr) -> int
+bind ellipse-card-end ["libellipse_owl.so" "ellipse_card_end"] (app ptr) -> ptr
+bind ellipse-dialog-begin ["libellipse_owl.so" "ellipse_dialog_begin"] \
+    (app ptr title cstr) -> int
+bind ellipse-footer-begin ["libellipse_owl.so" "ellipse_footer_begin"] \
+    (app ptr) -> int
+bind ellipse-footer-end ["libellipse_owl.so" "ellipse_footer_end"] (app ptr) \
+    -> int
+bind ellipse-dialog-end ["libellipse_owl.so" "ellipse_dialog_end"] (app ptr) \
+    -> ptr
+bind ellipse-modal-begin ["libellipse_owl.so" "ellipse_modal_begin"] (app ptr
+    key cstr title cstr width float dismissable int header-flags int) -> int
+bind ellipse-modal-end ["libellipse_owl.so" "ellipse_modal_end"] (app ptr) -> \
+    int
+bind ellipse-node-set-size ["libellipse_owl.so" "ellipse_node_set_size"] \
+    (app ptr node ptr width-u int width-a float height-u int height-a float) \
+    -> none
+bind ellipse-node-set-grow ["libellipse_owl.so" "ellipse_node_set_grow"] \
+    (app ptr node ptr grow float shrink float) -> none
+bind ellipse-node-set-limits ["libellipse_owl.so" "ellipse_node_set_limits"] \
+    (app ptr node ptr min-u int min-a float max-u int max-a float) -> none
+bind ellipse-node-set-gap ["libellipse_owl.so" "ellipse_node_set_gap"] \
+    (app ptr node ptr unit int amount float) -> none
+bind ellipse-node-set-padding \
+    ["libellipse_owl.so" "ellipse_node_set_padding"] (app ptr node ptr left-u
+        int left-a float top-u int top-a float right-u int right-a float
+        bottom-u int bottom-a float) -> none
+bind ellipse-node-set-justify \
+    ["libellipse_owl.so" "ellipse_node_set_justify"] \
+    (app ptr node ptr justify int) -> none
+bind ellipse-node-set-align ["libellipse_owl.so" "ellipse_node_set_align"] \
+    (app ptr node ptr align int) -> none
+bind ellipse-dismissed ["libellipse_owl.so" "ellipse_dismissed"] \
+    (app ptr key cstr) -> int
+bind ellipse-dismiss-reason ["libellipse_owl.so" "ellipse_dismiss_reason"] \
+    (app ptr key cstr) -> text
+bind ellipse-string-list-new ["libellipse_owl.so" "ellipse_string_list_new"] \
+    (app ptr) -> ptr
+bind ellipse-string-list-add ["libellipse_owl.so" "ellipse_string_list_add"] \
+    (app ptr b ptr text cstr) -> none
+bind ellipse-string-list-count \
+    ["libellipse_owl.so" "ellipse_string_list_count"] (app ptr b ptr) -> long
+bind ellipse-string-list-get ["libellipse_owl.so" "ellipse_string_list_get"] \
+    (app ptr b ptr index long) -> text
+bind ellipse-string-list-free \
+    ["libellipse_owl.so" "ellipse_string_list_free"] (app ptr b ptr) -> none
+bind ellipse-color-list-new ["libellipse_owl.so" "ellipse_color_list_new"] \
+    (app ptr) -> ptr
+bind ellipse-color-list-add ["libellipse_owl.so" "ellipse_color_list_add"] \
+    (app ptr b ptr packed uint) -> none
+bind ellipse-color-list-free ["libellipse_owl.so" "ellipse_color_list_free"] \
+    (app ptr b ptr) -> none
+bind ellipse-points-new ["libellipse_owl.so" "ellipse_points_new"] (app ptr) \
+    -> ptr
+bind ellipse-points-add ["libellipse_owl.so" "ellipse_points_add"] \
+    (app ptr b ptr x float y float) -> none
+bind ellipse-points-free ["libellipse_owl.so" "ellipse_points_free"] \
+    (app ptr b ptr) -> none
+bind ellipse-menu-builder-new \
+    ["libellipse_owl.so" "ellipse_menu_builder_new"] (app ptr) -> ptr
+bind ellipse-menu-add ["libellipse_owl.so" "ellipse_menu_add"] \
+    (app ptr b ptr label cstr shortcut cstr enabled int) -> none
+bind ellipse-menu-add-separator \
+    ["libellipse_owl.so" "ellipse_menu_add_separator"] (app ptr b ptr) -> none
+bind ellipse-menu-submenu-begin \
+    ["libellipse_owl.so" "ellipse_menu_submenu_begin"] \
+    (app ptr b ptr label cstr shortcut cstr enabled int) -> none
+bind ellipse-menu-submenu-end \
+    ["libellipse_owl.so" "ellipse_menu_submenu_end"] (app ptr b ptr) -> none
+bind ellipse-menu-builder-free \
+    ["libellipse_owl.so" "ellipse_menu_builder_free"] (app ptr b ptr) -> none
+bind ellipse-tree-builder-new \
+    ["libellipse_owl.so" "ellipse_tree_builder_new"] (app ptr) -> ptr
+bind ellipse-tree-add ["libellipse_owl.so" "ellipse_tree_add"] \
+    (app ptr b ptr id cstr label cstr tip cstr depth long) -> none
+bind ellipse-tree-builder-free \
+    ["libellipse_owl.so" "ellipse_tree_builder_free"] (app ptr b ptr) -> none
+bind ellipse-table-builder-new \
+    ["libellipse_owl.so" "ellipse_table_builder_new"] (app ptr) -> ptr
+bind ellipse-table-add-column \
+    ["libellipse_owl.so" "ellipse_table_add_column"] \
+    (app ptr b ptr title cstr width float sortable int) -> none
+bind ellipse-table-begin-row ["libellipse_owl.so" "ellipse_table_begin_row"] \
+    (app ptr b ptr) -> none
+bind ellipse-table-set-cell ["libellipse_owl.so" "ellipse_table_set_cell"] \
+    (app ptr b ptr col long text cstr) -> none
+bind ellipse-table-end-row ["libellipse_owl.so" "ellipse_table_end_row"] \
+    (app ptr b ptr) -> none
+bind ellipse-table-builder-free \
+    ["libellipse_owl.so" "ellipse_table_builder_free"] (app ptr b ptr) -> none
+bind ellipse-hovered ["libellipse_owl.so" "ellipse_hovered"] \
+    (app ptr key cstr) -> int
+bind ellipse-activated ["libellipse_owl.so" "ellipse_activated"] \
+    (app ptr key cstr) -> int
+bind ellipse-focused ["libellipse_owl.so" "ellipse_focused"] \
+    (app ptr key cstr) -> int
+bind ellipse-clicked ["libellipse_owl.so" "ellipse_clicked"] \
+    (app ptr key cstr) -> int
+bind ellipse-press-in ["libellipse_owl.so" "ellipse_press_in"] \
+    (app ptr key cstr) -> int
+bind ellipse-press-x ["libellipse_owl.so" "ellipse_press_x"] (app ptr) -> float
+bind ellipse-press-y ["libellipse_owl.so" "ellipse_press_y"] (app ptr) -> float
+bind ellipse-capture ["libellipse_owl.so" "ellipse_capture"] \
+    (app ptr key cstr) -> none
+bind ellipse-capturing ["libellipse_owl.so" "ellipse_capturing"] \
+    (app ptr key cstr) -> int
+bind ellipse-capture-x ["libellipse_owl.so" "ellipse_capture_x"] (app ptr) -> \
+    float
+bind ellipse-capture-y ["libellipse_owl.so" "ellipse_capture_y"] (app ptr) -> \
+    float
+bind ellipse-wheel-over ["libellipse_owl.so" "ellipse_wheel_over"] \
+    (app ptr key cstr) -> int
+bind ellipse-wheel-x ["libellipse_owl.so" "ellipse_wheel_x"] (app ptr) -> float
+bind ellipse-wheel-y ["libellipse_owl.so" "ellipse_wheel_y"] (app ptr) -> float
+bind ellipse-pressed-button ["libellipse_owl.so" "ellipse_pressed_button"] \
+    (app ptr) -> int
+bind ellipse-released-button ["libellipse_owl.so" "ellipse_released_button"] \
+    (app ptr) -> int
+bind ellipse-pointer-held ["libellipse_owl.so" "ellipse_pointer_held"] \
+    (app ptr) -> int
+bind ellipse-middle-held ["libellipse_owl.so" "ellipse_middle_held"] \
+    (app ptr) -> int
+bind ellipse-take-wheel ["libellipse_owl.so" "ellipse_take_wheel"] (app ptr) \
+    -> int
+bind ellipse-pointer-x ["libellipse_owl.so" "ellipse_pointer_x"] (app ptr) -> \
+    float
+bind ellipse-pointer-y ["libellipse_owl.so" "ellipse_pointer_y"] (app ptr) -> \
+    float
+bind ellipse-key-pressed ["libellipse_owl.so" "ellipse_key_pressed"] \
+    (app ptr chord cstr) -> int
+bind ellipse-key-released ["libellipse_owl.so" "ellipse_key_released"] \
+    (app ptr chord cstr) -> int
+bind ellipse-take-key ["libellipse_owl.so" "ellipse_take_key"] \
+    (app ptr name cstr) -> int
+bind ellipse-focus-key ["libellipse_owl.so" "ellipse_focus_key"] \
+    (app ptr key cstr) -> int
+bind ellipse-widget-has-bounds \
+    ["libellipse_owl.so" "ellipse_widget_has_bounds"] (app ptr key cstr) -> int
+bind ellipse-widget-x ["libellipse_owl.so" "ellipse_widget_x"] \
+    (app ptr key cstr) -> float
+bind ellipse-widget-y ["libellipse_owl.so" "ellipse_widget_y"] \
+    (app ptr key cstr) -> float
+bind ellipse-widget-w ["libellipse_owl.so" "ellipse_widget_w"] \
+    (app ptr key cstr) -> float
+bind ellipse-widget-h ["libellipse_owl.so" "ellipse_widget_h"] \
+    (app ptr key cstr) -> float
+bind ellipse-sim-pointer ["libellipse_owl.so" "ellipse_sim_pointer"] \
+    (app ptr x float y float) -> none
+bind ellipse-sim-press ["libellipse_owl.so" "ellipse_sim_press"] \
+    (app ptr x float y float) -> none
+bind ellipse-sim-release ["libellipse_owl.so" "ellipse_sim_release"] \
+    (app ptr x float y float) -> none
+bind ellipse-sim-text ["libellipse_owl.so" "ellipse_sim_text"] \
+    (app ptr text cstr) -> none
+bind ellipse-sim-key ["libellipse_owl.so" "ellipse_sim_key"] \
+    (app ptr name cstr) -> none
+bind ellipse-sim-quit ["libellipse_owl.so" "ellipse_sim_quit"] (app ptr) -> \
+    none
+bind ellipse-label ["libellipse_owl.so" "ellipse_label"] \
+    (app ptr key cstr text cstr size float height float muted int) -> ptr
+bind ellipse-badge ["libellipse_owl.so" "ellipse_badge"] \
+    (app ptr key cstr text cstr) -> ptr
+bind ellipse-stat-card ["libellipse_owl.so" "ellipse_stat_card"] \
+    (app ptr key cstr label cstr value cstr hint cstr) -> ptr
+bind ellipse-button ["libellipse_owl.so" "ellipse_button"] (app ptr key cstr
+    label cstr selected int enabled int width-u int width-a float height-u int
+    height-a float) -> ptr
+bind ellipse-icon-button ["libellipse_owl.so" "ellipse_icon_button"] \
+    (app ptr key cstr codepoint int selected int enabled int padding float) \
+    -> ptr
+bind ellipse-icon ["libellipse_owl.so" "ellipse_icon"] \
+    (app ptr key cstr codepoint int size float muted int) -> ptr
+bind ellipse-text-link ["libellipse_owl.so" "ellipse_text_link"] \
+    (app ptr key cstr label cstr) -> ptr
+bind ellipse-checkbox ["libellipse_owl.so" "ellipse_checkbox"] \
+    (app ptr key cstr label cstr value int) -> ptr
+bind ellipse-switch ["libellipse_owl.so" "ellipse_switch"] \
+    (app ptr key cstr label cstr value int) -> ptr
+bind ellipse-text-field ["libellipse_owl.so" "ellipse_text_field"] \
+    (app ptr key cstr value cstr placeholder cstr width float) -> ptr
+bind ellipse-multiline-field ["libellipse_owl.so" "ellipse_multiline_field"] (
+    app ptr key cstr value cstr placeholder cstr width float rows int max-lines
+    int grow float
+) -> ptr
+bind ellipse-number-field ["libellipse_owl.so" "ellipse_number_field"] (app ptr
+    key cstr value double step double minimum double maximum double decimals
+    int width float stepper int) -> ptr
+bind ellipse-int-number-field \
+    ["libellipse_owl.so" "ellipse_int_number_field"] \
+    (app ptr key cstr value long step long minimum long maximum long) -> ptr
+bind ellipse-slider ["libellipse_owl.so" "ellipse_slider"] (app ptr key cstr
+    value double minimum double maximum double step double width float enabled
+    int stops ptr) -> ptr
+bind ellipse-bool-value ["libellipse_owl.so" "ellipse_bool_value"] \
+    (app ptr key cstr) -> int
+bind ellipse-bool-set ["libellipse_owl.so" "ellipse_bool_set"] \
+    (app ptr key cstr value int) -> none
+bind ellipse-bool-changed ["libellipse_owl.so" "ellipse_bool_changed"] \
+    (app ptr key cstr) -> int
+bind ellipse-text-value ["libellipse_owl.so" "ellipse_text_value"] \
+    (app ptr key cstr) -> text
+bind ellipse-text-set ["libellipse_owl.so" "ellipse_text_set"] \
+    (app ptr key cstr value cstr) -> none
+bind ellipse-text-changed ["libellipse_owl.so" "ellipse_text_changed"] \
+    (app ptr key cstr) -> int
+bind ellipse-text-committed ["libellipse_owl.so" "ellipse_text_committed"] \
+    (app ptr key cstr) -> int
+bind ellipse-float-value ["libellipse_owl.so" "ellipse_float_value"] \
+    (app ptr key cstr) -> double
+bind ellipse-float-set ["libellipse_owl.so" "ellipse_float_set"] \
+    (app ptr key cstr value double) -> none
+bind ellipse-float-changed ["libellipse_owl.so" "ellipse_float_changed"] \
+    (app ptr key cstr) -> int
+bind ellipse-int-value ["libellipse_owl.so" "ellipse_int_value"] \
+    (app ptr key cstr) -> long
+bind ellipse-int-set ["libellipse_owl.so" "ellipse_int_set"] \
+    (app ptr key cstr value long) -> none
+bind ellipse-int-changed ["libellipse_owl.so" "ellipse_int_changed"] \
+    (app ptr key cstr) -> int
+bind ellipse-picked-index ["libellipse_owl.so" "ellipse_picked_index"] \
+    (app ptr key cstr) -> long
+bind ellipse-picked ["libellipse_owl.so" "ellipse_picked"] (app ptr key cstr) \
+    -> int
+bind ellipse-scroll-begin ["libellipse_owl.so" "ellipse_scroll_begin"] \
+    (app ptr key cstr width float height float) -> int
+bind ellipse-scroll-end ["libellipse_owl.so" "ellipse_scroll_end"] (app ptr) \
+    -> ptr
+bind ellipse-canvas-begin ["libellipse_owl.so" "ellipse_canvas_begin"] (app ptr
+    key cstr width-u int width-a float height-u int height-a float grow float
+    backdrop int) -> int
+bind ellipse-canvas-end ["libellipse_owl.so" "ellipse_canvas_end"] (app ptr) \
+    -> ptr
+bind ellipse-scroll-offset ["libellipse_owl.so" "ellipse_scroll_offset"] \
+    (app ptr key cstr) -> float
+bind ellipse-scroll-set ["libellipse_owl.so" "ellipse_scroll_set"] \
+    (app ptr key cstr offset float) -> none
+bind ellipse-combo-box ["libellipse_owl.so" "ellipse_combo_box"] (app ptr key
+    cstr labels-b ptr value long placeholder cstr width float height-u int
+    height-a float) -> ptr
+bind ellipse-multi-select ["libellipse_owl.so" "ellipse_multi_select"] (app ptr
+    key cstr labels-b ptr selection size placeholder cstr width float) -> ptr
+bind ellipse-selection-value ["libellipse_owl.so" "ellipse_selection_value"] \
+    (app ptr key cstr) -> size
+bind ellipse-selection-set ["libellipse_owl.so" "ellipse_selection_set"] \
+    (app ptr key cstr mask size) -> none
+bind ellipse-palette-new ["libellipse_owl.so" "ellipse_palette_new"] \
+    (app ptr) -> ptr
+bind ellipse-palette-pico8 ["libellipse_owl.so" "ellipse_palette_pico8"] \
+    (app ptr) -> ptr
+bind ellipse-palette-add ["libellipse_owl.so" "ellipse_palette_add"] \
+    (app ptr p ptr packed uint) -> int
+bind ellipse-palette-count ["libellipse_owl.so" "ellipse_palette_count"] \
+    (app ptr p ptr) -> long
+bind ellipse-palette-get ["libellipse_owl.so" "ellipse_palette_get"] \
+    (app ptr p ptr index long) -> uint
+bind ellipse-palette-name ["libellipse_owl.so" "ellipse_palette_name"] \
+    (app ptr p ptr) -> text
+bind ellipse-palette-set-name \
+    ["libellipse_owl.so" "ellipse_palette_set_name"] \
+    (app ptr p ptr name cstr) -> none
+bind ellipse-palette-free ["libellipse_owl.so" "ellipse_palette_free"] \
+    (app ptr p ptr) -> none
+bind ellipse-palette-parse ["libellipse_owl.so" "ellipse_palette_parse"] \
+    (app ptr text cstr) -> ptr
+bind ellipse-palette-format ["libellipse_owl.so" "ellipse_palette_format"] \
+    (app ptr p ptr) -> text
+bind ellipse-palette-save ["libellipse_owl.so" "ellipse_palette_save"] \
+    (app ptr p ptr path cstr) -> text
+bind ellipse-palette-load ["libellipse_owl.so" "ellipse_palette_load"] \
+    (app ptr path cstr) -> ptr
+bind ellipse-color-picker ["libellipse_owl.so" "ellipse_color_picker"] (app ptr
+    key cstr color-packed uint palette ptr picker-width float show-alpha int
+    show-numbers int) -> ptr
+bind ellipse-color-value ["libellipse_owl.so" "ellipse_color_value"] \
+    (app ptr key cstr) -> uint
+bind ellipse-color-set ["libellipse_owl.so" "ellipse_color_set"] \
+    (app ptr key cstr packed uint) -> none
+bind ellipse-color-changed ["libellipse_owl.so" "ellipse_color_changed"] \
+    (app ptr key cstr) -> int
+bind ellipse-tab-strip ["libellipse_owl.so" "ellipse_tab_strip"] \
+    (app ptr key cstr tabs-b ptr value long) -> ptr
+bind ellipse-tabbed-begin ["libellipse_owl.so" "ellipse_tabbed_begin"] \
+    (app ptr key cstr tabs-b ptr selected long) -> int
+bind ellipse-tabbed-end ["libellipse_owl.so" "ellipse_tabbed_end"] (app ptr) \
+    -> ptr
+bind ellipse-tree ["libellipse_owl.so" "ellipse_tree"] \
+    (app ptr key cstr items-b ptr visible-rows int width float) -> ptr
+bind ellipse-tree-state-expanded \
+    ["libellipse_owl.so" "ellipse_tree_state_expanded"] \
+    (app ptr key cstr node-id cstr) -> int
+bind ellipse-tree-state-expand \
+    ["libellipse_owl.so" "ellipse_tree_state_expand"] \
+    (app ptr key cstr node-id cstr) -> none
+bind ellipse-tree-state-collapse \
+    ["libellipse_owl.so" "ellipse_tree_state_collapse"] \
+    (app ptr key cstr node-id cstr) -> none
+bind ellipse-tree-selected ["libellipse_owl.so" "ellipse_tree_selected"] \
+    (app ptr key cstr) -> text
+bind ellipse-tree-set-selected \
+    ["libellipse_owl.so" "ellipse_tree_set_selected"] \
+    (app ptr key cstr node-id cstr) -> none
+bind ellipse-tree-expanded-count \
+    ["libellipse_owl.so" "ellipse_tree_expanded_count"] (app ptr key cstr) -> \
+    long
+bind ellipse-tree-expanded-at \
+    ["libellipse_owl.so" "ellipse_tree_expanded_at"] \
+    (app ptr key cstr index long) -> text
+bind ellipse-tree-pick-id ["libellipse_owl.so" "ellipse_tree_pick_id"] \
+    (app ptr key cstr) -> text
+bind ellipse-tree-pick-label ["libellipse_owl.so" "ellipse_tree_pick_label"] \
+    (app ptr key cstr) -> text
+bind ellipse-tree-reordered ["libellipse_owl.so" "ellipse_tree_reordered"] \
+    (app ptr key cstr) -> int
+bind ellipse-tree-reorder-id ["libellipse_owl.so" "ellipse_tree_reorder_id"] \
+    (app ptr key cstr) -> text
+bind ellipse-tree-reorder-from \
+    ["libellipse_owl.so" "ellipse_tree_reorder_from"] (app ptr key cstr) -> \
+    long
+bind ellipse-tree-reorder-to ["libellipse_owl.so" "ellipse_tree_reorder_to"] \
+    (app ptr key cstr) -> long
+bind ellipse-data-table ["libellipse_owl.so" "ellipse_data_table"] \
+    (app ptr key cstr table-b ptr visible-rows int) -> ptr
+bind ellipse-table-selected ["libellipse_owl.so" "ellipse_table_selected"] \
+    (app ptr key cstr) -> long
+bind ellipse-table-set-selected \
+    ["libellipse_owl.so" "ellipse_table_set_selected"] \
+    (app ptr key cstr value long) -> none
+bind ellipse-table-sort-column \
+    ["libellipse_owl.so" "ellipse_table_sort_column"] (app ptr key cstr) -> \
+    long
+bind ellipse-table-sort-active \
+    ["libellipse_owl.so" "ellipse_table_sort_active"] (app ptr key cstr) -> int
+bind ellipse-table-sort-descending \
+    ["libellipse_owl.so" "ellipse_table_sort_descending"] (app ptr key cstr) \
+    -> int
+bind ellipse-table-set-sort ["libellipse_owl.so" "ellipse_table_set_sort"] \
+    (app ptr key cstr column long active int descending int) -> none
+bind ellipse-scroll-panel ["libellipse_owl.so" "ellipse_scroll_panel"] \
+    (app ptr key cstr items-b ptr visible int horizontal int) -> ptr
+bind ellipse-scroll-track ["libellipse_owl.so" "ellipse_scroll_track"] \
+    (app ptr key cstr height float step float) -> ptr
+bind ellipse-labeled ["libellipse_owl.so" "ellipse_labeled"] \
+    (app ptr label cstr control ptr) -> ptr
+bind ellipse-menu ["libellipse_owl.so" "ellipse_menu"] \
+    (app ptr key cstr title cstr labels-b ptr height-u int height-a float) -> \
+    ptr
+bind ellipse-menu-tree ["libellipse_owl.so" "ellipse_menu_tree"] \
+    (app ptr key cstr title cstr menu-b ptr height-u int height-a float) -> ptr
+bind ellipse-menu-picked ["libellipse_owl.so" "ellipse_menu_picked"] \
+    (app ptr key cstr) -> int
+bind ellipse-menu-pick ["libellipse_owl.so" "ellipse_menu_pick"] \
+    (app ptr key cstr) -> text
+bind ellipse-popover ["libellipse_owl.so" "ellipse_popover"] (app ptr key cstr
+    anchor cstr content ptr offset-y float z int padding float pass-through
+    int) -> int
+bind ellipse-tooltip ["libellipse_owl.so" "ellipse_tooltip"] \
+    (app ptr key cstr text cstr shortcut cstr) -> int
+bind ellipse-tooltip-rows ["libellipse_owl.so" "ellipse_tooltip_rows"] \
+    (app ptr key cstr title cstr rows-b ptr) -> int
+bind ellipse-tip-begin ["libellipse_owl.so" "ellipse_tip_begin"] \
+    (app ptr key cstr) -> int
+bind ellipse-tip-end ["libellipse_owl.so" "ellipse_tip_end"] (app ptr) -> int
+bind ellipse-toast ["libellipse_owl.so" "ellipse_toast"] \
+    (app ptr message cstr seconds float) -> int
+bind ellipse-message-box ["libellipse_owl.so" "ellipse_message_box"] (app ptr
+    message cstr buttons-b ptr title cstr detail cstr default-idx long
+    cancel-idx long input int text cstr placeholder cstr) -> long
+bind ellipse-message-poll ["libellipse_owl.so" "ellipse_message_poll"] \
+    (app ptr serial long) -> int
+bind ellipse-message-answer ["libellipse_owl.so" "ellipse_message_answer"] \
+    (app ptr) -> long
+bind ellipse-message-text ["libellipse_owl.so" "ellipse_message_text"] \
+    (app ptr) -> text
+bind ellipse-open-file ["libellipse_owl.so" "ellipse_open_file"] \
+    (app ptr filters-b ptr default-location cstr allow-many int) -> int
+bind ellipse-save-file ["libellipse_owl.so" "ellipse_save_file"] \
+    (app ptr filters-b ptr default-location cstr) -> int
+bind ellipse-open-folder ["libellipse_owl.so" "ellipse_open_folder"] \
+    (app ptr default-location cstr) -> int
+bind ellipse-file-dialog-poll \
+    ["libellipse_owl.so" "ellipse_file_dialog_poll"] (app ptr) -> int
+bind ellipse-file-dialog-count \
+    ["libellipse_owl.so" "ellipse_file_dialog_count"] (app ptr) -> long
+bind ellipse-file-dialog-path \
+    ["libellipse_owl.so" "ellipse_file_dialog_path"] (app ptr index long) -> \
+    text
+bind ellipse-file-dialog-filter \
+    ["libellipse_owl.so" "ellipse_file_dialog_filter"] (app ptr) -> long
+bind ellipse-file-dialog-outcome \
+    ["libellipse_owl.so" "ellipse_file_dialog_outcome"] (app ptr) -> long
+bind ellipse-file-dialog-message \
+    ["libellipse_owl.so" "ellipse_file_dialog_message"] (app ptr) -> text
+bind ellipse-tree-editor-new ["libellipse_owl.so" "ellipse_tree_editor_new"] \
+    (app ptr path cstr source cstr) -> ptr
+bind ellipse-tree-editor-text \
+    ["libellipse_owl.so" "ellipse_tree_editor_text"] (app ptr handle ptr) -> \
+    text
+bind ellipse-tree-editor-set-text \
+    ["libellipse_owl.so" "ellipse_tree_editor_set_text"] \
+    (app ptr handle ptr text cstr) -> none
+bind ellipse-tree-editor-free \
+    ["libellipse_owl.so" "ellipse_tree_editor_free"] (app ptr handle ptr) -> \
+    none
+bind ellipse-tree-editor ["libellipse_owl.so" "ellipse_tree_editor"] (app ptr
+    key cstr handle ptr width float height float min-rows int grow float) -> \
+    ptr
+bind ellipse-tree-editor-rejected \
+    ["libellipse_owl.so" "ellipse_tree_editor_rejected"] (app ptr key cstr) \
+    -> text
+bind ellipse-texture-load ["libellipse_owl.so" "ellipse_texture_load"] \
+    (app ptr path cstr) -> ptr
+bind ellipse-texture-free ["libellipse_owl.so" "ellipse_texture_free"] \
+    (app ptr handle ptr) -> none
+bind ellipse-draw-fill ["libellipse_owl.so" "ellipse_draw_fill"] (app ptr key
+    cstr packed uint radius float ax float ay float aw float ah float aox float
+    aoy float aow float aoh float) -> none
+bind ellipse-draw-rect ["libellipse_owl.so" "ellipse_draw_rect"] (app ptr key
+    cstr packed uint ax float ay float aw float ah float aox float aoy float
+    aow float aoh float) -> none
+bind ellipse-draw-outline ["libellipse_owl.so" "ellipse_draw_outline"] (app ptr
+    key cstr packed uint thickness float radius float ax float ay float aw
+    float ah float aox float aoy float aow float aoh float) -> none
+bind ellipse-draw-ellipse ["libellipse_owl.so" "ellipse_draw_ellipse"] (app ptr
+    key cstr packed uint thickness float filled int ax float ay float aw float
+    ah float aox float aoy float aow float aoh float) -> none
+bind ellipse-draw-arc ["libellipse_owl.so" "ellipse_draw_arc"] (app ptr key
+    cstr packed uint start-angle float sweep-angle float thickness float filled
+    int ax float ay float aw float ah float aox float aoy float aow float aoh
+    float) -> none
+bind ellipse-draw-line ["libellipse_owl.so" "ellipse_draw_line"] (app ptr key
+    cstr packed uint thickness float x1 float y1 float x2 float y2 float ax
+    float ay float aw float ah float aox float aoy float aow float aoh float) \
+    -> none
+bind ellipse-draw-triangle ["libellipse_owl.so" "ellipse_draw_triangle"] (
+    app ptr key cstr packed uint thickness float filled int x1 float y1 float
+    x2 float y2 float x3 float y3 float ax float ay float aw float ah float aox
+    float aoy float aow float aoh float
+) -> none
+bind ellipse-draw-polygon ["libellipse_owl.so" "ellipse_draw_polygon"] (app ptr
+    key cstr packed uint thickness float filled int points-b ptr ax float ay
+    float aw float ah float aox float aoy float aow float aoh float) -> none
+bind ellipse-draw-shadow ["libellipse_owl.so" "ellipse_draw_shadow"] (app ptr
+    key cstr packed uint radius float blur float offset-x float offset-y float
+    ax float ay float aw float ah float aox float aoy float aow float aoh
+    float) -> none
+bind ellipse-draw-text ["libellipse_owl.so" "ellipse_draw_text"] (app ptr key
+    cstr text cstr size float packed uint ax float ay float aw float ah float
+    aox float aoy float aow float aoh float) -> none
+bind ellipse-draw-texture ["libellipse_owl.so" "ellipse_draw_texture"] (app ptr
+    key cstr tex-handle ptr ax float ay float aw float ah float aox float aoy
+    float aow float aoh float) -> none
+bind ellipse-draw-icon ["libellipse_owl.so" "ellipse_draw_icon"] (app ptr key
+    cstr codepoint int packed uint ax float ay float aw float ah float aox
+    float aoy float aow float aoh float) -> none

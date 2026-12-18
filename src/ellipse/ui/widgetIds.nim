@@ -7,7 +7,7 @@ type
     automatic: bool
 
 func widgetId*(key: string): WidgetId =
-  ## Keys are unique within a layout.
+  ## key must be unique in layout; empty raises
   if key.len == 0:
     raise newException(ValueError, "widget ID must be nonempty")
   WidgetId(key: key)

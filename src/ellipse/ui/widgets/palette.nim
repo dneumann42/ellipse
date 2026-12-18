@@ -1,7 +1,3 @@
-## Named color palettes: the PICO-8 default, plus plain-text
-## palette files (one hex color per line) that a ColorPicker palette
-## can be saved to and loaded from.
-
 import std/[os, strutils]
 import ./colorMath
 
@@ -16,7 +12,6 @@ const
     "#AB5236", "#5F574F", "#C2C3C7", "#FFF1E8",
     "#FF004D", "#FFA300", "#FFEC27", "#00E436",
     "#29ADFF", "#83769C", "#FF77A8", "#FFCCAA"]
-    ## The PICO-8 palette by index 0..15, verbatim.
   pico8Names*: array[16, string] = [
     "black", "dark blue", "dark purple", "dark green",
     "brown", "dark grey", "light grey", "white",
@@ -24,18 +19,16 @@ const
     "blue", "indigo", "pink", "peach"]
 
 proc pico8Colors*(): array[16, Color] =
-  ## The PICO-8 colors as chroma colors, parsed from pico8Hex.
   for i, hex in pico8Hex:
     result[i] = parseHtmlHex(hex)
 
 proc pico8Palette*(): Palette =
-  ## A fresh palette holding the 16 PICO-8 colors in index order.
   result.name = "PICO-8"
   for ink in pico8Colors():
     result.colors.add ink
 
 proc findColor*(palette: Palette; ink: Color): int =
-  ## Index of `ink` (compared on the 8-bit grid) or -1.
+  ## index on the 8-bit grid, or -1 if not found
   let target = quantize8(ink)
   for i, candidate in palette.colors:
     if quantize8(candidate) == target:
@@ -43,15 +36,14 @@ proc findColor*(palette: Palette; ink: Color): int =
   -1
 
 proc addColor*(palette: var Palette; ink: Color): bool =
-  ## Append `ink` unless the palette already holds it. Returns
-  ## whether the palette changed.
+  ## appends (quantized) unless already there; returns whether it changed
   if palette.findColor(ink) >= 0:
     return false
   palette.colors.add quantize8(ink)
   true
 
 proc pico8ColorName*(ink: Color): string =
-  ## The PICO-8 name of `ink`, or "" when it is not a PICO-8 color.
+  ## "" if not a PICO-8 color
   let target = quantize8(ink)
   for i, candidate in pico8Colors():
     if candidate == target:
@@ -59,8 +51,7 @@ proc pico8ColorName*(ink: Color): string =
   ""
 
 proc formatPalette*(palette: Palette): string =
-  ## Palette file text: `;` comments, an optional `name:` line, then
-  ## one `#RRGGBB` (or `#RRGGBBAA` when translucent) per line.
+  ## `;` comments, optional `name:`, then one `#RRGGBB[AA]` per line
   result = "; Ellipse palette - one sRGB hex color per line.\n"
   if palette.name.len > 0:
     result &= "name: " & palette.name & "\n"
@@ -70,10 +61,8 @@ proc formatPalette*(palette: Palette): string =
                else: formatHex(snapped)) & "\n"
 
 proc parsePaletteText*(text: string): tuple[palette: Palette, errors: seq[string]] =
-  ## Parse palette file text (see formatPalette). Blank lines and
-  ## `;` comments are skipped; a `#` line that is not a color is a
-  ## comment too, so hand-written files with #-comments still load.
-  ## Bad lines are reported in `errors` ("line N: ...") and skipped.
+  ## blank/`;` skipped. a bad `#` line counts as a comment (hand-written
+  ## files), other bad lines go to `errors` and are skipped.
   var lineNo = 0
   for line in text.splitLines():
     inc lineNo
@@ -92,8 +81,6 @@ proc parsePaletteText*(text: string): tuple[palette: Palette, errors: seq[string
       result.errors.add "line " & $lineNo & ": could not parse " & trimmed
 
 proc savePaletteToFile*(palette: Palette; path: string): string =
-  ## Write `palette` to `path` (parent directories are created) and
-  ## return the path. Raises IOError on failure.
   let parent = parentDir(path)
   if parent.len > 0:
     createDir(parent)
@@ -101,9 +88,8 @@ proc savePaletteToFile*(palette: Palette; path: string): string =
   path
 
 proc tryLoadPalette*(path: string): tuple[ok: bool, palette: Palette, error: string] =
-  ## Load a palette file. `ok` is false (with `error` set) when the
-  ## file is missing or holds no colors at all; a few bad lines in an
-  ## otherwise good file do not fail the load.
+  ## ok=false when missing or no colors at all; a few bad lines in an
+  ## otherwise good file don't fail it
   try:
     let (palette, errors) = parsePaletteText(readFile(path))
     if palette.colors.len == 0:

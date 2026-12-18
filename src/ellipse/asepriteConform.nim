@@ -1,20 +1,7 @@
-## Palette conformance for Aseprite sprites: rewrites .ase/.aseprite files
-## to Indexed color mode using a fixed palette (a GIMP .gpl), remapping
-## every cel pixel to its nearest palette color. Driven by the
-## `--conform-sprites <palette.gpl> [directory]` command-line flag, which
-## `startApplication` handles before any window or plugin loads, so an
-## ellipse app can be run as the conformance tool:
-##
-##   bin/gothivania --conform-sprites res/palettes/palette.gpl res
-##
-## The rewrite is binary surgery, not reserialization: the header is
-## patched to indexed, old palette chunks (0x0004/0x0011/0x2019) are
-## dropped, one new palette chunk (0x2019) with the palette's colors is
-## inserted in the first frame, image cels are rewritten as raw indexed
-## data, and every other chunk (layers, tags, slices, user data, ...)
-## is copied through byte-for-byte. Tilemap cels and tilesets carrying
-## pixel data are rejected rather than silently mangled: flatten those
-## in Aseprite first. Running the conformance twice is a no-op.
+## Binary surgery to indexed: patch header, drop old palettes, insert one
+## 0x2019 chunk in frame 0, rewrite image cels raw; other chunks verbatim.
+## Tilemaps / tilesets-with-pixels rejected (flatten in Aseprite first).
+## Second run is a no-op.
 
 import std/[algorithm, os, strutils, tables]
 
@@ -96,12 +83,8 @@ proc appendChunk(data: var seq[uint8]; chunkType: uint16;
   for b in payload:
     data.add(b)
 
-# -- GPL palette ------------------------------------------------------------
-
 proc parseGplPalette*(text: string; origin = "palette"): seq[AsepriteColor] =
-  ## Parse GIMP palette text ("R G B name" lines; headers and `#`
-  ## comments skipped). GPL stores no alpha, so entry 0 gets alpha 0
-  ## when it is named Transparent, and every other entry is opaque.
+  ## GPL has no alpha: entry 0 transparent iff named Transparent, rest opaque.
   let lines = text.splitLines()
   for lineNo in 0 ..< lines.len:
     let line = lines[lineNo].strip()
@@ -136,11 +119,7 @@ proc parseGplPalette*(text: string; origin = "palette"): seq[AsepriteColor] =
                  " colors; indexed sprites hold at most 256")
 
 proc loadGplPalette*(path: string): seq[AsepriteColor] =
-  ## The palette in the .gpl file at `path`. Raises IOError when the
-  ## file cannot be read and AsepriteError for malformed contents.
   parseGplPalette(readFile(path), path)
-
-# -- pixel remapping --------------------------------------------------------
 
 proc srcBytesPerPixel(depth: AsepriteColorDepth): int =
   case depth
@@ -191,8 +170,6 @@ proc rewriteCel(payload: openArray[uint8]; sprite: AsepriteFile;
                 palette: openArray[AsepriteColor];
                 cache: var Table[array[4, uint8], uint8];
                 origin: string): seq[uint8] =
-  ## One cel chunk payload (after the 6-byte chunk header) rewritten as
-  ## a raw indexed image cel. Linked cels pass through unchanged.
   if payload.len < 16:
     fail(origin, "cel chunk is too short")
   let
@@ -238,8 +215,7 @@ proc rewriteCel(payload: openArray[uint8]; sprite: AsepriteFile;
     fail(origin, "unsupported cel type " & $celType)
 
 proc checkTileset(payload: openArray[uint8]; origin: string) =
-  ## Tilesets with pixel data hold indexed tile images that would need
-  ## remapping too; reject them instead of writing stale indices.
+  ## Reject: indexed tiles would need remapping; don't write stale indices.
   if payload.len < 4:
     fail(origin, "tileset chunk is too short")
   if (getU32(payload, 0, origin) and 2'u32) != 0:
@@ -249,8 +225,8 @@ proc checkTileset(payload: openArray[uint8]; origin: string) =
 proc buildPaletteChunk(palette: openArray[AsepriteColor]): seq[uint8] =
   var payload: seq[uint8]
   putU32(payload, uint32(palette.len))
-  putU32(payload, 0'u32) # first index
-  putU32(payload, uint32(palette.len - 1)) # last index
+  putU32(payload, 0'u32)
+  putU32(payload, uint32(palette.len - 1))
   for _ in 0 ..< 8:
     payload.add(0'u8)
   for color in palette:
@@ -262,15 +238,10 @@ proc buildPaletteChunk(palette: openArray[AsepriteColor]): seq[uint8] =
         payload.add(uint8(ch))
   appendChunk(result, paletteChunkType, payload)
 
-# -- whole-file conformance -------------------------------------------------
-
 proc conformAsepriteBytes*(data: openArray[uint8];
                            palette: openArray[AsepriteColor];
                            origin = "sprite"): seq[uint8] =
-  ## `data` rewritten as an indexed sprite using `palette` (at most
-  ## 256 entries; entry 0 is the transparency index). Raises
-  ## AsepriteError on malformed input or unsupported contents
-  ## (tilemaps, tilesets with pixel data).
+  ## Entry 0 is the transparency index; tilemaps/tilesets-with-pixels raise.
   if palette.len == 0 or palette.len > 256:
     fail(origin, "palette must hold 1..256 colors, has " & $palette.len)
   let sprite = parseAseprite(data, origin)
@@ -340,8 +311,6 @@ proc conformAsepriteBytes*(data: openArray[uint8];
 
 proc conformAsepriteFile*(path: string;
                           palette: openArray[AsepriteColor]): bool {.discardable.} =
-  ## Rewrite the sprite at `path` in place. Returns true when the file
-  ## changed; an already-conforming file is left untouched.
   let original = bytesOf(readFile(path))
   let conformed = conformAsepriteBytes(original, palette, path)
   if conformed == original:
@@ -361,9 +330,7 @@ proc conformAsepriteFile*(path: string;
 proc conformSpritesInDirectory*(dir: string;
                                 palette: openArray[AsepriteColor]):
                                ConformSpritesResult =
-  ## Conform every .ase/.aseprite under `dir` (recursive) to `palette`.
-  ## Per-file failures are collected in `errors` and do not stop the
-  ## rest of the directory from being conformed.
+  ## Failures go to `errors`; one bad file doesn't stop the rest.
   if not dirExists(dir):
     result.errors.add(dir & ": no such directory")
     return
@@ -379,16 +346,11 @@ proc conformSpritesInDirectory*(dir: string;
     except CatchableError as e:
       result.errors.add(path & ": " & e.msg)
 
-# -- command line -----------------------------------------------------------
-
 proc conformUsage(): string =
   "usage: " & conformFlag & " <palette.gpl> [directory]"
 
 proc runConformSpritesCommandLine*(): ConformCommandResult =
-  ## Handle `--conform-sprites <palette.gpl> [directory]` (also the
-  ## `--conform-sprites=<palette.gpl>` form; directory defaults to
-  ## `res` under the working directory). Returns handled=false when
-  ## the flag is absent, so normal application startup proceeds.
+  ## handled=false = flag absent, normal startup proceeds.
   let args = commandLineParams()
   var palettePath, directory: string
   var i = 0

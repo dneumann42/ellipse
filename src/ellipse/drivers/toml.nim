@@ -1,10 +1,5 @@
-## TOML driver: a simple grammar driver plus a hand-written renderer,
-## shaped like niftree's json driver.
-##
-## Subset notes (v1): basic strings only (no literal '...' strings),
-## no datetimes, dotted keys supported in headers and pairs. Newlines are
-## whitespace to the simple-driver lexer, so the grammar cannot enforce
-## "one pair per line"; the renderer always emits one pair per line.
+## Basic strings only, no datetimes; dotted keys ok. Newlines are lexer
+## whitespace, so grammar can't enforce one-pair-per-line; renderer does.
 
 import std/strutils
 import niftree/[tree, driver, grammar, simpledriver]
@@ -112,7 +107,6 @@ proc renderTomlEntry(n: Node): string =
     raise newException(ValueError, "cannot render node as TOML entry: " & n.nodeType)
 
 proc renderToml*(n: Node): string =
-  ## Regenerates TOML source from a TOML-shaped tree, one pair per line.
   if n.isNil:
     raise newException(ValueError, "cannot render nil node as TOML")
   if n.nodeType == "document":

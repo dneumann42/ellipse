@@ -1,14 +1,7 @@
-## Collapsible outline tree over caller-owned TreeNode data.
-##
-## Expansion and selection live with the caller, like DataTable's sort
-## and scroll state: pass `expanded` (ids of the nodes currently open)
-## and `selected` (id of the highlighted node, "" for none) and both are
-## mutated in place when the user expands, collapses or picks a row.
-## A node without an explicit `id` is identified by its index path
-## ("0/2/1"), so plain label-built trees work, but explicit ids survive
-## reordering. Rows are Tab stops: Up/Down move the selection, Right
-## expands (again: selects the first child), Left collapses (again:
-## selects the parent), Enter/Space picks.
+## expanded/selected are caller-owned, mutated in place (selected "" = none).
+## no explicit id -> index path ("0/2/1"); explicit ids survive reordering.
+## Tab rows: Up/Down move, Right expands (again: first child), Left
+## collapses (again: parent), Enter/Space picks.
 
 import ./[context, label, scrollbar, tooltip]
 
@@ -19,12 +12,11 @@ defineEvent TreeReordered(id: WidgetId, nodeId: string, fromIndex: int,
 type
   TreeNode* = object
     label*: string
-    id*: string         ## stable identity; "" derives the index path
-    tip*: string        ## hover tooltip for the row; "" for none
+    id*: string         ## "" = index path
+    tip*: string
     children*: seq[TreeNode]
 
   TreeRow* = object
-    ## One visible row of a flattened tree (see visibleTreeRows).
     nodeId*: string
     label*: string
     tip*: string
@@ -35,7 +27,6 @@ type
 
 func treeNode*(label: string; children: openArray[TreeNode] = @[];
                id = ""; tip = ""): TreeNode =
-  ## A branch (or leaf, with a chain around @[]).
   TreeNode(label: label, id: id, tip: tip, children: @children)
 
 func treeLeaf*(label: string; id = ""; tip = ""): TreeNode =
@@ -56,8 +47,6 @@ proc flattenTree(items: openArray[TreeNode]; expanded: openArray[string];
 
 func visibleTreeRows*(items: openArray[TreeNode];
                       expanded: openArray[string]): seq[TreeRow] =
-  ## The rows a tree shows for `expanded`: every node whose ancestors
-  ## are all expanded, in display order.
   flattenTree(items, expanded, 0, "", "", result)
 
 proc collectTreeIds(items: openArray[TreeNode]; path: string;
@@ -69,7 +58,6 @@ proc collectTreeIds(items: openArray[TreeNode]; path: string;
     collectTreeIds(item.children, here, ids)
 
 func treeNodeIds*(items: openArray[TreeNode]): seq[string] =
-  ## Every node id in `items`, pre-order (explicit ids or index paths).
   collectTreeIds(items, "", result)
 
 proc collectExpandedTree(items: openArray[TreeNode]; path: string;
@@ -81,26 +69,22 @@ proc collectExpandedTree(items: openArray[TreeNode]; path: string;
     collectExpandedTree(item.children, here, ids)
 
 func expandedTreeNodes*(items: openArray[TreeNode]): seq[string] =
-  ## The expanded state for a fully open tree: every branch id.
   collectExpandedTree(items, "", result)
 
 type
   TreeDragState* = object
-    ## Caller-owned drag state for `Tree` (see `draggable`).
     active*: bool
     nodeId*: string
     parentId*: string
-    fromIndex*: int   ## dragged row's index among its siblings
-    targetIndex*: int ## drop index among siblings, in the new order
-    insertAt*: int    ## flattened boundary row index 0 .. rows.len
+    fromIndex*: int
+    targetIndex*: int
+    insertAt*: int    ## flattened boundary, 0..rows.len (not a sibling index)
 
   TreeDragPredicate* = proc(nodeId: string): bool {.closure.}
-    ## Decides whether a row may be drag-reordered.
 
 func dragDropIndex*(rows: openArray[TreeRow]; dragParent, dragNodeId: string;
                     insertAt: int): tuple[fromIndex, toIndex: int] =
-  ## Sibling indices for dropping `dragNodeId` at flattened boundary
-  ## `insertAt`: `toIndex` is the index in the list after the move.
+  ## toIndex = index in the list after the move (sibling indices)
   var fromIndex = 0
   var sibCount = 0
   var beforeBoundary = 0
@@ -117,7 +101,6 @@ func dragDropIndex*(rows: openArray[TreeRow]; dragParent, dragNodeId: string;
                          0, max(0, sibCount - 1))
 
 func toggleTreeNode*(expanded: var seq[string]; nodeId: string) =
-  ## Open nodeId if closed, close it if open.
   for index, openId in expanded:
     if openId == nodeId:
       expanded.delete(index)
@@ -129,12 +112,8 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
             scroll: var ScrollPosition, draggable: TreeDragPredicate,
             drag: var TreeDragState, visibleRows = 10,
             width = 280'f32) -> WidgetNode {.Focusable.}:
-  ## A collapsible tree: click a twisty to open/close a branch, click a
-  ## row (or focus it and press Enter) to select it. Emits
-  ## TreePicked(id, nodeId, label) when the selection changes. With
-  ## `draggable` given, pressing a draggable row and dragging reorders
-  ## it among its siblings and emits TreeReordered(id, nodeId,
-  ## fromIndex, toIndex); the caller owns the data and does the move.
+  ## emits TreePicked on selection, TreeReordered on drag-drop. caller
+  ## owns the data and applies the reorder itself.
   emits TreePicked
   emits TreeReordered
   let id = widgetId(key)
@@ -143,8 +122,7 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
   let indentStep = 18'f32
   let pageRows = max(1, visibleRows)
 
-  # Prune ids no longer in the data: a stale selection would
-  # highlight nothing and a stale expansion is noise.
+  # drop stale ids: a dead selection highlights nothing, dead expansion is noise
   let allIds = treeNodeIds(items)
   var kept: seq[string]
   for openId in expanded:
@@ -178,9 +156,7 @@ widget Tree(ui: var WidgetUi, key: string, items: openArray[TreeNode],
       scroll.offset = (index - pageRows + 1).float32 * rowHeight
     scroll.offset = clamp(scroll.offset, 0'f32, max(0'f32, content - page))
 
-  # Mouse and keyboard over the rows in the window this frame. Toggles
-  # mutate `expanded` here; the rows are re-flattened for drawing below,
-  # so an expansion shows in the same frame it is clicked.
+  # toggles mutate expanded here; rows re-flattened below, so it shows this frame
   let lastRow = min(first + pageRows, rows.len)
   for index in first ..< lastRow:
     let entry = rows[index]

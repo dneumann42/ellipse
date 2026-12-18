@@ -1,34 +1,15 @@
-## Animation primitives for ellipse's immediate-mode UI.
-##
-## Everything here is deterministic and frame-driven: advance an
-## `Animated[T]` once per frame with the elapsed seconds (already
-## scaled by the UI's animation speed) and paint `a.value`.
-## Retargeting is always interruptible - a new target starts from the
-## current value, never from the old target - which is what makes
-## cursor glides and hover colour lerps feel right when the target
-## changes faster than the animation settles.
-##
-## Three motion modes cover every lerpable value:
-##
-## * `amTween` - fixed-duration interpolation through a `Curve`.
-## * `amDamp` - exponential smoothing (`1 - exp(-rate*dt)`),
-##   frame-rate independent and asymptotic. The default for cursor
-##   positions and hover colours: quick to start, soft arrival,
-##   never overshoots.
-## * `amSpring` - damped harmonic oscillator (semi-implicit Euler
-##   with sub-steps). An under-damped spring overshoots: the little
-##   bounce when a highlight lands on a new node.
-##
-## `T` may be float32, Vec2, Rect or Color; all four lerp
-## component-wise and share the same settle/snapping behaviour.
+## call update() once per frame with dt (already speed-scaled), paint a.value.
+## retargeting starts from the current value, never the old target - that's
+## what makes cursor glides / hover lerps work when target changes mid-flight.
+## modes: amTween fixed-duration via Curve, amDamp exp smoothing (default, never
+## overshoots), amSpring oscillator (overshoots if under-damped).
 
 import std/math
 import bumpy, chroma, vmath
 
 type
   Curve* = enum
-    ## Easing curves for `amTween`. Input is clamped to 0..1; the
-    ## output may leave that range (Back/Elastic overshoot).
+    ## input clamped 0..1, output isn't (Back/Elastic overshoot)
     EaseLinear, EaseInQuad, EaseOutQuad, EaseInOutQuad,
     EaseInCubic, EaseOutCubic, EaseInOutCubic,
     EaseInQuart, EaseOutQuart, EaseInOutQuart,
@@ -45,21 +26,19 @@ type
     target*: T
     mode*: AnimMode
     curve*: Curve
-    duration*: float32 ## tween length, seconds
-    delay*: float32    ## tween delay, seconds
-    rate*: float32     ## damp rate (1/s); higher follows faster
-    rateB*: float32    ## Vec2 damp: second-axis rate when > 0 (else = rate)
-    stiffness*: float32 ## spring constant k
-    damping*: float32   ## spring damping c (critically damped: 2*sqrt(k))
-    epsilon*: float32   ## settle distance, in value units
+    duration*: float32
+    delay*: float32
+    rate*: float32
+    rateB*: float32    ## Vec2 second axis; 0 = use rate
+    stiffness*: float32
+    damping*: float32   ## critically damped at 2*sqrt(k)
+    epsilon*: float32
     initialized*: bool
     fromVal: T
     elapsed: float32
     delayLeft: float32
     active: bool
     vel: T
-
-# ---------------------------------------------------------------- curves
 
 const
   backS = 1.70158'f32
@@ -82,7 +61,6 @@ func easeOutBounce(x: float32): float32 =
     n1 * y * y + 0.984375'f32
 
 func applyCurve*(curve: Curve; t: float32): float32 =
-  ## Evaluate `curve` at `t` (clamped to 0..1).
   let x = clamp(t, 0'f32, 1'f32)
   case curve
   of EaseLinear:
@@ -165,8 +143,6 @@ func applyCurve*(curve: Curve; t: float32): float32 =
     else:
       pow(2'f32, -20 * x + 10) * sin((20 * x - 11.125'f32) * c5) / 2 + 1
 
-# ------------------------------------------------------------------ lerp
-
 func lerp*(a, b: float32; t: float32): float32 {.inline.} =
   a + (b - a) * t
 
@@ -178,18 +154,14 @@ func lerp*(a, b: Rect; t: float32): Rect {.inline.} =
        lerp(a.w, b.w, t), lerp(a.h, b.h, t))
 
 func lerp*(a, b: Color; t: float32): Color {.inline.} =
-  ## Component-wise colour lerp; channels clamp to 0..1 so overshooting
-  ## curves (Back) cannot push a colour out of gamut.
+  ## clamp channels - overshooting curves (Back) would push colour out of gamut
   color(clamp(lerp(a.r, b.r, t), 0'f32, 1'f32),
         clamp(lerp(a.g, b.g, t), 0'f32, 1'f32),
         clamp(lerp(a.b, b.b, t), 0'f32, 1'f32),
         clamp(lerp(a.a, b.a, t), 0'f32, 1'f32))
 
 func withAlpha*(c: Color; alpha: float32): Color {.inline.} =
-  ## `c` with its alpha scaled by `alpha` (the fade helper).
   color(c.r, c.g, c.b, clamp(c.a * alpha, 0'f32, 1'f32))
-
-# -------------------------------------------------------- component math
 
 proc addOf[T](a, b: T): T =
   when T is Color:
@@ -216,7 +188,6 @@ proc scaleOf[T](a: T; k: float32): T =
     a * k
 
 proc distOf[T](a, b: T): float32 =
-  ## Largest component difference (the settle metric).
   when T is Color:
     max(max(abs(a.r - b.r), abs(a.g - b.g)), max(abs(a.b - b.b), abs(a.a - b.a)))
   elif T is Rect:
@@ -230,16 +201,12 @@ proc zeroOf[T](): T =
   var z: T
   z
 
-# ------------------------------------------------------------------ state
-
 proc initAnimated*[T](initial: T; mode: AnimMode = amDamp;
                       curve: Curve = EaseOutCubic;
                       duration = 0.25'f32; delay = 0'f32;
                       rate = 14'f32; stiffness = 180'f32;
                       damping = 16'f32; epsilon = 0.01'f32;
                       rateB = 0'f32): Animated[T] =
-  ## An animation resting at `initial`. Defaults suit cursors and
-  ## hover colours; pass `amSpring` with a low damping for bounce.
   result = Animated[T](value: initial, target: initial, mode: mode,
     curve: curve, duration: max(duration, 0.001'f32),
     delay: max(delay, 0'f32), rate: max(rate, 0.01'f32),
@@ -250,9 +217,7 @@ proc initAnimated*[T](initial: T; mode: AnimMode = amDamp;
   result.fromVal = initial
 
 proc setTarget*[T](a: var Animated[T]; target: T) =
-  ## Aim at a new target. Tweens restart from the *current* value;
-  ## retargeting to the target already in flight is a no-op, so
-  ## callers may call this every frame with the current goal.
+  ## no-op if target unchanged, so safe to call every frame. tweens restart from current value.
   if not a.initialized:
     a.snapTo(target)
     return
@@ -266,7 +231,6 @@ proc setTarget*[T](a: var Animated[T]; target: T) =
     a.active = true
 
 proc restart*[T](a: var Animated[T]) =
-  ## Restart a tween toward its target from the current value.
   if not a.initialized: return
   a.fromVal = a.value
   a.elapsed = 0
@@ -274,7 +238,6 @@ proc restart*[T](a: var Animated[T]) =
   a.active = a.mode == amTween
 
 proc snapTo*[T](a: var Animated[T]; v: T) =
-  ## Jump straight to `v` (and aim there): no motion, no overshoot.
   a.value = v
   a.target = v
   a.fromVal = v
@@ -285,9 +248,7 @@ proc snapTo*[T](a: var Animated[T]; v: T) =
   a.initialized = true
 
 proc snapValue*[T](a: var Animated[T]; v: T) =
-  ## Teleport the value but keep the target: a spring (or tween)
-  ## then travels back, which is the bounce/pulse kick. Velocity
-  ## resets, so the return starts from rest at the kicked value.
+  ## teleport value, keep target - spring/tween travels back (bounce kick). vel resets.
   a.value = v
   a.fromVal = v
   a.vel = zeroOf[T]()
@@ -312,9 +273,7 @@ func moving*[T](a: Animated[T]): bool =
 func settled*[T](a: Animated[T]): bool = not a.moving
 
 proc update*[T](a: var Animated[T]; dt: float32): bool =
-  ## Advance by `dt` seconds (already speed-scaled by the caller;
-  ## values above 0.1s are clamped so a stall cannot teleport).
-  ## Returns true while still moving - the caller keeps painting.
+  ## dt already speed-scaled. clamped to 0.1s so a stall doesn't teleport. true = still moving
   if not a.initialized: return false
   let step = clamp(dt, 0'f32, 0.1'f32)
   case a.mode

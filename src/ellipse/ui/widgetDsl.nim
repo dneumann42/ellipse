@@ -1,5 +1,3 @@
-## Reusable widgets, immediate-mode layout and typed widget events.
-
 import ./[drawQueue, events]
 export drawQueue, events
 
@@ -11,7 +9,7 @@ type HotWidgetDispatch* = proc(entry, widget: string; args: pointer): cint {.clo
 var hotWidgetDispatch {.threadvar.}: HotWidgetDispatch
 
 proc setHotWidgetDispatch*(dispatch: HotWidgetDispatch) =
-  ## Installs the host's dispatcher for widgets compiled with -d:ellipseHotApp.
+  ## host side for -d:ellipseHotApp widgets (see mwidget)
   hotWidgetDispatch = dispatch
 
 proc hotWidget*(entry, widget: string; args: pointer): cint =

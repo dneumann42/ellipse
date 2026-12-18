@@ -1,13 +1,10 @@
-## Polled keyboard state. The scancode names sdl3 uses stop in this file:
-## a game asks for keys by name and never imports sdl3 itself, so the input
-## backend can be swapped without touching the game.
 {.push gcsafe.}
 
 import sdl3
 
 type
   Key* = enum
-    ## Named for what is printed on the cap; digits are `Digit1` and so on.
+    ## Named by keycap label.
     A, B, C, D, E, F, G, H, I, J, K, L,
     M, N, O, P, Q, R, S, T, U, V, W, X,
     Y, Z,
@@ -108,8 +105,7 @@ proc scancodeOf(key: Key): Scancode =
   of RGui: SCANCODE_RGUI
 
 proc keyHeld*(key: Key): bool =
-  ## False when there is no keyboard state to read at all -- no window
-  ## yet, no keyboard on the box.
+  ## False if no keyboard state to read.
   var numkeys: cint
   let keys = getKeyboardState(numkeys)
   if keys.isNil:

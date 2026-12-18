@@ -1,21 +1,9 @@
-## Port of the nimony template plugin behind `handleEvents` and `defineEvent`
-## (`ellipse/ui/events`); included into that module, dispatching on the
-## invoked name.
-##
-##   handleEvents:              (stmts handleEvents (stmts ...))
-##     event Saved(e): ...
-##     drawUi()
-##
-## becomes a block holding the handler frame around the other statements
-## (see `meventgen.emitEventFrame`), and
-##
-##   defineEvent Saved(path: string)
-##
-## declares the event type of a widget's `emits Saved(path: string)`.
-##
-## Shapes verified against the standard parser (see `meventgen`): a trailing
-## block attaches to the command it follows, so an `event` section arrives
-## as Command(event, <head>, StmtList).
+## handleEvents/defineEvent, included into `ellipse/ui/events`, dispatched
+## by invoked name. codegen lives in meventgen.
+## handleEvents: event sections become frame handlers, rest runs inside.
+## defineEvent Name(fields) declares the type a bare `emits Name` refs.
+## parser: trailing block sticks to the command before it, so `event`
+## arrives as Command(event, <head>, StmtList).
 {.push gcsafe.}
 
 
@@ -23,9 +11,6 @@ import std/macros
 import ./meventgen
 
 macro handleEvents*(body: untyped): untyped =
-  ## Catch events around a block of statements outside any widget: the
-  ## block's `event Name(e): ...` sections become a frame's handlers, the
-  ## remaining statements run inside it.
   if body.kind != nnkStmtList:
     error("handleEvents: expected a block: `handleEvents: ...`", body)
   var sections = collectEventSections(body, "handleEvents",
@@ -39,8 +24,7 @@ macro handleEvents*(body: untyped): untyped =
   result = newBlockStmt(newStmtList(nodes))
 
 macro defineEvent*(head: untyped): untyped =
-  ## Declare an event type at top level -- `defineEvent Saved(path: string)`
-  ## -- for widgets that share it through a bare `emits Saved`.
+  ## top-level twin of `emits Name(...)`, for types widgets share via bare `emits Name`
   var sections = EventSections(decls: @[], handlers: @[], rest: @[], error: "")
   parseEventHead(sections, "defineEvent", head)
   if sections.error.len > 0:

@@ -1,50 +1,21 @@
-## Standard Nim port of the shared code generation for widget events
-## (`ellipse/ui/events`), used by the `widget` macro (`mwidget`) and the
-## `handleEvents` / `defineEvent` macros (`mevents`).
+## shared event codegen: widget macro (mwidget) + handleEvents/defineEvent
+## (mevents). plain NimNode macros here; nimony version was template plugins
+## on NIF trees.
 ##
-## In the nimony kit these rewrites lived in template plugins working on NIF
-## trees; here they are plain macros operating on `NimNode`s. The source
-## shapes (verified against the standard parser):
+##   emits Toggled(on: bool)  # declares: generate type+kind+emit (ahead of proc)
+##   emits Saved              # ref only, type already declared elsewhere
+##   event Toggled(e): ...    # handler, top level of body only
 ##
-##   emits Toggled(on: bool)   Command(emits, ObjConstr Toggled (on: bool))
-##   emits Saved()             Command(emits, Call Saved)      declares, no fields
-##   emits Saved               Command(emits, Saved)           references
-##   event Toggled(e): ...     Command(event, Call(Toggled e), StmtList)
-##   event Saved: ...          Command(event, Saved, StmtList)
+## per declared event: object Toggled*, ToggledKind = fnv1a("module.Toggled")
+## (+ registration), emit*(ev) dispatching on it. handler payload is `var`
+## so e.field = x writes through to what reemit forwards; bare `reemit`
+## becomes reemit(); return in a handler exits just that handler.
 ##
-## Generated per declared event (top level, ahead of the widget proc):
-##
-##   type Toggled* = object
-##     on*: bool
-##   const ToggledKind* = EventKind(uint32(<FNV-1a of "module.Toggled">))
-##   registerEventKind(ToggledKind, "module.Toggled")
-##   proc emit*(ev: Toggled): bool {.discardable.} =
-##     var evPayload = ev
-##     result = dispatchEvent(ToggledKind, "Toggled", addr evPayload)
-##
-## and per frame (a widget body or a `handleEvents` block):
-##
-##   proc evHandler(evKindArg: EventKind, evPayloadArg: pointer): EventFlow {.closure.} =
-##     result = Pass
-##     if evKindArg == ToggledKind:
-##       result = Consumed
-##       proc evOnToggled(e: var Toggled) {.closure.} =
-##         <handler body, bare `reemit` -> `reemit()`>
-##       evOnToggled(cast[ptr Toggled](evPayloadArg)[])
-##   pushEventFrame("Name", uint32(<hash>), <id>, evHandler, @[ToggledKind, ...])
-##   try:
-##     <remaining statements>
-##   finally:
-##     popEventFrame()
-##
-## The payload reaches the handler as a `var` parameter so `e.field = x`
-## writes through to the payload a `reemit` passes on. A `return` in a
-## handler ends just that handler. `finally` closes the frame however the
-## body exits.
-##
-## Generated handler names and internal parameters are hygienic. Event
-## types and their kinds resolve in the module using the DSL.
-
+## frame (widget body / handleEvents block): pushEventFrame, rest in
+## try/finally popEventFrame. "" id = unkeyed frame. generated names/params
+## are hygienic (genSym); event types resolve in the DSL-using module.
+## parser shapes (verified): emits -> Command(emits, ObjConstr|Call|Ident),
+## event -> Command(event, head, StmtList).
 {.push gcsafe.}
 
 
@@ -94,20 +65,20 @@ type
 
   EventDecl* = object
     name*: string
-    declares*: bool           ## `emits Name(...)` / `Name()`: generate it
+    declares*: bool  ## true for `emits Name(...)`: generate the type
     fields*: seq[EventField]
-    node*: NimNode            ## kept for error reporting
+    node*: NimNode  ## for error reports
 
   EventHandlerDecl* = object
     name*: string
-    binding*: string          ## the payload name, "" for `event Name:`
-    body*: NimNode            ## the handler's StmtList
+    binding*: string  ## payload name; "" for `event Name:`
+    body*: NimNode
     node*: NimNode
 
   EventSections* = object
     decls*: seq[EventDecl]
     handlers*: seq[EventHandlerDecl]
-    rest*: seq[NimNode]       ## every other top-level statement, in order
+    rest*: seq[NimNode]  ## non-event stmts, in order
     error*: string
     errorAt*: NimNode
 
@@ -308,9 +279,8 @@ proc emitEventType*(dest: var seq[NimNode]; d: EventDecl; module: string) =
 
 proc emitEventFrame*(dest: var seq[NimNode]; s: EventSections;
                      frameName: string; idIdent: string) =
-  ## The handler closure (when there are handlers), `pushEventFrame`, then
-  ## the remaining statements in `try ... finally: popEventFrame()`. `idIdent`
-  ## names an `WidgetId` in scope keying the frame, "" for none.
+  ## handler closure if any, then pushEventFrame; rest in try/finally so pop
+  ## always happens. idIdent="" = unkeyed frame.
   let handlerName = genSym(nskProc, "eventHandler")
   let kindParam = genSym(nskParam, "eventKind")
   let payloadParam = genSym(nskParam, "eventPayload")

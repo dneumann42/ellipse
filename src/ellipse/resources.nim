@@ -491,10 +491,8 @@ proc addArtistTexture*(pack: var ResourcePack, key, path: string) =
 
 proc addAsepriteTexture*(pack: var ResourcePack, key, path: string,
                          filter = Linear, frame = 0) =
-  ## A Texture2D from an Aseprite file (.ase/.aseprite): `frame` composited
-  ## through the aseprite loader instead of SDL_image, which cannot read
-  ## the format. The Texture2D loader routes such paths there anyway;
-  ## this only spells the frame/filter params for a pack.
+  ## aseprite via its loader (SDL_image can't read it; Texture2D loader
+  ## routes there anyway) - this just spells frame/filter params
   var params = texture2DParams(filter)
   if frame != 0:
     if params.len > 0:
@@ -505,12 +503,8 @@ proc addAsepriteTexture*(pack: var ResourcePack, key, path: string,
 proc addWidgetFont*(pack: var ResourcePack, key, path: string;
                     fallbacks: openArray[string] = [];
                     icons: openArray[string] = []) =
-  ## WidgetFont pack entry. 'fallbacks'/'icons' are further font file
-  ## paths (text fallbacks, then icon faces whose Private Use Area
-  ## glyphs win over text faces); they ride in spec.params as repeatable
-  ## fallback=<path> / icon=<path> pairs, so paths must not contain
-  ## ';' or '='. Loaded fonts render icon codepoints inline in text
-  ## and fitted via WidgetFont.drawIcon.
+  ## fallbacks/icons ride in spec.params as fallback=/icon= pairs, so
+  ## paths can't contain ';' or '='. icon codepoints win over text faces.
   var params = ""
   proc addParam(name, value: string) =
     if params.len > 0: params.add ';'
@@ -1154,8 +1148,7 @@ proc loadFileDataRaw(res: ResourceManager, spec: ResourceSpec, raw: string): str
 
 proc loadArtistTexture(res: ResourceManager, spec: ResourceSpec): Texture2D =
   if isAsepritePath(spec.path):
-    # SDL_image cannot read Aseprite; the aseprite loader composites a
-    # frame instead. Its params add frame= to the usual filter=.
+    # SDL_image can't read aseprite - loader composites a frame (frame= rides along)
     if res.artist == nil:
       failResource(LoadFailed, "ResourceManager has no Artist2D; " &
         "create it with ResourceManager.init(artist)")
@@ -1180,8 +1173,6 @@ proc loadArtistTextureRaw(res: ResourceManager, spec: ResourceSpec, raw: string)
 
 proc parseWidgetFontParams(params: string):
     tuple[fallbacks, icons: seq[string]] =
-  ## 'fallback=<path>' / 'icon=<path>' pairs separated by ';', as
-  ## written by addWidgetFont. Paths with ';' or '=' cannot be packed.
   if params.len == 0: return
   for part in params.split(';'):
     let trimmed = part.strip()
@@ -1217,8 +1208,7 @@ proc loadArtistWidgetFontRaw(res: ResourceManager, spec: ResourceSpec, raw: stri
   if res.artist == nil:
     failResource(LoadFailed, "ResourceManager has no Artist2D; " &
       "create it with ResourceManager.init(artist)")
-  ## The worker thread fetched only the primary face; fallback/icon
-  ## paths from params are read here on the polling thread.
+  ## worker only fetched primary face - extras read here on polling thread
   let extras = spec.params.readWidgetFontExtras()
   res.artist.loadWidgetFontData(raw, extras.fallbacks, extras.icons)
 
@@ -1268,9 +1258,7 @@ proc init*(T: typedesc[ResourceManager], artist: Artist2D): T =
   newResourceManager(nil, artist)
 
 proc artist2D*(res: ResourceManager): Artist2D =
-  ## The artist Texture2D resources are uploaded with, or nil for a
-  ## renderer-only manager. Texture uploads (atlas sheets, canvases)
-  ## outside the loaders go through this artist.
+  ## artist for Texture2D uploads outside loaders; nil if renderer-only
   if res.isNil: nil else: res.artist
 
 proc sprite*(res: ResourceManager, key: string, region: bumpy.Rect): Sprite =

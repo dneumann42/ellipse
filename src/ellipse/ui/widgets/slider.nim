@@ -1,9 +1,5 @@
-## A horizontal slider: drag or click the track, arrow keys when
-## focused (Shift for a coarse step), PageUp/PageDown for 10% jumps,
-## Home/End for the ends, and the wheel while hovering. The track can
-## carry a color gradient (used by the color picker's alpha slider);
-## translucent stops are shown over a checkerboard so the alpha
-## actually reads.
+## drag/click/arrows (shift = 10x)/wheel. gradient stops paint over
+## a checkerboard when translucent, otherwise alpha reads as solid.
 
 import std/[hashes, math, sequtils]
 import chroma
@@ -17,14 +13,10 @@ const
   trackHeight = 8'f32
 
 func sliderTrack*(bounds: Rect): Rect {.inline.} =
-  ## The painted/dragged track inside a slider box of `bounds`.
   rect(bounds.x + trackInset, bounds.y + (bounds.h - trackHeight) / 2,
        max(0'f32, bounds.w - 2 * trackInset), trackHeight)
 
 func stoppedColor(stops: openArray[Color]; t: float32): Color =
-  ## The gradient color at `t` (0..1 across the stops), interpolated
-  ## in sRGB between neighboring stops; picker stops are dense enough
-  ## that this is visually exact at the ends, which are the stops.
   if stops.len == 0:
     return color(1, 1, 1)
   let x = clamp(t, 0'f32, 1'f32) * float32(stops.len - 1)
@@ -37,7 +29,6 @@ func stoppedColor(stops: openArray[Color]; t: float32): Color =
 
 proc paintCheckerboard*(artist: Artist2D; bounds: Rect;
                         light, dark: Color; cell = 8'f32) =
-  ## Alternating squares so translucent paint reads as translucent.
   if bounds.w <= 0 or bounds.h <= 0 or cell <= 0:
     return
   artist.fillRect(bounds, light)
@@ -63,8 +54,7 @@ proc sliderPaint(artist: Artist2D; bounds: Rect; theme: WidgetTheme;
   if stops.len > 0:
     if translucent:
       artist.paintCheckerboard(track, theme.field, theme.border)
-    # A two-row strip mesh: vertex colors interpolate in the shader,
-    # premultiplied, so the alpha gradient blends over the checker.
+    # vertex colors are premultiplied in the shader, so this blends over the checker
     let segments = 48
     var vertices: seq[Vertex2D]
     var indices: seq[uint32]
@@ -108,18 +98,14 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
               minimum = 0.0, maximum = 1.0, step = 0.0,
               width = Length(), enabled = true,
               stops = newSeq[Color]()) -> WidgetNode {.Focusable.}:
-  ## Drag/click/keyboard/wheel control over a float range. `step` of 0
-  ## means continuous (keys then move by 1% of the range). `stops`
-  ## paints a gradient track instead of the themed fill.
+  ## step 0 = continuous, keys move 1% of range. `stops` = gradient track
   emits SliderChanged
   let original = value
   if classify(value) in {fcNan, fcInf, fcNegInf}:
     value = minimum
-  # NOTE: the value is not clamped/quantized on render -- a picker
-  # deriving its slider values from a color would otherwise rewrite
-  # the color every frame (hue 341.88 snapping to 342). Painting uses
-  # the clamped copy; only interaction (below) writes quantized
-  # values back.
+  # don't clamp/quantize on render: a picker deriving values from a
+  # color would rewrite it every frame (341.88 snapping to 342).
+  # paint uses the clamped copy; only interaction writes back.
   let clampedValue = clamp(value, minimum, maximum)
   let range = maximum - minimum
   let keyUnit = if step > 0: step else: range / 100
@@ -131,10 +117,8 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
     snapped
   let bounds = ui.gui.widgetBounds(id)
   if enabled and range > 0:
-    # pressIn/capturing run even before the first layout (bounds
-    # none): they register the PressBox interest that wakes this
-    # region for the first press, instead of staying dead until
-    # some other input happens to rerun it.
+    # pressIn/capturing even before first layout: registers the
+    # PressBox wake, else dead until other input happens to rerun it
     let track = if bounds.isSome: sliderTrack(bounds.get) else: Rect()
     proc fractionAt(point: Vec2): float =
       clamp((point.x.float64 - track.x.float64) / track.w.float64, 0.0, 1.0)

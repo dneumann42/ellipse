@@ -1,0 +1,39 @@
+; Ellipse counter written in Owl. From the ellipse/ root, with the
+; Owl modules installed (nimble owlInstall) and libellipse_owl built
+; (nimble owlLib), run with:
+;   ../owl/bin/owl -r owl/examples/ellipse-counter.owl
+; or build a standalone binary:
+;   ../owl/bin/owl --build --no-eval owl/examples/ellipse-counter.owl -o counter
+; (linking needs libellipse_owl.so on the linker/library path)
+
+require ellipse
+use ellipse.Ellipse import [
+    ellipse-run activated button checkbox column label px row slider
+    text-field
+]
+
+count  := &+ 0
+name   := &+ ""
+agree  := &+ false
+volume := &+ 0.5
+
+fun screen {
+    (column {
+        gap     : px 8
+        padding : px 12
+        label "Ellipse + Owl counter" (size : 24)
+        (row {
+            gap : px 8, button "dec" "-"
+            label "count: \(@ count)"
+            button "inc" "+"
+        })
+        when (activated "inc") { count = + (@ count) 1 }
+        when (activated "dec") { count = - (@ count) 1 }
+        text-field "name" name (placeholder : "Your name")
+        checkbox "agree" "I agree" agree
+        slider "volume" volume
+        label "name=\(@ name) agree=\(@ agree) volume=\(@ volume)"
+    })
+}
+
+ellipse-run "Ellipse Owl Counter" 640 420 screen (app-id : "owl-counter")

@@ -1,130 +1,37 @@
-## Standard Nim port of the nimony template plugin: the `widget` definition
-## macro. Included into `ellipse/ui/widgetDsl`.
+## std nim port of nimony `widget` plugin (included by widgetDsl).
+## `widget Name(params) -> T {.Feat.}: body` -> real NameImpl proc (slots
+## are closures: slot() is a normal call) + Name wrapper splicing the
+## trailing block into the last proc param:
 ##
-## Rewrites a widget definition
+##   widget Page(title: string, body: proc(): void): ... body()
+##   Page("Home"): textElement(...)
 ##
-##   widget PageWrapper(title: string, rightAction: proc(): void,
-##                      body: proc(): void):
-##     ...
-##     rightAction()
-##     ...
-##     body()
+## block binds positionally to last proc param, named args by name.
+## value slot (proc w/ params): block sees those names, omitted = no-op filler.
 ##
-## into a pair of declarations:
-##
-##   proc PageWrapperImpl*(title: string,
-##                         rightAction: proc(): void {.closure.} = emptySlot,
-##                         body: proc(): void {.closure.} = emptySlot) = ...
-##   template PageWrapper*(title: untyped = ..., rightAction: untyped = ...,
-##                         body: untyped = ...): untyped =
-##     block:
-##       proc slotX(): void {.closure.} = body   # caller block spliced in
-##       PageWrapperImpl(title, rightAction, slotX)
-##
-## The proc is the widget proper: slots are real closures and `slot()` in
-## the implementation is a real call (conditional, repeated, any position).
-## `PageWrapperImpl(...) do(): ...` works for callers that need no capture.
-##
-## The template adds the trailing-colon syntax:
-##
-##   PageWrapper(title = "Home", rightAction = renderAct):
-##     textElement("This is the body")
-##
-## Named arguments bind to parameters by name, and the trailing block binds
-## positionally to the last parameter (the `body` slot). Slot proctypes get
-## `{.closure.}` injected so closure bodies and plain global procs both bind
-## to them. The last declared parameter is treated as the block slot when
-## its type is a proc type; `emptySlot` (declared next to the `widget`
-## macro) backs the defaults.
-##
-## Value slots: a block slot may declare parameters --
-##
-##   widget TabbedView(id: WidgetId, tabs: seq[string],
-##                     body: proc(tabIndex: int): void):
-##     ...
-##     body(picked)
-##
-## The generated slot proc carries the declared parameter list, so the
-## caller's trailing block sees those names in scope. An omitted block uses
-## a generated no-op with the same signature.
-##
-## Features are declared in a trailing pragma on the head, one entry
-## per feature:
-##
-##   widget Toggle(label: string, on: bool) -> WidgetNode {.Focusable, Interactive.}:
-##
-## Supported features: `Focusable`, `Hot`, `Interactive`, `Container`
-## (pragma spelling is case-insensitive).
-##
-## Focusable widgets: the `Focusable` feature
-##     ...
-##
-## makes the widget a keyboard-focus stop (`ellipse/ui/gui`). The
-## generated proc and template gain an `id: WidgetId` parameter (first)
-## and a `tabIndex: int = 0` parameter (last before the block slot) unless
-## the definition declares either itself, and the implementation opens with
-## `registerFocus(id, tabIndex)` -- so the body can ask `focused(id)`,
-## `gainedFocus(id)` or `keyActivated(id)`.
-##
-## Values and defaults: `widget Name(params) -> T:` gives the proc a return
-## type and the template an `untyped` one, so `x = Name(...)` reads the
-## widget's `result`. A parameter written `name = value` gets an inferred
-## type and that default in both the proc and the template. A valued widget
-## with a block slot leaves its slot proc in the caller's scope instead of
-## a `block:`.
-##
-## Events (`ellipse/ui/events`): the body's top-level `emits Name(...)`
-## lines and `event Name(e): ...` sections are lifted out (`meventgen`).
-## Declared event types are generated ahead of the proc; every widget body
-## opens an event frame -- keyed by `id` when the widget has an
-## `id: WidgetId` -- that holds its handlers while the rest of the body
-## runs. A direct `emit Name(...)` of an event the widget does not declare
-## is a compile error.
-##
-## Hot widgets: the `Hot` feature (with or without `Focusable`)
-##
-##   widget StatusPill(label: string) {.Hot.}:
-##     ...
-##
-## keeps the source exactly this small and generates the rest: a packed
-## `NameParams` object, a library entry exported as `exportc
-## "ellipseHot_Name"` -- the name the running app dlsyms -- and three
-## `when defined(...)` shapes: the plain app compiles the body as usual;
-## the hot app (`-d:ellipseHotApp`) turns `NameImpl` into pack-and-dispatch
-## through the host callback installed with `setHotWidgetDispatch`; the
-## library (`-d:ellipseHotLib`) compiles the body plus its entry. The body
-## never lands in the hot app, so the library's fresh copy can never be
-## interposed by the executable's stale one.
-##
-## Head shapes verified against the standard parser (see `meventgen`):
-##   ObjConstr Name(field: T, ...), Call Name(), Ident Name. The feature
-##   pragma wraps the head in a PragmaExpr, or the return type when a
-##   `-> T` return is present: PragmaExpr(T, Pragma(features...)).
-##
-## Container widgets: the `Container` feature makes the first
-## `openArray[...]` parameter collect a trailing block at the call site,
-## one child expression per line:
-##
-##   widget Section(ui: var WidgetUi, title: string,
-##                  children: openArray[WidgetNode]) -> WidgetNode {.Container.}:
-##     ...
-##
-##   Section(ui, "Properties"):
-##     CanvasReadout(ui)
-##     Label(ui, "No selection", muted = true)
-##
-## The generated wrapper macro splices the block statements into a
-## bracket passed for that parameter. Other parameters bind as usual
-## (named, or positional skipping the container parameter), so
-## `Modal(ui, key, title, footer = foot): ...` fills `body` from the
-## block and `footer` by name. With no block, the parameter takes its
-## explicit argument as before (a loop-built `seq` passes straight
-## through) or `[]` when omitted. Block statements must be child
-## expressions -- declarations and loops are errors; build a `seq` and
-## pass it explicitly for dynamic children. `Container` cannot combine
-## with `Interactive` (its trailing block means event handlers), `Hot`
-## (packed params cannot carry the collected array), or a proc block
-## slot.
+## editing gotchas:
+## - macro not template: templates are capture-avoiding, would steal slot
+##   params from caller block; genSym slot proc in template trips cgen.
+## - colliding defaults (`fontSize = x.text...` under a `text` param) hoisted
+##   to default_<Widget>_<param>(): std nim + template substitution would
+##   otherwise rewrite names to the caller's arg. see wrapCollidingDefaults.
+## - missing args default to emptySlot()/filler so error hits Impl call,
+##   not silently bind the block. see emitSlotParam.
+## - Focusable injects id (first) + tabIndex=0 (pre-block) unless declared.
+## - Hot: body stays out of app binary. HotApp packs + dispatches, HotLib
+##   builds body + exportc "ellipseHot_Name" (dlsym'd by app). body compiled
+##   into exe would let its stale copy interpose the lib's fresh one.
+##   Hot returns void/bool only.
+## - Container: first openArray[...] takes block as @[...], 1 child/line.
+##   no block = explicit arg (seq ok) or []. decls/loops in block error.
+##   no Interactive/Hot/block-slot combos: block meaning / packed array clash.
+## - Interactive: block = handlers only, needs ui+id, no Hot/block slot.
+##   prologue emits Pressed/Released/Hover/Focus; declaring them optional.
+## - `name = value`: inferred type + default both sides. `-> T`: T on proc,
+##   untyped on wrapper so `x = Name(...)` reads result (valued widget w/
+##   slot leaves slot proc in caller scope, no block:).
+## - events lifted by meventgen; undeclared emit = compile error, frame by id.
+## - feature pragma case-insensitive; parser wraps head, or the `-> T` return.
 {.push gcsafe.}
 
 
@@ -134,13 +41,13 @@ import ./meventgen
 type
   WidgetParam = object
     name: string
-    typ: NimNode        ## the declared type (nil for `name = value`)
-    isSlot: bool        ## declared type is a proc type
-    slotArgs: bool      ## slot proctype declares parameters (a *value slot*)
-    filler: string      ## non-empty: the generated no-op name backing its default
-    injected: string    ## non-empty: a macro-added param of this type ident
-    zeroDefault: bool   ## defaults to `0` (the injected `tabIndex`)
-    defaultVal: NimNode ## `name = value`: the default (type inferred)
+    typ: NimNode
+    isSlot: bool
+    slotArgs: bool
+    filler: string
+    injected: string
+    zeroDefault: bool
+    defaultVal: NimNode
     hasDefault: bool
 
 type
@@ -148,8 +55,7 @@ type
     Focusable, Hot, Interactive, Container
 
 proc featureOf(entry: NimNode): WidgetFeature =
-  ## One pragma entry names a feature; spelling is case-insensitive, the
-  ## capitalized form is canonical in sources.
+  ## case-insensitive; capitalized spelling canonical in sources
   if entry.kind == nnkIdent:
     case entry.strVal.toLowerAscii
     of "focusable": return Focusable
@@ -200,7 +106,7 @@ proc proctypeHasParams(t: NimNode): bool =
   p != nil and p.len > 1
 
 proc withClosure(t: NimNode): NimNode =
-  ## Slot parameters and packed slot fields must accept caller closures.
+  ## slots / packed fields need closure+gcsafe or caller closures won't bind
   result = t.copyNimTree
   var pragmas: NimNode = nil
   for i in 0 ..< result.len:
@@ -259,13 +165,9 @@ proc emitParam(dest: NimNode; p: WidgetParam) =
   dest.add defs
 
 proc emitSlotParam(dest: NimNode; p: WidgetParam; isBlockSlot: bool) =
-  ## untyped parameter of the generated wrapper template. A plain block
-  ## slot defaults to a *statement* (`emptySlot()`), since its argument
-  ## lands in the closure proc's body; a *value* block slot defaults to
-  ## the bare filler ident. Every other slot defaults to a bare proc
-  ## ident. Non-slot parameters get `emptySlot()` so that omitting a
-  ## required data argument fails with a type mismatch at the
-  ## implementation call instead of silently binding the trailing block.
+  ## plain block slot defaults to emptySlot() stmt, value slot to bare filler,
+  ## other slots to bare proc ident. non-slots get emptySlot() so a missing
+  ## required arg errors at Impl call instead of silently eating the block.
   var defs = newTree(nnkIdentDefs, newIdent(p.name), newIdent("untyped"))
   if p.zeroDefault:
     defs.add newLit(0)
@@ -423,17 +325,11 @@ proc refsNames(n: NimNode; names: openArray[string]): bool =
 
 proc wrapCollidingDefaults(name: string; params: var seq[WidgetParam];
                             helpers: var seq[NimNode]) =
-  ## A `name = value` default is authored in the widget's own scope -- the
-  ## nimony kit judged defaults there, where parameter names are unbound.
-  ## Standard nim binds every preceding parameter inside later defaults
-  ## (and template instantiation substitutes parameter names inside
-  ## inserted argument/default trees), so a default mentioning a word that
-  ## is also a parameter name (`fontSize = activeTheme.text.control` under
-  ## a `text` parameter) would be rewritten to the caller's argument.
-  ## Such defaults are hoisted into a `default_<Widget>_<param>()` proc
-  ## compiled in the widget module: identifiers resolve at the definition
-  ## scope, the value is still computed at the call site -- the nimony
-  ## semantics exactly.
+  ## std nim binds earlier params inside later defaults (and template
+  ## substitution rewrites names in inserted trees), so a default mentioning
+  ## a param name (`x.text...` under a `text` param) captured the caller's
+  ## arg. hoist those to default_<Widget>_<param>() in widget scope instead;
+  ## value still computed at call site (nimony semantics).
   var paramNames: seq[string] = @[]
   for p in params:
     paramNames.add p.name
@@ -577,14 +473,8 @@ proc ellipseInteractiveWidget*(args: NimNode; implName: string;
 proc ellipseWidgetSlots*(args: NimNode; implName: string;
     paramNames, defaults: openArray[string]; blockSlot: string;
     slotParams: openArray[string]; wrapBlock: bool): NimNode =
-  ## The sigmatch of a value-slot widget wrapper: named `name = value` arguments
-  ## bind by name, the rest positionally, the trailing block to the slot; omitted
-  ## parameters take the widget's defaults. The block lands inside the generated
-  ## slot proc -- its declared parameter names are in the caller block's scope.
-  ## The wrapper is a macro, not a template, because standard templates are
-  ## capture-avoiding: they would carry the slot proc's declared parameters
-  ## away from the caller's trailing block, and a genSym'd slot proc in a
-  ## template body trips cgen.
+  ## macro not template (see header): capture-avoidance would steal slot
+  ## params from caller block, genSym slot proc in template trips cgen.
   var items: seq[NimNode] = @[]
   for x in args:
     items.add x
@@ -620,12 +510,8 @@ proc ellipseWidgetSlots*(args: NimNode; implName: string;
 proc ellipseWidgetContainer*(args: NimNode; implName: string;
     paramNames, defaults: openArray[string]; containerParam: string;
     widgetName: string): NimNode =
-  ## The sigmatch of a container widget wrapper: named arguments bind by
-  ## name, positional arguments fill the remaining parameters in order,
-  ## and the trailing block collects into a bracket for the container
-  ## parameter -- one child expression per line. Without a block the
-  ## container parameter takes its explicit argument (a loop-built seq
-  ## passes straight through) or the generated `[]` default.
+  ## trailing block -> @[...] for container param, 1 child/line. no block:
+  ## explicit arg passes through (seq case) or generated [] default.
   var items: seq[NimNode] = @[]
   for x in args:
     items.add x

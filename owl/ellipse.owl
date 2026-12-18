@@ -1,0 +1,1294 @@
+; ellipse.Ellipse - build Ellipse applications in Owl.
+;
+; Owl owns main() and the frame loop. An application opens an Ellipse
+; window (ellipse-run, or open-app/poll-frame/present-frame by hand),
+; builds its widget tree with the functions and commands below, and
+; Ellipse resolves layout, paints, and presents. The same source runs
+; under `owl -r` (JIT, hotpatchable) and as a compiled binary built
+; with `owl --build --no-eval` (clang/LLD linked against
+; libellipse_owl) - no eval/JIT in the shipped binary.
+;
+; This is distinct from owl.Ui: widgets here are Ellipse's (Nim)
+; widgets, drawn by Ellipse's Artist2D. Custom widgets are ordinary
+; Owl functions composing built-ins plus the draw-* commands, whose
+; coordinates are relative to the widget box (see DrawArea).
+;
+; Two-way widgets take &+ refs (checkbox key text value&+) and sync
+; the cell before and after the call. Events are queried the same
+; frame, after the widget call: (activated "inc"), (picked "tab").
+
+require ellipse
+use ellipse.EllipseRaw as raw
+use owl.Errors import [raise]
+
+export [
+    EllipseLength EllipseInsets DrawArea
+    current-app open-app open-layer-app close-app poll-frame present-frame
+    abort-frame request-layer-size attach-layer
+    ellipse-run
+    px pt vw vh cw ch fraction as-length as-padding
+    justify-start justify-center justify-end justify-space-between
+    justify-space-around justify-space-evenly
+    align-stretch align-start align-center align-end
+    with-size with-grow with-limits with-gap with-padding
+    with-justify with-align container-padding
+    row column box section toolbar card-row card dialog modal footer
+    actions tabbed scroll-area canvas tip
+    row-begin row-end column-begin column-end section-begin section-end
+    toolbar-begin toolbar-end card-row-begin card-row-end
+    card-begin card-actions-begin card-end dialog-begin dialog-end
+    modal-begin modal-end tabbed-begin tabbed-end scroll-begin scroll-end
+    canvas-begin canvas-end tip-begin tip-end footer-begin footer-end
+    box-begin box-end spacer labeled
+    label badge stat-card button icon-button icon text-link
+    checkbox switch text-field multiline-field number-field
+    int-number-field slider combo-box multi-select color-picker
+    tab-strip tree data-table scroll-panel scroll-track menu menu-tree
+    popover tooltip tooltip-rows toast message-box
+    tree-editor tree-editor-new tree-editor-text tree-editor-set-text
+    tree-editor-free tree-editor-rejected
+    hovered activated focused clicked press-in press-x press-y
+    capture capturing capture-x capture-y wheel-over wheel-x wheel-y
+    pointer-x pointer-y key-pressed key-released take-key focus-key
+    pressed-button released-button pointer-held middle-held take-wheel
+    theme-set-colors
+    widget-has-bounds widget-x widget-y widget-w widget-h
+    picked picked-index dismissed dismiss-reason menu-picked menu-pick
+    tree-pick-id tree-pick-label tree-reordered tree-reorder-id
+    tree-reorder-from tree-reorder-to
+    bool-value bool-set bool-changed text-value text-set text-changed
+    text-committed float-value float-set float-changed
+    int-value int-set int-changed color-value color-set color-changed
+    selection-value selection-set scroll-offset scroll-set
+    tree-selected tree-set-selected tree-state-expanded
+    tree-state-expand tree-state-collapse
+    table-selected table-set-selected table-sort-column
+    table-sort-active table-sort-descending table-set-sort
+    palette-new palette-pico8 palette-add palette-count palette-get
+    palette-name palette-set-name palette-parse palette-format
+    palette-save palette-load palette-free
+    texture-load texture-free texture-from-rgba
+    full-area area-inset draw-fill draw-rect draw-outline draw-ellipse
+    draw-arc draw-line draw-triangle draw-polygon draw-shadow draw-text
+    draw-texture draw-icon pack-color color-r color-g color-b color-a
+    parse-color theme-color theme-background theme-panel theme-field
+    theme-border theme-text theme-muted theme-accent theme-on-accent
+    theme-danger theme-set system-theme-light text-width
+    has-icon icon-codepoint
+    open-file save-file open-folder file-dialog-poll
+    message-poll message-answer message-text
+    set-title app-width app-height invalidate-all damage-all
+    request-frame frame-wanted set-debug clipboard-get clipboard-set
+    app-data-dir tree-node table-column menu-item menu-separator
+]
+
+struct EllipseLength unit Number amount Number
+struct EllipseInsets left EllipseLength top EllipseLength right EllipseLength \
+    bottom EllipseLength
+struct DrawArea fx Number fy Number fw Number fh Number ox Number oy Number \
+    ow Number oh Number
+
+app-handle := 0
+
+fun current-app -> Number { app-handle }
+
+fun check-result result {
+    when (== result 0) { ^ fail (error-text) }
+    result
+}
+
+fun check-node node {
+    when (== node 0) { ^ fail (error-text) }
+    node
+}
+
+; (1 << 16) | 1 - must match abiVersion in ellipse/owl/abi/state.nim,
+; ellipse_owl_abi_version() in the C header and the contract test.
+abi-version := 65537
+
+fun check-abi-version {
+    when (not (== (raw.ellipse-owl-abi-version) abi-version)) \
+        { ^ fail "ellipse-owl ABI version mismatch (expected 1.1)" }
+}
+
+fun b2i value Boolean -> Number { if value 1 else 0 }
+fun i2b value Number -> Boolean { == value 1 }
+
+fun as-text value -> String { if (== value nothing) "" else value }
+
+fun error-text -> String { as-text (raw.ellipse-last-error app-handle) }
+
+fun open-app app-id String title String width Number height Number -> Number {
+    raw.ellipse-clear-error app-handle
+    handle := raw.ellipse-app-new app-id title width height 0
+    when (== handle 0) { ^ fail (error-text) }
+    (check-abi-version)
+    app-handle = handle, handle
+}
+
+; Layer-shell app (bars, panels, menus): edge 0 top/1 bottom/2 left/
+; 3 right, level 0 background/1 bottom/2 top/3 overlay, keyboard
+; 0 none/1 exclusive/2 on-demand. Exclusive -1 reserves thickness.
+; Font paths override the bundled stack (empty = defaults).
+fun open-layer-app app-id String title String width Number height Number \
+    (edge Number : 0) (level Number : 2) (thickness Number : 32) \
+    (length Number : 0) (exclusive Number : -1) \
+    (margin-start Number : 0) (margin-end Number : 0) \
+    (anchor-end Boolean : false) (keyboard Number : 0) \
+    (namespace String : "owl-app") (output String : "") \
+    (transparent Boolean : false) (primary-font String : "") \
+    (icon-font String : "") (bold-font String : "") \
+    (defer-attach Boolean : false) -> Number {
+    raw.ellipse-clear-error app-handle
+    handle := raw.ellipse-app-new-full app-id title width height 1 edge \
+        level thickness length exclusive margin-start margin-end \
+        (b2i anchor-end) keyboard namespace output (b2i transparent) \
+        primary-font icon-font bold-font (b2i defer-attach)
+    when (== handle 0) { ^ fail (error-text) }
+    (check-abi-version)
+    app-handle = handle, handle
+}
+
+fun attach-layer -> Boolean {
+    i2b (raw.ellipse-app-attach-layer app-handle)
+}
+
+fun request-layer-size width Number height Number -> Boolean {
+    i2b (raw.ellipse-app-request-layer-size app-handle width height)
+}
+
+fun close-app {
+    handle     := app-handle
+    app-handle = 0
+    when (not (== handle 0)) { raw.ellipse-app-free handle }
+    nothing
+}
+
+fun poll-frame (timeout Number : 16) \
+    -> Boolean { == (raw.ellipse-app-poll app-handle timeout) 1 }
+
+fun present-frame { check-result (raw.ellipse-app-present app-handle) }
+
+fun abort-frame { raw.ellipse-app-abort-frame app-handle }
+
+; The whole application loop: build is a zero-argument Owl function
+; called once per frame between poll and present. An error raised by
+; build aborts the half-built frame, frees the app, and re-raises.
+; (timeout : -1) blocks forever waiting for input when idle.
+fun ellipse-run title String width Number height Number build \
+    (app-id String : "owl-app") (timeout Number : 16) \
+    (layer-namespace String : "") (layer-output String : "") \
+    (layer-thickness Number : 0) (layer-exclusive Number : -1) \
+    (layer-level Number : 2) (layer-anchor-end Boolean : false) \
+    (layer-margin-end Number : 0) (layer-keyboard Number : 0) \
+    (primary-font String : "") (icon-font String : "") \
+    (bold-font String : "") (layer-defer-attach Boolean : false) {
+        handle := if (or (not (== layer-namespace "")) \
+            (not (== primary-font "")) (> layer-thickness 0)) {
+            open-layer-app app-id title width height \
+                (level : layer-level) (thickness : layer-thickness) \
+                (exclusive : layer-exclusive) \
+                (anchor-end : layer-anchor-end) \
+                (margin-end : layer-margin-end) \
+                (keyboard : layer-keyboard) \
+                (namespace : (if (== layer-namespace "") "owl-app" else layer-namespace)) \
+                (output : layer-output) (transparent : true) \
+                (primary-font : primary-font) (icon-font : icon-font) \
+                (bold-font : bold-font) (defer-attach : layer-defer-attach)
+        } else {
+            open-app app-id title width height
+        }
+        when layer-defer-attach { (attach-layer) }
+        failure := nothing
+        running := true
+        while running {
+            when (not (poll-frame timeout)) { running = false }
+            when running {
+                try { (build) } catch error {
+                    (abort-frame)
+                    failure = error
+                    running = false
+                }
+                when running { (present-frame) }
+            }
+        }
+        (close-app)
+        when (not (== failure nothing)) { raise failure }
+        nothing
+    }
+
+fun set-title title String { raw.ellipse-app-set-title app-handle title }
+fun app-width -> Number { raw.ellipse-app-width app-handle }
+fun app-height -> Number { raw.ellipse-app-height app-handle }
+fun invalidate-all { raw.ellipse-app-invalidate-all app-handle }
+fun damage-all { raw.ellipse-app-damage-all app-handle }
+fun request-frame { raw.ellipse-app-request-frame app-handle }
+fun frame-wanted -> Boolean { i2b (raw.ellipse-app-frame-wanted app-handle) }
+fun set-debug on Boolean { raw.ellipse-app-set-debug app-handle (b2i on) }
+
+fun px amount Number -> EllipseLength { EllipseLength 0 amount }
+fun pt amount Number -> EllipseLength { EllipseLength 1 amount }
+fun vw amount Number -> EllipseLength { EllipseLength 2 amount }
+fun vh amount Number -> EllipseLength { EllipseLength 2 amount }
+fun cw amount Number -> EllipseLength { EllipseLength 3 amount }
+fun ch amount Number -> EllipseLength { EllipseLength 3 amount }
+fun fraction numerator Number denominator Number \
+    -> EllipseLength { EllipseLength 2 (/ numerator denominator) }
+
+fun as-length value -> EllipseLength {
+    when (is value Number) { ^ px value }
+    value
+}
+
+fun as-padding value -> EllipseInsets {
+    when (is value EllipseInsets) { ^ value }
+    len := as-length value
+    EllipseInsets len len len len
+}
+
+justify-start         := 0
+justify-center        := 1
+justify-end           := 2
+justify-space-between := 3
+justify-space-around  := 4
+justify-space-evenly  := 5
+align-stretch         := 0
+align-start           := 1
+align-center          := 2
+align-end             := 3
+
+fun with-size node Number width height {
+    len-w := as-length width
+    len-h := as-length height
+    raw.ellipse-node-set-size app-handle node len-w.unit len-w.amount \
+        len-h.unit len-h.amount
+    node
+}
+
+fun with-grow node Number grow Number (shrink Number : 1) -> Number {
+    raw.ellipse-node-set-grow app-handle node grow shrink
+    node
+}
+
+fun with-limits node Number minimum maximum -> Number {
+    len-min := as-length minimum
+    len-max := as-length maximum
+    raw.ellipse-node-set-limits app-handle node len-min.unit len-min.amount \
+        len-max.unit len-max.amount
+    node
+}
+
+fun with-gap node Number gap {
+    len := as-length gap
+    raw.ellipse-node-set-gap app-handle node len.unit len.amount
+    node
+}
+
+fun with-padding node Number padding {
+    pad := as-padding padding
+    raw.ellipse-node-set-padding app-handle node pad.left.unit \
+        pad.left.amount pad.top.unit pad.top.amount pad.right.unit \
+        pad.right.amount pad.bottom.unit pad.bottom.amount
+    node
+}
+
+fun with-justify node Number justify Number -> Number {
+    raw.ellipse-node-set-justify app-handle node justify
+    node
+}
+
+fun with-align node Number align Number -> Number {
+    raw.ellipse-node-set-align app-handle node align
+    node
+}
+
+fun container-padding padding {
+    pad := as-padding padding
+    raw.ellipse-container-set-padding app-handle pad.left.unit \
+        pad.left.amount pad.top.unit pad.top.amount pad.right.unit \
+        pad.right.amount pad.bottom.unit pad.bottom.amount
+}
+
+fun row-begin (gap EllipseLength : (px 0)) (justify Number : 0) \
+    (align Number : 0) (width EllipseLength : (px 0)) \
+    (height EllipseLength : (px 0)) {
+        check-result (raw.ellipse-row-begin app-handle gap.unit gap.amount
+            justify align width.unit width.amount height.unit height.amount)
+    }
+
+fun column-begin (gap EllipseLength : (px 0)) (justify Number : 0) \
+    (align Number : 0) (width EllipseLength : (px 0)) \
+    (height EllipseLength : (px 0)) {
+        check-result (raw.ellipse-column-begin app-handle gap.unit gap.amount
+            justify align width.unit width.amount height.unit height.amount)
+    }
+
+fun row-end -> Number { check-node (raw.ellipse-row-end app-handle) }
+fun column-end -> Number { check-node (raw.ellipse-column-end app-handle) }
+
+fun section-begin title String \
+    { check-result (raw.ellipse-section-begin app-handle title) }
+fun section-end -> Number { check-node (raw.ellipse-section-end app-handle) }
+
+fun toolbar-begin (align Number : 2) \
+    { check-result (raw.ellipse-toolbar-begin app-handle align) }
+fun toolbar-end -> Number { check-node (raw.ellipse-toolbar-end app-handle) }
+
+fun card-row-begin { check-result (raw.ellipse-card-row-begin app-handle) }
+fun card-row-end -> Number { check-node (raw.ellipse-card-row-end app-handle) }
+
+fun card-begin title String \
+    { check-result (raw.ellipse-card-begin app-handle title) }
+fun card-actions-begin \
+    { check-result (raw.ellipse-card-actions-begin app-handle) }
+fun card-end -> Number { check-node (raw.ellipse-card-end app-handle) }
+
+fun dialog-begin title String \
+    { check-result (raw.ellipse-dialog-begin app-handle title) }
+fun dialog-end -> Number { check-node (raw.ellipse-dialog-end app-handle) }
+
+fun footer-begin { check-result (raw.ellipse-footer-begin app-handle) }
+fun footer-end { check-result (raw.ellipse-footer-end app-handle) }
+
+; header-flags bits: 1 bar, 2 draggable, 4 fullscreen-toggle, 8 close button.
+fun modal-begin key String title String (width Number : 420) \
+    (dismissable Boolean : true) (header-flags Number : 0) {
+        check-result (raw.ellipse-modal-begin app-handle key title width
+            (b2i dismissable) header-flags)
+    }
+fun modal-end { check-result (raw.ellipse-modal-end app-handle) }
+
+fun tabbed-begin key String tabs (selected Number : 0) {
+    check-result (raw.ellipse-tabbed-begin app-handle key (string-builder tabs)
+        selected)
+}
+fun tabbed-end -> Number { check-node (raw.ellipse-tabbed-end app-handle) }
+
+fun scroll-begin key String width-ft Number height-ft Number {
+    check-result (raw.ellipse-scroll-begin app-handle key width-ft height-ft)
+}
+fun scroll-end -> Number { check-node (raw.ellipse-scroll-end app-handle) }
+
+fun canvas-begin key String (width EllipseLength : (px 0)) \
+    (height EllipseLength : (px 0)) (grow Number : 1) \
+    (backdrop Boolean : true) {
+        check-result (raw.ellipse-canvas-begin app-handle key width.unit
+            width.amount height.unit height.amount grow (b2i backdrop))
+    }
+fun canvas-end -> Number { check-node (raw.ellipse-canvas-end app-handle) }
+
+fun tip-begin key String \
+    { check-result (raw.ellipse-tip-begin app-handle key) }
+fun tip-end { check-result (raw.ellipse-tip-end app-handle) }
+
+fun box-begin key String width height {
+    check-node (raw.ellipse-box-begin app-handle key (as-length width).unit
+        (as-length width).amount (as-length height).unit
+        (as-length height).amount)
+}
+fun box-end -> Number { check-node (raw.ellipse-box-end app-handle) }
+
+fun spacer (width : (px 0)) (height : (px 0)) -> Number {
+    len-w := as-length width
+    len-h := as-length height
+    check-node (raw.ellipse-spacer app-handle len-w.unit len-w.amount
+        len-h.unit len-h.amount)
+}
+
+; --- container commands -------------------------------------------------
+; Blocks hold child forms plus `name : value` layout properties, like
+; owl.Layout's row/column. The command runs at compile time, scans the
+; block, and expands to begin/statements/end. Row/column properties:
+; gap, padding, justify, align, width, height.
+
+fun container-parts block {
+    when (or (== (length block) 0) (not (== block.0 'do))) \
+        { ^ fail "Expected a layout block" }
+    props      := []
+    statements := []
+    index      := 1
+    while (< index (length block)) {
+        form := block.(index)
+        if (and (== (length form) 3) (== form.0 ':)) {
+            props = append \
+                (move props) \
+                (record [
+                    name  : (syntax-symbol-name form.1)
+                    value : form.2
+                ])
+        } else { statements = append (move statements) form }
+        index = number-add index 1
+    }
+    record [props : props statements : statements]
+}
+
+fun prop-value props name default {
+    for prop (items props) { when (== prop.name name) { ^ prop.value } }
+    default
+}
+
+fun check-props props allowed {
+    for prop (items props) {
+        when (not (one-of prop.name allowed)) \
+            { ^ fail (concat-text ["Unknown layout property: " prop.name]) }
+    }
+    nothing
+}
+
+fun padding-statement props {
+    padding := prop-value props "padding" nothing
+    if (== padding nothing) { `nothing } else \
+        { `(ellipse.Ellipse.container-padding (ellipse.Ellipse.as-padding ~padding)) }
+}
+
+command row block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props \
+        ["gap" "padding" "justify" "align" "width" "height"]
+    `{
+        (ellipse.Ellipse.row-begin (ellipse.Ellipse.as-length
+            ~(prop-value parts.props "gap" `(ellipse.Ellipse.px 0)))
+            ~(prop-value parts.props "justify" `0)
+            ~(prop-value parts.props "align" `0)
+            (ellipse.Ellipse.as-length
+                ~(prop-value parts.props "width" `(ellipse.Ellipse.px 0)))
+            (ellipse.Ellipse.as-length
+                ~(prop-value parts.props "height" `(ellipse.Ellipse.px 0))))
+        ~(padding-statement parts.props)
+        ~@body-forms, (ellipse.Ellipse.row-end)
+    }
+}
+
+command column block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props \
+        ["gap" "padding" "justify" "align" "width" "height"]
+    `{
+        (ellipse.Ellipse.column-begin (ellipse.Ellipse.as-length
+            ~(prop-value parts.props "gap" `(ellipse.Ellipse.px 0)))
+            ~(prop-value parts.props "justify" `0)
+            ~(prop-value parts.props "align" `0)
+            (ellipse.Ellipse.as-length
+                ~(prop-value parts.props "width" `(ellipse.Ellipse.px 0)))
+            (ellipse.Ellipse.as-length
+                ~(prop-value parts.props "height" `(ellipse.Ellipse.px 0))))
+        ~(padding-statement parts.props)
+        ~@body-forms, (ellipse.Ellipse.column-end)
+    }
+}
+
+command box key width height block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.box-begin ~key ~width ~height)
+        ~@body-forms, (ellipse.Ellipse.box-end)
+    }
+}
+
+command section title block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.section-begin ~title)
+        ~@body-forms
+        (ellipse.Ellipse.section-end)
+    }
+}
+
+command toolbar block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props ["align"]
+    `{
+        (ellipse.Ellipse.toolbar-begin ~(prop-value parts.props "align" `2))
+        ~@body-forms
+        (ellipse.Ellipse.toolbar-end)
+    }
+}
+
+command card-row block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.card-row-begin)
+        ~@body-forms
+        (ellipse.Ellipse.card-row-end)
+    }
+}
+
+command card title block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.card-begin ~title)
+        ~@body-forms, (ellipse.Ellipse.card-end)
+    }
+}
+
+command actions block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.card-actions-begin)
+        ~@body-forms, (ellipse.Ellipse.footer-end)
+    }
+}
+
+command dialog title block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.dialog-begin ~title)
+        ~@body-forms, (ellipse.Ellipse.dialog-end)
+    }
+}
+
+command footer block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.footer-begin)
+        ~@body-forms, (ellipse.Ellipse.footer-end)
+    }
+}
+
+command modal key title block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.modal-begin ~key ~title)
+        ~@body-forms, (ellipse.Ellipse.modal-end)
+    }
+}
+
+command tabbed key tabs selected block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    node := fresh-name 'tabbed
+    `{
+        (ellipse.Ellipse.tabbed-begin ~key ~tabs (@ ~selected))
+        ~@body-forms
+        $bind ~node (ellipse.Ellipse.tabbed-end)
+        $set ~selected (ellipse.Ellipse.int-value ~key)
+        ~node
+    }
+}
+
+command scroll-area key width height block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.scroll-begin ~key ~width ~height)
+        ~@body-forms, (ellipse.Ellipse.scroll-end)
+    }
+}
+
+command canvas key block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.canvas-begin ~key)
+        ~@body-forms, (ellipse.Ellipse.canvas-end)
+    }
+}
+
+command tip key block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.tip-begin ~key)
+        ~@body-forms, (ellipse.Ellipse.tip-end)
+    }
+}
+
+fun string-builder values {
+    builder := raw.ellipse-string-list-new app-handle
+    for value (items values) \
+        { raw.ellipse-string-list-add app-handle builder value }
+    builder
+}
+
+fun free-string-builder builder \
+    { raw.ellipse-string-list-free app-handle builder }
+
+fun label text String (size Number : 16) (height Number : 28) \
+    (muted Boolean : false) -> Number {
+        check-node \
+            (raw.ellipse-label app-handle "" text size height (b2i muted))
+    }
+
+fun badge text String \
+    -> Number { check-node (raw.ellipse-badge app-handle "" text) }
+
+fun stat-card label-text String value String (hint String : "") -> Number {
+    check-node (raw.ellipse-stat-card app-handle "" label-text value hint)
+}
+
+fun button key String text String (selected Boolean : false) \
+    (enabled Boolean : true) (width : (EllipseLength 0 0)) \
+    (height : (EllipseLength 0 36)) -> Number {
+        len-w := as-length width
+        len-h := as-length height
+        check-node (raw.ellipse-button app-handle key text (b2i selected)
+            (b2i enabled) len-w.unit len-w.amount len-h.unit len-h.amount)
+    }
+
+fun icon-button key String codepoint Number (selected Boolean : false) \
+    (enabled Boolean : true) (padding Number : 6) -> Number {
+        check-node (raw.ellipse-icon-button app-handle key codepoint
+            (b2i selected) (b2i enabled) padding)
+    }
+
+fun icon codepoint Number (size Number : 20) (muted Boolean : false) \
+    -> Number {
+        check-node (raw.ellipse-icon app-handle "" codepoint size (b2i muted))
+    }
+
+fun text-link key String text String \
+    -> Number { check-node (raw.ellipse-text-link app-handle key text) }
+
+fun checkbox key String text String value &+Boolean -> Number {
+    node  := check-node \
+        (raw.ellipse-checkbox app-handle key text (b2i (@ value)))
+    value = i2b (raw.ellipse-bool-value app-handle key)
+    node
+}
+
+fun switch key String text String value &+Boolean -> Number {
+    node  := check-node \
+        (raw.ellipse-switch app-handle key text (b2i (@ value)))
+    value = i2b (raw.ellipse-bool-value app-handle key)
+    node
+}
+
+fun text-field key String value &+String (placeholder String : "") \
+    (width Number : 300) -> Number {
+        node  := check-node \
+            (raw.ellipse-text-field app-handle key (@ value) placeholder width)
+        value = as-text (raw.ellipse-text-value app-handle key)
+        node
+    }
+
+fun multiline-field key String value &+String (placeholder String : "") \
+    (width Number : 300) (rows Number : 3) (max-lines Number : 6) \
+    (grow Number : 0) -> Number {
+        node  := check-node (raw.ellipse-multiline-field app-handle key
+            (@ value) placeholder width rows max-lines grow)
+        value = as-text (raw.ellipse-text-value app-handle key)
+        node
+    }
+
+fun number-field key String value &+Number (step Number : 1) \
+    (minimum Number : -1000000000) (maximum Number : 1000000000) \
+    (decimals Number : 2) (width Number : 112) (stepper Boolean : true) \
+    -> Number {
+        node  := check-node (raw.ellipse-number-field app-handle key (@ value)
+            step minimum maximum decimals width (b2i stepper))
+        value = raw.ellipse-float-value app-handle key
+        node
+    }
+
+fun int-number-field key String value &+Number (step Number : 1) \
+    (minimum Number : -1000000) (maximum Number : 1000000) -> Number {
+        node  := check-node (raw.ellipse-int-number-field app-handle key
+            (@ value) step minimum maximum)
+        value = raw.ellipse-int-value app-handle key
+        node
+    }
+
+fun slider key String value &+Number (minimum Number : 0) \
+    (maximum Number : 1) (step Number : 0) (width Number : 0) \
+    (enabled Boolean : true) (stops : []) -> Number {
+        builder := raw.ellipse-color-list-new app-handle
+        for stop (items stops) \
+            { raw.ellipse-color-list-add app-handle builder stop }
+        node := raw.ellipse-slider app-handle key (@ value) minimum maximum \
+            step width (b2i enabled) builder
+        raw.ellipse-color-list-free app-handle builder
+        check-node node
+        value = raw.ellipse-float-value app-handle key
+        node
+    }
+
+fun combo-box key String labels value &+Number \
+    (placeholder String : "Pick one") (width Number : 250) (height : (px 36)) \
+    -> Number {
+        len-h   := as-length height
+        builder := string-builder labels
+        node    := raw.ellipse-combo-box app-handle key builder (@ value) \
+            placeholder width len-h.unit len-h.amount
+        free-string-builder builder
+        check-node node
+        value = raw.ellipse-int-value app-handle key
+        node
+    }
+
+fun multi-select key String labels selection &+Number \
+    (placeholder String : "None selected") (width Number : 250) -> Number {
+        builder := string-builder labels
+        node    := raw.ellipse-multi-select app-handle key builder \
+            (@ selection) placeholder width
+        free-string-builder builder
+        check-node node
+        selection = raw.ellipse-selection-value app-handle key
+        node
+    }
+
+fun color-picker key String value &+Number palette Number \
+    (picker-width Number : 320) (show-alpha Boolean : true) \
+    (show-numbers Boolean : true) -> Number {
+        node  := check-node (raw.ellipse-color-picker app-handle key (@ value)
+            palette picker-width
+            (b2i show-alpha)
+            (b2i show-numbers))
+        value = raw.ellipse-color-value app-handle key
+        node
+    }
+
+fun tab-strip key String tabs value &+Number -> Number {
+    builder := string-builder tabs
+    node    := raw.ellipse-tab-strip app-handle key builder (@ value)
+    free-string-builder builder
+    check-node node
+    value = raw.ellipse-int-value app-handle key
+    node
+}
+
+fun tree-node label String (id String : "") (tip String : "") (children : []) \
+    { record [label : label id : id tip : tip children : children] }
+
+fun add-tree-rows builder entries depth {
+    for item (items entries) {
+        raw.ellipse-tree-add app-handle builder item.id item.label item.tip \
+            depth
+        add-tree-rows builder item.children (+ depth 1)
+    }
+}
+
+fun tree key String items (visible-rows Number : 10) (width Number : 280) \
+    -> Number {
+        builder := raw.ellipse-tree-builder-new app-handle
+        add-tree-rows builder items 0
+        node := raw.ellipse-tree app-handle key builder visible-rows width
+        raw.ellipse-tree-builder-free app-handle builder
+        check-node node
+    }
+
+fun table-column title String width Number (sortable Boolean : true) \
+    { record [title : title width : width sortable : sortable] }
+
+fun data-table key String columns rows (visible-rows Number : 5) -> Number {
+    builder := raw.ellipse-table-builder-new app-handle
+    for column (items columns) {
+        raw.ellipse-table-add-column app-handle builder column.title \
+            column.width (b2i column.sortable)
+    }
+    for cells (items rows) {
+        raw.ellipse-table-begin-row app-handle builder
+        index := 0
+        while (< index (length cells)) {
+            raw.ellipse-table-set-cell app-handle builder index cells.(index)
+            index = + index 1
+        }
+        raw.ellipse-table-end-row app-handle builder
+    }
+    node := raw.ellipse-data-table app-handle key builder visible-rows
+    raw.ellipse-table-builder-free app-handle builder
+    check-node node
+}
+
+fun scroll-panel key String items (visible Number : 5) \
+    (horizontal Boolean : false) -> Number {
+        builder := string-builder items
+        node    := raw.ellipse-scroll-panel app-handle key builder visible \
+            (b2i horizontal)
+        free-string-builder builder
+        check-node node
+    }
+
+fun scroll-track key String (height Number : 200) (step Number : 48) \
+    -> Number {
+        check-node (raw.ellipse-scroll-track app-handle key height step)
+    }
+
+fun labeled label-text String control Number -> Number {
+    check-node (raw.ellipse-labeled app-handle label-text control)
+}
+
+fun menu-item label String (shortcut String : "") (enabled Boolean : true) \
+    (children : []) {
+        record [
+            label    : label shortcut : shortcut enabled : enabled
+            children : children separator : false
+        ]
+    }
+
+fun menu-separator {
+    record [
+        label     : "" shortcut : "" enabled : true children : []
+        separator : true
+    ]
+}
+
+fun add-menu-items builder entries {
+    for item (items entries) {
+        when item.separator \
+            { raw.ellipse-menu-add-separator app-handle builder }
+        when (not item.separator) {
+            when (> (length item.children) 0) {
+                raw.ellipse-menu-submenu-begin app-handle builder item.label \
+                    item.shortcut (b2i item.enabled)
+                add-menu-items builder item.children
+                raw.ellipse-menu-submenu-end app-handle builder
+            }
+            when (== (length item.children) 0) {
+                raw.ellipse-menu-add app-handle builder item.label \
+                    item.shortcut (b2i item.enabled)
+            }
+        }
+    }
+}
+
+fun menu-tree key String title String items (height : (px 36)) -> Number {
+    len-h   := as-length height
+    builder := raw.ellipse-menu-builder-new app-handle
+    add-menu-items builder items
+    node := raw.ellipse-menu-tree app-handle key title builder len-h.unit \
+        len-h.amount
+    raw.ellipse-menu-builder-free app-handle builder
+    check-node node
+}
+
+fun menu key String title String labels (height : (px 36)) -> Number {
+    len-h   := as-length height
+    builder := string-builder labels
+    node    := raw.ellipse-menu app-handle key title builder len-h.unit \
+        len-h.amount
+    free-string-builder builder
+    check-node node
+}
+
+fun popover key String anchor String content Number (offset-y Number : 6) \
+    (z Number : 200) (padding Number : 6) (pass-through Boolean : false) \
+    -> Boolean {
+        i2b (raw.ellipse-popover app-handle key anchor content offset-y z
+            padding (b2i pass-through))
+    }
+
+fun tooltip key String text String (shortcut String : "") \
+    -> Boolean { i2b (raw.ellipse-tooltip app-handle key text shortcut) }
+
+fun tooltip-rows key String rows (title String : "") -> Boolean {
+    builder := raw.ellipse-string-list-new app-handle
+    for pair (items rows) {
+        raw.ellipse-string-list-add app-handle builder pair.0
+        raw.ellipse-string-list-add app-handle builder pair.1
+    }
+    ok := raw.ellipse-tooltip-rows app-handle key title builder
+    raw.ellipse-string-list-free app-handle builder
+    i2b ok
+}
+
+fun toast message String (seconds Number : 2.5) \
+    -> Boolean { i2b (raw.ellipse-toast app-handle message seconds) }
+
+fun message-box message String buttons (title String : "") \
+    (detail String : "") (default Number : 0) (cancel Number : -1) \
+    (input Boolean : false) (text String : "") (placeholder String : "") \
+    -> Number {
+        builder := string-builder buttons
+        serial  := raw.ellipse-message-box app-handle message builder title \
+            detail default cancel (b2i input) text placeholder
+        free-string-builder builder
+        serial
+    }
+
+fun message-poll serial Number {
+    if (== (raw.ellipse-message-poll app-handle serial) 1) \
+        { raw.ellipse-message-answer app-handle } else { nothing }
+}
+
+fun message-text -> String { as-text (raw.ellipse-message-text app-handle) }
+
+fun message-answer -> Number { raw.ellipse-message-answer app-handle }
+
+fun tree-editor-new path String source String -> Number {
+    check-node (raw.ellipse-tree-editor-new app-handle path source)
+}
+
+fun tree-editor-text handle Number \
+    -> String { as-text (raw.ellipse-tree-editor-text app-handle handle) }
+
+fun tree-editor-set-text handle Number text String \
+    { raw.ellipse-tree-editor-set-text app-handle handle text }
+
+fun tree-editor-free handle Number \
+    { raw.ellipse-tree-editor-free app-handle handle }
+
+fun tree-editor key String handle Number (width Number : 640) \
+    (height Number : 0) (min-rows Number : 6) (grow Number : 0) -> Number {
+        check-node (raw.ellipse-tree-editor app-handle key handle width height
+            min-rows grow)
+    }
+
+fun tree-editor-rejected key String \
+    -> String { as-text (raw.ellipse-tree-editor-rejected app-handle key) }
+
+fun texture-load path String \
+    -> Number { check-node (raw.ellipse-texture-load app-handle path) }
+
+fun texture-free handle Number { raw.ellipse-texture-free app-handle handle }
+
+; data is a C buffer address (Ffi with-buffer/c-alloc) of packed RGBA8.
+fun texture-from-rgba width Number height Number data Number \
+    count Number -> Number {
+    check-node (raw.ellipse-texture-from-rgba app-handle width height \
+        data count)
+}
+
+fun hovered key String -> Boolean { i2b (raw.ellipse-hovered app-handle key) }
+fun activated key String \
+    -> Boolean { i2b (raw.ellipse-activated app-handle key) }
+fun focused key String -> Boolean { i2b (raw.ellipse-focused app-handle key) }
+fun clicked key String -> Boolean { i2b (raw.ellipse-clicked app-handle key) }
+
+fun press-in key String \
+    -> Boolean { i2b (raw.ellipse-press-in app-handle key) }
+fun press-x -> Number { raw.ellipse-press-x app-handle }
+fun press-y -> Number { raw.ellipse-press-y app-handle }
+fun capture key String { raw.ellipse-capture app-handle key }
+fun capturing key String \
+    -> Boolean { i2b (raw.ellipse-capturing app-handle key) }
+fun capture-x -> Number { raw.ellipse-capture-x app-handle }
+fun capture-y -> Number { raw.ellipse-capture-y app-handle }
+fun wheel-over key String \
+    -> Boolean { i2b (raw.ellipse-wheel-over app-handle key) }
+fun wheel-x -> Number { raw.ellipse-wheel-x app-handle }
+fun wheel-y -> Number { raw.ellipse-wheel-y app-handle }
+fun pressed-button -> Number { raw.ellipse-pressed-button app-handle }
+fun released-button -> Number { raw.ellipse-released-button app-handle }
+fun pointer-held -> Boolean { i2b (raw.ellipse-pointer-held app-handle) }
+fun middle-held -> Boolean { i2b (raw.ellipse-middle-held app-handle) }
+fun take-wheel { raw.ellipse-take-wheel app-handle }
+fun pointer-x -> Number { raw.ellipse-pointer-x app-handle }
+fun pointer-y -> Number { raw.ellipse-pointer-y app-handle }
+fun key-pressed chord String \
+    -> Boolean { i2b (raw.ellipse-key-pressed app-handle chord) }
+fun key-released chord String \
+    -> Boolean { i2b (raw.ellipse-key-released app-handle chord) }
+fun take-key name String \
+    -> Boolean { i2b (raw.ellipse-take-key app-handle name) }
+fun focus-key key String { raw.ellipse-focus-key app-handle key }
+
+fun widget-has-bounds key String \
+    -> Boolean { i2b (raw.ellipse-widget-has-bounds app-handle key) }
+fun widget-x key String -> Number { raw.ellipse-widget-x app-handle key }
+fun widget-y key String -> Number { raw.ellipse-widget-y app-handle key }
+fun widget-w key String -> Number { raw.ellipse-widget-w app-handle key }
+fun widget-h key String -> Number { raw.ellipse-widget-h app-handle key }
+
+fun picked key String -> Boolean { i2b (raw.ellipse-picked app-handle key) }
+
+fun picked-index key String {
+    index := raw.ellipse-picked-index app-handle key
+    if (< index 0) nothing else index
+}
+
+fun dismissed key String \
+    -> Boolean { i2b (raw.ellipse-dismissed app-handle key) }
+fun dismiss-reason key String \
+    -> String { as-text (raw.ellipse-dismiss-reason app-handle key) }
+fun menu-picked key String \
+    -> Boolean { i2b (raw.ellipse-menu-picked app-handle key) }
+fun menu-pick key String \
+    -> String { as-text (raw.ellipse-menu-pick app-handle key) }
+fun tree-pick-id key String \
+    -> String { as-text (raw.ellipse-tree-pick-id app-handle key) }
+fun tree-pick-label key String \
+    -> String { as-text (raw.ellipse-tree-pick-label app-handle key) }
+fun tree-reordered key String \
+    -> Boolean { i2b (raw.ellipse-tree-reordered app-handle key) }
+fun tree-reorder-id key String \
+    -> String { as-text (raw.ellipse-tree-reorder-id app-handle key) }
+fun tree-reorder-from key String \
+    -> Number { raw.ellipse-tree-reorder-from app-handle key }
+fun tree-reorder-to key String \
+    -> Number { raw.ellipse-tree-reorder-to app-handle key }
+
+fun bool-value key String \
+    -> Boolean { i2b (raw.ellipse-bool-value app-handle key) }
+fun bool-set key String value Boolean \
+    { raw.ellipse-bool-set app-handle key (b2i value) }
+fun bool-changed key String \
+    -> Boolean { i2b (raw.ellipse-bool-changed app-handle key) }
+fun text-value key String \
+    -> String { as-text (raw.ellipse-text-value app-handle key) }
+fun text-set key String value String \
+    { raw.ellipse-text-set app-handle key value }
+fun text-changed key String \
+    -> Boolean { i2b (raw.ellipse-text-changed app-handle key) }
+fun text-committed key String \
+    -> Boolean { i2b (raw.ellipse-text-committed app-handle key) }
+fun float-value key String -> Number { raw.ellipse-float-value app-handle key }
+fun float-set key String value Number \
+    { raw.ellipse-float-set app-handle key value }
+fun float-changed key String \
+    -> Boolean { i2b (raw.ellipse-float-changed app-handle key) }
+fun int-value key String -> Number { raw.ellipse-int-value app-handle key }
+fun int-set key String value Number \
+    { raw.ellipse-int-set app-handle key value }
+fun int-changed key String \
+    -> Boolean { i2b (raw.ellipse-int-changed app-handle key) }
+fun color-value key String -> Number { raw.ellipse-color-value app-handle key }
+fun color-set key String packed Number \
+    { raw.ellipse-color-set app-handle key packed }
+fun color-changed key String \
+    -> Boolean { i2b (raw.ellipse-color-changed app-handle key) }
+fun selection-value key String \
+    -> Number { raw.ellipse-selection-value app-handle key }
+fun selection-set key String mask Number \
+    { raw.ellipse-selection-set app-handle key mask }
+fun scroll-offset key String \
+    -> Number { raw.ellipse-scroll-offset app-handle key }
+fun scroll-set key String offset Number \
+    { raw.ellipse-scroll-set app-handle key offset }
+fun tree-selected key String \
+    -> String { as-text (raw.ellipse-tree-selected app-handle key) }
+fun tree-set-selected key String node-id String \
+    { raw.ellipse-tree-set-selected app-handle key node-id }
+fun tree-state-expanded key String node-id String \
+    -> Boolean { i2b (raw.ellipse-tree-state-expanded app-handle key node-id) }
+fun tree-state-expand key String node-id String \
+    { raw.ellipse-tree-state-expand app-handle key node-id }
+fun tree-state-collapse key String node-id String \
+    { raw.ellipse-tree-state-collapse app-handle key node-id }
+fun table-selected key String \
+    -> Number { raw.ellipse-table-selected app-handle key }
+fun table-set-selected key String value Number \
+    { raw.ellipse-table-set-selected app-handle key value }
+fun table-sort-column key String \
+    -> Number { raw.ellipse-table-sort-column app-handle key }
+fun table-sort-active key String \
+    -> Boolean { i2b (raw.ellipse-table-sort-active app-handle key) }
+fun table-sort-descending key String \
+    -> Boolean { i2b (raw.ellipse-table-sort-descending app-handle key) }
+fun table-set-sort key String column Number active Boolean descending Boolean {
+    raw.ellipse-table-set-sort app-handle key column \
+        (b2i active) \
+        (b2i descending)
+}
+
+fun palette-new -> Number { check-node (raw.ellipse-palette-new app-handle) }
+fun palette-pico8 \
+    -> Number { check-node (raw.ellipse-palette-pico8 app-handle) }
+fun palette-add palette Number packed Number \
+    -> Boolean { i2b (raw.ellipse-palette-add app-handle palette packed) }
+fun palette-count palette Number \
+    -> Number { raw.ellipse-palette-count app-handle palette }
+fun palette-get palette Number index Number \
+    -> Number { raw.ellipse-palette-get app-handle palette index }
+fun palette-name palette Number \
+    -> String { as-text (raw.ellipse-palette-name app-handle palette) }
+fun palette-set-name palette Number name String \
+    { raw.ellipse-palette-set-name app-handle palette name }
+fun palette-parse text String \
+    -> Number { check-node (raw.ellipse-palette-parse app-handle text) }
+fun palette-format palette Number \
+    -> String { as-text (raw.ellipse-palette-format app-handle palette) }
+fun palette-save palette Number path String \
+    -> String { as-text (raw.ellipse-palette-save app-handle palette path) }
+fun palette-load path String \
+    -> Number { check-node (raw.ellipse-palette-load app-handle path) }
+fun palette-free palette Number { raw.ellipse-palette-free app-handle palette }
+
+fun pack-color r Number g Number b Number (a Number : 255) \
+    -> Number { + (* r 16777216) (+ (* g 65536) (+ (* b 256) a)) }
+
+fun color-r packed Number -> Number { raw.ellipse-color-r packed }
+fun color-g packed Number -> Number { raw.ellipse-color-g packed }
+fun color-b packed Number -> Number { raw.ellipse-color-b packed }
+fun color-a packed Number -> Number { raw.ellipse-color-a packed }
+fun parse-color text String -> Number { raw.ellipse-parse-color text }
+
+fun theme-color field Number \
+    -> Number { raw.ellipse-theme-color app-handle field }
+fun theme-background -> Number { theme-color 0 }
+fun theme-panel -> Number { theme-color 1 }
+fun theme-field -> Number { theme-color 2 }
+fun theme-border -> Number { theme-color 3 }
+fun theme-text -> Number { theme-color 4 }
+fun theme-muted -> Number { theme-color 5 }
+fun theme-accent -> Number { theme-color 6 }
+fun theme-on-accent -> Number { theme-color 7 }
+fun theme-danger -> Number { theme-color 8 }
+fun theme-set mode Number { raw.ellipse-theme-set app-handle mode }
+
+fun theme-set-colors background Number panel Number field Number \
+    border Number text Number muted Number accent Number \
+    on-accent Number danger Number {
+    raw.ellipse-theme-set-colors app-handle background panel field border \
+        text muted accent on-accent danger
+}
+fun system-theme-light -> Boolean { i2b (raw.ellipse-system-theme-light) }
+fun text-width text String size Number \
+    -> Number { raw.ellipse-text-width app-handle text size }
+fun has-icon name String -> Boolean { i2b (raw.ellipse-has-icon name) }
+fun icon-codepoint name String -> Number { raw.ellipse-icon-codepoint name }
+
+fun full-area -> DrawArea { DrawArea 0 0 1 1 0 0 0 0 }
+
+fun area-inset left Number top Number right Number bottom Number -> DrawArea {
+    DrawArea 0 0 1 1 left top (- 0 (+ left right)) (- 0 (+ top bottom))
+}
+
+fun draw-fill key String packed Number (radius Number : 0) \
+    (area DrawArea : (full-area)) {
+        raw.ellipse-draw-fill app-handle key packed radius area.fx area.fy \
+            area.fw area.fh area.ox area.oy area.ow area.oh
+    }
+
+fun draw-rect key String packed Number (area DrawArea : (full-area)) {
+    raw.ellipse-draw-rect app-handle key packed area.fx area.fy area.fw \
+        area.fh area.ox area.oy area.ow area.oh
+}
+
+fun draw-outline key String packed Number (thickness Number : 1) \
+    (radius Number : 6) (area DrawArea : (full-area)) {
+        raw.ellipse-draw-outline app-handle key packed thickness radius \
+            area.fx area.fy area.fw area.fh area.ox area.oy area.ow area.oh
+    }
+
+fun draw-ellipse key String packed Number (thickness Number : 1) \
+    (filled Boolean : true) (area DrawArea : (full-area)) {
+        raw.ellipse-draw-ellipse app-handle key packed thickness (b2i filled) \
+            area.fx area.fy area.fw area.fh area.ox area.oy area.ow area.oh
+    }
+
+fun draw-arc key String packed Number start Number sweep Number \
+    (thickness Number : 1) (filled Boolean : false) \
+    (area DrawArea : (full-area)) {
+        raw.ellipse-draw-arc app-handle key packed start sweep thickness \
+            (b2i filled) area.fx area.fy area.fw area.fh area.ox area.oy \
+            area.ow area.oh
+    }
+
+fun draw-line key String packed Number x1 Number y1 Number x2 Number y2 \
+    Number (thickness Number : 1) (area DrawArea : (full-area)) {
+        raw.ellipse-draw-line app-handle key packed thickness x1 y1 x2 y2 \
+            area.fx area.fy area.fw area.fh area.ox area.oy area.ow area.oh
+    }
+
+fun draw-triangle key String packed Number x1 Number y1 Number x2 Number y2 \
+    Number x3 Number y3 Number (thickness Number : 1) (filled Boolean : true) \
+    (area DrawArea : (full-area)) {
+        raw.ellipse-draw-triangle app-handle key packed thickness \
+            (b2i filled) x1 y1 x2 y2 x3 y3 area.fx area.fy area.fw area.fh \
+            area.ox area.oy area.ow area.oh
+    }
+
+fun draw-polygon key String packed Number points (filled Boolean : true) \
+    (thickness Number : 1) (area DrawArea : (full-area)) {
+        builder := raw.ellipse-points-new app-handle
+        for point (items points) \
+            { raw.ellipse-points-add app-handle builder point.0 point.1 }
+        raw.ellipse-draw-polygon app-handle key packed thickness (b2i filled) \
+            builder area.fx area.fy area.fw area.fh area.ox area.oy area.ow \
+            area.oh
+        raw.ellipse-points-free app-handle builder
+    }
+
+fun draw-shadow key String packed Number (radius Number : 6) \
+    (blur Number : 12) (offset-x Number : 0) (offset-y Number : 5) \
+    (area DrawArea : (full-area)) {
+        raw.ellipse-draw-shadow app-handle key packed radius blur offset-x \
+            offset-y area.fx area.fy area.fw area.fh area.ox area.oy area.ow \
+            area.oh
+    }
+
+fun draw-text key String text String size Number packed Number \
+    (area DrawArea : (full-area)) {
+        raw.ellipse-draw-text app-handle key text size packed area.fx area.fy \
+            area.fw area.fh area.ox area.oy area.ow area.oh
+    }
+
+fun draw-texture key String texture Number (area DrawArea : (full-area)) {
+    raw.ellipse-draw-texture app-handle key texture area.fx area.fy area.fw \
+        area.fh area.ox area.oy area.ow area.oh
+}
+
+fun draw-icon key String codepoint Number packed Number \
+    (area DrawArea : (full-area)) {
+        raw.ellipse-draw-icon app-handle key codepoint packed area.fx area.fy \
+            area.fw area.fh area.ox area.oy area.ow area.oh
+    }
+
+fun paired-builder pairs {
+    builder := raw.ellipse-string-list-new app-handle
+    for pair (items pairs) {
+        raw.ellipse-string-list-add app-handle builder pair.0
+        raw.ellipse-string-list-add app-handle builder pair.1
+    }
+    builder
+}
+
+fun open-file filters (multiple Boolean : false) \
+    (default-location String : "") -> Boolean {
+        builder := paired-builder filters
+        ok      := raw.ellipse-open-file app-handle builder default-location \
+            (b2i multiple)
+        raw.ellipse-string-list-free app-handle builder
+        i2b ok
+    }
+
+fun save-file filters (default-location String : "") -> Boolean {
+    builder := paired-builder filters
+    ok      := raw.ellipse-save-file app-handle builder default-location
+    raw.ellipse-string-list-free app-handle builder
+    i2b ok
+}
+
+fun open-folder (default-location String : "") \
+    -> Boolean { i2b (raw.ellipse-open-folder app-handle default-location) }
+
+fun file-dialog-poll {
+    when (== (raw.ellipse-file-dialog-poll app-handle) 0) { ^ nothing }
+    code    := raw.ellipse-file-dialog-outcome app-handle
+    outcome := "failed"
+    when (== code 1) { outcome = "picked" }
+    when (== code 2) { outcome = "cancelled" }
+    paths := []
+    index := 0
+    while (< index (raw.ellipse-file-dialog-count app-handle)) {
+        paths = append \
+            (move paths) \
+            (raw.ellipse-file-dialog-path app-handle index)
+        index = + index 1
+    }
+    record [
+        outcome : outcome
+        paths   : paths
+        filter  : (raw.ellipse-file-dialog-filter app-handle)
+        message : (raw.ellipse-file-dialog-message app-handle)
+    ]
+}
+
+fun clipboard-set text String \
+    -> Boolean { i2b (raw.ellipse-set-clipboard text) }
+fun clipboard-get -> String { as-text (raw.ellipse-get-clipboard) }
+fun app-data-dir app-id String \
+    -> String { as-text (raw.ellipse-app-data-dir app-id) }

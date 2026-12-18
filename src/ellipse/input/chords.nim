@@ -1,5 +1,3 @@
-## Chord parsing: written the way menus print them (`Ctrl+Shift+S`).
-
 {.push gcsafe.}
 
 import std/strutils
@@ -8,9 +6,9 @@ export keyevents
 
 type
   Chord* = object
-    ## `kind == None` marks a chord that did not parse.
+    ## None = didn't parse.
     kind*: KeyEventKind
-    ch*: char      ## the key's character: Letter (a chord) or Text
+    ch*: char      ## Letter chord char, or Text char
     ctrl*, shift*, alt*: bool
 
 func lowerAscii(s: string): string =
@@ -52,10 +50,8 @@ func namedKey(name: string): KeyEventKind =
   else: None
 
 proc parseChord*(spec: string): Chord =
-  ## `"Ctrl+Shift+S"` -> its `Chord`. A chord that does not parse has
-  ## `kind == None`. A '+' right after a separator (or alone) is the key
-  ## itself: "Ctrl++" and "+" both name plus. For Text chords Shift is
-  ## already in `ch`.
+  ## '+' after a separator (or alone) is the key: "Ctrl++", "+".
+  ## Text chords: Shift already in `ch`.
   result = Chord(kind: None)
   var parts: seq[string] = @[]
   var cur = ""
@@ -105,8 +101,7 @@ proc parseChord*(spec: string): Chord =
     result = Chord(kind: k, ctrl: ctrl, shift: shift, alt: alt)
 
 proc matches*(ev: KeyEvent, c: Chord): bool =
-  ## True when `ev` is `c`. Text chords match on `ch` alone (Shift is in
-  ## the character); Ctrl+Plus also matches the '=' key.
+  ## Text matches on `ch` alone (Shift in ch); Ctrl+Plus also matches '='.
   case c.kind
   of None:
     false
@@ -124,8 +119,7 @@ proc matches*(ev: KeyEvent, c: Chord): bool =
       ev.shift == c.shift
 
 proc parseKeys*(spec: string): seq[Chord] =
-  ## `"Ctrl+X b"` -> its chords, in order. Empty when any chord does not
-  ## parse (or there is none).
+  ## Empty if any chord fails to parse.
   for part in spec.split(' '):
     if part.len == 0:
       continue
@@ -135,7 +129,7 @@ proc parseKeys*(spec: string): seq[Chord] =
     result.add c
 
 proc pressed*(evs: openArray[KeyEvent]; chord: string): bool =
-  ## Whether `chord` went down among `evs`; a one-off check that needs no keymap.
+  ## One-off check, no keymap needed.
   let c = parseChord(chord)
   for ev in evs:
     if matches(ev, c):

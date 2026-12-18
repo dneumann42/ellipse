@@ -146,6 +146,32 @@ suite "incremental runtime":
     discard ui.frame(at(30, 220), page)
     check childRuns == 3
 
+  test "a still middle-button press reruns a region that reads it":
+    var ui = fresh()
+    var seenPressed = pbNone
+    var seenReleased = pbNone
+    proc page(ui: var WidgetUi): WidgetNode =
+      ui.region(widgetId("page"), onChange(), deps = 0):
+        let card = ui.island(widgetId("card")):
+          inc childRuns
+          seenPressed = ui.input.pressedButton
+          seenReleased = ui.input.releasedButton
+          discard ui.input.middleHeld
+          fixed("card/face", 100, 50)
+        column([card, fixed("page/rest", 100, 50)])
+    discard ui.frame(at(10, 10), page)
+    check childRuns == 1
+    discard ui.frame(at(20, 20), page)
+    discard ui.frame(at(20, 20), page)
+    let settledRuns = childRuns
+    discard ui.frame(WidgetInput(pointer: vec2(20, 20), pressedButton: pbMiddle,
+                                 middleHeld: true), page)
+    check childRuns == settledRuns + 1
+    check seenPressed == pbMiddle
+    discard ui.frame(WidgetInput(pointer: vec2(20, 20),
+                                 releasedButton: pbMiddle), page)
+    check seenReleased == pbMiddle
+
   test "invalidate reruns one region":
     var ui = fresh()
     proc page(ui: var WidgetUi): WidgetNode =

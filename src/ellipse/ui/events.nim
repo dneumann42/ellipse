@@ -1,4 +1,4 @@
-## Typed widget messages that bubble through the live widget call stack.
+## events bubble up the live widget call stack
 
 {.push gcsafe.}
 
@@ -7,12 +7,12 @@ export widgetIds
 
 type
   EventKind* = distinct uint32
-    ## A per-event-type id: FNV-1a of the type's qualified name.
+    ## FNV-1a of qualified type name
   WidgetKey* = distinct uint64
   EventFlow* = enum
-    Consumed  ## the handler caught the event: stop bubbling
-    Reemit    ## the handler ran and passed the event on
-    Pass      ## no handler for this kind in this frame
+    Consumed
+    Reemit
+    Pass
   EventHandler* = proc (kind: EventKind, payload: pointer): EventFlow {.closure.}
 
   EventFrame = object
@@ -27,16 +27,16 @@ type
   EventRecord* = object
     kind*: EventKind
     name*: string
-    source*: WidgetKey            ## innermost frame at the emit, 0 = none
-    path*: seq[WidgetKey]         ## frames the event visited, innermost first
-    handledBy*: seq[WidgetKey]    ## frames whose handler ran for it
+    source*: WidgetKey            ## innermost frame at emit, 0 = none
+    path*: seq[WidgetKey]         ## visited frames, innermost first
+    handledBy*: seq[WidgetKey]
     consumed*: bool
 
   WidgetTrace* = object
     key*: WidgetKey
     name*: string
-    parent*: int              ## index of the enclosing traced widget, or -1
-    elemStart*, elemEnd*: int ## range of box declarations, end exclusive
+    parent*: int              ## enclosing traced widget, -1 if none
+    elemStart*, elemEnd*: int ## box declaration range, end exclusive
 
   EventState* = object
     rootChildren: uint32
@@ -69,6 +69,14 @@ var
 proc eventState(): ptr EventState =
   if activeState == nil: addr defaultState else: activeState
 
+proc pushActiveEventState*(state: ptr EventState): ptr EventState =
+  ## for hosts building outside gui.build (Owl ABI); pair with popActiveEventState
+  result = activeState
+  activeState = state
+
+proc popActiveEventState*(previous: ptr EventState) =
+  activeState = previous
+
 template withEventState*(state: var EventState; body: untyped): untyped =
   block:
     let previous = activeState
@@ -98,9 +106,8 @@ proc noteBoxDeclaration*(state: var EventState) =
 
 
 proc registerEventKind*(kind: EventKind, name: string) =
-  ## Record a declared event type (the generated code calls this at module
-  ## init). Two distinct names hashing to one kind abort start-up: their
-  ## handlers would catch each other's events.
+  ## generated code calls at module init. two names hashing to same kind
+  ## = quit(1) - handlers would steal each other's events
   for e in kinds:
     if e.kind == kind:
       if e.name != name:
@@ -111,7 +118,6 @@ proc registerEventKind*(kind: EventKind, name: string) =
   kinds.add KindEntry(kind: kind, name: name)
 
 proc eventKindName*(kind: EventKind): string =
-  ## The qualified name a kind was registered with, "" when unknown.
   for e in kinds:
     if e.kind == kind:
       return e.name
@@ -125,8 +131,7 @@ proc mixKey(a: uint64, b: uint64): uint64 =
   result = z xor (z shr 31)
 
 proc setWidgetTrace*(on: bool) =
-  ## Clearing the trace waits until no frame is open: open widgets hold
-  ## indices into it.
+  ## clearing deferred while frames open - they hold trace indices
   traceOn = on
   if frames.len == 0:
     eventState()[].trace = @[]
@@ -138,7 +143,7 @@ proc widgetTrace*(): seq[WidgetTrace] = eventState()[].widgetTrace()
 
 proc pushEventFrame*(name: string; nameHash: uint32; id: WidgetId;
                      handler: EventHandler; handles: seq[EventKind]) =
-  ## Explicit layout IDs key widgets independently of their sibling index.
+  ## explicit ids key independently of sibling order
   let state = eventState()
   var parent = 0'u64
   var index: uint32
@@ -177,11 +182,9 @@ proc popEventFrame*() =
     frames.setLen(frames.len - 1)
 
 proc eventDepth*(): int =
-  ## Frames open right now: 0 outside every widget and `handleEvents`.
   frames.len
 
 proc currentWidgetKey*(): WidgetKey =
-  ## The key of the innermost open frame, 0 outside every widget.
   if frames.len == 0:
     return WidgetKey(0'u64)
   return frames[^1].key
@@ -194,15 +197,10 @@ proc handles(f: EventFrame, kind: EventKind): bool =
   return false
 
 proc reemit*() =
-  ## Inside an `event` handler: pass the event on to the next frame up once
-  ## the handler returns, instead of consuming it. Changes the handler made
-  ## to the payload travel with it.
+  ## handler-side: pass event up after returning, payload edits travel with it
   reemitRequested = true
 
 proc dispatchEvent*(kind: EventKind, name: string, payload: pointer): bool =
-  ## Bubble one event (generated `emit` overloads call this): run the
-  ## handlers for `kind` from the innermost frame outwards until one
-  ## consumes it. Returns true when some handler consumed it.
   var at = frames.len - 1
   if dispatchDepth > 0:
     at = min(dispatchStart, frames.len - 1)
@@ -246,7 +244,7 @@ proc currentEventLog*(state: EventState): seq[EventRecord] =
   state.liveLog
 
 proc eventLog*(): seq[EventRecord] =
-  ## Within a layout, returns the previous completed frame's events.
+  ## previous completed frame's log (currentEventLog = live one)
   if activeState == nil: defaultState.liveLog else: activeState[].eventLog()
 
 proc currentEventLog*(): seq[EventRecord] =

@@ -1,4 +1,4 @@
-## Focus uses the previous frame's tab order and resolved pointer targets.
+## tab order / pointer targets come from previous frame, not the current one
 
 proc beginFocusFrame(state: var FocusState) =
   state.current = @[]
@@ -59,7 +59,7 @@ proc focusPrev*() =
   if activeLayout != nil: activeLayout[].focus.moveFocus(-1)
 
 proc applyFocusInput*(state: var LayoutState; inputs: openArray[FocusInput]) =
-  ## Apply keyboard input after beginFrame and before declaring widgets.
+  ## must run after beginFrame, before widgets are declared
   for input in inputs:
     case input
     of FocusNext: state.focus.moveFocus(1)
@@ -67,7 +67,7 @@ proc applyFocusInput*(state: var LayoutState; inputs: openArray[FocusInput]) =
     of FocusActivate: state.focus.activated = state.focus.id
 
 proc focusPress*(state: var LayoutState; x, y: float32) =
-  ## Record a new pointer press in layout coordinates after beginFrame.
+  ## after beginFrame; coords are layout coords
   state.focus.press = some((x, y))
 
 proc pointerOver(state: LayoutState; id: WidgetId): bool =

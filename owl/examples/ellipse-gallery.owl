@@ -1,0 +1,210 @@
+; Full-suite Ellipse gallery in Owl. From the ellipse/ root, with the
+; Owl modules installed (nimble owlInstall), run with:
+;   ../owl/bin/owl -r owl/examples/ellipse-gallery.owl
+; or built: ../owl/bin/owl --build --no-eval owl/examples/ellipse-gallery.owl -o gallery
+
+require ellipse
+use ellipse.Ellipse import [
+    ellipse-run activated area-inset badge box button canvas card-row
+    checkbox color-picker column combo-box data-table dialog dismiss-reason
+    dismissed draw-arc draw-fill draw-text footer icon icon-codepoint
+    icon-button int-number-field label labeled menu menu-item menu-pick
+    menu-picked menu-separator menu-tree message-box message-poll modal
+    multiline-field multi-select number-field palette-pico8 parse-color
+    press-in press-x px row scroll-area scroll-panel section slider
+    stat-card switch tabbed table-column text-field text-link theme-accent
+    theme-field theme-panel theme-text toast toolbar tooltip tooltip-rows
+    tree tree-editor tree-editor-new tree-node tree-selected widget-has-bounds
+    widget-w
+]
+
+count       := &+ 0
+name        := &+ "Ada"
+agree       := &+ false
+wifi        := &+ true
+volume      := &+ 0.5
+hourly      := &+ 42.5
+hours       := &+ 40
+backend     := &+ 1
+modules     := &+ 5
+tab         := &+ 0
+ink         := &+ 0
+palette     := &+ 0
+dialog-open := &+ false
+modal-open  := &+ false
+modal-note  := &+ ""
+menu-label  := &+ "nothing picked"
+ask-serial  := &+ -1
+ask-answer  := &+ ""
+notes       := &+ "multi\nline"
+editor      := &+ 0
+gauge-v     := &+ 65
+
+fun gauge key String value &+Number {
+    (box key (px 230) (px 96) {
+        draw-fill key (theme-panel) (radius : 10)
+        draw-arc key (theme-field) 0.75 4.71239 (thickness : 10)
+        draw-arc key (theme-accent) 0.75 \
+            (* 4.71239 (/ (@ value) 100)) \
+            (thickness : 10)
+        draw-text key "gauge \(@ value)" 14 \
+            (theme-text) \
+            (area : (area-inset 10 30 10 0))
+    })
+    when (press-in key) {
+        when (widget-has-bounds key) \
+            { value = * 100 (/ (press-x) (widget-w key)) }
+    }
+}
+
+fun ensure-assets {
+    when (== (@ palette) 0) { palette = (palette-pico8) }
+    when (== (@ editor) 0) \
+        { editor = tree-editor-new "a.nim" "let x = 42\necho x\n" }
+}
+
+fun controls-page {
+    (section "Form" {
+        (row {
+            gap : px 8
+            labeled "Name" (text-field "name" name (placeholder : "Your name"))
+            labeled "Hourly" (number-field "rate" hourly)
+            labeled "Hours" \
+                (int-number-field "hours" hours (minimum : 0) (maximum : 80))
+        })
+        (row {
+            gap : px 12
+            checkbox "agree" "I agree" agree
+            switch "wifi" "Wi-Fi" wifi
+        })
+        labeled "Backend" \
+            (combo-box "backend" ["Renderer" "Audio" "Input"] backend)
+        labeled "Modules" (multi-select "modules"
+            ["Core" "UI" "Net" "Audio" "AI" "Physics"] modules)
+        slider "vol" volume
+        slider "gauge-slider" gauge-v (minimum : 0) (maximum : 100) (step : 1)
+    })
+    (card-row {
+        stat-card "Count" (interpolate "" (@ count))
+        stat-card "Name" (@ name) (hint : "from the text field")
+    })
+    (row {
+        gap : px 8, gauge "gauge1" gauge-v
+        color-picker "ink" ink (@ palette) (picker-width : 300)
+    })
+    (row {
+        gap : px 8
+        button "toast-btn" "Toast"
+        button "ask-btn" "Ask..."
+        button "dialog-btn" "Dialog"
+        button "modal-btn" "Modal"
+        button "tip-btn" "Tip target"
+    })
+    when (activated "toast-btn") { toast "Hello from Owl!" }
+    when (activated "ask-btn") {
+        ask-serial = message-box "Proceed?" ["No" "Yes"] \
+            (title : "Question") \
+            (default : 1) \
+            (cancel : 0)
+    }
+    when (not (== (@ ask-serial) -1)) {
+        answer := message-poll (@ ask-serial)
+        when (not (== answer nothing)) {
+            ask-answer = interpolate "answer: " answer
+            ask-serial = -1
+        }
+    }
+    label (@ ask-answer)
+    tooltip "tip-btn" "A plain text tip" (shortcut : "Ctrl+T")
+    tooltip-rows "inc" [["Shortcut" "Enter"]] (title : "Rows tip")
+    label "menu pick: \(@ menu-label)"
+    menu-tree "file-menu" "File" [
+        (menu-item "New" (shortcut : "Ctrl+N"))
+        (menu-item "Open..." (shortcut : "Ctrl+O"))
+        (menu-separator)
+        (menu-item "More" (children : [(menu-item "Deep")]))
+    ]
+    when (menu-picked "file-menu") { menu-label = menu-pick "file-menu" }
+    menu "view-menu" "View" ["List" "Grid" "Icons"]
+}
+
+fun data-page {
+    data-table "stock" [(table-column "Item" 180) (table-column "Qty" 80)] \
+        [["alpha" "3"] ["beta" "7"] ["gamma" "1"]]
+    tree "files" [
+        (tree-node "src"
+            (id : "src")
+            (children : [
+                (tree-node "main.owl" (id : "src/main"))
+                (tree-node "lib.owl" (id : "src/lib"))
+            ]))
+        (tree-node "README" (id : "readme"))
+    ] (width : 260)
+    label "selected: \(tree-selected "files")"
+    scroll-panel "panel" ["one" "two" "three" "four" "five" "six"] \
+        (visible : 3)
+    scroll-area "scroller" 240 90 {
+        label "row alpha", label "row beta", label "row gamma"
+        label "row delta", label "row epsilon", label "row zeta"
+    }
+}
+
+fun text-page {
+    labeled "Bio" (multiline-field "bio" notes (rows : 2))
+    canvas "stage" { label "inside canvas", gauge "gauge2" gauge-v }
+    tree-editor "editor" (@ editor) (height : 150)
+}
+
+fun screen {
+    (ensure-assets)
+    (column {
+        gap     : px 8
+        padding : px 10
+        (toolbar {
+            label "Ellipse gallery in Owl" (size : 24)
+            badge "owl -> ellipse"
+        })
+        (row {
+            gap : px 8, button "dec" "-"
+            label "count: \(@ count)"
+            button "inc" "+", text-link "help" "help"
+            icon (icon-codepoint "star") (size : 22)
+            icon-button "save" (icon-codepoint "save")
+        })
+        when (activated "inc") { count = + (@ count) 1 }
+        when (activated "dec") { count = - (@ count) 1 }
+        (tabbed "tabs" ["Controls" "Data" "Text"] tab {
+            when (== (@ tab) 0) \
+                { scroll-area "page-scroll" 940 620 { (controls-page) } }
+            when (== (@ tab) 1) \
+                { scroll-area "page-scroll" 940 620 { (data-page) } }
+            when (== (@ tab) 2) \
+                { scroll-area "page-scroll" 940 620 { (text-page) } }
+        })
+        label "modal note: \(@ modal-note)"
+        when (@ dialog-open) {
+            (dialog "Greetings" {
+                label "Dialog body from Owl"
+                footer { button "dlg-ok" "OK" }
+            })
+            when (activated "dlg-ok") { dialog-open = false }
+        }
+        when (@ modal-open) {
+            (modal "confirm-modal" "Really?" {
+                label "Modal body"
+                footer { button "modal-yes" "Yes", button "modal-no" "No" }
+            })
+            when (or (activated "modal-yes") (activated "modal-no")) \
+                { modal-open = false }
+            when (dismissed "confirm-modal") {
+                modal-note = dismiss-reason "confirm-modal"
+                modal-open = false
+            }
+        }
+    })
+    when (activated "dialog-btn") { dialog-open = true }
+    when (activated "modal-btn") { modal-open = true }
+}
+
+ink = parse-color "#29ADFF"
+ellipse-run "Ellipse Gallery (Owl)" 980 900 screen (app-id : "owl-gallery")

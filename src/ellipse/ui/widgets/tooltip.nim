@@ -1,56 +1,29 @@
-## Hover tooltips: stupid-simple to attach, arbitrary widgets inside.
+## one tip at a time: last registered whose anchor is still hovered
+## after `ui.tipDelay` (450ms from the plugin, 0 = instant). bodies
+## are lazy — built only while shown, so they don't register
+## hover/focus early. call `tooltipLayer` at end of draw.
 ##
-## Attach a text tip to any widget id, either as a statement after
-## building the widget or chained onto the node it returns:
-##
-##   let save = Button(widgetId("save"), ui, "Save")
-##   save.tip(ui, "Save the world", shortcut = "Ctrl+S")
-##   nodes.add save
-##
-##   ui.tooltip(widgetId("save"), "Save the world", shortcut = "Ctrl+S")
-##
-## For anything richer, register a lazy body — a widget tree that is
-## built only while the tip is shown, so nothing inside it registers
-## focus or hover before then:
-##
-##   ui.withTip(swatchId):
-##     column([SwatchPreview(ui, ink), Label(ui, formatHex(ink))], gap = 4'px)
-##
-##   nodes.add Button(...).withTip(ui, btnId):
-##     ui.tooltipCard(title = "Snap", body = "Round to the 8px grid.")
-##
-## One tip shows at a time: the last registered tip whose anchor is
-## still hovered once `ui.tipDelay` has elapsed (the GUI plugin sets
-## 450ms; a zero delay is instant). Tips hide while a menu is open or
-## the pointer is held; a modal hides tips under it by occlusion,
-## while tips inside the modal still show. The panel floats
-## pass-through below the anchor, flipping/shifting to stay in the window.
-##
-## `tooltipLayer` draws the winner; the GUI plugin calls it (via
-## PopupLayer) whenever a tip is registered, and apps driving Gui
-## directly call it at the end of their draw, like PopupLayer.
+##   save.tip(ui, "Save", shortcut = "Ctrl+S")  # chained onto node
+##   ui.withTip(id): column([...])             # lazy rich body
+##   ui.tooltip(id, "text")                     # call every frame
 
 import std/[macros, monotimes, strutils, tables, times, unicode]
 import ./[context, label, popover]
 
 const
   defaultTipDelay* = initDuration(milliseconds = 450)
-    ## The hover delay the GUI plugin installs on `ui.tipDelay`.
   defaultTipMaxWidth* = 300'f32
-    ## Long tip text wraps at this width.
+    ## long tip text wraps at 300px
 
 func tipKey*(anchor: WidgetId): WidgetId =
-  ## The floated layer a tip for `anchor` lives in.
   widgetId(anchor.widgetIdLabel & "/tip")
 
 func hasTooltips*(ui: WidgetUi): bool =
-  ## Whether any tip is registered (pending or shown) right now.
   ui.tips.len > 0
 
 proc wrapTipText*(font: WidgetFont; text: string; size: float32;
                   maxWidth: float32): seq[string] =
-  ## Word-wrap `text` to `maxWidth` px at `size`: explicit newlines
-  ## are honoured, words longer than the width are hard-broken.
+  ## explicit newlines honoured; over-wide words hard-broken
   if maxWidth <= 0:
     return text.splitLines()
   for paragraph in text.splitLines():
@@ -69,7 +42,7 @@ proc wrapTipText*(font: WidgetFont; text: string; size: float32;
       if font.textWidth(word, size) <= maxWidth:
         line = word
       else:
-        # A single word wider than the panel: break it by runes.
+        # one word wider than the panel, break it by runes
         var chunk = ""
         for ch in word.runes:
           let next = chunk & $ch
@@ -84,9 +57,7 @@ proc wrapTipText*(font: WidgetFont; text: string; size: float32;
 
 proc tooltipCard*(ui: var WidgetUi; title = ""; body = ""; shortcut = "";
                   maxWidth = defaultTipMaxWidth): WidgetNode =
-  ## The standard rich tip: a title line, wrapped body text and a
-  ## shortcut chip. One element may be empty; an all-empty card is a
-  ## single blank line (callers guarding on that should skip the tip).
+  ## all-empty still returns a blank line — skip those tips instead of showing one
   var rows: seq[WidgetNode]
   let hasTitle = title.strip.len > 0
   if hasTitle:
@@ -115,8 +86,6 @@ proc tooltipCard*(ui: var WidgetUi; title = ""; body = ""; shortcut = "";
 
 proc tooltipRows*(ui: var WidgetUi;
                   rows: openArray[tuple[key, val: string]]): WidgetNode =
-  ## Key/value rows for data tips (a swatch's hex + name, a door's
-  ## destination): muted keys, plain values.
   var cells: seq[WidgetNode]
   for entry in rows:
     cells.add row([Label(ui, entry.key, size = 13, height = 21, muted = true),
@@ -126,11 +95,9 @@ proc tooltipRows*(ui: var WidgetUi;
 proc registerTip(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
   if body == nil or anchor == WidgetId():
     return
-  # A menu/dropdown being open, or the pointer being held, hides
-  # tips outright (and forgets the hover, so the delay restarts
-  # cleanly). Modals need no check: `hovered` already reports false
-  # for anything occluded by the modal layer, while tips on widgets
-  # inside the modal still show.
+  # menu open / pointer held kills the tip and forgets hover, so
+  # the delay restarts clean. no modal check needed: hovered is
+  # already false under a modal, true for widgets inside it.
   if ui.pointerHeld or ui.popup != WidgetId():
     ui.tips.del(anchor)
     return
@@ -142,8 +109,7 @@ proc registerTip(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
   if entry.body == nil:
     entry.since = getMonoTime()
     if ui.tipDelay > initDuration(milliseconds = 0):
-      # Wake this region when the delay elapses, even if the pointer
-      # never moves again; hover interests alone would sleep forever.
+      # wake when the delay elapses, else a still pointer sleeps forever
       ui.gui.wakeIn(ui.tipDelay)
   entry.body = body
   entry.seq = ui.tipSeq
@@ -151,10 +117,7 @@ proc registerTip(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
 
 proc tooltip*(ui: var WidgetUi; anchor: WidgetId; text: string;
               shortcut = "") =
-  ## Attach a text tip to `anchor`: `text` (newlines honoured,
-  ## wrapped at 300px) plus an optional shortcut chip. Call it every
-  ## frame after building the anchored widget, like any other
-  ## immediate-mode widget state.
+  ## call every frame after building the widget. empty text+shortcut = no tip
   if text.strip.len == 0 and shortcut.strip.len == 0:
     return
   let tipText = text
@@ -163,18 +126,11 @@ proc tooltip*(ui: var WidgetUi; anchor: WidgetId; text: string;
     u.tooltipCard(body = tipText, shortcut = tipShortcut))
 
 proc tooltipBody*(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
-  ## Attach an arbitrary widget tree to `anchor`. The body runs only
-  ## while the tip is shown. For a trailing-block form use `ui.tooltip`.
   ui.registerTip(anchor, body)
 
 macro withTip*(ui: untyped; anchor: untyped; body: untyped): untyped =
-  ## Block form: the block is one widget expression (or a statement
-  ## list ending in one), built lazily while the tip is shown. The
-  ## block's `ui` is the closure's own parameter (whatever the
-  ## caller's ui variable is called), so nothing is captured:
-  ##
-  ##   ui.withTip(swatchId):
-  ##     column([Preview(ui, ink), Label(ui, formatHex(ink))], gap = 4'px)
+  ## block form. `ui` inside is the closure's param, not a capture —
+  ## rename your ui var freely
   let param = if ui.kind == nnkIdent: ui else: ident("ui")
   result = quote do:
     tooltipBody(`ui`, `anchor`,
@@ -182,15 +138,11 @@ macro withTip*(ui: untyped; anchor: untyped; body: untyped): untyped =
 
 proc tip*(node: WidgetNode; ui: var WidgetUi; anchor: WidgetId;
           text: string; shortcut = ""): WidgetNode =
-  ## Chain a text tip onto a built node and return it unchanged, so
-  ## tips stay on the line that builds the widget:
-  ## `nodes.add Button(...).tip(ui, btnId, "Save", shortcut = "Ctrl+S")`.
   ui.tooltip(anchor, text, shortcut)
   node
 
 proc tipBody*(node: WidgetNode; ui: var WidgetUi; anchor: WidgetId;
           body: TooltipBody): WidgetNode =
-  ## Chain an arbitrary-widget tip (explicit closure) onto a node.
   ui.tooltipBody(anchor, body)
   node
 
@@ -204,22 +156,16 @@ proc tipAnchor(node: WidgetNode; shape: string): WidgetId =
 
 proc tip*(node: WidgetNode; ui: var WidgetUi; text: string;
           shortcut = ""): WidgetNode =
-  ## Chain a text tip onto a leaf node's own id (Button, Checkbox,
-  ## Label, ...). Containers have no id: use the explicit-anchor form.
+  ## node's own id; containers have none, use the explicit-anchor form
   ui.tooltip(node.tipAnchor("tip"), text, shortcut)
   node
 
 proc tipBody*(node: WidgetNode; ui: var WidgetUi; body: TooltipBody): WidgetNode =
-  ## Chain an arbitrary-widget tip onto a leaf node's own id.
   ui.tooltipBody(node.tipAnchor("tipBody"), body)
   node
 
 macro withTip*(node: untyped; ui: untyped; anchor: untyped;
              body: untyped): untyped =
-  ## Block form of the chained tip:
-  ##
-  ##   nodes.add Button(...).withTip(ui, btnId):
-  ##     column([Label(ui, "Fill colour"), Swatch(ui, ink)], gap = 4'px)
   let param = if ui.kind == nnkIdent: ui else: ident("ui")
   result = quote do:
     block:
@@ -229,9 +175,7 @@ macro withTip*(node: untyped; ui: untyped; anchor: untyped;
       tipNode
 
 proc tooltipLayer*(ui: var WidgetUi) =
-  ## Floats the winning tip (last registered, still hovered, delay
-  ## elapsed) below its anchor. Call once per frame after the scene
-  ## is built — PopupLayer does, when any tip is registered.
+  ## floating the winner; call once per frame at end of draw
   if ui.tips.len == 0:
     return
   let suppressed = ui.pointerHeld or ui.dragging != WidgetId() or

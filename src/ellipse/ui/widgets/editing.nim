@@ -1,5 +1,3 @@
-## Shared Unicode editing state for the single- and multi-line fields.
-
 import std/[strutils, tables, unicode]
 import bumpy
 import ./context
@@ -283,11 +281,8 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     edit.caret = at
     edit.anchor = at
 
-  # Animated caret: position damps toward the logical caret spot and
-  # the bar grows in on a spring, so focus and motion glide instead
-  # of teleporting. Computed here, in
-  # build, so the paint closure snapshots plain values; while either
-  # is moving animStep keeps this region awake for the next tick.
+  # compute the caret anim here, in build — paint just snapshots
+  # plain values. animStep keeps the region awake while it moves.
   let liveCaret = min(characters.len, edit.caret)
   let caretAvail = max(0'f32,
     (if area.isSome: area.get.w else: width) - 20)

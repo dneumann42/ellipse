@@ -189,13 +189,8 @@ proc fillRoundedRectShadow*(artist: Artist2D; rect: bumpy.Rect; radius: float32;
                             blur: float32; color: chroma.Color;
                             offset = vec2(0'f32, 0'f32);
                             options = DrawOptions()) =
-  ## Soft shadow of a rounded rect: the silhouette of rect sits at rect
-  ## shifted by offset (logical units) and its alpha falls off over blur
-  ## units on every side, Gaussian-style, so it blends into whatever lies
-  ## beneath. Draw it before the panel it belongs to; the colour carries
-  ## the shadow alpha (typically black at 0.25-0.4). Rotated or
-  ## custom-shader draws cannot sample a falloff and degrade to a hard
-  ## offset silhouette.
+  ## draw before the panel it shadows; colour carries the alpha.
+  ## rotated/custom-shader draws can't do the falloff, hard silhouette instead.
   artist.requireFrame()
   if not (rect.w > 0 and rect.h > 0): return
   let shifted = rect(rect.x + offset.x, rect.y + offset.y, rect.w, rect.h)

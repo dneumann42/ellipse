@@ -7,7 +7,7 @@ type ScrollPosition* = object
 proc scrollbar*(ui: var WidgetUi; id: WidgetId; track: Rect;
                 content, page: float32; position: var ScrollPosition;
                 horizontal = false) =
-  ## Update a track using this frame's pointer. Draw it with scrollbarPaint.
+  ## pointer update only -- paint separately with scrollbarPaint
   let press = ui.pressIn(id, track)
   let extent = if horizontal: track.w else: track.h
   let origin = if horizontal: track.x else: track.y

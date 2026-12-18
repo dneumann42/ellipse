@@ -779,7 +779,7 @@ widget ActiveDialog(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   if kind == NoDialog: return WidgetNode()
   var body, footer: seq[WidgetNode]
   var title = ""
-  var accept, cancel, dismissed, other = false
+  var accept, cancel, dismissed = false
   let enter = ui.input.hasKey(Enter)
   case kind
   of MemberDialog:

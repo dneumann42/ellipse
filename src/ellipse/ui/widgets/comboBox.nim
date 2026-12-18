@@ -3,8 +3,6 @@ import ./[context, button, popover]
 widget ComboBox(ui: var WidgetUi, key: string, labels: openArray[string],
                           selected: var int, placeholder = "Pick one",
                           width = 250'f32, height = 36'px) -> WidgetNode {.Focusable.}:
-  ## A single-choice dropdown. The options float under the field; a click
-  ## off both closes them, as do Escape and picking one.
   emits Picked
   let popKey = childId(key, "pop")
   if ui.activated(id):

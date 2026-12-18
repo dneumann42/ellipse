@@ -3,7 +3,6 @@ import ./[context, scrollbar]
 widget ScrollPanel(ui: var WidgetUi, key: string, items: openArray[string],
                    position: var ScrollPosition, visible = 5,
                    horizontal = false) -> WidgetNode:
-  ## Virtualizes fixed-size text rows or horizontal cards.
   let id = widgetId(key)
   let trackId = childId(key, "scrollbar")
   let itemSize = if horizontal: 142'f32 else: 30'f32

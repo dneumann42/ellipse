@@ -11,16 +11,14 @@ proc windowTransform*(artist: Artist2D): ScalingTransform =
   scalingTransform(artist.logicalSize, vec2(float32(width), float32(height)), artist.scaling)
 
 proc windowSize*(artist: Artist2D): Vec2 =
-  ## Window size in window points, unaffected by the artist's scaling.
-  ## This is the GUI's logical size: the layout viewport follows it, so it
-  ## is never letterboxed or cropped by the game's scaling.
+  ## window points, not drawable pixels. the GUI viewport follows this,
+  ## so game scaling never letterboxes/crops it.
   var width, height: cint
   if artist.window == nil: raise newException(SDLError, "Artist has no window")
   if not getWindowSize(artist.window, width, height): failSDL("Get window size")
   result = vec2(float32(width), float32(height))
 
 proc drawableSize*(artist: Artist2D): Vec2 =
-  ## Window drawable (swapchain) size in pixels.
   var width, height: cint
   if artist.window == nil: raise newException(SDLError, "Artist has no window")
   if not getWindowSizeInPixels(artist.window, width, height):
@@ -54,7 +52,7 @@ proc beginFrame*(artist: Artist2D; clear = black2D) =
 func drawClip*(artist: Artist2D): Option[bumpy.Rect] = artist.clip
 
 proc setDrawClip*(artist: Artist2D; bounds: Option[bumpy.Rect]) =
-  ## Clip subsequent commands in the active target's logical coordinates.
+  ## clip is in the active target's logical coords, not device pixels.
   artist.requireFrame()
   if bounds.isSome:
     let area = bounds.get
@@ -67,10 +65,8 @@ proc setDrawClip*(artist: Artist2D; bounds: Option[bumpy.Rect]) =
 
 proc setTarget*(artist: Artist2D; canvas: Canvas; clear = none(chroma.Color);
                 logicalSize = none(Vec2); scaling = none(ScalingMode)) =
-  ## Gives the pass its own logical size and scaling instead of the
-  ## artist's game scaling, e.g. a HUD pass stretched over the whole
-  ## window above a letterboxed game pass. Canvas passes default to
-  ## Stretch from logicalSize to the canvas size, as before.
+  ## per-pass logical size/scaling, overriding the artist's (HUD over a
+  ## letterboxed game pass, e.g.). canvas passes default to Stretch.
   artist.requireFrame()
   if canvas != nil and not artist.owned(canvas.texture):
     raise newException(SDLError, "Invalid or foreign canvas")
@@ -112,8 +108,7 @@ proc passTransform(artist: Artist2D; pass: TargetPass; size: Vec2): ScalingTrans
     scalingTransform(pass.logical.get(size), size, Stretch)
 
 proc logicalPixelSize*(artist: Artist2D): Vec2 =
-  ## Logical units spanned by one device pixel per axis in the active
-  ## pass. Half of this is the coverage feather of an anti-aliased edge.
+  ## logical units per device pixel, per axis. half of it = AA feather.
   artist.requireFrame()
   let pass = artist.passes[^1]
   let size =

@@ -1,6 +1,3 @@
-## Compose rows, columns, and widget boxes, then resolve their rectangles
-## for a given viewport. Widget values are carried through to the result.
-
 import std/[hashes, macros, options, strutils, tables]
 import bumpy
 import kiwiberry
@@ -72,15 +69,15 @@ func px*(amount: SomeNumber): Length =
   Length(amount: amount.float32)
 
 func isSet*(length: Length): bool =
-  ## Whether a length declares a size. The zero default means auto.
+  ## 0 amount = auto/unset
   length.amount > 0
 
 converter toLayoutLength*(amount: SomeNumber): Length =
-  ## Plain numbers are pixel lengths.
+  ## bare numbers mean px
   px(amount)
 
 func pt*(amount: SomeNumber): Length =
-  ## One point is one default font size in pixels.
+  ## 1pt = 1 fontSize px (default 16)
   Length(unit: FontPoints, amount: amount.float32)
 
 template `'px`*(value: static string): Length =
@@ -103,19 +100,17 @@ converter toInsets*(padding: tuple[top, right, bottom, left: Length]): Insets =
     right: padding.right, bottom: padding.bottom)
 
 func fraction*(numerator, denominator: SomeInteger): Length =
-  ## A fraction of the root viewport along the length's axis.
+  ## of viewport (root), not parent - see containerFraction
   if numerator < 0 or denominator <= 0:
     raise newException(ValueError, "viewport fractions require a nonnegative numerator and positive denominator")
   Length(unit: ViewportFraction, amount: numerator.float32 / denominator.float32)
 
 func viewportFraction*(amount: SomeNumber): Length =
-  ## 1.0 is the full axis, 0.5 is half; same unit as `fraction`.
+  ## 1.0 = full axis
   Length(unit: ViewportFraction, amount: amount.float32)
 
 template `'vw`*(value: static string): Length =
-  ## A viewport-relative literal, for example 0.5'vw, resolving along the
-  ## length's own axis. Like all custom literals it attaches to a number
-  ## token, not to expressions, so write 0.5'vw instead of (1.0/2.0)'vw.
+  ## literal only sticks to a number token: write 0.5'vw, not (1.0/2.0)'vw
   const length = viewportFraction(parseFloat(value))
   length
 
@@ -124,11 +119,8 @@ template `'vh`*(value: static string): Length =
   length
 
 func containerFraction*(amount: SomeNumber): Length =
-  ## A fraction of the immediate parent container's content box along the
-  ## length's own axis: 1.0 fills the parent, 0.5 takes half of it. The
-  ## fraction applies exactly when the parent's bounds are solved; a parent
-  ## that sizes itself from children measures against the viewport first.
-  ## A fraction on the root has no parent, so it fills the root bounds.
+  ## of parent content box: 1 fills parent. self-sizing parent measures
+  ## against viewport first; root fraction fills root bounds
   Length(unit: ContainerFraction, amount: amount.float32)
 
 template `'cw`*(value: static string): Length =
@@ -208,12 +200,9 @@ func distributePrecisely(shares: sink seq[FlexShare]; remaining: float64): seq[f
 
 proc solveLine(bounds: Rect; items: openArray[LineItem];
                style: PixelStyle): seq[Rect] =
-  ## Returns one rectangle per item in input order, in bounds coordinates.
-  ## Padding and gaps consume space before flexing. If items cannot shrink
-  ## enough to fit, they overflow at the end of the main axis. Flexing
-  ## minimizes one shared rate: each flexible item takes its weighted share
-  ## or reaches its limit, with weights scaled by the smallest so Kiwi
-  ## retains every coefficient.
+  ## padding/gaps come off first; can't shrink enough => overflow past end.
+  ## one shared flex rate (grow, or shrink*basis); weights scaled by smallest
+  ## so Kiwi keeps every coefficient
   checkBounds(bounds)
   if items.len == 0:
     return @[]
@@ -361,8 +350,7 @@ func isEmpty*[Widget](node: LayoutNode[Widget]): bool =
 
 func box*[Widget](widget: sink Widget; width = px(0);
                   height = px(0); id = WidgetId()): LayoutNode[Widget] =
-  ## Supply the measured size here when it depends on content, such as a
-  ## button label.
+  ## pass measured size when it depends on content (e.g. a button label)
   width.amount.checkSize("box width")
   height.amount.checkSize("box height")
   LayoutNode[Widget](isBox: true, id: id, widget: widget, width: width, height: height)
@@ -371,8 +359,7 @@ func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                   padding = Insets(); justify = JustifyStart;
                   align = AlignStretch; width = px(0);
                   height = px(0)): LayoutNode[Widget] =
-  ## A nonzero width or height fixes the container's own size along that
-  ## axis; zero derives it from the children, gap, and padding.
+  ## 0 width/height = size from children+gap+padding; nonzero fixes it
   width.amount.checkSize("row width")
   height.amount.checkSize("row height")
   LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
@@ -383,8 +370,7 @@ func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                      padding = Insets(); justify = JustifyStart;
                      align = AlignStretch; width = px(0);
                      height = px(0)): LayoutNode[Widget] =
-  ## A nonzero width or height fixes the container's own size along that
-  ## axis; zero derives it from the children, gap, and padding.
+  ## 0 width/height = size from children+gap+padding; nonzero fixes it
   width.amount.checkSize("column width")
   height.amount.checkSize("column height")
   LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
@@ -393,8 +379,7 @@ func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
 
 func withSizing*[Widget](node: sink LayoutNode[Widget]; grow = 0'f32;
                          shrink = 1'f32; limits = SizeLimits()): LayoutNode[Widget] =
-  ## Applies to both widget boxes and containers, along the parent's
-  ## main axis.
+  ## parent main axis only; boxes and containers both
   grow.checkSize("grow")
   shrink.checkSize("shrink")
   limits.min.amount.checkSize("minimum size")
@@ -406,6 +391,39 @@ func withSizing*[Widget](node: sink LayoutNode[Widget]; grow = 0'f32;
   result.grow = grow
   result.shrink = shrink
   result.limits = limits
+
+func lengthOf*(unit: int; amount: float32): Length =
+  ## wire codes: 0 px, 1 pt, 2 viewport fraction, 3 container fraction
+  result = Length(amount: amount)
+  case unit
+  of 1: result.unit = FontPoints
+  of 2: result.unit = ViewportFraction
+  of 3: result.unit = ContainerFraction
+  else: discard
+
+proc setNodeSize*[Widget](node: var LayoutNode[Widget];
+                          width, height: Length) =
+  ## Owl ABI hosts build node first, set sizes after: boxes direct, lines own-size
+  width.amount.checkSize("node width")
+  height.amount.checkSize("node height")
+  if node.isBox:
+    node.width = width
+    node.height = height
+  else:
+    node.style.width = width
+    node.style.height = height
+
+proc setNodeGap*[Widget](node: var LayoutNode[Widget]; gap: Length) =
+  if not node.isBox: node.style.gap = gap
+
+proc setNodePadding*[Widget](node: var LayoutNode[Widget]; padding: Insets) =
+  if not node.isBox: node.style.padding = padding
+
+proc setNodeJustify*[Widget](node: var LayoutNode[Widget]; justify: Justify) =
+  if not node.isBox: node.style.justify = justify
+
+proc setNodeAlign*[Widget](node: var LayoutNode[Widget]; align: Align) =
+  if not node.isBox: node.style.align = align
 
 type
   FocusInput* = enum
@@ -423,29 +441,25 @@ type
 
 type
   AttachPoint* = enum
-    ## A point on a rectangle, for attaching a floated layer to its anchor.
     AttachTopLeft, AttachTop, AttachTopRight,
     AttachLeft, AttachCenter, AttachRight,
     AttachBottomLeft, AttachBottom, AttachBottomRight
 
   LayerSpec*[Widget] = object
-    ## A tree floated over the main layout: a popover, a menu, a dialog.
-    ## It is measured on its own and placed so that its `point` meets the
-    ## anchor's `anchorPoint`, plus the offset. Layers stack by `z`, then
-    ## by the order they were added.
-    key*: WidgetId            ## names the layer; resolves to its hit area
-    panelId*: WidgetId        ## optional: resolves to the placed tree's rectangle
+    ## floated tree (popover/menu/dialog): measured standalone, point meets
+    ## anchorPoint + offset. stack order: z, then order added
+    key*: WidgetId  ## names layer; resolves to its hit rect
+    panelId*: WidgetId  ## optional; resolves to placed panel rect
     node*: LayoutNode[Widget]
-    anchor*: WidgetId         ## a widget of a lower layer; empty is the viewport
+    anchor*: WidgetId  ## lower-layer widget; empty = viewport
     point*: AttachPoint
     anchorPoint*: AttachPoint
     offsetX*, offsetY*: float32
     z*: int
     fill*: bool
-    modal*: bool              ## the whole viewport is its hit area, and focus
-                              ## and the pointer stay out of the layers beneath
-    fitViewport*: bool = true ## flip, then shift, to stay inside the viewport
-    passThrough*: bool        ## the pointer goes through it (a toast)
+    modal*: bool  ## hit = whole viewport; focus/pointer stay out of layers below
+    fitViewport*: bool = true  ## flip, then shift, to stay in viewport
+    passThrough*: bool  ## pointer falls through (toast)
 
   LayerInfo = object
     key, panelId: WidgetId
@@ -477,6 +491,18 @@ type
     layerBoxes: seq[WidgetId]
 
 var activeLayout {.threadvar.}: ptr LayoutState
+
+proc activateLayout*(state: var LayoutState):
+    tuple[layout: ptr LayoutState; events: ptr EventState] =
+  ## manual gui.build context for hosts calling widgets between frames; pair w/ deactivateLayout
+  result.layout = activeLayout
+  result.events = pushActiveEventState(addr state.events)
+  activeLayout = addr state
+
+proc deactivateLayout*(
+    previous: tuple[layout: ptr LayoutState; events: ptr EventState]) =
+  activeLayout = previous.layout
+  popActiveEventState(previous.events)
 
 func occluded*(state: LayoutState; id: WidgetId; x, y: float32): bool
 
@@ -583,8 +609,7 @@ func rootBounds[Widget](node: LayoutNode[Widget]; measured: MeasuredLayout;
     result.h = measured.height
 
 proc beginFrame*(state: var LayoutState) =
-  ## The previous frame's resolved bounds remain available until the next
-  ## successful resolve.
+  ## prev resolved bounds stay valid til next successful resolve
   state.events.beginEventFrame()
   state.focus.beginFocusFrame()
   state.frameResolved = false
@@ -617,8 +642,7 @@ proc declareBox[Widget](state: var LayoutState; widget: sink Widget;
 template box*[Widget](state: var LayoutState; widget: Widget;
                       width = px(0); height = px(0);
                       id = WidgetId()): LayoutNode[Widget] =
-  ## Automatic IDs use the call site and its occurrence this frame. Use
-  ## explicit IDs for interactive items that can reorder at one call site.
+  ## auto id = call site + occurrence; use explicit id if items reorder at same site
   const site = instantiationInfo(fullPaths = true)
   state.declareBox(widget, width, height, id,
     site.filename & ":" & $site.line & ":" & $site.column)
@@ -644,11 +668,8 @@ proc expandPaint(body, painter, widget: NimNode): NimNode =
       result.add paint
 
 proc yieldsLayoutValue(node: NimNode): bool =
-  ## True when `node` can stand where a layout node value is required: a
-  ## call, a variable, an `if`/`when` whose every branch ends in a value,
-  ## and so on. Assignments, declarations, loops and other statements yield
-  ## nothing, so using one there used to surface only as a generated
-  ## `block: ... has no type` from the compiler.
+  ## can this node yield a layout value? catches stmt-in-value-position early;
+  ## otherwise compiler only says generated block "has no type"
   case node.kind
   of nnkAsgn, nnkLetSection, nnkVarSection, nnkConstSection, nnkDiscardStmt,
       nnkForStmt, nnkWhileStmt, nnkReturnStmt, nnkBreakStmt, nnkContinueStmt,
@@ -709,7 +730,6 @@ proc assignmentTarget(node: NimNode): string =
     ""
 
 proc requireLayoutRoot(body: NimNode) =
-  ## `body` is the one-expression statement list of a `ui` block.
   if body.len == 1 and not yieldsLayoutValue(body[0]):
     error("`ui` requires a single root layout expression, not " &
       layoutStatementDescription(body[0]) &
@@ -727,11 +747,9 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
   let isBox = node[0].eqIdent("box")
   let hasChildren = node.len > 1 and node[^1].kind == nnkStmtList
   if hasChildren and node[0].eqIdent("handleEvents"):
-    # A `handleEvents` reached from here sits in expression position (the
-    # root of a `ui` tree or a row/column/container child), so the block
-    # must yield a layout node: its last non-event statement is the value.
-    # Statement-position `handleEvents` (assigning `result = ...` in a
-    # widget body) never reaches `expandUi` and is unaffected.
+    # handleEvents in ui tree is expression position, so block must yield a
+    # node: last non-event stmt is the value. stmt-position handleEvents
+    # (result = ... in widget body) never reaches expandUi.
     let sourceBody = node[^1]
     var lastIndex = -1
     for i, stmt in sourceBody:
@@ -781,10 +799,7 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
     result[^1][lastIndex] = expandUi(result[^1][lastIndex], state, painter)
     return
   if not isContainer and not isBox:
-    # Any other call: expand layout DSL inside its arguments and its
-    # trailing block, so container widgets (and block slots) can hold
-    # row/column/box children. Event-handler blocks (interactive
-    # widgets) are left alone.
+    # other calls: expand inside args/block so container widgets can hold children; skip event blocks
     var hasEventBlock = false
     if hasChildren:
       for stmt in node[^1]:
@@ -857,10 +872,6 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
         `widget`
 
 macro ui*(body: untyped): untyped =
-  ## Builds a layout tree from one root expression. A row or column can take
-  ## its children as an indented block. Existing layout nodes can appear as
-  ## children, grow, shrink, and limits are accepted on any DSL node, and a
-  ## row or column can declare its own width and height.
   runnableExamples:
     let page = ui:
       column(gap = 8'px):
@@ -900,7 +911,6 @@ macro ui*(state, body: untyped): untyped =
   expandStateUi(state, body, newEmptyNode())
 
 macro ui*(state, painter, body: untyped): untyped =
-  ## Builds a tree and forwards each box's drawing block to painter.paint.
   expandStateUi(state, body, painter)
 
 func id*[Widget](node: LayoutNode[Widget]): WidgetId =
@@ -917,7 +927,7 @@ func widgetBounds*(state: LayoutState; id: WidgetId): Option[Rect] =
 
 func preferredSize*[Widget](node: LayoutNode[Widget]; viewport = Rect();
                             fontSize = 16'f32): WidgetSize =
-  ## Supply the root viewport for fractional lengths.
+  ## supply viewport if using fractional lengths
   if not node.isBox:
     raise newException(ValueError, "only boxes have a preferred widget size")
   checkBounds(viewport)
@@ -932,8 +942,7 @@ func contentSize*[Widget](node: LayoutNode[Widget]; viewport: Rect;
   (width: measured.width, height: measured.height)
 
 func widgetSize*(state: LayoutState; id: WidgetId): Option[WidgetSize] =
-  ## Returns the last resolved size, or this frame's preferred size for a new
-  ## widget. Final flex dimensions become available after resolve.
+  ## last resolved size, else preferred pre-resolve; final flex size only after resolve
   let bounds = state.widgetBounds(id)
   if bounds.isSome:
     let rect = bounds.get
@@ -1025,11 +1034,11 @@ proc placeLayers[Widget](state: var LayoutState; specs: openArray[LayerSpec[Widg
                                panel: panel, hit: hit, modal: spec.modal)
 
 func layerOf*(state: LayoutState; id: WidgetId): int =
-  ## The floated layer that placed this widget; 0 for the main tree.
+  ## layer that placed it; 0 = main tree
   state.layerOf.getOrDefault(id, 0)
 
 func topModalLayer*(state: LayoutState): int =
-  ## The highest modal layer of the last resolve, 0 when none.
+  ## highest modal from last resolve; 0 = none
   for i in countdown(state.layers.high, 0):
     if state.layers[i].modal: return i + 1
 
@@ -1043,8 +1052,7 @@ func layerPanel*(state: LayoutState; key: WidgetId): Option[Rect] =
     if layer.key == key: return some(layer.panel)
 
 func occluded*(state: LayoutState; id: WidgetId; x, y: float32): bool =
-  ## Whether a layer above the widget's own covers this point, so the
-  ## widget must not react to the pointer there.
+  ## layer above covers point (or clipped out) - don't take pointer there
   if state.layerOf(id) == 0 and state.clips.hasKey(id):
     let clip = state.clips[id]
     if not (x >= clip.x and x < clip.x + clip.w and y >= clip.y and y < clip.y + clip.h):
@@ -1055,7 +1063,7 @@ func occluded*(state: LayoutState; id: WidgetId; x, y: float32): bool =
       return true
 
 func paintRank*(state: LayoutState; id: WidgetId): tuple[layer, part: int] =
-  ## Paint order: by layer, and a layer's own backdrop and panel first.
+  ## by layer; layer's key/panel paint before its boxes
   let layer = state.layerOf(id)
   if layer > 0:
     let info = state.layers[layer - 1]
@@ -1076,8 +1084,7 @@ proc resolve*[Widget](state: var LayoutState; node: LayoutNode[Widget];
                       bounds: Rect; fontSize = state.metrics.fontSize;
                       layers: openArray[LayerSpec[Widget]] = []):
     OrderedTable[WidgetId, PlacedBox[Widget]] =
-  ## Reuses measurements and solved lines whose inputs match the previous
-  ## frame. `layers` are floated over the tree, see `LayerSpec`.
+  ## reuses prev frame's measures/solved lines when inputs unchanged; layers floated, see LayerSpec
   runnableExamples:
     import std/[options, tables]
     var state: LayoutState

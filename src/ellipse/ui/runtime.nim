@@ -30,6 +30,8 @@ type
     pointer*: Vec2
     pressed*: Option[Vec2]
     pointerReleased*: Option[Vec2]
+    buttonPressed*: Option[Vec2] ## any button down this frame
+    buttonReleased*: Option[Vec2] ## any button up this frame
     held*: bool
     wheel*: bool
     keys*: int
@@ -117,12 +119,6 @@ func currentRegion*(rt: Runtime): WidgetId =
   if rt.current >= 0: rt.regions[rt.current].id else: WidgetId()
 
 proc slotOf(rt: Runtime; id: WidgetId): int = rt.index.getOrDefault(id, -1)
-
-func runRoot(rt: Runtime; slot: int): int =
-  var at = slot
-  while at > RootSlot and not rt.regions[at].island:
-    at = rt.regions[at].parent
-  max(at, RootSlot)
 
 proc byDepth(rt: Runtime; slots: openArray[int]; deepest = false): seq[int] =
   var keyed = newSeq[(int, int)](slots.len)
@@ -217,10 +213,8 @@ proc wakeIn*(rt: var Runtime; delay: Duration) =
   rt.wakeAt(rt.clock.now + delay.inNanoseconds)
 
 proc ensureAnimConfig(rt: var Runtime) =
-  ## Animation speed/disabled defaults come from the environment
-  ## (`ELLIPSE_ANIM_SPEED`, `ELLIPSE_NO_ANIMATION`) on first use, so a
-  ## zero-value Runtime behaves as speed 1 with animations on. Apps
-  ## override both at runtime with the setters below.
+  ## env defaults (ELLIPSE_ANIM_SPEED / ELLIPSE_NO_ANIMATION), read once on
+  ## first use - zero Runtime = speed 1, animations on
   if rt.animReady: return
   rt.animReady = true
   if getEnv("ELLIPSE_NO_ANIMATION") in ["1", "true", "yes", "on"]:
@@ -243,8 +237,7 @@ proc animationsEnabled*(rt: var Runtime): bool =
   not rt.animDisabled
 
 proc setAnimationSpeed*(rt: var Runtime; speed: float32) =
-  ## Scale every animation's clock (2 = twice as fast). A speed of
-  ## 0 or less disables animation, snapping values to their targets.
+  ## 2 = twice as fast. 0 or less disables - values snap to target
   rt.ensureAnimConfig()
   if speed <= 0:
     rt.animDisabled = true
@@ -257,17 +250,14 @@ proc setAnimationsEnabled*(rt: var Runtime; on: bool) =
   rt.animDisabled = not on
 
 proc animationDt*(rt: var Runtime): float32 =
-  ## This frame's elapsed seconds, scaled by the animation speed;
-  ## 0 while animations are disabled (values snap instead).
+  ## 0 when disabled - values snap instead
   rt.ensureAnimConfig()
   if rt.animDisabled: return 0
   rt.animationSpeed * (rt.clock.delta.float32 / 1e9'f32)
 
 proc wakeNextFrame*(rt: var Runtime) =
-  ## Schedule the currently-building region to run again next frame
-  ## tick. This is how a widget that is mid-animation keeps receiving
-  ## frames without making its region continuous: one extra run
-  ## after the animation settles, then it sleeps again.
+  ## one more run next tick, then sleep again - how animating widgets get
+  ## frames without going continuous
   rt.ensureRoot()
   rt.clock.start()
   let period = if rt.clock.period > 0: rt.clock.period else: DefaultPeriod
@@ -603,14 +593,9 @@ proc setViewport*(rt: var Runtime; slot: int; size: tuple[w, h: float32]) =
 proc setHostViewport*(rt: var Runtime; slot: int; viewport: Rect;
                           width = Length(); height = Length(); grow = 1'f32;
                           shrink = 1'f32; limits = SizeLimits()) =
-  ## Host a region as a canvas: the subtree is measured and placed as if
-  ## its window were `viewport` (size and position), and it is clipped to
-  ## the placeholder box the parent assigns it. The placeholder carries
-  ## the given sizing instead of the content's own, so the canvas takes
-  ## its slot from the parent layout (grow to fill by default) while the
-  ## content inside believes the slot is the whole window. Layout keeps
-  ## `hostViewport` synced to the placed bounds and re-runs the region
-  ## once after a move, so viewport readers converge on the new rect.
+  ## subtree thinks viewport is the window; clipped to its placeholder.
+  ## layout syncs hostViewport to placed bounds + re-runs once after a
+  ## move so viewport readers converge
   if slot < 0 or slot >= rt.regions.len: return
   template region: untyped = rt.regions[slot]
   let changed = not region.hosted or region.hostViewport != viewport or
@@ -630,8 +615,6 @@ proc setHostViewport*(rt: var Runtime; slot: int; viewport: Rect;
     region.relayout = true
 
 func currentViewport*(rt: Runtime): Rect =
-  ## The viewport the currently-building region believes in: a hosted
-  ## region's canvas rect, otherwise the window viewport.
   if rt.current >= 0 and rt.current < rt.regions.len and
       rt.regions[rt.current].hosted:
     rt.regions[rt.current].hostViewport
@@ -737,9 +720,7 @@ proc enterWidget*(rt: var Runtime; label: string; name: uint32; id: WidgetId): R
   rt.enterRegion(regionId, onChange(), 0, true)
 
 proc freshId*(rt: var Runtime; label: string): WidgetId =
-  ## A stable anonymous id for the building region: the nth call
-  ## with this label in one run always gets the same id, so layout
-  ## and paint placements key on it across frames.
+  ## nth call with this label in a run gets same id every frame - placements key on it
   if rt.current < 0 or rt.regions.len == 0:
     raise newException(ValueError, "fresh IDs require a building GUI frame")
   let parent = rt.current
@@ -856,8 +837,6 @@ proc paint*(rt: var Runtime; bounds: Rect; command: sink DrawCommand) =
   rt.regions[rt.current].segment.enqueue(bounds, command)
 
 proc paintAt*(rt: var Runtime; at: int; id: WidgetId; command: sink DrawCommand) =
-  ## Paint before the command at position "at" in the building
-  ## region's segment (see DrawQueue.insert).
   if rt.current < 0:
     raise newException(ValueError, "begin a GUI frame before building or rendering it")
   rt.regions[rt.current].segment.insert(at, id, command)
@@ -1404,17 +1383,24 @@ proc route*(rt: var Runtime; input: RouteInput) =
     if input.held or rt.held: rt.dirtyAll(rt.heldAny)
   rt.pointer = input.pointer
   rt.hasPointer = true
-  if input.pressed.isSome:
-    for entry in rt.grid.query(input.pressed.get):
+  if input.pressed.isSome or input.buttonPressed.isSome:
+    let point = if input.pressed.isSome: input.pressed.get
+                else: input.buttonPressed.get
+    for entry in rt.grid.query(point):
       if InterestKind(entry.kind) in {PressBox, PointerArea}:
         rt.markDirty(entry.owner, InputEvent)
     rt.dirtyAll(rt.pressAny)
     rt.dirtyAll(rt.heldAny)
-    rt.dirtyFocus(input.focusBefore)
-  if input.pointerReleased.isSome:
-    for entry in rt.grid.query(input.pointerReleased.get):
+    if input.pressed.isSome:
+      rt.dirtyFocus(input.focusBefore)
+  if input.pointerReleased.isSome or input.buttonReleased.isSome:
+    let point = if input.pointerReleased.isSome: input.pointerReleased.get
+                else: input.buttonReleased.get
+    for entry in rt.grid.query(point):
       if InterestKind(entry.kind) in {PressBox, PointerArea}:
         rt.markDirty(entry.owner, InputEvent)
+    rt.dirtyAll(rt.pressAny)
+    rt.dirtyAll(rt.heldAny)
   if rt.held and not input.held:
     rt.dirtyAll(rt.heldAny)
     rt.dirtyAll(rt.pressAny)
@@ -1429,6 +1415,7 @@ proc route*(rt: var Runtime; input: RouteInput) =
     rt.dirtyAll(rt.textAny)
     rt.dirtyFocus(rt.layout.focusedId)
   if input.keys > 0 or input.text or input.pressed.isSome or
-      input.pointerReleased.isSome: rt.wanted = true
+      input.buttonPressed.isSome or input.pointerReleased.isSome or
+      input.buttonReleased.isSome: rt.wanted = true
   rt.routeFocus(input.focusBefore, rt.layout.focusedId)
 

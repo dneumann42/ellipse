@@ -2,26 +2,9 @@ import std/macros
 import ./context
 
 macro Section*(args: varargs[untyped]): untyped =
-  ## A titled panel: a heading strip over a padded body column, the
-  ## whole section filled with opaque panel colour. Call it with a
-  ## trailing block of child expressions, one per line, or with a
-  ## pre-built seq of children as the third argument:
-  ##
-  ##   Section(ui, "Properties"):
-  ##     inspector
-  ##
-  ##   Section(ui, "Activity", lines)
-  ##
-  ## This is a macro, not a widget, on purpose. The panel fill extends
-  ## over the body, so it must replay UNDER the body's content — but
-  ## container-widget children are built (and their regions entered
-  ## in the caller's segment) before the container's own body runs,
-  ## so a fill painted there replays after them and covers them with
-  ## panel colour. Inlined here, the fill is inserted at the start
-  ## of the caller's segment (paintAt below) once the body height is
-  ## measured; its rect is exactly this section's area, disjoint
-  ## from sibling sections, so painting it first cannot cover
-  ## anything that should stay visible.
+  ## macro, not a widget, so the fill can replay under the children:
+  ## container children are built before the container body runs, and
+  ## a fill painted there would cover them. block form, or pass a seq.
   if args.len < 2:
     error("Section needs a ui and a title: `Section(ui, \"Title\")`", args)
   let uiArg = args[0]

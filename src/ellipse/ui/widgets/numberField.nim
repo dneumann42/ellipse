@@ -8,10 +8,8 @@ widget NumberField(ui: var WidgetUi, key: string, value: var float,
                              step = 1.0, minimum = -1.0e9, maximum = 1.0e9,
                              decimals = 2, width = 112'f32,
                              stepper = true) -> WidgetNode {.Focusable.}:
-  ## A numeric field with -/+ steppers, arrow keys and the wheel.
-  ## Shift multiplies the step by 10 (keys and wheel alike); Enter
-  ## commits and leaves the field. `width` is the text box width and
-  ## `stepper` hides the buttons for compact rows (ColorPicker).
+  ## shift = 10x step (keys and wheel). enter commits and leaves.
+  ## stepper=false hides the buttons, for compact rows
   emits NumberChanged
   let original = value
   var display = value.shown(decimals)
@@ -36,8 +34,7 @@ widget NumberField(ui: var WidgetUi, key: string, value: var float,
     display = stored
     if edit.committed:
       blur()
-  # The wheel spins a hovered field (and takes the wheel from any
-  # scroll container under it, as native spin boxes do).
+  # takes the wheel from any scroll container under it, like a native spinbox
   let wheel = ui.takeWheelOver(id)
   if wheel.y != 0:
     let unit = step * (if keyHeld(LShift) or keyHeld(RShift): 10.0 else: 1.0)

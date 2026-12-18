@@ -29,6 +29,15 @@ task galleryTest, "Check the gallery's state handling headlessly":
 task animationTest, "Check curves, tweens/springs, speed scaling and animated carets":
   exec "nim c -r -o:bin/testAnimation tests/testAnimation.nim"
 
+task chordsTest, "Check chord parsing and keymap dispatch (headless)":
+  exec "nim c -r -o:bin/testChords tests/testChords.nim"
+
+task colorMathTest, "Check color quantization, hex parsing, HSL and Oklch gamut handling":
+  exec "nim c -r -o:bin/testColorMath tests/testColorMath.nim"
+
+task refreshTest, "Check refresh cadence merging and interval constructors":
+  exec "nim c -r -o:bin/testRefresh tests/testRefresh.nim"
+
 task treeEditorTest, "Check input simulation and the tree editor, incl. Nim editing":
   exec "nim c -r -o:bin/testSimulate tests/testSimulate.nim"
   exec "nim c -r -o:bin/testTreeEditor tests/testTreeEditor.nim"
@@ -51,3 +60,30 @@ task iconFontTest, "Check icon-font faces, PUA resolution and the vendored Lucid
 
 task asepriteTest, "Check the Aseprite loader and Texture2D loading (needs a GPU)":
   exec "nim c -r -o:bin/testAseprite tests/testAseprite.nim"
+
+task layerConfigTest, "Check layer-shell config geometry headlessly":
+  exec "nim c -r -o:bin/testLayerConfig tests/testLayerConfig.nim"
+
+task owlLib, "Build libellipse_owl.so (the Owl C ABI)":
+  exec "nim c -d:release --threads:on --app:lib -o:bin/libellipse_owl.so src/ellipse/owl/abi.nim"
+
+task owlGen, "Regenerate include/ellipse_owl.h and owl/ellipseRaw.owl from src/ellipse/owl/abi/*.nim":
+  exec "python3 tools/gen_owl_abi.py && ../owl/bin/owl --format owl/ellipseRaw.owl > bin/ellipseRaw.fmt && mv bin/ellipseRaw.fmt owl/ellipseRaw.owl"
+
+task owlInstall, "Install the Owl modules (owl/*.owl) to ~/.local/owl/ellipse":
+  # Refresh the copies unless ~/.local/owl/ellipse is a symlink (then
+  # the repo's owl/ files are already live).
+  exec "sh -c 'if [ ! -L $HOME/.local/owl/ellipse ]; then mkdir -p $HOME/.local/owl/ellipse && cp owl/ellipse.owl owl/ellipseRaw.owl $HOME/.local/owl/ellipse/; fi'"
+
+task owlTest, "Run the Owl CLI end-to-end tests (needs ../owl built)":
+  exec "sh tests/owl/owl_cli_test.sh ../owl/bin/owl"
+
+task owlContract, "Compile and run the C ABI contract test with clang":
+  exec "clang -Iinclude -o bin/testOwlContract tests/owl/cabi/contract.c -Lbin -lellipse_owl -Wl,-rpath,'$ORIGIN' && bin/testOwlContract"
+
+task owlAbiTest, "Run the headless Owl ABI tests":
+  exec "nim c -r -o:bin/testOwlAbi tests/owl/testOwlAbi.nim"
+task genRiver, "Regenerate river protocol Nim modules from vendored XML":
+  exec "python3 tools/gen_river.py protocol/river-window-management-v1.xml src/ellipse/river/protocol/riverWindowManagement.nim"
+  exec "python3 tools/gen_river.py protocol/river-xkb-bindings-v1.xml src/ellipse/river/protocol/riverXkbBindings.nim --module ellipse/river/protocol/riverWindowManagement"
+  exec "python3 tools/gen_river.py protocol/river-layer-shell-v1.xml src/ellipse/river/protocol/riverLayerShell.nim --module ellipse/river/protocol/riverWindowManagement"

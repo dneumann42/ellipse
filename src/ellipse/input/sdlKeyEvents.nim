@@ -1,6 +1,3 @@
-## SDL keyboard events translated to `KeyEvent`s. This is the only
-## place (besides `keyboard`) where SDL key names appear for input.
-
 import sdl3
 import ./keyevents
 export keyevents
@@ -37,11 +34,8 @@ proc keypadKey(scancode: Scancode; numLock: bool): tuple[kind: KeyEventKind, ch:
   else: (None, '\0')
 
 proc chordChar(scancode: Scancode): char =
-  ## The char a Ctrl/Alt chord on `scancode` carries: letters by position
-  ## (QWERTY, so `Ctrl+Z` stays put on any layout), digits likewise, the
-  ## rest the layout's unshifted symbol. 0 when the key types nothing.
-  ## SCANCODE_1..9 are consecutive and SCANCODE_0 follows them, so the
-  ## tenth step wraps back to '0'.
+  ## By position (QWERTY letters/digits, so Ctrl+Z stays put anywhere),
+  ## else layout unshifted symbol; 0 = types nothing. Digit 0 wraps via mod 10.
   if scancode >= SCANCODE_A and scancode <= SCANCODE_Z:
     return char(ord('a') + int(scancode) - int(SCANCODE_A))
   if scancode >= SCANCODE_1 and scancode <= SCANCODE_0:
@@ -52,13 +46,9 @@ proc chordChar(scancode: Scancode): char =
   return '\0'
 
 proc keyEventFor*(scancode: Scancode; modifiers: Keymod): KeyEvent =
-  ## Maps an SDL key event to a `KeyEvent`; unknown keys yield `None`.
-  ## Named keys (Enter, arrows, F1..F12, ...) keep their kind whatever the
-  ## modifiers. Ctrl or Alt on a printable key makes a `Letter` chord
-  ## carrying the key's unshifted char (see `chordChar`). AltGr (`Mode`)
-  ## is not Alt: it selects a layout level, so AltGr+Q types '@' on a
-  ## German board. Plain printable keys yield `None` here: their text
-  ## arrives separately as EVENT_TEXT_INPUT, already layout-applied.
+  ## Named keys keep kind under any modifiers. AltGr (Mode) is not Alt:
+  ## it picks a layout level. Plain printables = None here; text arrives
+  ## separately via EVENT_TEXT_INPUT, already layout-applied.
   let m = uint32(modifiers)
   let mode = (m and KMOD_MODE) != 0
   result = KeyEvent(kind: None,

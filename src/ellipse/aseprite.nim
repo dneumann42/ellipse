@@ -1,9 +1,4 @@
-## Aseprite (.ase/.aseprite) reader: parses the whole file -- layers, cels,
-## palette, tags, slices, tilesets -- and composites a frame to RGBA8, so
-## sprites can be painted in Aseprite and read straight into the engine
-## without exporting PNGs first. `asepriteTexture.nim` turns a composited
-## frame into a `Texture2D`, and the resource manager loads `.ase`/`.aseprite`
-## paths through it.
+## Aseprite reader; composites a frame to RGBA8 (see asepriteTexture.nim).
 
 {.push raises: [CatchableError].}
 
@@ -162,11 +157,6 @@ proc readU32(r: var Reader): uint32 =
 
 proc readI32(r: var Reader): int32 =
   cast[int32](r.readU32())
-
-proc readU64(r: var Reader): uint64 =
-  let lo = uint64(r.readU32())
-  let hi = uint64(r.readU32())
-  lo or (hi shl 32)
 
 proc readBytes(r: var Reader; count: int): seq[uint8] =
   r.ensure(count)
@@ -517,8 +507,7 @@ proc bytesToSeq(s: string): seq[uint8] =
     result[i] = uint8(ch)
 
 proc parseAseprite*(data: openArray[uint8]; origin = ""): AsepriteFile {.gcsafe.} =
-  ## Parse an Aseprite file held in memory. `origin` names the source in
-  ## error messages (the resource manager passes the resource path).
+  ## `origin` only names the source in errors.
   var r = Reader(data: @data, pos: 0, origin: origin)
   if r.data.len < HeaderSize:
     r.fail("file is shorter than the 128-byte header")
@@ -592,8 +581,6 @@ proc parseAseprite*(data: openArray[uint8]; origin = ""): AsepriteFile {.gcsafe.
     r.fail("trailing bytes after declared frames")
 
 proc loadAseprite*(path: string): AsepriteFile {.gcsafe.} =
-  ## Parse the Aseprite file at `path`. Raises `AsepriteError` on malformed
-  ## input and `IOError` when the file cannot be read.
   parseAseprite(bytesToSeq(readFile(path)), path)
 
 proc layerVisible(layer: AsepriteLayer): bool =

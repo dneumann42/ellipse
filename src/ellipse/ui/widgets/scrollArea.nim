@@ -29,12 +29,8 @@ template scrollArea*(ui: var WidgetUi; key: string; position: var ScrollPosition
   block:
     let viewId = widgetId(key)
     ui.flushReads()
-    ## Opaque viewport background, painted BEFORE the content region
-    ## is entered: segment commands replay in enqueue order, so a
-    ## background enqueued after the region would cover the scrolled
-    ## content with panel colour (the bounds resolve at layout time,
-    ## so painting first is fine). Scrolled content must never show
-    ## whatever is behind the panel through it.
+    ## background before the region, on purpose: commands replay in
+    ## enqueue order, so painting it after would cover the content
     ui.gui.paint(viewId, fill(ui.theme.panel, 0'f32))
     let entry = ui.gui.enterRegion(viewId, onChange(), Hash(0), false)
     ui.gui.runtime.setViewport(entry.slot, (float32(width), float32(height)))

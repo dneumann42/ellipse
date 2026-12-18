@@ -5,8 +5,7 @@ type Selection* = set[0..63]
 widget MultiSelect(ui: var WidgetUi, key: string, labels: openArray[string],
                               selection: var Selection, placeholder = "None selected",
                               width = 250'f32) -> WidgetNode {.Focusable.}:
-  ## A multiple-choice dropdown. The checkboxes float under the field and
-  ## stay open while toggling; a click off both, or Escape, closes them.
+  ## stays open while toggling
   emits Picked
   let popKey = childId(key, "pop")
   if ui.activated(id):

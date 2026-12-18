@@ -9,13 +9,11 @@ type
   KeyWhen* = proc (): bool {.closure.}
 
   Binding = object
-    chords: seq[Chord]   ## one chord, or a sequence
+    chords: seq[Chord]
     action: KeyAction
 
   Keymap* = object
-    ## Bindings that run together. `active` (nil: always) switches the
-    ## whole map, and `modal` makes it hide the keymaps installed before it
-    ## while it is active.
+    ## `active` nil = always; active modal hides the keymaps below it.
     name*: string
     active*: KeyWhen
     modal*: bool
@@ -37,7 +35,6 @@ func describe(ev: KeyEvent): string =
     result.add $ev.kind
 
 proc pendingKeys*(): string =
-  ## The key sequence typed so far, `""` when none is: "Ctrl+X".
   for i, ev in pending:
     if i > 0: result.add ' '
     result.add describe(ev)
@@ -46,9 +43,7 @@ proc cancelKeySequence*() =
   pending.setLen(0)
 
 proc bindKey*(m: var Keymap, chord: string, action: KeyAction) =
-  ## Run `action` when `chord` goes down while `m` is active; `chord` may be
-  ## a space-separated sequence ("Ctrl+X b"). A chord that does not parse is
-  ## a programming error: it is reported and skipped.
+  ## Chord may be a sequence ("Ctrl+X b"); unparseable is echoed + skipped.
   let cs = parseKeys(chord)
   if cs.len == 0:
     echo "ellipse/keys: keymap `", m.name, "`: cannot parse chord `",
@@ -57,8 +52,7 @@ proc bindKey*(m: var Keymap, chord: string, action: KeyAction) =
   m.bindings.add Binding(chords: cs, action: action)
 
 proc installKeymap*(m: Keymap) =
-  ## Put `m` on top of the keymap stack, replacing an installed keymap of
-  ## the same name in place (it keeps its position).
+  ## Same-name keymap replaced in place (keeps stack position).
   for i in 0 ..< keymaps.len:
     if keymaps[i].name == m.name:
       keymaps[i] = m
@@ -82,10 +76,8 @@ proc isActive(m: Keymap): bool =
   p()
 
 proc dispatchKey(ev: KeyEvent): bool =
-  ## Run the first binding the typed sequence (`pending` and `ev`) matches,
-  ## newest active keymap first, no further down than the topmost active
-  ## modal one. A strict prefix of a binding waits for more keys; a key
-  ## that ends a prefix nothing continues is swallowed.
+  ## First match wins, newest first, stops below topmost active modal.
+  ## Strict prefix waits; a key continuing nothing is swallowed.
   var typed = pending
   typed.add ev
   var prefix = false
@@ -121,8 +113,7 @@ proc dispatchKey(ev: KeyEvent): bool =
   false
 
 proc runKeymaps*(keys: var seq[KeyEvent]) =
-  ## Offer one frame's key events to the installed keymaps and take out
-  ## the ones a binding handled. Call it before declaring widgets.
+  ## Call before declaring widgets; handled events removed from `keys`.
   if keymaps.len == 0 or keys.len == 0:
     return
   var kept: seq[KeyEvent] = @[]

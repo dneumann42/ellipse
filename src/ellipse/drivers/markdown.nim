@@ -1,20 +1,14 @@
-## Markdown driver: a hand-written, line-based parser for a deliberate
-## subset of Markdown (ATX + setext headings, paragraphs, flat lists,
-## fenced code, blockquotes, thematic breaks).
-##
-## A simple grammar driver cannot express this: the simple-driver lexer
-## discards whitespace tokens (newlines included), so blank-line paragraph
-## breaks and line-start constructs are invisible to its parser. Hence a
-## complex driver in Nim, shaped like niftree's json/nim drivers: parse,
-## schema, captureOf and render procs on one Driver object.
+## Hand-written: the simple-driver lexer drops newlines, so paragraph
+## breaks / line-start blocks would be invisible to a grammar driver.
+## Subset: ATX+setext headings, paragraphs, flat lists, fences, quotes.
 
 import std/[sequtils, strutils]
 import niftree/[tree, driver]
 
 type
   MdLine = object
-    text: string        ## without trailing CR/LF
-    startByte: int      ## byte offset of the line start in the source
+    text: string
+    startByte: int
 
 proc isBlank(s: string): bool =
   for c in s:
@@ -34,7 +28,7 @@ proc splitMdLines(source: string): seq[MdLine] =
     inc i
 
 proc spanOf(lines: seq[MdLine]; first, last: int; firstCol, lastCol: int): Span =
-  ## Lines are 0-based; lastCol is the column just past the content.
+  ## 0-based lines; lastCol is just past the content.
   result = Span(startLine: first, startCol: firstCol,
     startByte: lines[first].startByte + firstCol,
     endLine: last, endCol: lastCol,
@@ -49,7 +43,6 @@ proc finish(n: Node; lines: seq[MdLine]; first, last: int) =
   n.finishSpan()
 
 proc headingLevel(line: string): int =
-  ## ATX level when the line is "# ..." style, else 0.
   var i = 0
   while i < line.len and line[i] == '#': inc i
   if i == 0 or i > 6: return
@@ -68,7 +61,6 @@ proc isThematicBreak(line: string): bool =
     s == repeat("_", s.len))
 
 proc setextLevel(line: string): int =
-  ## 1 for ===, 2 for --- under a paragraph line, else 0.
   let s = line.strip()
   if s.len == 0: return
   if s == repeat("=", s.len): result = 1
@@ -80,7 +72,6 @@ proc fenceStart(line: string): tuple[info: string, isFence: bool] =
     result = (s[3 .. ^1].strip(), true)
 
 proc listItemText(line: string): tuple[text: string, isItem: bool] =
-  ## Flat list items: "- ", "* ", "+ ", "1. ", "1) " with any indent.
   var i = 0
   while i < line.len and line[i] in {' ', '\t'}: inc i
   if i >= line.len: return
@@ -93,7 +84,6 @@ proc listItemText(line: string): tuple[text: string, isItem: bool] =
     return (line[j + 2 .. ^1].strip(), true)
 
 proc startsBlock(lines: seq[MdLine]; i: int): bool =
-  ## True when line i begins a non-paragraph block.
   if isBlank(lines[i].text): return true
   if headingLevel(lines[i].text) > 0: return true
   if fenceStart(lines[i].text).isFence: return true
@@ -138,7 +128,7 @@ proc parseMarkdown*(source: string; path = ""): tuple[tree: Node, diagnostics: s
       let node = newCompound("codeblock", [infoLeaf, contentLeaf])
       node.finish(lines, first, last)
       children.add node
-      if i < lines.len: inc i      # consume the closing fence
+      if i < lines.len: inc i
       continue
     let level = headingLevel(line)
     if level > 0:
@@ -204,7 +194,7 @@ proc parseMarkdown*(source: string; path = ""): tuple[tree: Node, diagnostics: s
       node.finish(lines, first, i - 1)
       children.add node
       continue
-    # Setext heading: one plain line followed by === or ---.
+    # Setext: one plain line + ===/--- (multi-line runs stay paragraphs).
     if i + 1 < lines.len and setextLevel(lines[i + 1].text) > 0 and
         not startsBlock(lines, i):
       let lvl = setextLevel(lines[i + 1].text)
@@ -218,12 +208,10 @@ proc parseMarkdown*(source: string; path = ""): tuple[tree: Node, diagnostics: s
       children.add node
       i += 2
       continue
-    # Paragraph: consecutive plain lines, joined with single spaces.
     let first = i
     var run: seq[string] = @[]
     while i < lines.len and not startsBlock(lines, i):
-      # A setext underline ends a one-line paragraph as a heading instead;
-      # the check above handles it before we get here for run length 1.
+      # One-line setext already handled above.
       run.add lines[i].text.strip()
       inc i
     children.add paragraph(run.join(" "), lines, first, i - 1)
@@ -268,7 +256,6 @@ proc renderBlock(n: Node): string =
     raise newException(ValueError, "cannot render node as Markdown: " & n.nodeType)
 
 proc renderMarkdown*(n: Node): string =
-  ## Regenerates Markdown source from a Markdown-shaped tree.
   if n.isNil:
     raise newException(ValueError, "cannot render nil node as Markdown")
   if n.kind != Compound:
@@ -301,8 +288,7 @@ proc mdSpecs(): seq[NodeSpec] =
   result = @[
     NodeSpec(tag: "document", kind: Compound, childSpecs: @[
       NodeSpec(maxChildren: -1, optional: true, childSpecs: @[blockAlts])]),
-    # Root must match a spec; the block specs double as entry points for
-    # validateTree callers that check subtrees.
+    # Duplicates below: validateTree callers check subtrees vs block specs.
     NodeSpec(tag: "heading", kind: Compound,
       childSpecs: @[levelSpec, headingTextSpec]),
     NodeSpec(tag: "paragraph", kind: Compound, childSpecs: @[textSpec]),

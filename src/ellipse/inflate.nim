@@ -1,8 +1,5 @@
-## Minimal zlib/deflate reader (RFC 1950 and 1951): enough to unpack the
-## compressed cels and tilesets of an Aseprite file without a third-party
-## dependency. Codes are
-## decoded a bit at a time, the canonical way -- slow beside zlib, but the
-## images it reads are sprite sheets read once at load or bake time.
+## Minimal zlib/deflate for Aseprite cels/tilesets; bit-at-a-time, slow
+## but these are read once at load.
 
 type
   InflateError* = object of CatchableError
@@ -184,8 +181,6 @@ func adler32(data: openArray[uint8]): uint32 =
   (high shl 16) or low
 
 proc inflateZlib*(data: openArray[uint8], sizeHint = 0): seq[uint8] =
-  ## The bytes a zlib stream holds. `sizeHint` reserves room for them up
-  ## front. Raises `InflateError` on a malformed stream or a bad checksum.
   if data.len < 6:
     fail("zlib stream is too short")
   let

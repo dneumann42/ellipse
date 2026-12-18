@@ -3,8 +3,7 @@ import ./context
 
 widget Icon(ui: var WidgetUi, glyph: IconGlyph, size = 20'f32,
             muted = false) -> WidgetNode:
-  ## One icon fitted into a size-by-size box, centred. For icons
-  ## inside a text label use iconText(glyph) in the label instead.
+  ## inside a text label? use iconText(glyph) instead
   let ink = if muted: ui.theme.muted else: ui.theme.text
   let font = ui.font
   let command = CustomDraw(
@@ -18,8 +17,7 @@ widget Icon(ui: var WidgetUi, glyph: IconGlyph, size = 20'f32,
 widget IconButton(ui: var WidgetUi, glyph: IconGlyph, selected = false,
                   enabled = true, width = px(36), height = px(32),
                   padding = 6'f32) -> WidgetNode {.Focusable, Interactive.}:
-  ## Icon-only button like Button(label), with the icon fitted into
-  ## the padded interior. Pair with .tip(...) for an accessible name.
+  ## needs .tip(...) for an accessible name
   let bg = ui.controlFill(id, selected)
   let ink = if not enabled: ui.theme.muted
             elif selected: ui.theme.onAccent else: ui.theme.text

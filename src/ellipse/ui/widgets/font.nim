@@ -40,22 +40,15 @@ const
 
 type
   FontFaceRole* = enum
-    FaceText, ## Ordinary text face: shaped left-to-right with the stack.
-    FaceIcon  ## Icon face: glyphs live in the Private Use Area and win
-              ## over text faces there (text fonts park unrelated
-              ## alternates in PUA - Inter carries 745 - which would
-              ## otherwise shadow icon codepoints silently).
+    FaceText,
+    FaceIcon  ## icons win in PUA: text fonts park alternates there
+              ## (Inter carries 745) that would silently shadow icon glyphs
 
   IconGlyph* = distinct Rune
-    ## A glyph addressed by codepoint, usually in the Private Use Area
-    ## (see icons.nim for the vendored Lucide set). Convert with
-    ## Rune(glyph); embed in text with iconText() or &.
+    ## a codepoint, usually PUA. Rune(glyph), or embed via iconText() / &
 
   GlyphInkBox* = object
-    ## Ink bounds of one glyph in em units relative to its origin:
-    ## left/right from the pen position, top/bottom from the baseline
-    ## (bottom is negative below the baseline). advance is the full
-    ## pen advance in em units.
+    ## em units: left/right from pen, top/bottom from baseline (bottom negative below it)
     left*, right*, top*, bottom*, advance*: float32
     found*: bool
 
@@ -79,11 +72,8 @@ type
     region: bumpy.Rect
     left, top: float32
     pixels: float32
-      ## Whole-pixel ppem the glyph was rasterised at. Drawing maps the
-      ## bitmap back through pixels/size for the size being drawn (the
-      ## same bitmap can serve two sizes that round to one ppem), so
-      ## texels land 1:1 on device pixels whenever the pass scale
-      ## matches the rasterisation scale.
+      ## raster ppem; drawn back through pixels/size, so one bitmap can
+      ## serve two sizes that round to the same ppem
 
   AtlasPage = object
     texture: Texture2D
@@ -127,22 +117,17 @@ proc addFace(font: WidgetFont; data: string; role: FontFaceRole) =
   font.kerning.clear()
 
 proc addFallback*(font: WidgetFont; data: string) =
-  ## Append a text fallback face: used for codepoints the earlier
-  ## faces lack (symbols, scripts), never overriding them.
+  ## for codepoints earlier faces lack; never overrides them
   font.addFace(data, FaceText)
 
 proc addIconFace*(font: WidgetFont; data: string) =
-  ## Append an icon face. Its Private Use Area glyphs take precedence
-  ## over every text face (see FaceIcon), so icon codepoints render
-  ## as icons even when a text font also has glyphs there; codepoints
-  ## the icon face lacks fall through to the text faces as usual.
+  ## PUA glyphs here win over text faces; missing ones fall through
   font.addFace(data, FaceIcon)
 
 proc loadWidgetFontData*(artist: Artist2D; data: string;
                          fallbacks: openArray[string] = [];
                          icons: openArray[string] = []): WidgetFont =
-  ## Stack order: primary text face, icon faces, then text fallbacks.
-  ## PUA resolution still prefers icon faces wherever they sit.
+  ## primary, then icons, then fallbacks (PUA still prefers icons)
   result = WidgetFont(owner: artist)
   result.faces.add openFace(data)
   for extra in icons: result.addIconFace(extra)
@@ -179,8 +164,6 @@ proc close*(font: WidgetFont) =
   font.runesScratch.setLen(0)
 
 func isPrivateUse*(ch: Rune): bool =
-  ## True for the Unicode Private Use Areas (BMP and both supplementary
-  ## planes) where icon fonts place their glyphs.
   let cp = int32(ch)
   (cp >= 0xE000 and cp <= 0xF8FF) or
     (cp >= 0xF0000 and cp <= 0xFFFFD) or
@@ -196,9 +179,7 @@ func hash*(glyph: IconGlyph): Hash =
   hash(Rune(glyph))
 
 func iconText*(glyph: IconGlyph): string =
-  ## The glyph as a one-rune string, for embedding in labels:
-  ## "Save " & iconSave. The icon joins the text run at the label's
-  ## text size, one em wide in most icon fonts (Lucide included).
+  ## one-rune string for labels; sizes at text size, ~1em wide in most icon fonts
   $Rune(glyph)
 
 proc `&`*(text: string; glyph: IconGlyph): string =
@@ -239,24 +220,20 @@ proc shown(font: WidgetFont; ch: Rune): Rune =
   else: Rune('?')
 
 proc hasGlyph*(font: WidgetFont; ch: Rune): bool =
-  ## True when some face in the stack has this codepoint (icon faces
-  ## win in the Private Use Area, as when drawing).
   font != nil and font.faces.len > 0 and font.placement(ch).found
 
 proc hasGlyph*(font: WidgetFont; glyph: IconGlyph): bool =
   font.hasGlyph(Rune(glyph))
 
 proc faceOf*(font: WidgetFont; ch: Rune): int =
-  ## Index of the face that supplies this codepoint, or -1 when no
-  ## face has it. Face 0 is the primary text face.
+  ## face index, or -1 when no face has it
   if font == nil or font.faces.len == 0: return -1
   let place = font.placement(ch)
   if place.found: place.face else: -1
 
 proc glyphInkBox*(font: WidgetFont; ch: Rune): GlyphInkBox =
-  ## Ink bounds and advance of a glyph in em units, without drawing.
-  ## found is false (bounds zero) when no face has the codepoint -
-  ## the replacement glyph text drawing would show is not reported.
+  ## found=false (zero bounds) if no face has it — the replacement
+  ## glyph drawing would show is not reported
   if font == nil or font.faces.len == 0: return
   let place = font.placement(ch)
   if not place.found: return
@@ -366,11 +343,9 @@ proc rasterize(font: WidgetFont; ch: Rune; pixels: int32): Glyph =
     left: minX.float32, top: maxY.float32)
 
 proc glyph(font: WidgetFont; ch: Rune; size, scale: float32): Glyph =
-  ## Rasterise at a whole device-pixel size: hinting is only defined on
-  ## the pixel grid, and a fractional ppem both hints badly and resamples
-  ## when drawn. The bitmap is drawn back at its own pixel size (see
-  ## Glyph.pixels), which differs from the requested size by less than
-  ## half a pixel.
+  ## rasterise at whole px: hinting only works on the pixel grid, a
+  ## fractional ppem hints badly and resamples. drawn back at its own
+  ## size, so <0.5px off what was asked for
   let pixels = max(1'i32, int32(round(size * scale)))
   let key: GlyphKey = (ch, pixels)
   if key in font.glyphs: return font.glyphs[key]
@@ -427,10 +402,7 @@ proc drawWidgetRunes*(font: WidgetFont; artist: Artist2D; chars: openArray[Rune]
   for entry in pending:
     let glyph = entry.glyph
     if glyph.page < 0 or font.pages[glyph.page].texture == nil: continue
-    # Map raster pixels to device pixels at the bitmap's own scale and
-    # snap the origin to the device grid, so hinted stems sit on texel
-    # centres and the linear sampler hands back the rasterised values
-    # untouched instead of resampling them.
+    # snap to device grid so hinted stems sit on texels and the sampler doesn't resample
     let unit = scale * size / glyph.pixels
     let x = round(entry.x * scale + glyph.left * unit)
     let y = round(baseline - glyph.top * unit)
@@ -448,13 +420,9 @@ proc drawWidgetText*(font: WidgetFont; artist: Artist2D; text: string;
 
 proc drawIcon*(font: WidgetFont; artist: Artist2D; ch: Rune;
                bounds: bumpy.Rect; ink: chroma.Color) =
-  ## Draw one glyph fitted into bounds: the ink box (not the em
-  ## square) fills the bounds preserving aspect, centred on both
-  ## axes, snapped to the device-pixel grid like text. Toolbar icons
-  ## pass their padded button box; inline icons in text should use
-  ## drawWidgetText instead, where they take the text size. A
-  ## codepoint no face has draws the text replacement glyph, exactly
-  ## as in a text run; check hasGlyph to test for icons up front.
+  ## fits the ink box (not the em square) into bounds, aspect kept,
+  ## device-snapped. inline icons: text run instead, at text size.
+  ## missing codepoint draws the replacement glyph; check hasGlyph first.
   if font == nil or font.faces.len == 0 or artist == nil: return
   if bounds.w <= 0 or bounds.h <= 0: return
   if font.owner != artist:

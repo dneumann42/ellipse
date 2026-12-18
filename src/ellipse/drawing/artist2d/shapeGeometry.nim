@@ -228,25 +228,16 @@ func triangulatePolygon(points: openArray[Vec2]): seq[uint32] =
       break
     if not removed: raise newException(ValueError, "Invalid polygon")
 
-## Anti-aliased shapes -------------------------------------------------------
-##
-## Axis-aligned rects, rounded rects, ellipses and circles (fills and
-## strokes, plus soft rounded-rect shadows) go through the analytic sdf
-## shader instead of polygon triangulation: one quad expanded past the
-## shape by the coverage feather, shape constants packed into the flat
-## vertex bounds, and shape-local coordinates in uv (see sdf.frag). Because
-## the constants ride in the vertices rather than fragment uniforms,
-## consecutive shapes still merge into a single batch. Rotated, flipped or
-## custom-shader draws keep the exact polygon paths above.
+# sdf constants ride in the vertex bounds, not fragment uniforms, so
+# consecutive shapes still batch. rotated/flipped/custom draws: polygon paths.
 
 proc sdfEligible(artist: Artist2D; options: DrawOptions): bool =
   artist.builtinSdf != nil and options.shader == nil and
     options.rotation == 0 and not options.flipX and not options.flipY
 
 proc aaMargin(artist: Artist2D): float32 =
-  ## Logical headroom past an edge for the one-pixel coverage ramp: the
-  ## ramp itself reaches half a device pixel past the edge, quad geometry
-  ## gets three times that so fwidth never samples a clipped quad.
+  ## 1.5 * pixel: the ramp needs 0.5px past the edge, the quad gets 3x
+  ## that so fwidth never samples off it.
   let pixel = artist.logicalPixelSize()
   1.5'f32 * max(pixel.x, pixel.y)
 
@@ -303,8 +294,8 @@ proc strokeEllipseSdf(artist: Artist2D; center, radii: Vec2;
 proc shadowRoundedRectSdf(artist: Artist2D; area: bumpy.Rect; radius: float32;
                           blur: float32; ink: chroma.Color;
                           options: DrawOptions) =
-  ## area is the shadow's own (already offset) rect. The quad reaches
-  ## three blur radii past it, where the Gaussian falloff has faded out.
+  ## quad reaches 3 blur radii past the (already offset) rect,
+  ## where the falloff has faded out.
   if not (area.w > 0 and area.h > 0): return
   let softness = max(blur, 0'f32)
   let half = area.wh * 0.5'f32

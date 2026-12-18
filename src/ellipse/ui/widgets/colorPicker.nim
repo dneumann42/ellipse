@@ -1,27 +1,10 @@
-## A Win98 Paint-style color picker ("Edit Colors" dialog layout):
-## a square saturation-by-luminance field at the current hue, a
-## vertical rainbow hue strip beside it, a preview box, Hue/Sat/Lum
-## and Red/Green/Blue number fields, a hex field, and a palette of
-## custom-color swatches. No hue/chroma/luminance sliders: hue comes
-## from the strip (or the Hue field), saturation and luminance from
-## dragging in the square (or the Sat/Lum fields).
-##
-## The working space is HSL (see colorMath): the square's axes are
-## saturation (x) and luminance (y) at the picked hue, and every
-## point of the square is a valid sRGB color, so there is no gamut
-## mapping and no hue shift while dragging. Every value written back
-## is snapped to the 8-bit sRGB grid, so hex, RGB and palette
-## comparisons are exact. Alpha is carried through every conversion
-## and shown over a checkerboard in the preview, field, hue strip
-## and alpha slider; alpha is the one slider kept (Win98 had none),
-## gated by showAlpha. showNumbers gates all the number fields
-## (Hue/Sat/Lum, RGB and hex); the square and strip stay draggable.
-##
-## Palette editing: click a swatch to pick it, Alt+click a swatch to
-## store the current color in that slot, "Add color" appends the
-## current color, "Reset" restores the PICO-8 palette. Saving the
-## palette to a file is the caller's job (savePaletteToFile in
-## palette.nim); the gallery and Nomicon wire buttons to it.
+## Win98-style picker. working space is HSL: square is sat(x) x lum(y)
+## at the picked hue, and every point is valid sRGB, so no gamut
+## mapping / hue shift while dragging. values snapped to the 8-bit
+## grid, so hex comparisons stay exact. alpha carried through, shown
+## on a checkerboard. click a swatch to pick, Alt+click to store,
+## "Add color" appends, "Reset" restores PICO-8. saving to a file
+## is the caller's job (see palette.nim).
 
 import std/[hashes, math, options, strutils, tables]
 import chroma
@@ -55,16 +38,12 @@ proc sliderNumberRow(ui: var WidgetUi; key: string; text: string;
       gap = 8'px, align = AlignCenter)
 
 proc numberFieldWidth(font: WidgetFont; label: string; avail: float32): float32 =
-  ## Width for a number field beside its label inside `avail` px:
-  ## what is left after the label (text plus Label's padding) and gap.
   let labelW = font.textWidth(label, 13'f32) + 20'f32
   clamp(avail - labelW - 6'f32, 36'f32, 64'f32)
 
 proc numberRow(ui: var WidgetUi; key: string; label: string; id: WidgetId;
                value: var float; minimum, maximum: float;
                fieldW: float32; tip = ""): WidgetNode =
-  ## A label-plus-number-field row sized to fit a column of the
-  ## given width: the field takes what is left of it.
   let number = NumberField(id, ui, key, value, 1.0, minimum, maximum,
                            decimals = 0, width = fieldW, stepper = false)
   if tip.len > 0:
@@ -75,7 +54,6 @@ proc numberRow(ui: var WidgetUi; key: string; label: string; id: WidgetId;
 proc numberCell(ui: var WidgetUi; key: string; label: string; id: WidgetId;
                 value: var float; minimum, maximum: float;
                 tip = ""): WidgetNode =
-  ## A label-above-number-field cell (the narrow-width Hue/Sat/Lum row).
   let number = NumberField(id, ui, key, value, 1.0, minimum, maximum,
                            decimals = 0, width = 54'f32, stepper = false)
   if tip.len > 0:
@@ -85,11 +63,6 @@ proc numberCell(ui: var WidgetUi; key: string; label: string; id: WidgetId;
 
 proc colorSquarePaint(artist: Artist2D; bounds: Rect; hue, sat, lum, alpha: float32;
                       theme: WidgetTheme) =
-  ## The square saturation (x) by luminance (y) field at `hue`, as a
-  ## vertex-color mesh over a checkerboard (visible when alpha < 1),
-  ## with a ring marker showing the picked color. Top edge is white,
-  ## bottom edge black, left edge the grey ramp, right edge fully
-  ## saturated -- the Win98 field.
   if bounds.w <= 0 or bounds.h <= 0:
     return
   if alpha < 0.999'f32:
@@ -128,9 +101,6 @@ proc colorSquarePaint(artist: Artist2D; bounds: Rect; hue, sat, lum, alpha: floa
 
 proc hueStripPaint(artist: Artist2D; bounds: Rect; hue, alpha: float32;
                    theme: WidgetTheme) =
-  ## The vertical rainbow strip: hue runs top (red, 360) to bottom
-  ## (red, 0) at full saturation and mid luminance. Two triangular
-  ## pointers in the margins flank the picked hue, Win98 style.
   if bounds.w <= 12 or bounds.h <= 0:
     return
   let strip = rect(bounds.x + 6, bounds.y, bounds.w - 12, bounds.h)
@@ -174,13 +144,9 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
                    paletteColumns = 8, swatchSize = 22'f32,
                    showAlpha = true, showChroma = true,
                    showNumbers = true) -> WidgetNode:
-  ## Edit value in place; palette supplies the swatches and is
-  ## edited by Alt+click / Add / Reset. Emits ColorChanged.
-  ## squareSize 0 derives the square from pickerWidth (leaving a
-  ## ~112px column for preview and Hue/Sat/Lum, capped at 200);
-  ## squareHeight is the pre-square field height, kept only as a
-  ## deprecated alias for squareSize. showChroma is deprecated and
-  ## ignored: there is no chroma control any more.
+  ## edits value in place, emits ColorChanged. squareSize 0 = derived
+  ## from pickerWidth (capped at 200); squareHeight is an old alias.
+  ## showChroma deprecated/ignored — no chroma control any more.
   emits ColorChanged
   discard showChroma
   value = sanitizeColor(value)
@@ -205,10 +171,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   let blueBefore = blueF
   let theme = ui.theme
 
-  # Layout: square + hue strip on the left, preview and (when there
-  # is room) stacked Hue/Sat/Lum fields on the right -- the Win98
-  # arrangement. Narrow pickers put Hue/Sat/Lum in a row underneath
-  # instead, so the square keeps its size.
+  # narrow: Hue/Sat/Lum go underneath instead, so the square keeps its size
   let stripW = 24'f32
   let derivedSquare = clamp(pickerWidth - 148'f32, 96'f32, 200'f32)
   let sqSize = if squareSize > 0'f32: squareSize
@@ -219,12 +182,10 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   let previewH = if stackedHsl and showNumbers:
                      clamp(sqSize - 126'f32, 30'f32, 56'f32)
                    else: sqSize
-  # -- the square field: drag sets saturation and luminance
   let squareId = childId(key, "square")
   let squareBounds = ui.gui.widgetBounds(squareId)
-  # pressIn runs even before the first layout: it registers the
-  # PressBox interest that wakes this region for the first press
-  # (see Slider for why gating it on bounds leaves the field dead).
+  # pressIn even before first layout: registers the PressBox wake,
+  # else the field stays dead until other input reruns it (see Slider)
   let squarePress = ui.pressIn(squareId)
   let squareHeld = if squarePress.isNone: ui.capturing(squareId) else: none(Vec2)
   if squareBounds.isSome and (squarePress.isSome or squareHeld.isSome):
@@ -242,7 +203,6 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   ui.tooltip(squareId,
              "Saturation (across) by luminance (up). Drag to mix the color.")
 
-  # -- the hue strip: drag sets hue, keeping saturation/luminance
   let stripId = childId(key, "hue-strip")
   let stripBounds = ui.gui.widgetBounds(stripId)
   let stripPress = ui.pressIn(stripId)
@@ -260,7 +220,6 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
       applyStrip(stripHeld.get)
   ui.tooltip(stripId, "Hue. Drag the rainbow strip.")
 
-  # -- palette grid: click picks, Alt+click stores the current color
   var swatchPicked: Option[Color]
   var swatchAssign = -1
   var hoveredSwatch = -1
@@ -273,8 +232,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
       if ui.hovered(swatchId):
         hoveredSwatch = i
       let snapped = quantize8(ink)
-      # A translucent current color still highlights its opaque
-      # palette twin; the alpha lives in the Alpha slider.
+      # translucent current color still matches its opaque palette twin
       let selected = snapped.r == original.r and snapped.g == original.g and
         snapped.b == original.b and
         (snapped.a == original.a or snapped.a == 1'f32)
@@ -314,7 +272,6 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   ui.tooltip(childId(key, "reset"),
              "Restore the built-in PICO-8 palette (16 colors).")
 
-  # -- alpha slider (the only slider left), with matching number
   var alphaRow: WidgetNode
   if showAlpha:
     let rgbNow = color(value.r, value.g, value.b, 1)
@@ -326,8 +283,6 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
                                tip = "Alpha: 0 transparent, 255 opaque. " &
                                  "Drag, type a number, or use the wheel.")
 
-  # -- Hue/Sat/Lum numbers (stacked beside the field when there is
-  #    room, a flat row underneath when there is not)
   var hslStacked: seq[WidgetNode]
   var hslFlatRow: WidgetNode
   if showNumbers:
@@ -355,7 +310,6 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
                    lumPct, 0.0, 100.0,
                    tip = "Luminance percent: 0 black, 100 white.")], gap = 10'px)
 
-  # -- RGB numbers and hex
   var rgbHexRow: WidgetNode
   var hexResult: tuple[ok: bool, value: Color, hasAlpha: bool] =
     (false, color(0, 0, 0, 0), false)
@@ -390,7 +344,6 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
       column([Label(ui, "Hex", size = 13, muted = true, height = 22), hexField], gap = 2'px)],
       gap = 10'px)
 
-  # -- resolve this frame's edits into the stored color
   var candidate = original
   var hexHasAlpha = false
   var hueFromHslEdit = false
@@ -426,14 +379,13 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   if chromatic:
     ui.pickerHues[huesId] = finalHsl.h
   elif hueFromHslEdit:
-    # Hue dragged on a grey/black/white: remember it anyway, so the
-    # strip does not snap back until saturation actually appears.
+    # hue on grey/black/white is noise — remember the dragged hue so
+    # the strip doesn't snap back before saturation actually appears
     var h = hueDeg.float32 mod 360'f32
     if h < 0'f32:
       h += 360'f32
     ui.pickerHues[huesId] = h
 
-  # -- preview + status label, painted from the settled color
   let shown = if hoveredSwatch >= 0 and hoveredSwatch < palette.colors.len:
                 quantize8(palette.colors[hoveredSwatch])
               else:

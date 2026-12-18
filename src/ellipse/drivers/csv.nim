@@ -1,9 +1,5 @@
-## CSV/TSV driver: a small hand-written line driver.
-##
-## Tree shape: (document (table (row (cell "...") ...)+)). Blank lines are
-## skipped (documented subset); a trailing newline does not add a row.
-## The delimiter is a tab for .tsv paths, a comma otherwise, overridable
-## with options["delimiter"].
+## (document (table (row (cell ...)+)+)); blank lines skipped.
+## Delimiter: tab for .tsv else comma, overridable via options["delimiter"].
 
 import std/[strutils, tables]
 import niftree/[tree, driver]
@@ -18,7 +14,6 @@ proc parseCsv*(source: string; path: string; delim: char):
     Span(file: path, startByte: a, endByte: b, startLine: la, startCol: a - lineStart,
       endLine: lb, endCol: b - lineStart)
   while i < source.len:
-    # Skip blank lines (a lone newline or CRLF).
     if source[i] == '\n':
       inc i; inc line; lineStart = i
       continue
@@ -48,8 +43,7 @@ proc parseCsv*(source: string; path: string; delim: char):
               inc line; lineStart = i + 1
             text.add source[i]
             inc i
-        # Anything up to the delimiter/newline after a closing quote is
-        # skipped (lenient subset).
+        # Lenient: junk after closing quote skipped to delimiter.
         while i < source.len and source[i] != delim and source[i] != '\n' and
             source[i] != '\r':
           inc i
@@ -79,8 +73,7 @@ proc parseCsv*(source: string; path: string; delim: char):
     row.span = span(rowStart, rowEnd, rowLine, line - 1)
     rows.add row
   if rows.len > 1:
-    # First row is the header: mark its cells so highlight queries (and
-    # captureOf) can tell them from data cells. Rendering ignores field.
+    # field="header" so queries/captureOf spot header cells; render ignores it.
     for cell in rows[0].children:
       cell.field = "header"
   let table = newCompound("table", rows)
@@ -103,7 +96,6 @@ proc escapeCell(s: string; delim: char): string =
   result.add "\""
 
 proc renderCsv*(n: Node; delim = ','): string =
-  ## Regenerates CSV source from a (document (table (row (cell)*)*)) tree.
   if n.isNil:
     raise newException(ValueError, "cannot render nil node as CSV")
   if n.nodeType == "cell":

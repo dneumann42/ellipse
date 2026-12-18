@@ -42,7 +42,9 @@ func every*(interval: Duration; wall = false): Refresh =
   Refresh(base: Cadence(interval: ns, wall: wall))
 
 func every*(interval: TimeInterval; wall = false): Refresh =
-  every(initDuration(nanoseconds = interval.nanoseconds), wall)
+  # interval.nanoseconds is only the sub-second residue - converter, or
+  # every(2.seconds) sees 0 and raises
+  every(initDuration(nanoseconds = nanoseconds(interval)), wall)
 
 func everyFrames*(frames: int): Refresh =
   if frames <= 0:

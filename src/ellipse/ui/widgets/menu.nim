@@ -1,12 +1,7 @@
-## Drop-down menus, ported from the old ellipse: the items float in a
-## popover under the trigger instead of pushing the layout down.
-##
-## Menus are Tab stops. On a focused trigger Enter, Space or Down opens it;
-## in an open menu Up/Down move the highlight, Enter picks, Escape closes,
-## and Left/Right step to the neighbouring menu of the bar (staying open).
-## A click off the menu, or focus leaving the trigger, closes it. While one
-## menu of the bar is open, hovering another trigger opens that one.
-## Submenus open while the pointer rests on their row or travels into them.
+## keys: Enter/Space/Down open a focused menu; Up/Down move, Enter picks,
+## Escape closes, Left/Right step to the neighbouring menu (stays open).
+## click off or focus leaving closes; hover a sibling trigger to switch.
+## submenus open on row hover, and stay open while the pointer is in them.
 
 import std/[macros, strutils]
 import ./[context, popover]
@@ -19,13 +14,10 @@ type
     children*: seq[MenuItem]
 
 func menuItem*(label: string; shortcut = ""; enabled = true): MenuItem =
-  ## A row that emits `MenuPicked(label)`; `shortcut` is a right-aligned hint.
   MenuItem(label: label, shortcut: shortcut, enabled: enabled)
 
 macro subMenu*(args: varargs[untyped]): untyped =
-  ## A submenu row. Two forms: `subMenu(label, children)` with an
-  ## explicit `openArray[MenuItem]`, or `subMenu(label):` with a
-  ## trailing block holding one menu-item expression per line.
+  ## subMenu(label, children), or subMenu(label): with a block of items
   var items: seq[NimNode] = @[]
   for arg in args:
     items.add arg
@@ -67,7 +59,7 @@ func menuSeparator*(): MenuItem =
   MenuItem(separator: true)
 
 func menuItems*(labels: openArray[string]): seq[MenuItem] =
-  ## The string form: "-" is a separator, "Label\tCtrl+S" carries a hint.
+  ## "-" = separator, "Label\tCtrl+S" = row + shortcut hint
   for entry in labels:
     if entry == "-":
       result.add menuSeparator()
@@ -93,9 +85,8 @@ func subLayer(row: WidgetId): WidgetId = widgetId(row.widgetIdLabel & "/pop")
 
 proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
               cursor, depth: int; picked: var string): WidgetNode =
-  ## The rows of one popover; a pick lands in `picked`. The child popover
-  ## overlaps its row by two pixels so the pointer's path from the row
-  ## into the child stays inside one of the two panels.
+  ## child popover overlaps its row by 2px so the pointer's path into
+  ## it stays inside a panel (else the submenu would close mid-travel)
   let width = ui.rowsWidth(items)
   var rows: seq[WidgetNode]
   var selectableIndex = -1
@@ -269,6 +260,5 @@ widget MenuTree(ui: var WidgetUi, key: string, title: string,
 
 widget Menu(ui: var WidgetUi, key: string, title: string,
             items: openArray[string], height = 36'px) -> WidgetNode {.Container.}:
-  ## `MenuTree` with items given as strings (see `menuItems`).
   emits MenuPicked
   MenuTree(ui, key, title, menuItems(items), height = height)

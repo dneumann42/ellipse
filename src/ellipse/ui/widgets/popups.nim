@@ -1,8 +1,3 @@
-## The quick popups of the old ellipse -- alert, confirm, ask, prompt --
-## and toasts. Queue them from anywhere with a `WidgetUi`; `PopupLayer`
-## (drawn by the GUI plugin every frame) shows them and runs the callback
-## once answered.
-
 import std/[monotimes, times]
 import ./[context, label, button, textField, modal, popover, tooltip]
 
@@ -10,9 +5,7 @@ proc messageBox*(ui: var WidgetUi; message: string; buttons: openArray[string];
                  title = ""; detail = ""; default = 0; cancelIndex = -1;
                  input = false; text = ""; placeholder = "";
                  onDone: proc (index: int; text: string) {.closure.} = nil) =
-  ## The general popup behind alert/confirm/ask/prompt. Enter presses
-  ## button `default`; Escape and the backdrop answer `cancelIndex` (-1 when
-  ## there is none). `onDone` gets the button index and the field's text.
+  ## Enter = button `default`; Escape/backdrop = cancelIndex (-1 if none)
   inc ui.messageSerial
   var labels = @buttons
   if labels.len == 0: labels.add "OK"
@@ -30,7 +23,7 @@ proc alert*(ui: var WidgetUi; message: string; title = ""; detail = "";
 
 proc confirm*(ui: var WidgetUi; message: string; onAnswer: proc (yes: bool) {.closure.};
               title = ""; yes = "OK"; no = "Cancel"; detail = "") =
-  ## A yes/no question; Escape or the backdrop answer no.
+  ## Escape/backdrop answer no
   let answer = onAnswer
   ui.messageBox(message, [no, yes], title, detail, default = 1, cancelIndex = 0,
     onDone = proc (index: int; text: string) = answer(index == 1))
@@ -38,8 +31,7 @@ proc confirm*(ui: var WidgetUi; message: string; onAnswer: proc (yes: bool) {.cl
 proc ask*(ui: var WidgetUi; message: string; buttons: openArray[string];
           onAnswer: proc (index: int) {.closure.}; title = ""; detail = "";
           default = 0; cancelIndex = -1) =
-  ## A choice between `buttons`; `onAnswer` gets the chosen index, or -1
-  ## when the dialog was dismissed without one.
+  ## dismissed without a pick -> cancelIndex (-1 by default)
   let answer = onAnswer
   ui.messageBox(message, buttons, title, detail, default, cancelIndex,
     onDone = proc (index: int; text: string) = answer(index))
@@ -47,7 +39,7 @@ proc ask*(ui: var WidgetUi; message: string; buttons: openArray[string];
 proc prompt*(ui: var WidgetUi; message: string; onText: proc (text: string) {.closure.};
              title = ""; text = ""; placeholder = ""; ok = "OK";
              cancelLabel = "Cancel") =
-  ## A one-line text question; `onText` runs only on OK (or Enter).
+  ## onText fires only on OK/Enter
   let answer = onText
   ui.messageBox(message, [cancelLabel, ok], title, default = 1, cancelIndex = 0,
     input = true, text = text, placeholder = placeholder,
@@ -55,8 +47,7 @@ proc prompt*(ui: var WidgetUi; message: string; onText: proc (text: string) {.cl
       if index == 1: answer(text))
 
 proc toast*(ui: var WidgetUi; message: string; seconds = 2.5) =
-  ## A transient note at the bottom of the window: no buttons, no focus,
-  ## gone after `seconds`.
+  ## bottom note, no focus, gone after `seconds`
   let born = getMonoTime()
   let until = born + initDuration(milliseconds = int(seconds * 1000))
   ui.toasts.add ToastNote(message: message, until: until, born: born)
@@ -134,8 +125,7 @@ proc toastLayer(ui: var WidgetUi) =
     z: ToastZ, passThrough: true))
 
 widget PopupLayer(ui: var WidgetUi) -> WidgetNode:
-  ## Shows the queued message boxes (latest on top) and toasts, and hands
-  ## answered ones to their callbacks. Returns an empty node.
+  ## latest queued dialog on top; answered callbacks run here
   ui.tooltipLayer()
   for i in 0 ..< ui.messages.len:
     ui.messageDialog(i)

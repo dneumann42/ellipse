@@ -6,6 +6,7 @@ import ./ui/widgets/[context, popups, tooltip, debugOverlay]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
 import ./input/sdlKeyEvents
+import ./platform/fdwatch
 
 proc popPumpEvents(): seq[Event]
 
@@ -237,11 +238,9 @@ proc ensureGuiCanvas(ui: var WidgetUi; artist: Artist2D; app: Application) =
   let outgrown = needed[0] > guiCanvasSize[0] or needed[1] > guiCanvasSize[1]
   if guiCanvasPixelScale > 0 and not outgrown and
       abs(ratio - guiCanvasPixelScale) > 0.01'f32 * guiCanvasPixelScale:
-    # The backing canvas still fits, so a scale drift (a fractional
-    # scaling step, a move between monitors) needs no realloc: the
-    # logical mapping adapts and a full repaint re-rasterises glyphs at
-    # the new size. Without this the old canvas would be upscaled on
-    # present, softening text and shapes until it happened to outgrow.
+    # canvas still fits, so drift (fractional scale, monitor move) needs
+    # no realloc - remap + full repaint re-rasterises glyphs. skipping
+    # this upscales the old canvas on present and text goes soft.
     guiCanvasPixelScale = ratio
     ui.gui.runtime.canvasScale = ratio
     ui.gui.damageAll()
@@ -362,6 +361,7 @@ proc startEventPump() =
   createThread(guiPumpThread, eventPump)
 
 proc stopEventPump*() =
+  stopFdWatch()
   if not guiPumpStarted: return
   lockMutex(guiPumpMutex)
   guiPumpStop = true
@@ -404,12 +404,8 @@ plugin GUI:
     if currentScene != guiLastScene:
       guiLastScene = currentScene
       ui.gui.damageAll()
-      ## Region slots are keyed by parent+name+occurrence (id-less
-      ## widgets) or explicit id, with constant deps - a slot reused
-      ## by the new scene would otherwise replay the previous scene's
-      ## segment (e.g. the menu title inside the editor toolbar).
-      ## Invalidate every region so each re-runs once under the new
-      ## scene; unvisited slots are released at finishRoot as usual.
+      ## slots keyed by parent+name+occurrence: reuse would replay previous
+      ## scene's segment (menu title in editor toolbar). invalidate all once.
       ui.gui.invalidateAll()
       ui.gui.requestFrame()
     if not guiPumpStarted: startEventPump()
@@ -471,7 +467,9 @@ plugin GUI:
         ui.gui.requestFrame()
         changed = true
       of EVENT_USER:
-        # Synthetic wakes (e.g. a finished file dialog) only need a frame.
+        if event.user.code == fdWakeCode:
+          runReadyFds()
+        # synthetic wake (file dialog done etc) - a frame is all it needs
         changed = true
       else:
         discard readGuiInput(app, uiInput, event)

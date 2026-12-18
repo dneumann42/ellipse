@@ -1,9 +1,5 @@
-## Modal dialogs, ported from the old ellipse's inline dialogs: a dimmed
-## backdrop over the window and a panel centred on it, floated above the
-## layout so the app underneath keeps its place. Escape and a click on the
-## backdrop dismiss it (unless `dismissable` is off); focus and the pointer
-## stay inside it. An optional header bar drags the panel, toggles a
-## full-window view, and has a close button.
+## Escape / backdrop click dismiss (unless dismissable = false).
+## focus and the pointer stay trapped inside; header can drag/fullscreen/close.
 
 import std/tables
 import chroma
@@ -11,14 +7,13 @@ import ./[context, label, popover, tooltip]
 
 type
   DialogHeader* = object
-    ## An inline dialog's title bar. Off by default: the title is then a
-    ## plain heading.
+    ## off: the title is just a heading
     enabled*: bool
     draggable*: bool = true
     fullscreen*: bool
     closeButton*: bool = true
 
-## `DialogDismissed.reason` is "escape", "backdrop" or "close".
+## DialogDismissed.reason: "escape" | "backdrop" | "close"
 defineEvent DialogDismissed(id: WidgetId, reason: string)
 
 const
@@ -26,7 +21,7 @@ const
   windowMargin = 24'f32
 
 proc headerButton(ui: var WidgetUi; id: WidgetId; glyph: int): WidgetNode =
-  ## 0 close (×), 1 enter fullscreen (a square), 2 leave it (two squares).
+  ## glyph: 0 close, 1 expand, 2 restore
   let theme = ui.theme
   let over = ui.hovered(id)
   let ink = if over: theme.text else: theme.muted
@@ -74,11 +69,8 @@ widget Modal(ui: var WidgetUi, key: string, title: string,
              body: openArray[WidgetNode], footer: openArray[WidgetNode],
              header = DialogHeader(), width = 420'f32,
              dismissable = true) -> WidgetNode {.Container.}:
-  ## Floats a modal dialog; call it every frame while the dialog is open.
-  ## Returns an empty node (the dialog is not part of the caller's layout):
-  ## `discard Modal(...)`. Closing it is up to the caller -- stop calling
-  ## it -- on its own buttons or on `DialogDismissed`. Last frame's top
-  ## dialog takes the keys; a new dialog is on top.
+  ## call every frame while open; discard the result -- stop calling
+  ## it to close. only last frame's top dialog takes the keys.
   emits DialogDismissed
   let id = widgetId(key)
   let panelId = id.panelIdOf
@@ -131,7 +123,7 @@ widget Modal(ui: var WidgetUi, key: string, title: string,
 
   let fade = ui.fadeIn(id, 0.14'f32)
   ui.gui.paint(id, PaintRect(fill: color(0, 0, 0, 0.45'f32 * fade)))
-  ui.panelPaint(panelId, if full: 0'f32 else: 12'f32)  ## opaque panel; fade drives backdrop + slide only
+  ui.panelPaint(panelId, if full: 0'f32 else: 12'f32)  ## panel stays opaque; fade only drives backdrop + slide
   ui.gui.floatLayer(LayerSpec[WidgetId](key: id, panelId: panelId, node: panel,
     point: AttachCenter, anchorPoint: AttachCenter,
     offsetX: (if full: 0'f32 else: place.dx),

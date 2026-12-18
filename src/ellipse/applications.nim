@@ -12,14 +12,20 @@ import ./scenes as ellipseScenes
 import ./asepriteConform
 import ./serialization/files
 import ./fileDialogs
+import ./platform/layershell
 
-export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs
+export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, layershell
 
 type
   SDLApplication* = object
     window: Window
     artist: Artist2D
     videoInitialized: bool
+    layerShell: LayerShell
+    layerPending: bool
+    layerDisplay: ptr WlDisplay
+    layerSurface: ptr WlProxy
+    layerCfg: LayerConfig
 
   ApplicationState* = enum
     Stopped
@@ -34,6 +40,7 @@ type
     applicationId*: string
     title*: string
     size*: Vec2
+    layer*: LayerConfig ## wlr-layer-shell dock (bars/panels); plain window fallback if unsupported
 
   Application* = object
     state: ApplicationState
@@ -72,6 +79,8 @@ proc pause*[T: IsApplication](self: var T) =
 
 proc `=destroy`(sdl: SDLApplication) =
   sdl.artist.close()
+  if sdl.layerShell != nil:
+    destroyLayer(sdl.layerShell)
   if sdl.window != nil:
     destroyWindow(sdl.window)
   if sdl.videoInitialized:
@@ -92,8 +101,7 @@ proc setClipboardText*(text: string): bool =
   sdl3.setClipboardText(text.cstring)
 
 proc getClipboardText*(): string =
-  ## The clipboard's text, or "" when it holds none. SDL hands back a
-  ## freshly allocated string; it is freed here.
+  ## "" if none. SDL string is ours to free - freed here
   if not sdl3.hasClipboardText(): return ""
   let raw = sdl3.getClipboardText()
   if raw == nil: return ""
@@ -198,19 +206,136 @@ proc readReloadRequest*(applicationId: string): bool {.raises: [].} =
   discard clearReloadRequest(applicationId)
   false
 
+proc tryLayerWindow(app: var Application; config: ApplicationConfig): bool =
+  ## false = no layer role (windowless); caller falls back to plain window
+  when defined(linux):
+    if $getCurrentVideoDriver() != "wayland": return false
+    let displayPtr = getPointerProperty(getGlobalProperties(),
+      PROP_GLOBAL_VIDEO_WAYLAND_WL_DISPLAY_POINTER, nil)
+    if displayPtr == nil: return false
+    let ls = newLayerShell()
+    if not layerShellAvailable(ls, cast[ptr WlDisplay](displayPtr)):
+      return false
+    let props = createProperties()
+    if props == 0: return false
+    var title = config.title
+    discard setStringProperty(props, PROP_WINDOW_CREATE_TITLE_STRING, title.cstring)
+    discard setBooleanProperty(props,
+      PROP_WINDOW_CREATE_WAYLAND_SURFACE_ROLE_CUSTOM_BOOLEAN, true)
+    discard setBooleanProperty(props, PROP_WINDOW_CREATE_TRANSPARENT_BOOLEAN,
+      config.layer.transparent)
+    discard setNumberProperty(props, PROP_WINDOW_CREATE_WIDTH_NUMBER,
+      int64(max(1, cint(config.size.x))))
+    discard setNumberProperty(props, PROP_WINDOW_CREATE_HEIGHT_NUMBER,
+      int64(max(1, cint(config.size.y))))
+    discard setNumberProperty(props, PROP_WINDOW_CREATE_FLAGS_NUMBER,
+      int64(WINDOW_RESIZABLE or WINDOW_HIGH_PIXEL_DENSITY))
+    let win = createWindowWithProperties(props)
+    destroyProperties(props)
+    if win == nil: return false
+    let winProps = getWindowProperties(win)
+    let wlSurface = getPointerProperty(winProps,
+      PROP_WINDOW_WAYLAND_SURFACE_POINTER, nil)
+    let wlDisplay = getPointerProperty(winProps,
+      PROP_WINDOW_WAYLAND_DISPLAY_POINTER, displayPtr)
+    if wlSurface == nil:
+      destroyWindow(win)
+      return false
+    app.sdlApplication.window = win
+    app.sdlApplication.layerShell = ls
+    if config.layer.deferAttach:
+      app.sdlApplication.layerPending = true
+      app.sdlApplication.layerDisplay = cast[ptr WlDisplay](wlDisplay)
+      app.sdlApplication.layerSurface = cast[ptr WlProxy](wlSurface)
+      app.sdlApplication.layerCfg = config.layer
+      return true
+    if not attachLayer(ls,
+        cast[ptr WlDisplay](wlDisplay), cast[ptr WlProxy](wlSurface),
+        config.layer):
+      destroyWindow(win)
+      app.sdlApplication.window = nil
+      app.sdlApplication.layerShell = nil
+      return false
+    let layerSize = takeLayerSize(ls)
+    if layerSize.width > 0 and layerSize.height > 0:
+      discard setWindowSize(win, layerSize.width, layerSize.height)
+    true
+  else:
+    false
+
 proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLError, SerializationError].} =
   if config.applicationId.len == 0:
     raise newSerializationError(seInvalidName, "ApplicationConfig.applicationId must not be empty")
   var app: Application
+  when defined(linux):
+    if config.layer.enabled and getEnv("WAYLAND_DISPLAY").len > 0 and
+        getEnv("SDL_VIDEODRIVER").len == 0 and
+        getEnv("SDL_VIDEO_DRIVER").len == 0:
+      proc cSetenv(name, value: cstring; overwrite: cint): cint {.
+        importc: "setenv", header: "<stdlib.h>".}
+      discard cSetenv("SDL_VIDEODRIVER", "wayland", 1)
   if not initSubSystem(INIT_VIDEO):
     raise SDLError.newException("Could not initialize SDL: " & $getError())
   app.sdlApplication.videoInitialized = true
-  app.sdlApplication.window = createWindow(config.title.cstring,
-    cint(config.size.x), cint(config.size.y),
-    WINDOW_RESIZABLE or WINDOW_HIGH_PIXEL_DENSITY)
+  var layered = false
+  if config.layer.enabled:
+    layered = tryLayerWindow(app, config)
+  if not layered:
+    var flags = WINDOW_RESIZABLE or WINDOW_HIGH_PIXEL_DENSITY
+    if config.layer.enabled:
+      # no layer shell: borderless always-on-top dock shape, reserves no space
+      flags = flags or WINDOW_BORDERLESS or WINDOW_ALWAYS_ON_TOP
+    app.sdlApplication.window = createWindow(config.title.cstring,
+      cint(config.size.x), cint(config.size.y), flags)
   if app.sdlApplication.window == nil: failSDL("Create 2D window")
-  app.sdlApplication.artist = createArtist2D(app.sdlApplication.window)
+  if layered:
+    app.sdlApplication.artist = createArtist2D(app.sdlApplication.window,
+      logicalSize = config.size)
+  else:
+    app.sdlApplication.artist = createArtist2D(app.sdlApplication.window)
   result = move(app)
+
+proc requestAppLayerSize*(app: Application; width, height: int32): bool =
+  let ls = app.sdlApplication.layerShell
+  if ls == nil: return false
+  requestLayerSize(ls, width, height)
+
+proc docked*(app: Application): bool =
+  app.sdlApplication.layerShell != nil and
+    layerAttached(app.sdlApplication.layerShell)
+
+proc attachPendingLayer*(app: var Application): bool {.discardable.} =
+  ## for deferAttach windows: call once session prereq exists (river WM
+  ## connect). true if attached/already
+  if app.sdlApplication.layerShell == nil: return app.docked()
+  if not app.sdlApplication.layerPending: return app.docked()
+  let ls = app.sdlApplication.layerShell
+  app.sdlApplication.layerPending = false
+  if not attachLayer(ls, app.sdlApplication.layerDisplay,
+                     app.sdlApplication.layerSurface,
+                     app.sdlApplication.layerCfg):
+    return false
+  let layerSize = takeLayerSize(ls)
+  if layerSize.width > 0 and layerSize.height > 0 and
+      app.sdlApplication.window != nil:
+    discard setWindowSize(app.sdlApplication.window, layerSize.width,
+                          layerSize.height)
+  true
+
+proc pollLayer*(app: var Application): bool {.discardable.} =
+  ## apply compositor-configured resize. true if resized or closed (closed stops app)
+  let ls = app.sdlApplication.layerShell
+  if ls == nil: return false
+  if layerClosed(ls):
+    app.stop()
+    return true
+  let layerSize = takeLayerSize(ls)
+  if layerSize.changed and layerSize.width > 0 and layerSize.height > 0 and
+      app.sdlApplication.window != nil:
+    discard setWindowSize(app.sdlApplication.window, layerSize.width,
+                          layerSize.height)
+    return true
+  false
 
 import ./guiPlugin
 export guiPlugin

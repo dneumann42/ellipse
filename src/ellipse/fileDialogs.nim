@@ -1,21 +1,6 @@
-## Native file dialogs, wrapping SDL3's dialog API
-## (SDL_ShowOpenFileDialog and friends).
-##
-## SDL dialogs are asynchronous, and their callback may run on a
-## different thread than the caller. The results are therefore queued
-## here, behind a mutex, and collected on the caller's own thread --
-## in a GUI app, typically once per frame:
-##
-## .. code-block:: nim
-##   if openFileDialog(window, [fileFilter("World", ["nif"])]):
-##     discard  # dialog launched; the result arrives later
-##   # ... later, on the main thread:
-##   let result = takeFileDialogResult()
-##   if result.isSome and result.get.outcome == fdPicked:
-##     echo result.get.paths[0]
-##
-## When a result lands, a synthetic EVENT_USER event is pushed so an
-## event loop blocked waiting for input wakes up and can collect it.
+## SDL dialogs are async, callback may run on another thread: results
+## are mutex-queued, collected on the caller's thread via
+## takeFileDialogResult. A synthetic EVENT_USER wakes a blocked loop.
 
 import std/[options, strutils, tables]
 import sdl3
@@ -25,12 +10,9 @@ export sdlErrors
 
 type
   FileFilter* = object
-    ## One entry in a dialog's filter dropdown.
     name*: string
-      ## User-readable label, e.g. "World".
     pattern*: string
-      ## Extensions the filter accepts, ;-separated and without dots
-      ## ("nif", "nif;world"), or "*" for all files.
+      ## ;-separated exts without dots, or "*" for all files.
 
   FileDialogKind* = enum
     fdOpenFile, fdSaveFile, fdOpenFolder
@@ -39,7 +21,6 @@ type
     fdPicked, fdCancelled, fdFailed
 
   FileDialogResult* = object
-    ## The outcome of one finished file dialog.
     kind*: FileDialogKind
     outcome*: FileDialogOutcome
     paths*: seq[string]
@@ -62,10 +43,6 @@ var
 
 proc fileFilter*(name: string; extensions: openArray[string]): FileFilter {.
     raises: [SDLError].} =
-  ## Build a filter from bare extensions: ["nif"] becomes pattern
-  ## "nif", [".nif", "world"] becomes "nif;world", and ["*"]
-  ## accepts every file. Raises SDLError on an empty name, an empty
-  ## extension list, or an extension SDL would reject.
   if name.len == 0:
     raise newException(SDLError, "file filter name must not be empty")
   if extensions.len == 0:
@@ -98,9 +75,7 @@ proc ensureDialogMutex() =
 
 proc fileDialogCallback(userdata: pointer; filelist: cstringArray;
                         filter: cint) {.cdecl.} =
-  ## Runs on SDL's thread. Copies everything it needs out of the
-  ## callback arguments before returning, queues the result, and
-  ## nudges the event loop awake.
+  ## SDL thread: copy everything needed before returning, then queue + wake.
   ensureDialogMutex()
   lockMutex(dialogMutex)
   if userdata in activeDialogs:
@@ -161,10 +136,6 @@ proc openFileDialog*(window: Window;
                      filters: openArray[FileFilter] = [];
                      defaultLocation = ""; allowMany = false): bool {.
     discardable, raises: [SDLError].} =
-  ## Ask the user to pick one or more existing files, optionally
-  ## filtered. defaultLocation is the folder (or file) the dialog
-  ## starts from. Returns true once the dialog is showing; collect
-  ## the choice later with takeFileDialogResult.
   showDialog(window, fdOpenFile, filters, defaultLocation, allowMany,
              "openFileDialog")
 
@@ -172,21 +143,17 @@ proc saveFileDialog*(window: Window;
                      filters: openArray[FileFilter] = [];
                      defaultLocation = ""): bool {.
     discardable, raises: [SDLError].} =
-  ## Ask the user to pick a new or existing file to write, prefilled
-  ## from defaultLocation when given.
   showDialog(window, fdSaveFile, filters, defaultLocation, false,
              "saveFileDialog")
 
 proc openFolderDialog*(window: Window; defaultLocation = "";
                        allowMany = false): bool {.
     discardable, raises: [SDLError].} =
-  ## Ask the user to pick one or more existing folders.
   showDialog(window, fdOpenFolder, [], defaultLocation, allowMany,
              "openFolderDialog")
 
 proc takeFileDialogResult*(): Option[FileDialogResult] {.raises: [].} =
-  ## The oldest finished dialog's result, if any. Results arrive in
-  ## the order their dialogs finished; call until this returns none.
+  ## Oldest finished result first; call until none.
   ensureDialogMutex()
   lockMutex(dialogMutex)
   if dialogResults.len > 0:
@@ -195,7 +162,6 @@ proc takeFileDialogResult*(): Option[FileDialogResult] {.raises: [].} =
   unlockMutex(dialogMutex)
 
 proc pendingFileDialogs*(): int {.raises: [].} =
-  ## How many launched dialogs have not reported back yet.
   ensureDialogMutex()
   lockMutex(dialogMutex)
   result = activeDialogs.len

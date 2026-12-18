@@ -9,8 +9,6 @@ type
     scale*, offset*: Vec2
 
 func scalingTransform*(logical, drawable: Vec2; mode = Fit): ScalingTransform =
-  ## `Fit` letterboxes by default: the whole logical frame stays visible,
-  ## centred in the drawable, with bars where the aspects differ.
   if not (logical.x > 0 and logical.x < Inf and logical.y > 0 and logical.y < Inf and
       drawable.x > 0 and drawable.x < Inf and drawable.y > 0 and drawable.y < Inf):
     raise newException(ValueError, "Scaling dimensions must be positive")

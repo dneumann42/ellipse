@@ -74,9 +74,8 @@ type
     area*: Rect
     shown*: Rect
     extent*: Rect
-      ## Paint bounds including bleed past area (a soft shadow reaches
-      ## blur radii beyond its panel). Damage and replay clipping use
-      ## extent; shown stays the clipped area itself.
+      ## includes bleed past area (shadow blur). damage/clipping use
+      ## extent, shown is the clipped area
     rank*: tuple[layer, part: int]
     visible*: bool
     signature*: Hash
@@ -183,12 +182,8 @@ proc addChild*(queue: var DrawQueue; child: int) =
 
 proc insert*(queue: var DrawQueue; at: int; widget: WidgetId;
              command: sink DrawCommand) =
-  ## Insert a command before the command at index "at", shifting later
-  ## commands and child regions back one slot. For backgrounds whose
-  ## size is only known after their content was built (and entered
-  ## regions in this queue): the background still replays underneath
-  ## that content. Runs are rebuilt from per-command owners so the
-  ## grouping stays exact after the shift.
+  ## backgrounds sized only after content built still replay underneath
+  ## it - shifts commands + child regions back one slot
   if widget == default(WidgetId):
     raise newException(ValueError, "draw commands require a widget ID")
   let at = clamp(at, 0, queue.commands.len)
@@ -348,11 +343,11 @@ proc place*(queue: var DrawQueue; state: LayoutState) =
             placement.extent = area
             placement.visible = true
       case queue.commands[index]
-      of OutlineRect(ink, thickness):
+      of OutlineRect(_, thickness):
         placement.stroke = thickness
-      of OutlineRoundedRect(ink, radius, thickness):
+      of OutlineRoundedRect(_, radius, thickness):
         placement.stroke = max(thickness, radius)
-      of PaintRoundedShadow(ink, radius, blur, offset):
+      of PaintRoundedShadow(_, _, blur, offset):
         if placement.visible:
           let reach = blur * 3 + 4'f32
           placement.extent = rect(
