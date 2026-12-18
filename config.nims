@@ -7,3 +7,8 @@ for dep in ["../nifkit/src", "../niftree/src"]:
   let dir = thisDir() & "/" & dep
   if dirExists(dir):
     switch("path", dir)
+
+when not dirExists(thisDir() & "/../niftree/src"):
+  let vendored = thisDir() & "/third_party/niftree/src"
+  if dirExists(vendored):
+    switch("path", vendored)

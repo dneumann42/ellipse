@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nim
+        run: |
+          curl https://nim-lang.org/choosenim/init.sh -sSf | sh -s -- -y
+          echo "$HOME/.nimble/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.nimble/bin:$PATH"
+          choosenim update stable
+
+      - name: Install dependencies
+        run: |
+          export PATH="$HOME/.nimble/bin:$PATH"
+          nimble install -d -y
+          nimble develop -y
+
+      - name: Run ellipse-tool tests
+        run: |
+          export PATH="$HOME/.nimble/bin:$PATH"
+          nim c -r -o:bin/testEllipseTool tests/testEllipseTool.nim
+
+      - name: Build ellipse-tool
+        run: |
+          export PATH="$HOME/.nimble/bin:$PATH"
+          nim c -d:release -o:bin/ellipse-tool src/ellipse/tool.nim
+
+      - name: Package release binary
+        run: |
+          mkdir -p dist
+          cp bin/ellipse-tool dist/ellipse-tool
+          tar -czf "ellipse-tool-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" -C dist ellipse-tool
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            "ellipse-tool-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"

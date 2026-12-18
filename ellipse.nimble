@@ -23,6 +23,12 @@ requires "https://github.com/puffball1567/nifkit"
 task gallery, "Build and run the widget gallery":
   exec "nim c -r -d:release -o:bin/gallery src/ellipse/gallery.nim"
 
+task tool, "Build and run the ellipse project tool":
+  exec "nim c -r -d:release -o:bin/ellipse-tool src/ellipse/tool.nim"
+
+task toolTest, "Check the ellipse tool store, forging and wizard headlessly":
+  exec "nim c -r -o:bin/testEllipseTool tests/testEllipseTool.nim"
+
 task galleryTest, "Check the gallery's state handling headlessly":
   exec "nim c -r -o:bin/testGallery tests/testGallery.nim"
 
