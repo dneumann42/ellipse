@@ -123,7 +123,7 @@ proc presentGuiCanvas(artist: Artist2D; ui: var WidgetUi) =
     artist.draw(guiCanvas, guiViewport())
   ui.drawDebugOverlay(artist, guiViewport())
 
-proc clearGuiEdges(input: var WidgetInput) =
+proc clearGuiEdges*(input: var WidgetInput) =
   input.pressed = none(Vec2)
   input.pointerReleased = none(Vec2)
   input.pressedButton = pbNone
@@ -132,8 +132,10 @@ proc clearGuiEdges(input: var WidgetInput) =
   input.keys.setLen(0)
   input.released.setLen(0)
 
-proc readGuiInput(app: Application; input: var WidgetInput; event: Event): bool =
-  let target = getWindowID(app.window)
+proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): bool =
+  ## translate one SDL event into WidgetInput, exactly as the windowed
+  ## pump path does; events for other windows are ignored. shared with
+  ## the headless SDL simulator (ui/simSdl) so tests exercise this code
   template point(x, y: float32): Vec2 = vec2(x, y)
   case event.type
   of EVENT_MOUSE_MOTION:
@@ -383,6 +385,7 @@ proc stopEventPump*() =
 
 plugin GUI:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
+    if app.headless: return
     activateCursors()
     startEventPump()
     if ui.font == nil:
@@ -403,6 +406,7 @@ plugin GUI:
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
                artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: -100.} =
+    if app.headless: return
     let currentScene = scenes.currentScene()
     if currentScene != guiLastScene:
       guiLastScene = currentScene
@@ -460,7 +464,7 @@ plugin GUI:
         if event.key.scancode == SCANCODE_F12 and event.key.windowID == getWindowID(app.window):
           ui.gui.debug = not ui.gui.debug
           changed = true
-        else: discard readGuiInput(app, uiInput, event)
+        else: discard applySdlEvent(uiInput, event, getWindowID(app.window))
       of EVENT_WINDOW_MOUSE_ENTER:
         if event.window.windowID == getWindowID(app.window):
           cursorPointerEntered()
@@ -481,7 +485,7 @@ plugin GUI:
         # synthetic wake (file dialog done etc) - a frame is all it needs
         changed = true
       else:
-        discard readGuiInput(app, uiInput, event)
+        discard applySdlEvent(uiInput, event, getWindowID(app.window))
       if event.type == EVENT_TEXT_INPUT:
         freeSharedText(event.text.text)
         event.text.text = nil
@@ -543,6 +547,7 @@ plugin GUI:
         guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
 
   proc draw*(ui: var WidgetUi, root: WidgetNode, artist: Artist2D) {.order: 100.} =
+    if streamMode: return
     let popups = ui.messages.len > 0 or ui.toasts.len > 0 or ui.hasTooltips()
     if popups:
       discard ui.gui.build:

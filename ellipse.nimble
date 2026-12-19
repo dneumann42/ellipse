@@ -92,6 +92,18 @@ task owlContract, "Compile and run the C ABI contract test with clang":
 
 task owlAbiTest, "Run the headless Owl ABI tests":
   exec "nim c -r -o:bin/testOwlAbi tests/owl/testOwlAbi.nim"
+task streamTest, "Check stream protocol/codec/transport and the headless loopback (pixel-identical)":
+  exec "nim c -r -o:bin/testStreamProtocol tests/streaming/testStreamProtocol.nim"
+  exec "nim c -r -o:bin/testStreamLoopback tests/streaming/testStreamLoopback.nim"
+  exec "nim c -r -o:bin/testStreamHotload tests/streaming/testStreamHotload.nim"
+  exec "nim c -r -o:bin/testStreamSdlSim tests/streaming/testStreamSdlSim.nim"
+
+task streamClient, "Build the dumb stream client (bin/streamClient)":
+  exec "nim c -d:release -o:bin/streamClient src/ellipse/streaming/dumbClient.nim"
+
+task streamFixture, "Build the streaming fixture server app (bin/streamServerApp)":
+  exec "nim c -d:release -o:bin/streamServerApp tests/streaming/streamServerApp.nim"
+
 task genRiver, "Regenerate river protocol Nim modules from vendored XML":
   exec "python3 tools/gen_river.py protocol/river-window-management-v1.xml src/ellipse/river/protocol/riverWindowManagement.nim"
   exec "python3 tools/gen_river.py protocol/river-xkb-bindings-v1.xml src/ellipse/river/protocol/riverXkbBindings.nim --module ellipse/river/protocol/riverWindowManagement"

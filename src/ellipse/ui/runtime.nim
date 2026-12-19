@@ -83,6 +83,8 @@ type
     barPanel*, barBorder*: Color
     wheelEaten*: bool
     lastPaintFull*: bool
+    lastDamage*: seq[Rect]
+    lastDamageFull*: bool
     soloRan: bool
     rootFinished: bool
     background*: Option[Color]
@@ -1490,6 +1492,8 @@ proc takeDamage*(rt: var Runtime; viewport: Rect): tuple[rects: seq[Rect], full:
 
 proc paintDamage*(rt: var Runtime; artist: Artist2D; canvas: Canvas; viewport: Rect): bool =
   let (rects, full) = rt.damage.take(viewport)
+  rt.lastDamage = rects
+  rt.lastDamageFull = full
   if rt.debug and rt.records.len > 0 and rt.records[^1].frame == rt.frame:
     rt.records[^1].damage = rects
     rt.records[^1].full = full

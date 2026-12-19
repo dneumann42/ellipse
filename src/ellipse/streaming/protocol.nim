@@ -1,0 +1,345 @@
+import std/options
+
+const
+  protocolMagic* = 0x50534C45'u32
+  protocolVersion* = (1'u32 shl 16) or 1'u32
+  headerSize* = 20
+  maxPayload* = 64 * 1024 * 1024
+  maxText* = 1_000_000
+
+type
+  StreamError* = object of CatchableError
+
+  MessageKind* = enum
+    mkHello = 0, mkConfigure, mkFrame, mkCursor, mkBye,
+    mkViewport, mkInput, mkFocus, mkQuit, mkAck
+
+  DeviceRect* = object
+    x*, y*, w*, h*: uint32
+
+  ConfigureMsg* = object
+    logicalW*, logicalH*, pixelScale*: float32
+    canvasW*, canvasH*: uint32
+    full*: bool
+
+  FrameMsg* = object
+    seq*: uint32
+    codec*: uint8
+    rects*: seq[DeviceRect]
+    pixels*: seq[byte]
+
+  KeyMsg* = object
+    kind*: uint8
+    shift*, ctrl*, alt*: bool
+    ch*: int32
+    text*: string
+
+  InputMsg* = object
+    pointerX*, pointerY*: float32
+    hasPressed*: bool
+    pressedX*, pressedY*: float32
+    hasReleased*: bool
+    releasedX*, releasedY*: float32
+    pressedButton*: uint8
+    releasedButton*: uint8
+    held*, middleHeld*: bool
+    wheelX*, wheelY*: float32
+    keys*: seq[KeyMsg]
+    released*: seq[KeyMsg]
+
+  FocusMsg* = object
+    windowFocused*, viewFocused*, pointerInside*: bool
+
+  WireMessage* = object
+    kind*: MessageKind
+    seq*: uint32
+    payload*: seq[byte]
+
+proc fail(msg: string) {.noreturn.} =
+  raise newException(StreamError, msg)
+
+proc putU8(s: var seq[byte]; v: uint8) {.inline.} =
+  s.add v
+
+proc putU16(s: var seq[byte]; v: uint16) {.inline.} =
+  s.add byte(v and 0xff'u16)
+  s.add byte((v shr 8) and 0xff'u16)
+
+proc putU32(s: var seq[byte]; v: uint32) {.inline.} =
+  s.add byte(v and 0xff'u32)
+  s.add byte((v shr 8) and 0xff'u32)
+  s.add byte((v shr 16) and 0xff'u32)
+  s.add byte((v shr 24) and 0xff'u32)
+
+proc putI32(s: var seq[byte]; v: int32) {.inline.} =
+  putU32(s, cast[uint32](v))
+
+proc putF32(s: var seq[byte]; v: float32) {.inline.} =
+  putU32(s, cast[uint32](v))
+
+proc putBool(s: var seq[byte]; v: bool) {.inline.} =
+  putU8(s, if v: 1'u8 else: 0'u8)
+
+proc putStr(s: var seq[byte]; v: string) =
+  if v.len > maxText: fail("stream text too large: " & $v.len)
+  putU32(s, uint32(v.len))
+  for c in v: s.add byte(c)
+
+proc putBytes(s: var seq[byte]; v: openArray[byte]) {.inline.} =
+  for b in v: s.add b
+
+type Reader = object
+  data: seq[byte]
+  pos: int
+
+proc need(r: Reader; n: int) =
+  if n < 0 or r.pos + n > r.data.len:
+    fail("stream payload truncated at " & $r.pos & " need " & $n & " have " & $r.data.len)
+
+proc getU8(r: var Reader): uint8 =
+  r.need(1)
+  result = r.data[r.pos]
+  inc r.pos
+
+proc getU16(r: var Reader): uint16 =
+  r.need(2)
+  result = uint16(r.data[r.pos]) or (uint16(r.data[r.pos + 1]) shl 8)
+  r.pos += 2
+
+proc getU32(r: var Reader): uint32 =
+  r.need(4)
+  result = uint32(r.data[r.pos]) or (uint32(r.data[r.pos + 1]) shl 8) or
+    (uint32(r.data[r.pos + 2]) shl 16) or (uint32(r.data[r.pos + 3]) shl 24)
+  r.pos += 4
+
+proc getI32(r: var Reader): int32 {.inline.} =
+  cast[int32](getU32(r))
+
+proc getF32(r: var Reader): float32 {.inline.} =
+  cast[float32](getU32(r))
+
+proc getBool(r: var Reader): bool {.inline.} =
+  getU8(r) != 0
+
+proc getStr(r: var Reader): string =
+  let n = int(getU32(r))
+  if n < 0 or n > maxText: fail("stream text length invalid: " & $n)
+  r.need(n)
+  result = newString(n)
+  for i in 0 ..< n:
+    result[i] = char(r.data[r.pos + i])
+  r.pos += n
+
+proc getBytes(r: var Reader; n: int): seq[byte] =
+  r.need(n)
+  result = newSeq[byte](n)
+  for i in 0 ..< n:
+    result[i] = r.data[r.pos + i]
+  r.pos += n
+
+proc atEnd(r: Reader): bool {.inline.} =
+  r.pos == r.data.len
+
+proc encodeMessage*(kind: MessageKind; seq: uint32; payload: openArray[byte]): seq[byte] =
+  putU32(result, protocolMagic)
+  putU32(result, protocolVersion)
+  putU32(result, seq)
+  putU16(result, uint16(kind))
+  putU16(result, 0)
+  putU32(result, uint32(payload.len))
+  putBytes(result, payload)
+
+type FrameDecoder* = object
+  buf*: seq[byte]
+  start*: int
+
+proc feed*(d: var FrameDecoder; data: openArray[byte]) =
+  for b in data: d.buf.add b
+
+proc compact(d: var FrameDecoder) =
+  if d.start == 0: return
+  if d.start == d.buf.len:
+    d.buf.setLen(0)
+    d.start = 0
+  elif d.start > 65536:
+    var moved: seq[byte]
+    for i in d.start ..< d.buf.len: moved.add d.buf[i]
+    d.buf = moved
+    d.start = 0
+
+proc tryTake*(d: var FrameDecoder): Option[WireMessage] =
+  let avail = d.buf.len - d.start
+  if avail < headerSize: return none(WireMessage)
+  var r = Reader(data: d.buf, pos: d.start)
+  let magic = getU32(r)
+  if magic != protocolMagic:
+    fail("stream bad magic: " & $magic)
+  let version = getU32(r)
+  if version != protocolVersion:
+    fail("stream version mismatch: got " & $version & " want " & $protocolVersion)
+  let msgSeq = getU32(r)
+  let kindRaw = getU16(r)
+  discard getU16(r)
+  let payloadLen = getU32(r)
+  if payloadLen > uint32(maxPayload):
+    fail("stream payload too large: " & $payloadLen)
+  if avail < headerSize + int(payloadLen): return none(WireMessage)
+  if kindRaw > uint16(mkAck):
+    fail("stream unknown message kind: " & $kindRaw)
+  var payload: seq[byte]
+  payload = getBytes(r, int(payloadLen))
+  d.start = r.pos
+  compact(d)
+  some(WireMessage(kind: MessageKind(kindRaw), seq: msgSeq, payload: payload))
+
+proc encodeHello*(title: string): seq[byte] =
+  putU32(result, protocolVersion)
+  putStr(result, title)
+
+proc decodeHello*(payload: openArray[byte]): tuple[version: uint32, title: string] =
+  var r = Reader(data: @payload, pos: 0)
+  result.version = getU32(r)
+  result.title = getStr(r)
+  if not atEnd(r): fail("hello payload has trailing bytes")
+
+proc encodeConfigure*(msg: ConfigureMsg): seq[byte] =
+  putF32(result, msg.logicalW)
+  putF32(result, msg.logicalH)
+  putF32(result, msg.pixelScale)
+  putU32(result, msg.canvasW)
+  putU32(result, msg.canvasH)
+  putBool(result, msg.full)
+
+proc decodeConfigure*(payload: openArray[byte]): ConfigureMsg =
+  var r = Reader(data: @payload, pos: 0)
+  result.logicalW = getF32(r)
+  result.logicalH = getF32(r)
+  result.pixelScale = getF32(r)
+  result.canvasW = getU32(r)
+  result.canvasH = getU32(r)
+  result.full = getBool(r)
+  if not atEnd(r): fail("configure payload has trailing bytes")
+
+proc encodeFramePayload*(codec: uint8; rects: openArray[DeviceRect];
+                        pixels: openArray[byte]): seq[byte] =
+  putU8(result, codec)
+  putU32(result, uint32(rects.len))
+  for rect in rects:
+    putU32(result, rect.x)
+    putU32(result, rect.y)
+    putU32(result, rect.w)
+    putU32(result, rect.h)
+  putBytes(result, pixels)
+
+proc decodeFramePayload*(seq: uint32; payload: openArray[byte]): FrameMsg =
+  var r = Reader(data: @payload, pos: 0)
+  result.seq = seq
+  result.codec = getU8(r)
+  let count = getU32(r)
+  if count > 4096: fail("frame rect count invalid: " & $count)
+  for _ in 0 ..< int(count):
+    result.rects.add DeviceRect(x: getU32(r), y: getU32(r), w: getU32(r), h: getU32(r))
+  result.pixels = getBytes(r, r.data.len - r.pos)
+
+proc encodeCursor*(kind: uint8; visible: bool): seq[byte] =
+  putU8(result, kind)
+  putBool(result, visible)
+
+proc decodeCursor*(payload: openArray[byte]): tuple[kind: uint8, visible: bool] =
+  var r = Reader(data: @payload, pos: 0)
+  result.kind = getU8(r)
+  result.visible = getBool(r)
+
+proc encodeText*(text: string): seq[byte] =
+  putStr(result, text)
+
+proc decodeText*(payload: openArray[byte]): string =
+  var r = Reader(data: @payload, pos: 0)
+  result = getStr(r)
+  if not atEnd(r): fail("text payload has trailing bytes")
+
+proc encodeViewport*(logicalW, logicalH, pixelScale: float32): seq[byte] =
+  putF32(result, logicalW)
+  putF32(result, logicalH)
+  putF32(result, pixelScale)
+
+proc decodeViewport*(payload: openArray[byte]): tuple[w, h, scale: float32] =
+  var r = Reader(data: @payload, pos: 0)
+  result.w = getF32(r)
+  result.h = getF32(r)
+  result.scale = getF32(r)
+
+proc encodeKey(s: var seq[byte]; key: KeyMsg) =
+  putU8(s, key.kind)
+  var flags: uint8 = 0
+  if key.shift: flags = flags or 1
+  if key.ctrl: flags = flags or 2
+  if key.alt: flags = flags or 4
+  putU8(s, flags)
+  putI32(s, key.ch)
+  putStr(s, key.text)
+
+proc decodeKey(r: var Reader): KeyMsg =
+  result.kind = getU8(r)
+  let flags = getU8(r)
+  result.shift = (flags and 1) != 0
+  result.ctrl = (flags and 2) != 0
+  result.alt = (flags and 4) != 0
+  result.ch = getI32(r)
+  result.text = getStr(r)
+
+proc encodeInput*(msg: InputMsg): seq[byte] =
+  putF32(result, msg.pointerX)
+  putF32(result, msg.pointerY)
+  putBool(result, msg.hasPressed)
+  putF32(result, msg.pressedX)
+  putF32(result, msg.pressedY)
+  putBool(result, msg.hasReleased)
+  putF32(result, msg.releasedX)
+  putF32(result, msg.releasedY)
+  putU8(result, msg.pressedButton)
+  putU8(result, msg.releasedButton)
+  putBool(result, msg.held)
+  putBool(result, msg.middleHeld)
+  putF32(result, msg.wheelX)
+  putF32(result, msg.wheelY)
+  putU32(result, uint32(msg.keys.len))
+  for key in msg.keys: encodeKey(result, key)
+  putU32(result, uint32(msg.released.len))
+  for key in msg.released: encodeKey(result, key)
+
+proc decodeInput*(payload: openArray[byte]): InputMsg =
+  var r = Reader(data: @payload, pos: 0)
+  result.pointerX = getF32(r)
+  result.pointerY = getF32(r)
+  result.hasPressed = getBool(r)
+  result.pressedX = getF32(r)
+  result.pressedY = getF32(r)
+  result.hasReleased = getBool(r)
+  result.releasedX = getF32(r)
+  result.releasedY = getF32(r)
+  result.pressedButton = getU8(r)
+  result.releasedButton = getU8(r)
+  result.held = getBool(r)
+  result.middleHeld = getBool(r)
+  result.wheelX = getF32(r)
+  result.wheelY = getF32(r)
+  let keyCount = int(getU32(r))
+  if keyCount < 0 or keyCount > 100_000: fail("input key count invalid: " & $keyCount)
+  for _ in 0 ..< keyCount: result.keys.add decodeKey(r)
+  let releasedCount = int(getU32(r))
+  if releasedCount < 0 or releasedCount > 100_000:
+    fail("input released count invalid: " & $releasedCount)
+  for _ in 0 ..< releasedCount: result.released.add decodeKey(r)
+  if not atEnd(r): fail("input payload has trailing bytes")
+
+proc encodeFocus*(msg: FocusMsg): seq[byte] =
+  putBool(result, msg.windowFocused)
+  putBool(result, msg.viewFocused)
+  putBool(result, msg.pointerInside)
+
+proc decodeFocus*(payload: openArray[byte]): FocusMsg =
+  var r = Reader(data: @payload, pos: 0)
+  result.windowFocused = getBool(r)
+  result.viewFocused = getBool(r)
+  result.pointerInside = getBool(r)

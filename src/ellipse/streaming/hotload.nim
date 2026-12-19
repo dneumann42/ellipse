@@ -1,0 +1,319 @@
+import std/[monotimes, os, osproc, strtabs, strutils, tables, times]
+import ./protocol
+import ./transport
+import ../platform/fdwatch
+
+type
+  HotloadState* = enum
+    hsBuilding, hsRunning, hsFailed, hsStopped
+
+  HotloadSupervisor* = ref object
+    projectDir*: string
+    mainFile*: string
+    socketPath*: string
+    sizeSpec*: string
+    binaryPath*: string
+    nextBinaryPath*: string
+    state*: HotloadState
+    output*: string
+    lastBuildAt*: string
+    building*: bool
+    dirty*: bool
+    dirtyAtTicks*: int64
+    server*: osproc.Process
+    inotifyFd*: cint
+    watchedDirs: Table[cint, string]
+    liveOutput*: string
+    buildProc: osproc.Process
+    buildFd: cint
+    pendingOutput: string
+    pendingExitCode: int
+    buildDonePending*: bool
+    rescanDirs: bool
+
+proc cInotifyInit1(flags: cint): cint {.
+  importc: "inotify_init1", header: "<sys/inotify.h>".}
+proc cInotifyAddWatch(fd: cint; path: cstring; mask: uint32): cint {.
+  importc: "inotify_add_watch", header: "<sys/inotify.h>".}
+proc cRead(fd: cint; buf: pointer; count: csize_t): csize_t {.
+  importc: "read", header: "<unistd.h>".}
+
+const
+  inNonblock = 0o4000.cint
+  inCloexec = 0o2000000.cint
+  inCloseWrite = 0x00000008'u32
+  inMovedFrom = 0x00000040'u32
+  inMovedTo = 0x00000080'u32
+  inCreate = 0x00000100'u32
+  inDelete = 0x00000200'u32
+  inIsdir = 0x40000000'u32
+  inQOverflow = 0x00004000'u32
+  watchMask = inCloseWrite or inMovedFrom or inMovedTo or inCreate or inDelete
+  debounceNs = 250_000_000'i64
+  excludedDirs = ["bin", ".git", "nimcache", ".nimcache", ".owlcache"]
+
+proc watchedName(name: string): bool =
+  if name.len == 0 or name.startsWith("."): return false
+  if name.endsWith("~") or name.endsWith(".swp") or name.endsWith(".swo"): return false
+  if name == "4913": return false
+  name.endsWith(".nim") or name.endsWith(".nims") or
+    name.endsWith(".nimble") or name.endsWith(".cfg")
+
+proc addWatch(s: HotloadSupervisor; dir: string) =
+  let wd = cInotifyAddWatch(s.inotifyFd, dir.cstring, watchMask)
+  if wd >= 0:
+    s.watchedDirs[wd] = dir
+
+proc excludedPath(path: string): bool =
+  for part in path.split('/'):
+    if part in excludedDirs: return true
+  false
+
+proc addWatchesRecursive(s: HotloadSupervisor) =
+  s.addWatch(s.projectDir)
+  for (kind, path) in walkDir(s.projectDir):
+    if kind != pcDir: continue
+    if excludedPath(relativePath(path, s.projectDir)): continue
+    s.addWatch(path)
+
+proc parseInotifyBuffer(s: HotloadSupervisor; data: seq[byte]) =
+  var pos = 0
+  proc readU32(at: int): uint32 =
+    uint32(data[at]) or (uint32(data[at + 1]) shl 8) or
+      (uint32(data[at + 2]) shl 16) or (uint32(data[at + 3]) shl 24)
+  while pos + 16 <= data.len:
+    let mask = readU32(pos + 4)
+    let nameLen = int(readU32(pos + 12))
+    let nameStart = pos + 16
+    var name = ""
+    if nameLen > 0 and nameStart + nameLen <= data.len:
+      for i in 0 ..< nameLen:
+        let b = data[nameStart + i]
+        if b == 0: break
+        name.add char(b)
+    pos = nameStart + nameLen
+    let isDirEvent = (mask and inIsdir) != 0
+    if isDirEvent and (mask and (inCreate or inMovedTo)) != 0:
+      s.rescanDirs = true
+    if (mask and inQOverflow) != 0:
+      s.dirty = true
+      s.dirtyAtTicks = getMonoTime().ticks
+    elif watchedName(name) or isDirEvent:
+      s.dirty = true
+      s.dirtyAtTicks = getMonoTime().ticks
+
+proc drainInotify(s: HotloadSupervisor) =
+  var buf = newSeq[byte](65536)
+  while true:
+    let n = cast[int](cRead(s.inotifyFd, addr buf[0], csize_t(buf.len)))
+    if n <= 0: break
+    var chunk: seq[byte]
+    for i in 0 ..< n: chunk.add buf[i]
+    parseInotifyBuffer(s, chunk)
+
+proc finishBuild(s: HotloadSupervisor) =
+  var buf = newSeq[byte](8192)
+  while true:
+    let n = cast[int](cRead(s.buildFd, addr buf[0], csize_t(buf.len)))
+    if n <= 0: break
+    for i in 0 ..< n:
+      s.liveOutput.add char(buf[i])
+  if s.buildFd >= 0:
+    unwatchFd(s.buildFd)
+    s.buildFd = -1
+  s.pendingOutput = s.liveOutput
+  try:
+    s.pendingExitCode = s.buildProc.waitForExit()
+  except CatchableError:
+    s.pendingExitCode = -1
+  try:
+    s.buildProc.close()
+  except CatchableError:
+    discard
+  s.buildProc = nil
+  s.buildDonePending = true
+
+proc drainBuildPipe(s: HotloadSupervisor) =
+  var buf = newSeq[byte](8192)
+  while true:
+    let n = cast[int](cRead(s.buildFd, addr buf[0], csize_t(buf.len)))
+    if n > 0:
+      for i in 0 ..< n:
+        s.liveOutput.add char(buf[i])
+      continue
+    if n == 0:
+      finishBuild(s)
+    break
+
+proc startBuild(s: HotloadSupervisor) =
+  stderr.writeLine("hotload: building " & s.mainFile)
+  s.liveOutput.setLen(0)
+  s.buildProc = startProcess("nim",
+    args = ["c", "-o:" & s.nextBinaryPath, s.mainFile],
+    workingDir = s.projectDir,
+    options = {poStdErrToStdOut, poUsePath})
+  s.buildFd = cint(s.buildProc.outputHandle())
+  setNonBlocking(s.buildFd)
+  let sup = s
+  discard watchFd(s.buildFd, proc() = drainBuildPipe(sup))
+  s.building = true
+  s.state = hsBuilding
+
+proc killServer(s: HotloadSupervisor) =
+  if s.server == nil: return
+  try:
+    if s.server.running():
+      s.server.terminate()
+      if s.server.waitForExit(500) < 0 and s.server.running():
+        s.server.kill()
+        discard s.server.waitForExit(2000)
+  except CatchableError:
+    discard
+  try:
+    s.server.close()
+  except CatchableError:
+    discard
+  s.server = nil
+
+proc startServer(s: HotloadSupervisor) =
+  var envPairs: seq[string] = @[]
+  for key, value in envPairs():
+    if key != "ELLIPSE_STREAM" and key != "ELLIPSE_STREAM_SIZE":
+      envPairs.add(key & "=" & value)
+  envPairs.add("ELLIPSE_STREAM=" & s.socketPath)
+  if s.sizeSpec.len > 0:
+    envPairs.add("ELLIPSE_STREAM_SIZE=" & s.sizeSpec)
+  var envTable = newStringTable(modeCaseSensitive)
+  for pair in envPairs:
+    let eq = pair.find('=')
+    if eq > 0:
+      envTable[pair[0 ..< eq]] = pair[eq + 1 ..^ 1]
+  s.server = startProcess(s.binaryPath, workingDir = s.projectDir, env = envTable, options = {poParentStreams})
+
+proc shortSocketPath(path: string): string =
+  var h: uint32 = 5381
+  for c in path:
+    h = h * 33'u32 + uint32(ord(c))
+  result = getTempDir() / ("eh-" & toHex(h, 8).toLowerAscii() & ".sock")
+
+proc newHotloadSupervisor*(projectDir, mainFile, socketPath: string;
+                           sizeSpec = ""): HotloadSupervisor =
+  let wantedSocket = absolutePath(socketPath)
+  result = HotloadSupervisor(
+    projectDir: absolutePath(projectDir),
+    mainFile: mainFile,
+    socketPath: (if wantedSocket.len <= 90: wantedSocket
+                  else: shortSocketPath(wantedSocket)),
+    sizeSpec: sizeSpec,
+    state: hsBuilding,
+    inotifyFd: cInotifyInit1(inNonblock or inCloexec),
+    buildFd: -1)
+  if result.inotifyFd < 0:
+    raise newException(StreamError, "hotload: inotify_init1 failed")
+  let binName = extractFilename(mainFile).split('.')[0]
+  result.binaryPath = result.projectDir / "bin" / binName
+  result.nextBinaryPath = result.binaryPath & ".next"
+  createDir(result.projectDir / "bin")
+  result.addWatchesRecursive()
+  let sup = result
+  if not watchFd(result.inotifyFd, proc() = drainInotify(sup)):
+    raise newException(StreamError, "hotload: fdwatch unavailable for inotify")
+
+proc start*(s: HotloadSupervisor) =
+  s.startBuild()
+
+proc serverRunning*(s: HotloadSupervisor): bool =
+  if s.server == nil: return false
+  try:
+    result = s.server.running()
+  except CatchableError:
+    result = false
+
+proc failed*(s: HotloadSupervisor): bool {.inline.} =
+  s.state == hsFailed
+
+proc statusText*(s: HotloadSupervisor): string =
+  case s.state
+  of hsBuilding:
+    if s.building:
+      result = "Building…"
+    else:
+      result = "Rebuilding…"
+  of hsRunning:
+    result = "Watching for changes"
+    if s.lastBuildAt.len > 0:
+      result &= " • last build ok " & s.lastBuildAt
+  of hsFailed:
+    result = "Build failed"
+    if s.lastBuildAt.len > 0:
+      result &= " at " & s.lastBuildAt
+    result &= " — fix and save to retry"
+  of hsStopped:
+    result = "Stopped"
+
+proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
+  if s.state == hsStopped: return
+  if s.buildProc != nil:
+    var exited = false
+    try:
+      exited = not s.buildProc.running()
+    except CatchableError:
+      exited = false
+    if exited:
+      finishBuild(s)
+  if s.rescanDirs:
+    s.rescanDirs = false
+    s.addWatchesRecursive()
+  if s.buildDonePending:
+    s.buildDonePending = false
+    s.building = false
+    s.output = s.pendingOutput
+    s.lastBuildAt = now().format("HH:mm:ss")
+    if s.pendingExitCode == 0 and fileExists(s.nextBinaryPath):
+      s.killServer()
+      moveFile(s.nextBinaryPath, s.binaryPath)
+      s.startServer()
+      s.state = hsRunning
+      s.output.setLen(0)
+      try:
+        stderr.writeLine("hotload: server restarted pid=" & $s.server.processID())
+      except CatchableError:
+        stderr.writeLine("hotload: server restarted")
+    else:
+      s.state = hsFailed
+      stderr.writeLine("hotload: build failed (see client window for output)")
+      block:
+        let outLines = s.output.splitLines()
+        let firstLine = max(0, outLines.len - 20)
+        for i in firstLine ..< outLines.len:
+          stderr.writeLine("hotload| " & outLines[i])
+      s.killServer()
+  if not s.building and s.dirty and nowTicks - s.dirtyAtTicks >= debounceNs:
+    s.dirty = false
+    s.startBuild()
+
+proc stop*(s: HotloadSupervisor) =
+  if s == nil: return
+  s.state = hsStopped
+  s.killServer()
+  if s.inotifyFd >= 0:
+    unwatchFd(s.inotifyFd)
+    closeFd(s.inotifyFd)
+    s.inotifyFd = -1
+  if s.buildProc != nil:
+    if s.buildFd >= 0:
+      unwatchFd(s.buildFd)
+      s.buildFd = -1
+    try:
+      if s.buildProc.running():
+        s.buildProc.terminate()
+        if s.buildProc.waitForExit(500) < 0 and s.buildProc.running():
+          s.buildProc.kill()
+          discard s.buildProc.waitForExit(2000)
+    except CatchableError:
+      discard
+    try:
+      s.buildProc.close()
+    except CatchableError:
+      discard
+    s.buildProc = nil

@@ -26,6 +26,10 @@ type
     layerDisplay: ptr WlDisplay
     layerSurface: ptr WlProxy
     layerCfg: LayerConfig
+    headless*: bool
+    streamPath*: string
+    streamLogical*: Vec2
+    streamScale*: float32
 
   ApplicationState* = enum
     Stopped
@@ -41,6 +45,7 @@ type
     title*: string
     size*: Vec2
     layer*: LayerConfig ## wlr-layer-shell dock (bars/panels); plain window fallback if unsupported
+    streamSocket*: string ## unix socket path: run headless and stream the UI there ("" = windowed; ELLIPSE_STREAM env also enables)
 
   Application* = object
     state: ApplicationState
@@ -95,6 +100,7 @@ proc artist2D*(app: Application): Artist2D = app.sdlApplication.artist
 proc window*(app: Application): Window = app.sdlApplication.window
 
 proc setWindowTitle*(app: Application; title: string): bool =
+  if app.sdlApplication.window == nil: return false
   sdl3.setWindowTitle(app.sdlApplication.window, title.cstring)
 
 proc setClipboardText*(text: string): bool =
@@ -263,20 +269,67 @@ proc tryLayerWindow(app: var Application; config: ApplicationConfig): bool =
   else:
     false
 
+var streamMode* = false
+
+proc cSetenvMain(name, value: cstring; overwrite: cint): cint {.
+  importc: "setenv", header: "<stdlib.h>".}
+
+proc streamSocketPath(config: ApplicationConfig): string =
+  if config.streamSocket.len > 0: result = config.streamSocket
+  else: result = getEnv("ELLIPSE_STREAM")
+
+proc parseStreamSize(spec: string; fallback: Vec2): tuple[logical: Vec2, scale: float32] =
+  result = (fallback, 1'f32)
+  if spec.len == 0: return
+  var sizePart = spec
+  let at = spec.find('@')
+  if at >= 0:
+    sizePart = spec[0 ..< at]
+    try:
+      let parsedScale = parseFloat(spec[at + 1 ..^ 1])
+      if parsedScale > 0: result.scale = float32(parsedScale)
+    except ValueError:
+      discard
+  let times = sizePart.find('x')
+  if times > 0:
+    try:
+      let w = parseFloat(sizePart[0 ..< times])
+      let h = parseFloat(sizePart[times + 1 ..^ 1])
+      if w > 0 and h > 0: result.logical = vec2(float32(w), float32(h))
+    except ValueError:
+      discard
+
+proc headless*(app: Application): bool = app.sdlApplication.headless
+proc streamPath*(app: Application): string = app.sdlApplication.streamPath
+proc streamLogicalSize*(app: Application): Vec2 = app.sdlApplication.streamLogical
+proc streamScale*(app: Application): float32 = app.sdlApplication.streamScale
+
 proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLError, SerializationError].} =
   if config.applicationId.len == 0:
     raise newSerializationError(seInvalidName, "ApplicationConfig.applicationId must not be empty")
   var app: Application
+  let streamPath = streamSocketPath(config)
   when defined(linux):
-    if config.layer.enabled and getEnv("WAYLAND_DISPLAY").len > 0 and
+    if streamPath.len == 0 and config.layer.enabled and getEnv("WAYLAND_DISPLAY").len > 0 and
         getEnv("SDL_VIDEODRIVER").len == 0 and
         getEnv("SDL_VIDEO_DRIVER").len == 0:
-      proc cSetenv(name, value: cstring; overwrite: cint): cint {.
-        importc: "setenv", header: "<stdlib.h>".}
-      discard cSetenv("SDL_VIDEODRIVER", "wayland", 1)
+      discard cSetenvMain("SDL_VIDEODRIVER", "wayland", 1)
+  if streamPath.len > 0 and getEnv("SDL_VIDEODRIVER").len == 0 and
+      getEnv("SDL_VIDEO_DRIVER").len == 0:
+    discard cSetenvMain("SDL_VIDEODRIVER", "offscreen", 1)
   if not initSubSystem(INIT_VIDEO):
     raise SDLError.newException("Could not initialize SDL: " & $getError())
   app.sdlApplication.videoInitialized = true
+  if streamPath.len > 0:
+    app.sdlApplication.headless = true
+    app.sdlApplication.streamPath = streamPath
+    let parsed = parseStreamSize(getEnv("ELLIPSE_STREAM_SIZE"), config.size)
+    app.sdlApplication.streamLogical = parsed.logical
+    app.sdlApplication.streamScale = parsed.scale
+    streamMode = true
+    app.sdlApplication.artist = createArtist2D(nil, logicalSize = parsed.logical)
+    result = move(app)
+    return
   var layered = false
   if config.layer.enabled:
     layered = tryLayerWindow(app, config)

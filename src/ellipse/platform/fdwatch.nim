@@ -7,7 +7,7 @@ import sdl3
 type
   FdCallback* = proc () {.closure.}
 
-  PollFd = object
+  PollFd {.pure, importc: "struct pollfd".} = object
     fd: cint
     events: int16
     revents: int16

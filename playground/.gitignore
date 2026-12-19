@@ -1,0 +1,5 @@
+bin/
+.hotload.sock
+nimble.develop
+nimble.paths
+nimbledeps
