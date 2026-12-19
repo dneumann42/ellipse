@@ -1,6 +1,6 @@
 import std/[math, strformat, strutils, tables, times]
-import ../ui/widgets
-import ../applications
+import ellipse/ui/widgets
+import ellipse/applications
 import ./state
 
 export state

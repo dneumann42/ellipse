@@ -400,13 +400,26 @@ const
   GameStates = CacheSeq"GameStates"
 
 macro applicationStates*(blk) =
+  # Incremental compilation may execute this macro more than once for the
+  # same module (frontend + sem replay); dedupe so the shared CacheSeq
+  # does not accumulate duplicate state declarations.
   for b in blk:
-    GameStates.add b
+    var exists = false
+    for a in GameStates:
+      if a.treeRepr == b.treeRepr:
+        exists = true
+        break
+    if not exists:
+      GameStates.add b
 
 macro generateApplicationStates*() =
   var nodes = nnkStmtList.newTree()
+  var seen: seq[string]
   for a in GameStates:
-    nodes.add a
+    let r = a.treeRepr
+    if r notin seen:
+      seen.add r
+      nodes.add a
   nodes
 
 plugin Profiles:

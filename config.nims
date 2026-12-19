@@ -7,7 +7,7 @@ when defined(linux):
   # Resolve SDL and its add-ons beside packaged executables and shared libraries.
   switch("passL", "-Wl,--disable-new-dtags,-rpath,'$ORIGIN'")
 
-for dep in ["../nifkit/src", "../niftree/src"]:
+for dep in ["../nifkit/src", "../plugnim/src", "../niftree/src"]:
   let dir = thisDir() & "/" & dep
   if dirExists(dir):
     switch("path", dir)

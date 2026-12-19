@@ -1,7 +1,7 @@
 import std/[options, os, sets, strutils, tables, unittest]
 import sdl3
 import ellipse/ui/widgets
-import ellipse/gallery/views
+import gallery/views
 import ellipse/platform/video
 
 const view = rect(0, 0, 1280, 720)
@@ -804,10 +804,10 @@ suite "gallery state":
     defer: h.artist.close()
     h.canvas = h.artist.createCanvas(1280, 720)
     h.ui.font = h.artist.loadWidgetFontData(
-      readFile(currentSourcePath.parentDir / ".." /
+      readFile(currentSourcePath.parentDir / ".." / ".." / ".." /
         "assets/fonts/inter/Inter-Regular.ttf"),
-      [readFile(currentSourcePath.parentDir / ".." /
-        "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")], icons = [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/lucide/lucide.ttf")])
+      [readFile(currentSourcePath.parentDir / ".." / ".." / ".." /
+        "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")], icons = [readFile(currentSourcePath.parentDir / ".." / ".." / ".." / "assets/fonts/lucide/lucide.ttf")])
     h.ui.gui.debug = false
     h.g.page := ColorPage
     h.ui.gui.damageAll()
@@ -863,8 +863,8 @@ proc screenshots(directory: string) =
   defer: h.artist.close()
   h.canvas = h.artist.createCanvas(1280, 720)
   h.ui.font = h.artist.loadWidgetFontData(
-    readFile(currentSourcePath.parentDir / ".." / "assets/fonts/inter/Inter-Regular.ttf"),
-    [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")], icons = [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/lucide/lucide.ttf")])
+    readFile(currentSourcePath.parentDir / ".." / ".." / ".." / "assets/fonts/inter/Inter-Regular.ttf"),
+    [readFile(currentSourcePath.parentDir / ".." / ".." / ".." / "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")], icons = [readFile(currentSourcePath.parentDir / ".." / ".." / ".." / "assets/fonts/lucide/lucide.ttf")])
   h.ui.gui.debug = false
   discard h.idle()
   h.settle()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate include/ellipse_owl.h and owl/ellipseRaw.owl from the
+"""Generate third_party/ellipse_owl.h and src/owl/ellipseRaw.owl from the
 {.exportc.} procs in src/ellipse/owl/abi/*.nim. The Nim signatures are
 the source of truth and both artifacts are committed (regen: nimble
 owlGen); the C contract test links the built lib against the header,
@@ -22,8 +22,8 @@ ABI_FILES = [
     "draw.nim",
 ]
 ABI_DIR = ROOT / "src/ellipse/owl/abi"
-HEADER = ROOT / "include/ellipse_owl.h"
-RAW = ROOT / "owl" / "ellipseRaw.owl"
+HEADER = ROOT / "third_party/ellipse_owl.h"
+RAW = ROOT / "src/owl" / "ellipseRaw.owl"
 
 C_TYPE = {
     "pointer": "void *",
@@ -139,7 +139,7 @@ def main() -> int:
         "; Ellipse raw bindings for Owl. GENERATED from ellipse/src/ellipse/owl/abi/*.nim",
         "; by ellipse/tools/gen_owl_abi.py - do not edit by hand.",
         ";",
-        "; App code should use ellipse.Ellipse (owl/ellipse.owl), not these names",
+        "; App code should use ellipse.Ellipse (src/owl/ellipse.owl), not these names",
         "; directly. All ellipse_* functions take the app handle first",
         "; (except the app-less helpers noted in ellipse.owl).",
         "",

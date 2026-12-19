@@ -1,9 +1,9 @@
 ; Ellipse counter written in Owl. From the ellipse/ root, with the
 ; Owl modules installed (nimble owlInstall) and libellipse_owl built
 ; (nimble owlLib), run with:
-;   ../owl/bin/owl -r owl/examples/ellipse-counter.owl
+;   ../owl/bin/owl -r src/owl/examples/ellipse-counter.owl
 ; or build a standalone binary:
-;   ../owl/bin/owl --build --no-eval owl/examples/ellipse-counter.owl -o counter
+;   ../owl/bin/owl --build --no-eval src/owl/examples/ellipse-counter.owl -o counter
 ; (linking needs libellipse_owl.so on the linker/library path)
 
 require ellipse

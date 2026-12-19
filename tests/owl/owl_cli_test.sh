@@ -3,7 +3,7 @@
 # example built with --no-eval (clang/LLD link, no LLVM in the binary)
 # and run under both the JIT (-r) and as a compiled binary.
 # usage: sh tests/owl/owl_cli_test.sh /path/to/owl [ellipse-lib-dir]
-# Requires the Owl modules installed (nimble owlInstall, or owl/ linked
+# Requires the Owl modules installed (nimble owlInstall, or src/owl/ linked
 # into ~/.local/owl/ellipse). Skips (exit 0) when libellipse_owl.so is
 # not found.
 set -eu
@@ -21,12 +21,12 @@ export LIBRARY_PATH=$libdir${LIBRARY_PATH:+:$LIBRARY_PATH}
 export LD_LIBRARY_PATH=$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 # The gallery must at least compile (emit IR) in --no-eval mode.
-"$owl" --no-eval --emit-ir "$work/gallery.ll" "$root/owl/examples/ellipse-gallery.owl"
+"$owl" --no-eval --emit-ir "$work/gallery.ll" "$root/src/owl/examples/ellipse-gallery.owl"
 grep -q '^; owl native-library: ellipse_owl' "$work/gallery.ll"
 
 # Compiled mode: clang/LLD links -lellipse_owl; no LLVM libraries may
 # leak into the --no-eval binary.
-"$owl" --build --no-eval "$root/owl/examples/ellipse-counter.owl" -o "$work/counter"
+"$owl" --build --no-eval "$root/src/owl/examples/ellipse-counter.owl" -o "$work/counter"
 ldd "$work/counter" | grep -q 'libellipse_owl.so'
 if ldd "$work/counter" | grep -qi 'llvm'; then
     echo "owl_cli_test: LLVM leaked into --no-eval binary" >&2
@@ -54,5 +54,5 @@ run_expect_loop() {
 }
 
 run_expect_loop "compiled counter" "$work/counter"
-run_expect_loop "JIT counter" "$owl" -r "$root/owl/examples/ellipse-counter.owl"
+run_expect_loop "JIT counter" "$owl" -r "$root/src/owl/examples/ellipse-counter.owl"
 echo "owl CLI tests passed"

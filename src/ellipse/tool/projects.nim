@@ -1,4 +1,5 @@
 import std/[algorithm, os, osproc, strutils, times]
+import nifkit
 import ../appdata/applicationData
 
 type
@@ -11,10 +12,18 @@ type
     kind*: string
     entry*: string
     lastOpened*: int64
+    binDir*: string
+
+  ProjectManifest* = object
+    name*: string
+    kind*: string
+    entry*: string
+    binDir*: string
 
 const
   projectsSection* = "recentProjects"
-  manifestFileName* = "ellipse.toml"
+  manifestFileName* = "ellipse.nif"
+  defaultBinDir* = "bin"
 
 proc kindName*(kind: ProjectKind): string =
   case kind
@@ -23,6 +32,14 @@ proc kindName*(kind: ProjectKind): string =
 
 proc kindFromName*(name: string): ProjectKind =
   if name == "owl": OwlKind else: NimKind
+
+proc moduleNameFor*(name: string): string =
+  ## File/module base for a project name. Nim rejects '-' and '.' in
+  ## module names, so src/my-app.nim would not compile; my_app does.
+  result = name.replace("-", "_").replace(".", "_")
+
+proc manifestBinDir(binDir: string): string =
+  if binDir.len > 0: binDir else: defaultBinDir
 
 proc nowEpoch*(): int64 =
   getTime().toUnix
@@ -83,9 +100,32 @@ proc touchProject*(projects: var seq[ProjectRecord]; index: int): bool =
   upsertProject(projects, record)
   true
 
+proc projectsV1toV2(payload: DataNode): DataNode =
+  ## v1 records have no binDir field; default it to "bin".
+  result = payload
+  if payload.isNil or payload.kind != dkCompound or
+      payload.children.len == 0 or payload.children[0].kind != dkAtom or
+      payload.children[0].text != "seq":
+    return
+  for i in 1 ..< payload.children.len:
+    let record = payload.children[i]
+    if record.kind != dkCompound or record.children.len < 2:
+      continue
+    var hasBinDir = false
+    for j in 2 ..< record.children.len:
+      let field = record.children[j]
+      if field.kind == dkCompound and field.children.len == 3 and
+          field.children[1].kind == dkString and
+          field.children[1].text == "binDir":
+        hasBinDir = true
+    if not hasBinDir:
+      record.children.add(dataCompound("field", dataString("binDir"),
+                                       dataString(defaultBinDir)))
+
 proc registerProjectSchema*(data: ApplicationDataManager): bool =
   try:
-    discard registerSchema[seq[ProjectRecord]](data.schemas(), projectsSection, 1)
+    discard registerSchema[seq[ProjectRecord]](data.schemas(), projectsSection, 2,
+      [migration(1, projectsV1toV2)])
     true
   except SerializationError:
     false
@@ -104,32 +144,60 @@ proc saveProjects*(data: ApplicationDataManager; projects: openArray[ProjectReco
   except SerializationError:
     false
 
-proc parseManifest(path: string): tuple[name, kind, entry: string] =
-  result = ("", "", "")
+proc parseManifest(path: string): ProjectManifest =
+  ## Manifests are NIF (typed data profile via nifkit), not TOML.
+  ## Type names are not required and unknown fields are ignored so a
+  ## hand-edited manifest with the short type name still loads.
   if not fileExists(path): return
   var text: string
   try:
     text = readFile(path)
   except IOError:
     return
-  for rawLine in text.splitLines():
-    let line = rawLine.strip
-    if line.len == 0 or line.startsWith("#"): continue
-    let eq = line.find('=')
-    if eq < 0: continue
-    let key = line[0 ..< eq].strip
-    var value = line[eq + 1 .. ^1].strip
-    if value.len >= 2 and value.startsWith("\"") and value.endsWith("\""):
-      value = value[1 ..< value.len - 1]
-    case key
-    of "name": result.name = value
-    of "kind": result.kind = value
-    of "entry": result.entry = value
+  try:
+    result = fromNif(text, ProjectManifest, options = TypedCodecOptions(
+      allowUnknownFields: true, requireTypeNames: false))
+  except NifKitError:
+    result = ProjectManifest()
+
+proc prettyManifest(text: string): string =
+  ## nifkit renders canonical one-line NIF and has no formatter; insert
+  ## line breaks at the object/field boundaries (outside strings) so the
+  ## manifest stays human-editable. Parsing ignores whitespace, so this
+  ## round-trips through fromNif unchanged.
+  var inString = false
+  var i = 0
+  while i < text.len:
+    let c = text[i]
+    if inString:
+      result.add c
+      if c == '\\' and i + 1 < text.len:
+        result.add text[i + 1]
+        inc i
+      elif c == '"':
+        inString = false
+      inc i
+      continue
+    if c == '"':
+      inString = true
+      result.add c
+      inc i
+      continue
+    if c == ' ' and i + 9 <= text.len and text[i ..< i + 9] == " (object ":
+      result.add "\n  (object "
+      inc i, 9
+      continue
+    if c == ' ' and i + 8 <= text.len and text[i ..< i + 8] == " (field ":
+      result.add "\n    (field "
+      inc i, 8
+      continue
+    result.add c
+    inc i
 
 proc manifestText*(record: ProjectRecord): string =
-  "name = \"" & record.name & "\"\n" &
-  "kind = \"" & record.kind & "\"\n" &
-  "entry = \"" & record.entry & "\"\n"
+  let manifest = ProjectManifest(name: record.name, kind: record.kind,
+    entry: record.entry, binDir: manifestBinDir(record.binDir))
+  prettyManifest(toNif(manifest)) & "\n"
 
 proc listWithExt(dir: string; ext: string): seq[string] =
   if not dirExists(dir): return
@@ -149,25 +217,33 @@ proc detectProject*(dir: string): tuple[ok: bool, record: ProjectRecord, error: 
   if root.len == 0 or not dirExists(root):
     return (false, ProjectRecord(), "Folder does not exist: " & dir)
   let manifest = parseManifest(root / manifestFileName)
-  var record = ProjectRecord(path: root, name: lastPathPart(root), lastOpened: nowEpoch())
+  var record = ProjectRecord(path: root, name: lastPathPart(root),
+    lastOpened: nowEpoch(), binDir: defaultBinDir)
   if manifest.entry.len > 0:
     record.name = if manifest.name.len > 0: manifest.name else: record.name
     record.kind = kindName(kindFromName(manifest.kind))
     record.entry = manifest.entry
+    record.binDir = manifestBinDir(manifest.binDir)
     return (true, record, "")
-  let owls = listWithExt(root, ".owl")
-  if owls.len > 0:
+  let srcOwls = listWithExt(root / "src", ".owl")
+  let rootOwls = listWithExt(root, ".owl")
+  if srcOwls.len > 0 or rootOwls.len > 0:
     record.kind = "owl"
-    record.entry = if fileExists(root / "main.owl"): "main.owl"
-                   else: extractFilename(owls[0])
+    record.entry = firstExisting(root, ["src/main.owl", "main.owl"])
+    if record.entry.len == 0:
+      record.entry = if srcOwls.len > 0:
+                       "src/" & extractFilename(srcOwls[0])
+                     else:
+                       extractFilename(rootOwls[0])
     if manifest.name.len > 0: record.name = manifest.name
     return (true, record, "")
   let nimbles = listWithExt(root, ".nimble")
   if nimbles.len > 0:
     record.kind = "nim"
     let base = extractFilename(nimbles[0])[0 ..< extractFilename(nimbles[0]).len - ".nimble".len]
-    record.entry = firstExisting(root, ["src/main.nim", "main.nim",
-      "src/" & base & ".nim", base & ".nim"])
+    record.entry = firstExisting(root, ["src/" & moduleNameFor(base) & ".nim",
+      "src/main.nim", "src/" & base & ".nim",
+      moduleNameFor(base) & ".nim", "main.nim", base & ".nim"])
     if record.entry.len == 0:
       let srcNims = listWithExt(root / "src", ".nim")
       if srcNims.len > 0:
@@ -177,11 +253,11 @@ proc detectProject*(dir: string): tuple[ok: bool, record: ProjectRecord, error: 
         if rootNims.len > 0:
           record.entry = extractFilename(rootNims[0])
     if record.entry.len == 0:
-      record.entry = "main.nim"
+      record.entry = "src/" & moduleNameFor(base) & ".nim"
     if manifest.name.len > 0: record.name = manifest.name
     return (true, record, "")
   (false, ProjectRecord(),
-    "No ellipse.toml, .nimble project or .owl entry found in " & root)
+    "No ellipse.nif, .nimble project or .owl entry found in " & root)
 
 proc validProjectName*(name: string): tuple[ok: bool, error: string] =
   let trimmed = name.strip

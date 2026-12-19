@@ -1,7 +1,7 @@
 ; Ellipse raw bindings for Owl. GENERATED from ellipse/src/ellipse/owl/abi/*.nim
 ; by ellipse/tools/gen_owl_abi.py - do not edit by hand.
 ;
-; App code should use ellipse.Ellipse (owl/ellipse.owl), not these names
+; App code should use ellipse.Ellipse (src/owl/ellipse.owl), not these names
 ; directly. All ellipse_* functions take the app handle first
 ; (except the app-less helpers noted in ellipse.owl).
 

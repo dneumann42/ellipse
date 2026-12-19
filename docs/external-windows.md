@@ -318,7 +318,7 @@ yields its answer and entered text via `message-poll` / `message-text`.
 
 ## Owl
 
-The same API is exposed from `owl/ellipse.owl` (run `nimble owlInstall` to
+The same API is exposed from `src/owl/ellipse.owl` (run `nimble owlInstall` to
 refresh the installed modules, and `nimble owlLib` to rebuild the host
 library):
 

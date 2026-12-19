@@ -13,17 +13,17 @@ Ellipse's Nim widgets rendered through Ellipse's Artist2D.
 
 ```sh
 # in ellipse/: build the ABI library and install the Owl modules
-# (owl/ellipse.owl, owl/ellipseRaw.owl -> ~/.local/owl/ellipse/)
+# (src/owl/ellipse.owl, src/owl/ellipseRaw.owl -> ~/.local/owl/ellipse/)
 nimble owlLib                      # bin/libellipse_owl.so
 nimble owlInstall
 
 # counter example, JIT mode (owl binary from the sibling owl/ checkout)
 LIBRARY_PATH=$PWD/bin LD_LIBRARY_PATH=$PWD/bin \
-  ../owl/bin/owl -r owl/examples/ellipse-counter.owl
+  ../owl/bin/owl -r src/owl/examples/ellipse-counter.owl
 
 # compiled mode (the --no-eval binary links -lellipse_owl via clang/LLD)
 LIBRARY_PATH=$PWD/bin \
-  ../owl/bin/owl --build --no-eval owl/examples/ellipse-counter.owl -o counter
+  ../owl/bin/owl --build --no-eval src/owl/examples/ellipse-counter.owl -o counter
 LD_LIBRARY_PATH=$PWD/bin ./counter
 ```
 
@@ -32,9 +32,9 @@ LD_LIBRARY_PATH=$PWD/bin ./counter
 `ellipse.EllipseRaw`); `LD_LIBRARY_PATH` at run time. Installing
 `libellipse_owl.so` into a system library directory (plus `ldconfig`)
 makes both unnecessary. The Owl modules (`ellipse.Ellipse`,
-`ellipse.EllipseRaw` in `owl/`) ship with Ellipse; apps load them
+`ellipse.EllipseRaw` in `src/owl/`) ship with Ellipse; apps load them
 with `require ellipse` after `nimble owlInstall` (or a symlink of
-`owl/` to `~/.local/owl/ellipse/`).
+`src/owl/` to `~/.local/owl/ellipse/`).
 
 ## The frame loop
 
@@ -179,7 +179,7 @@ bounds exist, as in Nim).
 ## ABI shape
 
 `libellipse_owl.so` exports 260 `ellipse_*` C functions
-(`include/ellipse_owl.h`): scalars, C strings, and opaque handles
+(`third_party/ellipse_owl.h`): scalars, C strings, and opaque handles
 only — no structs by value, no callbacks into Owl. That is what
 lets one ABI serve both the JIT (dlopen) and `--no-eval` binaries
 (direct link). `ellipse_owl_abi_version()` reports `(major<<16)|minor`;
@@ -187,7 +187,7 @@ lets one ABI serve both the JIT (dlopen) and `--no-eval` binaries
 message from `ellipse_last_error`, raised as Owl errors by wrappers.
 
 Regenerate after changing the ABI (`src/ellipse/owl/abi/*.nim`):
-`nimble owlGen` (rewrites the header + `owl/ellipseRaw.owl`),
+`nimble owlGen` (rewrites the header + `src/owl/ellipseRaw.owl`),
 then `nimble owlInstall` so `~/.local/owl/ellipse` picks the binds up.
 
 Tests: `nimble owlAbiTest` (headless interaction), `nimble
@@ -205,10 +205,10 @@ Ellipse-side lives in this repo:
   no C ABI surface.
 - `src/ellipse/owl/abi.nim` + `abi/{state,app,containers,builders,events,widgets,dialogs,draw}.nim`
   — the C ABI implementation, split by concern.
-- `include/ellipse_owl.h` — generated public C header (Ellipse-owned;
+- `third_party/ellipse_owl.h` — generated public C header (Ellipse-owned;
   not part of, or written into, the owl-lang repo).
-- `owl/ellipse.owl` — hand-written high-level Owl API;
-  `owl/ellipseRaw.owl` — generated raw binds; `owl/examples/` — apps.
+- `src/owl/ellipse.owl` — hand-written high-level Owl API;
+  `src/owl/ellipseRaw.owl` — generated raw binds; `src/owl/examples/` — apps.
 - `tools/gen_owl_abi.py` — generates the header + raw binds.
 - `tests/owl/` — ABI, C-contract and CLI end-to-end tests.
 

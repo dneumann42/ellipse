@@ -1,4 +1,5 @@
-import ./applications
+import ellipse/applications
+import ellipse/streaming/serverPlugin
 import ./gallery/views
 
 plugin Gallery:

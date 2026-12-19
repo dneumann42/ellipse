@@ -1,7 +1,7 @@
 import std/[strutils, times]
-import ../ui/widgets
-import ../applications
-import ../drivers
+import ellipse/ui/widgets
+import ellipse/applications
+import ellipse/drivers
 import nifkit
 import niftree/driver
 import ./memberform

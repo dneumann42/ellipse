@@ -1,7 +1,7 @@
 ; Full-suite Ellipse gallery in Owl. From the ellipse/ root, with the
 ; Owl modules installed (nimble owlInstall), run with:
-;   ../owl/bin/owl -r owl/examples/ellipse-gallery.owl
-; or built: ../owl/bin/owl --build --no-eval owl/examples/ellipse-gallery.owl -o gallery
+;   ../owl/bin/owl -r src/owl/examples/ellipse-gallery.owl
+; or built: ../owl/bin/owl --build --no-eval src/owl/examples/ellipse-gallery.owl -o gallery
 
 require ellipse
 use ellipse.Ellipse import [

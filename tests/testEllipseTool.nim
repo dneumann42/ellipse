@@ -1,6 +1,7 @@
 import std/[options, os, sets, strutils, unittest]
 import bumpy
 import ellipse/appdata/applicationData
+import ellipse/serialization/serialization
 import ellipse/tool/projects
 import ellipse/tool/forge
 import ellipse/ui/widgets
@@ -30,7 +31,7 @@ proc cleanupAll() =
 
 proc sample(path: string; name: string; kind: string): ProjectRecord =
   ProjectRecord(path: path, name: name, kind: kind, entry: "main.nim",
-                lastOpened: 1000)
+                lastOpened: 1000, binDir: "bin")
 
 const view = rect(0, 0, 1100, 720)
 
@@ -115,6 +116,7 @@ suite "ellipse tool projects":
     check loaded.len == 1
     check loaded[0].name == "keep"
     check loaded[0].kind == "owl"
+    check loaded[0].binDir == "bin"
     var fresh = newManager()
     check loadProjects(fresh).len == 0
 
@@ -146,6 +148,14 @@ suite "ellipse tool projects":
         check forged.record.kind == kind
         check forged.record.name == name
         check dirExists(forged.record.path)
+        check manifestFileName == "ellipse.nif"
+        check forged.record.entry == "src/" & moduleNameFor(name) &
+          (if kind == "owl": ".owl" else: ".nim")
+        check forged.record.binDir == "bin"
+        check dirExists(forged.record.path / "src")
+        check dirExists(forged.record.path / defaultBinDir)
+        check fileExists(forged.record.path / defaultBinDir / ".gitkeep")
+        check not fileExists(forged.record.path / "ellipse.toml")
         check fileExists(forged.record.path / manifestFileName)
         check fileExists(forged.record.path / forged.record.entry)
         let entryText = readFile(forged.record.path / forged.record.entry)
@@ -154,7 +164,22 @@ suite "ellipse tool projects":
         check fileExists(forged.record.path / "README.md")
         if kind == "nim":
           check fileExists(forged.record.path / (name & ".nimble"))
-          check "ellipse" in readFile(forged.record.path / (name & ".nimble"))
+          let nimbleText = readFile(forged.record.path / (name & ".nimble"))
+          check "nim >= 2.4.3" in nimbleText
+          check "srcDir" in nimbleText and "\"src\"" in nimbleText
+          check "binDir" in nimbleText and "\"bin\"" in nimbleText
+          check "src/" & moduleNameFor(name) & ".nim" in nimbleText
+          check "-o:bin/" & name in nimbleText
+          check "Your Name" in nimbleText
+          check "task hotload" in nimbleText
+          check "--incremental:on" in nimbleText
+          check "dumbClient" in nimbleText
+          check "--main src/" & moduleNameFor(name) & ".nim" in nimbleText
+          check "ellipse/streaming/serverPlugin" in entryText
+          check fileExists(forged.record.path / "config.nims")
+          let configText = readFile(forged.record.path / "config.nims")
+          check "../ellipse" in configText
+          check "third_party/niftree" in configText
         let detected = detectProject(forged.record.path)
         check detected.ok
         check detected.record.name == name
@@ -166,17 +191,17 @@ suite "ellipse tool projects":
   test "counter templates carry the counter and blank ones do not":
     let nimCounter = forgeProject("nim", "counter", "cnt-nim", tempRoot)
     check nimCounter.ok
-    check "counter/plus" in readFile(nimCounter.record.path / "main.nim")
+    check "counter/plus" in readFile(nimCounter.record.path / nimCounter.record.entry)
     let nimBlank = forgeProject("nim", "blank", "blk-nim", tempRoot)
     check nimBlank.ok
-    check "counter/plus" notin readFile(nimBlank.record.path / "main.nim")
+    check "counter/plus" notin readFile(nimBlank.record.path / nimBlank.record.entry)
     let owlCounter = forgeProject("owl", "counter", "cnt-owl", tempRoot)
     check owlCounter.ok
-    check "ellipse-run" in readFile(owlCounter.record.path / "main.owl")
-    check "text-field" in readFile(owlCounter.record.path / "main.owl")
+    check "ellipse-run" in readFile(owlCounter.record.path / owlCounter.record.entry)
+    check "text-field" in readFile(owlCounter.record.path / owlCounter.record.entry)
     let owlBlank = forgeProject("owl", "blank", "blk-owl", tempRoot)
     check owlBlank.ok
-    check "text-field" notin readFile(owlBlank.record.path / "main.owl")
+    check "text-field" notin readFile(owlBlank.record.path / owlBlank.record.entry)
 
   test "detectProject falls back to nimble and owl heuristics":
     let nimDir = tempRoot / "legacy-nim"
@@ -194,10 +219,82 @@ suite "ellipse tool projects":
     check owlDetected.ok
     check owlDetected.record.kind == "owl"
     check owlDetected.record.entry == "main.owl"
+    let srcOwlDir = tempRoot / "src-owl"
+    createDir(srcOwlDir / "src")
+    writeFile(srcOwlDir / "src" / "widget.owl", "echo 1\n")
+    let srcOwlDetected = detectProject(srcOwlDir)
+    check srcOwlDetected.ok
+    check srcOwlDetected.record.kind == "owl"
+    check srcOwlDetected.record.entry == "src/widget.owl"
+    let namedDir = tempRoot / "named-nim"
+    createDir(namedDir / "src")
+    writeFile(namedDir / "widget.nimble", "requires \"nim >= 2.4.3\"\n")
+    writeFile(namedDir / "src" / "widget.nim", "echo 1\n")
+    let namedDetected = detectProject(namedDir)
+    check namedDetected.ok
+    check namedDetected.record.entry == "src/widget.nim"
+    check namedDetected.record.binDir == "bin"
     let emptyDir = tempRoot / "empty"
     createDir(emptyDir)
     check not detectProject(emptyDir).ok
     check not detectProject(tempRoot / "missing").ok
+
+  test "manifest is nifkit NIF, not TOML, and round-trips":
+    let record = ProjectRecord(path: tempRoot / "mf", name: "mf", kind: "nim",
+      entry: "src/mf.nim", lastOpened: 1, binDir: "bin")
+    let text = manifestText(record)
+    check text.startsWith("(nifkit\\2Ddata 2")
+    check "ellipse.toml" notin text
+    check "name =" notin text
+    check "\"bin\"" in text
+    check text.startsWith("(nifkit\\2Ddata 2\n  (object \"ProjectManifest\"")
+    check "\n    (field \"kind\" \"nim\")\n    (field \"entry\" \"src/mf.nim\")" in text
+    createDir(tempRoot / "mf" / "src")
+    writeFile(tempRoot / "mf" / manifestFileName, text)
+    writeFile(tempRoot / "mf" / "src" / "mf.nim", "echo 1\n")
+    let detected = detectProject(tempRoot / "mf")
+    check detected.ok
+    check detected.record.name == "mf"
+    check detected.record.kind == "nim"
+    check detected.record.entry == "src/mf.nim"
+    check detected.record.binDir == "bin"
+    let handDir = tempRoot / "hand"
+    createDir(handDir / "src")
+    writeFile(handDir / manifestFileName,
+      "(nifkit\\2Ddata 2 (object \"ProjectManifest\" (field \"name\" \"hand\") (field \"kind\" \"owl\") (field \"entry\" \"src/hand.owl\") (field \"binDir\" \"bin\")))\n")
+    writeFile(handDir / "src" / "hand.owl", "echo 1\n")
+    let hand = detectProject(handDir)
+    check hand.ok
+    check hand.record.name == "hand"
+    check hand.record.kind == "owl"
+    check hand.record.entry == "src/hand.owl"
+
+  test "v1 recent-projects payload migrates binDir to bin":
+    var data = newManager()
+    var projects: seq[ProjectRecord]
+    upsertProject(projects, sample(tempRoot / "migr", "migr", "nim"))
+    check saveProjects(data, projects)
+    var bundle = data.loadAll()
+    let envelope = decodeDataNodeNif(bundle.sectionPayload(projectsSection))
+    for entry in envelope.children[2 .. ^1]:
+      if entry.children[1].text == "version":
+        entry.children[2].text = "1"
+      elif entry.children[1].text == "payload":
+        let payload = entry.children[2]
+        for i in countdown(payload.children.len - 1, 1):
+          let rec = payload.children[i]
+          if rec.kind != dkCompound: continue
+          for j in countdown(rec.children.len - 1, 2):
+            if rec.children[j].children[1].text == "binDir":
+              rec.children.delete(j)
+    bundle.storeSectionPayload(projectsSection, encodeDataNodeNif(envelope))
+    var again = ApplicationDataManager.init(data.applicationId())
+    discard registerProjectSchema(again)
+    again.saveAll(bundle)
+    let loaded = loadProjects(again)
+    check loaded.len == 1
+    check loaded[0].name == "migr"
+    check loaded[0].binDir == "bin"
 
   test "canonicalDir normalizes slashes and dots":
     check canonicalDir(tempRoot & "/a/") == canonicalDir(tempRoot & "/a")
@@ -236,7 +333,7 @@ suite "ellipse tool projects":
     check h.tool.projects.value.len == 1
     check h.tool.projects.value[0].name == "wizard-app"
     check dirExists(tempRoot / "wizard-app")
-    check fileExists(tempRoot / "wizard-app" / "main.owl")
+    check fileExists(tempRoot / "wizard-app" / "src" / "wizard_app.owl")
     h.click("tool/project/0/remove")
     h.settle()
     check h.tool.dialog.value == RemoveDialog

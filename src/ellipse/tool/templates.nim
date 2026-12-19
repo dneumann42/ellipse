@@ -1,7 +1,9 @@
 import std/strutils
+import ./projects
 
 const
   nimCounterMain* = """import ellipse/applications
+import ellipse/streaming/serverPlugin
 import ellipse/ui/widgets
 
 type CounterState = object
@@ -48,6 +50,7 @@ when isMainModule:
 """
 
   nimBlankMain* = """import ellipse/applications
+import ellipse/streaming/serverPlugin
 import ellipse/ui/widgets
 
 widget BlankView(ui: var WidgetUi) -> WidgetNode:
@@ -127,19 +130,57 @@ proc nimbleSource*(name: string): string =
   result = """# Package
 
 version       = "0.1.0"
-author        = ""
+author        = "Your Name"
 description   = "__NAME__"
 license       = "LGPL-3.0-or-later"
+srcDir        = "src"
+binDir        = "bin"
+bin           = @["__MODULE__"]
 
 # Dependencies
 
 requires "nim >= 2.4.3"
-requires "https://github.com/dneumann42/ellipse"
+# ellipse is wired in by config.nims from the sibling ../ellipse
+# checkout; there is no published ellipse release to require yet.
 
 task run, "Build and run __NAME__":
-  exec "nim c -r -d:release -o:bin/__NAME__ main.nim"
+  exec "nim c -r -d:release -o:bin/__NAME__ src/__MODULE__.nim"
+
+task hotload, "Watch sources, rebuild the headless __NAME__ on save, keep the dumb client open":
+  exec "mkdir -p bin && nim c --incremental:on -d:release -o:bin/streamClient ../ellipse/src/ellipse/streaming/dumbClient.nim && bin/streamClient --hotload . --main src/__MODULE__.nim --socket bin/.hotload.sock --size 640x420@1"
 """
+  result = result.replace("__MODULE__", moduleNameFor(name))
   result = result.renderTemplate(name)
+
+proc nimConfigSource*(): string =
+  ## Generated config.nims: prefer the sibling ../ellipse checkout (the
+  ## Workspace2 layout) via its nimble.paths + src, with local nifkit /
+  ## niftree checkouts like ellipse's own config.nims. Falls back to
+  ## nimble-installed paths when no sibling checkout is present.
+  result = """# begin Nimble config (version 2)
+when withDir(thisDir(), system.fileExists("nimble.paths")):
+  include "nimble.paths"
+# end Nimble config
+
+let ellipseRoot = thisDir() & "/../ellipse"
+let ellipseSource = ellipseRoot & "/src"
+if dirExists(ellipseSource):
+  when withDir(thisDir(), system.fileExists("../ellipse/nimble.paths")):
+    include "../ellipse/nimble.paths"
+  let localNifkit = ellipseRoot & "/../nifkit/src"
+  if dirExists(localNifkit):
+    switch("path", localNifkit)
+  let localNiftree = ellipseRoot & "/../niftree/src"
+  if dirExists(localNiftree):
+    switch("path", localNiftree)
+  else:
+    switch("path", ellipseRoot & "/third_party/niftree/src")
+  let localPlugnim = ellipseRoot & "/../plugnim/src"
+  if dirExists(localPlugnim):
+    switch("path", localPlugnim)
+  # Add this last so Nim searches it ahead of dependency paths.
+  switch("path", ellipseSource)
+"""
 
 proc nimReadmeSource*(name: string): string =
   result = """# __NAME__
@@ -155,9 +196,21 @@ nimble run
 ## Build
 
 ```sh
-nim c -d:release -o:bin/__NAME__ main.nim
+nim c -d:release -o:bin/__NAME__ src/__MODULE__.nim
+./bin/__NAME__
+```
+
+## Hotload
+
+Watch the sources and open the app in the streaming dumb client; saving a
+file rebuilds it and reloads it in place (needs the sibling ../ellipse
+checkout for the dumb client sources):
+
+```sh
+nimble hotload
 ```
 """
+  result = result.replace("__MODULE__", moduleNameFor(name))
   result = result.renderTemplate(name)
 
 proc owlReadmeSource*(name: string): string =
@@ -178,7 +231,8 @@ nimble owlInstall
 Then run the project with the owl binary:
 
 ```sh
-owl -r main.owl
+owl -r src/__MODULE__.owl
 ```
 """
+  result = result.replace("__MODULE__", moduleNameFor(name))
   result = result.renderTemplate(name)

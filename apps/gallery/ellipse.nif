@@ -1,0 +1,6 @@
+(nifkit\2Ddata 2
+  (object "ProjectManifest"
+    (field "name" "gallery")
+    (field "kind" "nim")
+    (field "entry" "src/gallery.nim")
+    (field "binDir" "bin")))

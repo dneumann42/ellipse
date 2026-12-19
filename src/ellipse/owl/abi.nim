@@ -1,4 +1,4 @@
-## C ABI for embedding Ellipse in Owl (contract: include/ellipse_owl.h).
+## C ABI for embedding Ellipse in Owl (contract: third_party/ellipse_owl.h).
 ## No C->Owl callbacks; crossings are scalars/strings/handles only, node
 ## handles valid until present. Regen header + ellipseRaw.owl: nimble owlGen.
 

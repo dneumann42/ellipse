@@ -148,8 +148,10 @@ proc drainBuildPipe(s: HotloadSupervisor) =
 proc startBuild(s: HotloadSupervisor) =
   stderr.writeLine("hotload: building " & s.mainFile)
   s.liveOutput.setLen(0)
+  # Incremental compilation keeps rebuilds on save fast: unchanged
+  # modules are reused from the nimcache instead of recompiled.
   s.buildProc = startProcess("nim",
-    args = ["c", "-o:" & s.nextBinaryPath, s.mainFile],
+    args = ["c", "--incremental:on", "-o:" & s.nextBinaryPath, s.mainFile],
     workingDir = s.projectDir,
     options = {poStdErrToStdOut, poUsePath})
   s.buildFd = cint(s.buildProc.outputHandle())

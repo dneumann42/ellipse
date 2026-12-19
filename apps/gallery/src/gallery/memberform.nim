@@ -1,5 +1,5 @@
 import std/[strutils, strformat]
-import ../ui/widgets
+import ellipse/ui/widgets
 
 const
   roleNames* = ["Engineer", "Designer", "Product manager", "Support", "Contractor"]

@@ -14,20 +14,23 @@ proc forgeProject*(kind: string; templateName: string; name: string;
     return ForgeResult(ok: false, error: problems[0])
   let root = canonicalDir(parent.strip) / trimmedName
   var record = ProjectRecord(path: root, name: trimmedName, kind: kind,
-                             lastOpened: nowEpoch())
+                             lastOpened: nowEpoch(), binDir: defaultBinDir)
   try:
-    createDir(root)
+    createDir(root / "src")
+    createDir(root / defaultBinDir)
+    writeFile(root / defaultBinDir / ".gitkeep", "")
     if kind == "owl":
-      record.entry = "main.owl"
+      record.entry = "src/" & moduleNameFor(trimmedName) & ".owl"
       let source = if templateName == "blank": owlBlankMain else: owlCounterMain
-      writeFile(root / "main.owl", renderTemplate(source, trimmedName))
+      writeFile(root / record.entry, renderTemplate(source, trimmedName))
       writeFile(root / "README.md", owlReadmeSource(trimmedName))
     else:
       record.kind = "nim"
-      record.entry = "main.nim"
+      record.entry = "src/" & moduleNameFor(trimmedName) & ".nim"
       let source = if templateName == "blank": nimBlankMain else: nimCounterMain
-      writeFile(root / "main.nim", renderTemplate(source, trimmedName))
+      writeFile(root / record.entry, renderTemplate(source, trimmedName))
       writeFile(root / trimmedName & ".nimble", nimbleSource(trimmedName))
+      writeFile(root / "config.nims", nimConfigSource())
       writeFile(root / "README.md", nimReadmeSource(trimmedName))
     writeFile(root / manifestFileName, manifestText(record))
   except IOError as error:
