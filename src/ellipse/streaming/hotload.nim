@@ -13,6 +13,7 @@ type
     socketPath*: string
     sizeSpec*: string
     serverDataDir*: string
+    editorPreview*: bool
     binaryPath*: string
     nextBinaryPath*: string
     state*: HotloadState
@@ -164,8 +165,11 @@ proc startBuild(s: HotloadSupervisor) =
   s.liveOutput.setLen(0)
   # Incremental compilation keeps rebuilds on save fast: unchanged
   # modules are reused from the nimcache instead of recompiled.
-  s.buildProc = startProcess("nim",
-    args = ["c", "--incremental:on", "-o:" & s.nextBinaryPath, s.mainFile],
+  var args = @["c", "--incremental:on", "-o:" & s.nextBinaryPath]
+  if s.editorPreview:
+    args.add "-d:ellipseEditorPreview"
+  args.add s.mainFile
+  s.buildProc = startProcess("nim", args = args,
     workingDir = s.projectDir,
     options = {poStdErrToStdOut, poUsePath})
   s.buildFd = cint(s.buildProc.outputHandle())
@@ -290,7 +294,7 @@ proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
     if exited or nowTicks - s.restartAtTicks >= 2_000_000_000:
       if not exited:
         stderr.writeLine("hotload: graceful restart timed out, killing server")
-        s.killServer()
+      s.killServer()
       s.restartWait = false
       moveFile(s.nextBinaryPath, s.binaryPath)
       s.startServer()

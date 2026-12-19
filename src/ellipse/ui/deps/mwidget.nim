@@ -713,8 +713,8 @@ macro widget*(head: untyped, body: untyped): untyped =
   var idIdent = ""
   for p in params:
     if p.name == "id" and (p.injected == "WidgetId" or
-        (p.typ != nil and p.typ.kind == nnkIdent and
-         p.typ.strVal == "WidgetId")):
+        (p.typ != nil and (p.typ.eqIdent("WidgetId") or
+         (p.hasDefault and p.typ.kind == nnkCall and p.typ[0].eqIdent("WidgetId"))))):
       idIdent = "id"
 
   if interactive:
@@ -841,6 +841,10 @@ macro widget*(head: untyped, body: untyped): untyped =
           newStmtList(last.copyNimTree()))
         wrapped.copyLineInfo(last)
         sections.rest[lastIdx] = wrapped
+      when defined(ellipseEditorPreview):
+        if container:
+          sections.rest[lastIdx] = newCall(newIdent("markPreviewContainer"),
+            sections.rest[lastIdx])
     var implBody = newStmtList()
     if focusable:
       implBody.add newCall(newIdent("registerFocus"), newIdent("id"),

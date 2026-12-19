@@ -1048,9 +1048,9 @@ proc abortSolo*(rt: var Runtime; entry: RegionEntry) =
 
 proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
   template region: untyped = rt.regions[slot]
-  var placed: seq[PlacedBox[WidgetId]]
+  var placement: LayoutPlacement[WidgetId]
   if slot == RootSlot:
-    region.memo.rootInto(region.content, bounds, placed)
+    placement = region.memo.rootInto(region.content, bounds)
   else:
     if not region.measured or
         (rt.remeasure and region.measuredAt != rt.frame):
@@ -1062,9 +1062,12 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
       let reserve = if region.filling and region.barShown: 13'f32 else: 0'f32
       let area = rect(bounds.x, bounds.y - shown,
         max(0'f32, bounds.w - reserve), max(region.size.height, bounds.h))
-      region.memo.placeInto(region.content, area, placed)
+      placement = region.memo.placeInto(region.content, area)
     else:
-      region.memo.placeInto(region.content, bounds, placed)
+      placement = region.memo.placeInto(region.content, bounds)
+  when defined(ellipseEditorPreview):
+    region.containers = move(placement.containers)
+  let placed = move(placement.boxes)
   for i, box in placed:
     if box.id == WidgetId():
       raise newException(ValueError, "declare boxes with a layout state or explicit ID")
@@ -1099,6 +1102,20 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
   region.relayout = false
   inc rt.stats.relayouts
   moved
+
+when defined(ellipseEditorPreview):
+  proc previewContainersAt*(rt: Runtime; point: Vec2): seq[Rect] =
+    for region in rt.regions:
+      if not region.live or not region.placed or
+          rt.layout.occluded(region.anchor, point.x, point.y):
+        continue
+      for bounds in region.containers:
+        let visible = if region.clipped: intersect(bounds, region.clip) else: bounds
+        if visible.w > 1 and visible.h > 1 and
+            point.x >= visible.x and point.x < visible.x + visible.w and
+            point.y >= visible.y and point.y < visible.y + visible.h and
+            visible notin result:
+          result.add visible
 
 proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect)
 
@@ -1171,6 +1188,10 @@ proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect) =
     region.redraw = true
     if slot notin rt.redraws: rt.redraws.add slot
   if region.boxContent and slot != RootSlot:
+    when defined(ellipseEditorPreview):
+      region.containers.setLen(0)
+      if region.content.isPreviewContainer:
+        region.containers.add bounds
     if rt.needsPlaced(slot, bounds):
       let moved = not region.placed or region.bounds != bounds
       region.bounds = bounds

@@ -71,16 +71,16 @@ widget FinderItem(st: var EditorUiState, itemName: string,
       fill(fillInk, 6)
       textPaint(itemName & badge, 14, ink)
   if editable:
-    row([cell, editBtn], gap = 4'px)
+    Row([cell, editBtn], gap = 4'px)
   else:
-    row([cell], gap = 0'px)
+    Row([cell], gap = 0'px)
 
 widget FinderFilters(st: var EditorUiState) -> WidgetNode {.Region.}:
   ## pinned above the scroll area: always visible while scrolling
   watches st.gallerySearch
   let searchF = st.gallerySearch.bound(v):
     TextField(widgetId("uisnap/gsearch"), v, "search widgets", width = 200)
-  row([searchF.withSizing(grow = 1, shrink = 1,
+  Row([searchF.withSizing(grow = 1, shrink = 1,
     limits = SizeLimits(min: px(0)))], gap = 0'px)
 
 widget FinderList(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
@@ -94,12 +94,12 @@ widget FinderList(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Reg
     for item in group.items:
       nodes.add FinderItem(widgetId("uisnap/pal/" & item.name), st,
         item.name, item.badge, editable = item.origin == "project")
-  column(nodes, gap = 2'px,
+  Column(nodes, gap = 2'px,
     padding = Insets(left: 0'px, top: 0'px, right: 0'px, bottom: 6'px),
     overflowY = OvAuto).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
 
 widget WidgetFinder(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   ## column layout: filters on top, scroll area growing to fill the
   ## rest of the dock panel
-  column([FinderFilters(st), FinderList(m, st)], gap = 4'px,
+  Column([FinderFilters(st), FinderList(m, st)], gap = 4'px,
     padding = 6'px).withSizing(grow = 1, limits = SizeLimits(min: px(0)))

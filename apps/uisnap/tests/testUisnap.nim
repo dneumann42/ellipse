@@ -142,17 +142,7 @@ suite "uisnap edited-top rendering":
     ## kept showing the placeholder build after drag-insert
     var m = initEditorModel()
     var st = initEditorUiState()
-    let genViews = """
-widget BaseContainer(id: WidgetId,
-                     children: openArray[WidgetNode]) -> WidgetNode {.category = "project", Container, Region.}:
-  currentUi().gui.build:
-    column(children, gap = 8'px, padding = 20'px)
-
-widget RootView(appState: var AppState) -> WidgetNode {.category = "project", Region.}:
-  BaseContainer(widgetId("uisnap/0-base")):
-    Label("New project - drag widgets onto me", size = 18, height = 28)
-"""
-    openSource(m, st, genViews, "views.nim")
+    openSource(m, st, viewsSource, "views.nim")
     check m.errors.len == 0
     selectPath(m, st, @[0])
     insertChild(m, st, "Button")

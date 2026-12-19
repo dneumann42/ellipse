@@ -4,7 +4,7 @@ import ellipse/ui/widgets
 import ellipse/platform/video
 import ellipse/platform/fdwatch
 import ellipse/uisnap/uisnap
-import uisnap/model/[types, editor]
+import uisnap/model/[types, editor, selection]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession]
 import ellipse/streaming/client
@@ -51,7 +51,8 @@ proc idleFrame(h: var Harness) =
   h.frame(WidgetInput(pointer: h.pointer))
 
 proc waitForPreview(h: var Harness; previousPid = 0;
-                    previousConnection = 0'i64; previousFrame = 0'u32): bool =
+                    previousConnection = 0'i64; previousFrame = 0'u32;
+                    matches: proc(): bool = nil): bool =
   # Exercise redraws from runtime deadlines and file-descriptor wakes
   # without injecting pointer, resize, or other window events.
   h.ui.gui.runtime.clock.source = proc(): int64 = getMonoTime().ticks
@@ -62,7 +63,8 @@ proc waitForPreview(h: var Harness; previousPid = 0;
         h.rt.session.frameSeq() > previousFrame and
         h.rt.supervisor.serverRunning() and
         h.rt.supervisor.server.processID() != previousPid and
-        h.ui.gui.widgetBounds(widgetId(canvasKey & "/content")).isSome:
+        h.ui.gui.widgetBounds(widgetId(canvasKey & "/content")).isSome and
+        (matches == nil or matches()):
       return true
     let due = min(deadline, h.ui.gui.nextWake().get(deadline))
     let timeout = if h.ui.gui.frameWanted(): 0
@@ -549,26 +551,65 @@ suite "uisnap render":
     let firstPid = h.rt.supervisor.server.processID()
     let firstConnection = h.rt.lastReconnectTicks
     let firstFrame = session.frameSeq()
-    h.click("uisnap/pal/BaseContainer")
+    h.st.gallerySearch := "row"
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/pal/Row")
     check h.m.selectedPath.value == @[0, 1]
     doAssert h.waitForPreview(firstPid, firstConnection, firstFrame), h.rt.supervisor.output
     check h.rt.session == session
     check h.rt.session.frameSeq() > firstFrame
     let appDir = parent / "dialogapp"
     let viewsPath = appDir / "src/dialogapp/views.nim"
-    check "uisnap/1-basecontainer" in readFile(viewsPath)
+    check "uisnap/1-row" in readFile(viewsPath)
 
     let secondPid = h.rt.supervisor.server.processID()
     let secondConnection = h.rt.lastReconnectTicks
     let secondFrame = session.frameSeq()
-    let secondImage = hash(session.canvasPixels())
-    h.click("uisnap/pal/Button")
+    h.st.gallerySearch := "column"
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/pal/Column")
     check h.m.selectedPath.value == @[0, 1, 0]
-    check "Button" in readFile(viewsPath)
+    check "uisnap/2-column" in readFile(viewsPath)
     doAssert h.waitForPreview(secondPid, secondConnection, secondFrame), h.rt.supervisor.output
+
+    # Leave the empty Column unselected. Its right edge is inside the Row,
+    # so an outline there must belong to the Column itself.
+    proc edgeIsClear(): bool =
+      let pixels = session.canvasPixels()
+      let edge = (67 * session.canvasW + 43) * 4
+      let background = (67 * session.canvasW + 45) * 4
+      pixels[edge .. edge + 3] == pixels[background .. background + 3]
+    var beforeFrame = session.frameSeq()
+    selectPath(h.m, h.st, @[0])
+    sendMapAndSelection(h.rt, h.m)
+    doAssert h.waitForPreview(previousFrame = beforeFrame, matches = edgeIsClear)
+    beforeFrame = session.frameSeq()
+    h.pointer = h.ui.gui.widgetBounds(widgetId(canvasKey)).get.xy + vec2(31, 67)
+    h.idleFrame()
+    doAssert h.waitForPreview(previousFrame = beforeFrame,
+      matches = proc(): bool = not edgeIsClear())
+    beforeFrame = session.frameSeq()
+    h.pointer = h.center("uisnap/pal/Column")
+    h.idleFrame()
+    doAssert h.waitForPreview(previousFrame = beforeFrame, matches = edgeIsClear)
+
+    selectPath(h.m, h.st, @[0, 1, 0])
+    let thirdPid = h.rt.supervisor.server.processID()
+    let thirdConnection = h.rt.lastReconnectTicks
+    let thirdFrame = session.frameSeq()
+    let thirdImage = hash(session.canvasPixels())
+    h.st.gallerySearch := "button"
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/pal/Button")
+    check h.m.selectedPath.value == @[0, 1, 0, 0]
+    check "Button" in readFile(viewsPath)
+    doAssert h.waitForPreview(thirdPid, thirdConnection, thirdFrame), h.rt.supervisor.output
     check h.rt.session == session
-    check h.rt.session.frameSeq() > secondFrame
-    check hash(session.canvasPixels()) != secondImage
+    check h.rt.session.frameSeq() > thirdFrame
+    check hash(session.canvasPixels()) != thirdImage
     ## reopen and cancel via the footer button
     h.click("uisnap/newproj")
     h.settle()

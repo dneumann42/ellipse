@@ -360,6 +360,8 @@ type
     grow: float32
     shrink: float32 = 1
     limits: SizeLimits
+    when defined(ellipseEditorPreview):
+      previewContainer: bool
     case isBox: bool
     of true:
       id: WidgetId
@@ -374,8 +376,25 @@ type
     widget*: Widget
     bounds*: Rect
 
+  LayoutPlacement*[Widget] = object
+    boxes*: seq[PlacedBox[Widget]]
+    when defined(ellipseEditorPreview):
+      containers*: seq[Rect]
+
 func isEmpty*[Widget](node: LayoutNode[Widget]): bool =
+  when defined(ellipseEditorPreview):
+    if node.previewContainer: return false
   not node.isBox and node.children.len == 0
+
+when defined(ellipseEditorPreview):
+  const previewEmptySize = 24'f32
+
+  func markPreviewContainer*[Widget](node: sink LayoutNode[Widget]): LayoutNode[Widget] =
+    result = node
+    result.previewContainer = true
+
+  func isPreviewContainer*[Widget](node: LayoutNode[Widget]): bool =
+    node.previewContainer
 
 func box*[Widget](widget: sink Widget; width = px(0);
                   height = px(0); id = WidgetId()): LayoutNode[Widget] =
@@ -399,10 +418,12 @@ func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
   width.amount.checkSize("row width")
   height.amount.checkSize("row height")
   let resolved = resolveOverflow(overflow, overflowX, overflowY)
-  LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
+  result = LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
     direction: RowDirection, gap: gap, padding: padding, justify: justify,
     align: align, width: width, height: height,
     overflowX: resolved.x, overflowY: resolved.y))
+  when defined(ellipseEditorPreview):
+    result.previewContainer = true
 
 func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                      padding = Insets(); justify = JustifyStart;
@@ -414,10 +435,12 @@ func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
   width.amount.checkSize("column width")
   height.amount.checkSize("column height")
   let resolved = resolveOverflow(overflow, overflowX, overflowY)
-  LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
+  result = LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
     direction: ColumnDirection, gap: gap, padding: padding, justify: justify,
     align: align, width: width, height: height,
     overflowX: resolved.x, overflowY: resolved.y))
+  when defined(ellipseEditorPreview):
+    result.previewContainer = true
 
 func withSizing*[Widget](node: sink LayoutNode[Widget]; grow = 0'f32;
                          shrink = 1'f32; limits = SizeLimits()): LayoutNode[Widget] =
@@ -589,7 +612,11 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
                      metrics: LayoutMetrics):
     MeasuredLayout =
   if node.isBox:
-    let (width, height) = pixelSize(node.width, node.height, metrics)
+    var (width, height) = pixelSize(node.width, node.height, metrics)
+    when defined(ellipseEditorPreview):
+      if node.previewContainer:
+        if width == 0: width = previewEmptySize
+        if height == 0: height = previewEmptySize
     if previous != nil and previous.isBox and
         previous.width == width and previous.height == height:
       return previous
@@ -659,8 +686,12 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
   for item in items:
     main += clamp(item.basis, item.minSize, item.maxSize)
     cross = max(cross, item.crossSize)
-  let intrinsicWidth = (if horizontal: main else: cross) + style.left + style.right
-  let intrinsicHeight = (if horizontal: cross else: main) + style.top + style.bottom
+  var intrinsicWidth = (if horizontal: main else: cross) + style.left + style.right
+  var intrinsicHeight = (if horizontal: cross else: main) + style.top + style.bottom
+  when defined(ellipseEditorPreview):
+    if node.previewContainer and node.children.len == 0:
+      intrinsicWidth = max(intrinsicWidth, previewEmptySize)
+      intrinsicHeight = max(intrinsicHeight, previewEmptySize)
   result = MeasuredLayout(style: style, items: items, children: children,
     width: intrinsicWidth, height: intrinsicHeight,
     intrinsicWidth: intrinsicWidth, intrinsicHeight: intrinsicHeight)
@@ -673,15 +704,18 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
     result.rectangles = previous.rectangles
 
 proc place[Widget](node: LayoutNode[Widget]; measured: MeasuredLayout;
-                   bounds: Rect; boxes: var seq[PlacedBox[Widget]]) =
+                   bounds: Rect; placement: var LayoutPlacement[Widget]) =
+  when defined(ellipseEditorPreview):
+    if node.previewContainer:
+      placement.containers.add bounds
   if node.isBox:
-    boxes.add PlacedBox[Widget](id: node.id, widget: node.widget, bounds: bounds)
+    placement.boxes.add PlacedBox[Widget](id: node.id, widget: node.widget, bounds: bounds)
   else:
     if measured.solvedBounds != some(bounds):
       measured.rectangles = solveLine(bounds, measured.items, measured.style)
       measured.solvedBounds = some(bounds)
     for i, rectangle in measured.rectangles:
-      place(node.children[i], measured.children[i], rectangle, boxes)
+      place(node.children[i], measured.children[i], rectangle, placement)
 
 func rootBounds[Widget](node: LayoutNode[Widget]; measured: MeasuredLayout;
                         bounds: Rect): Rect =
@@ -1155,14 +1189,14 @@ proc placeLayers[Widget](state: var LayoutState; specs: openArray[LayerSpec[Widg
         presentation: spec.presentation, nativeTitle: spec.nativeTitle,
         modal: spec.modal, passThrough: spec.passThrough,
         parentPosition: vec2(parentPanel.x, parentPanel.y), surface: anchorSurface)
-    var boxes: seq[PlacedBox[Widget]]
+    var placement: LayoutPlacement[Widget]
     if not spec.node.isEmpty:
-      place(spec.node, measured, panel, boxes)
+      place(spec.node, measured, panel, placement)
     let layer = state.layers.len + 1
     let hit = if spec.modal: viewport
               elif spec.passThrough: rect(panel.x, panel.y, 0, 0)
               else: panel
-    for box in boxes:
+    for box in placement.boxes:
       if box.id == WidgetId():
         raise newException(ValueError, "declare boxes with a layout state or explicit ID")
       if state.resolved.hasKey(box.id):
@@ -1251,10 +1285,10 @@ proc resolve*[Widget](state: var LayoutState; node: LayoutNode[Widget];
   fontSize.checkSize("font size")
   let metrics = LayoutMetrics(viewport: bounds, fontSize: fontSize)
   let measured = measure(node, state.measured, metrics)
-  var boxes: seq[PlacedBox[Widget]]
-  place(node, measured, rootBounds(node, measured, bounds), boxes)
+  var placement: LayoutPlacement[Widget]
+  place(node, measured, rootBounds(node, measured, bounds), placement)
   var resolved: Table[WidgetId, Rect]
-  for box in boxes:
+  for box in placement.boxes:
     if box.id == WidgetId():
       raise newException(ValueError, "declare boxes with a layout state or explicit ID")
     if resolved.hasKey(box.id):
@@ -1296,7 +1330,9 @@ proc layout*[Widget](node: LayoutNode[Widget]; bounds: Rect;
   fontSize.checkSize("font size")
   let metrics = LayoutMetrics(viewport: bounds, fontSize: fontSize)
   let measured = measure(node, nil, metrics)
-  place(node, measured, rootBounds(node, measured, bounds), result)
+  var placement: LayoutPlacement[Widget]
+  place(node, measured, rootBounds(node, measured, bounds), placement)
+  move(placement.boxes)
 
 type
   LayoutMemo* = object
@@ -1367,19 +1403,27 @@ proc measureInto*[Widget](memo: var LayoutMemo; node: LayoutNode[Widget];
     LayoutMetrics(viewport: viewport, fontSize: fontSize))
   (width: memo.measured.width, height: memo.measured.height)
 
-proc placeInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect;
-                        boxes: var seq[PlacedBox[Widget]]) =
+proc placeInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect):
+                        LayoutPlacement[Widget] =
   if memo.measured == nil:
     raise newException(ValueError, "measure a layout before placing it")
   checkBounds(bounds)
-  place(node, memo.measured, bounds, boxes)
+  place(node, memo.measured, bounds, result)
+
+proc rootInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect):
+                       LayoutPlacement[Widget] =
+  if memo.measured == nil:
+    raise newException(ValueError, "measure a layout before placing it")
+  checkBounds(bounds)
+  place(node, memo.measured, rootBounds(node, memo.measured, bounds), result)
+
+proc placeInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect;
+                        boxes: var seq[PlacedBox[Widget]]) =
+  boxes.add memo.placeInto(node, bounds).boxes
 
 proc rootInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect;
                        boxes: var seq[PlacedBox[Widget]]) =
-  if memo.measured == nil:
-    raise newException(ValueError, "measure a layout before placing it")
-  checkBounds(bounds)
-  place(node, memo.measured, rootBounds(node, memo.measured, bounds), boxes)
+  boxes.add memo.rootInto(node, bounds).boxes
 
 func replacePlaceholder*[Widget](node: var LayoutNode[Widget]; id: WidgetId;
                                  replacement: LayoutNode[Widget]): bool =

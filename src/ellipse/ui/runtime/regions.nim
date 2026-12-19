@@ -51,6 +51,8 @@ type
     floating*: bool
     bounds*: Rect
     boxes*: seq[tuple[id: WidgetId, bounds: Rect]]
+    when defined(ellipseEditorPreview):
+      containers*: seq[Rect]
     focus*: seq[FocusStop]
     layers*: seq[RegionLayer]
     segment*: DrawQueue

@@ -3,23 +3,45 @@ import ellipse/applications
 import ellipse/streaming/serverPlugin
 import ellipse/ui/widgets
 
+when defined(posix):
+  import std/posix
+  import ellipse/platform/fdwatch
+  var wakePipe: array[2, cint]
+  var sawFdWake: bool
+
 let probe = widgetId("phase-probe")
 var updates, builds, draws, presents: int
 var lastBuildUpdate: int
 var sawIdle, stoppedOnActiveFrame: bool
 
 plugin UiPhases:
+  proc load(ui: var WidgetUi) =
+    when defined(posix):
+      doAssert posix.pipe(wakePipe) == 0
+      let target = ui
+      doAssert watchFd(wakePipe[0], proc() =
+        var signal: byte
+        doAssert posix.read(wakePipe[0], addr signal, 1) == 1
+        sawFdWake = true
+        target.gui.requestFrame())
+
   proc update(app: var Application, ui: var WidgetUi) =
     inc updates
-    doAssert updates <= 20, "the widget loop did not become idle"
+    doAssert updates <= 20, "the widget loop did not finish its idle and wake sequence"
     if sawIdle:
+      when defined(posix):
+        if not sawFdWake: return
       doAssert ui.gui.widgetFrameOpen()
       stoppedOnActiveFrame = true
       app.stop()
     elif not ui.gui.widgetFrameOpen():
       doAssert presents > 0 and builds == presents
       sawIdle = true
-      ui.gui.requestFrame()
+      when defined(posix):
+        var signal = 1'u8
+        doAssert posix.write(wakePipe[1], addr signal, 1) == 1
+      else:
+        ui.gui.requestFrame()
 
   proc buildUi(ui: var WidgetUi, root: var WidgetNode) =
     doAssert not sawIdle
@@ -50,6 +72,11 @@ plugin UiPhases:
     inc presents
 
   proc unload() =
+    when defined(posix):
+      unwatchFd(wakePipe[0])
+      discard posix.close(wakePipe[0])
+      discard posix.close(wakePipe[1])
+      doAssert sawFdWake
     doAssert sawIdle and stoppedOnActiveFrame
     doAssert builds == draws and draws == presents
 

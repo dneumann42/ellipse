@@ -55,7 +55,7 @@ widget ProjectDialog(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
       event Pressed:
         browseSaveHit = true
     body.add Labeled("New project folder",
-      row([pathF.withSizing(grow = 1, shrink = 1,
+      Row([pathF.withSizing(grow = 1, shrink = 1,
         limits = SizeLimits(min: px(0))), browseBtn], gap = 6'px))
     if m.status.startsWith("save failed:"):
       body.add Label(m.status, size = 13, muted = true, height = 20)
@@ -68,10 +68,10 @@ widget ProjectDialog(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
       event Pressed:
         browseNewHit = true
     body.add Labeled("Project name",
-      row([nameF.withSizing(grow = 1, shrink = 1,
+      Row([nameF.withSizing(grow = 1, shrink = 1,
         limits = SizeLimits(min: px(0)))], gap = 0'px))
     body.add Labeled("Parent folder (optional)",
-      row([parentF.withSizing(grow = 1, shrink = 1,
+      Row([parentF.withSizing(grow = 1, shrink = 1,
         limits = SizeLimits(min: px(0))), browseBtn], gap = 6'px))
     let name = st.newName.value.strip()
     let parent = st.newParent.value.strip()
@@ -90,7 +90,7 @@ widget ProjectDialog(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
       event Pressed:
         browseOpenHit = true
     body.add Labeled("Project folder",
-      row([pathF.withSizing(grow = 1, shrink = 1,
+      Row([pathF.withSizing(grow = 1, shrink = 1,
         limits = SizeLimits(min: px(0))), browseBtn], gap = 6'px))
     let path = st.newParent.value.strip()
     if path.len > 0:

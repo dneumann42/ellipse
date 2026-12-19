@@ -27,3 +27,6 @@ task test, "Headless editor-glue test (open/edit/save via state ops)":
 
 task renderTest, "Offscreen paint + palette-click proof (writes /tmp/opencode/uisnap.rgba)":
   exec "nim c -r --hints:off -o:bin/testUisnapRender tests/testUisnapRender.nim"
+
+task hotload, "Watch sources, rebuild the headless anima on save, keep the dumb client open":
+  exec "mkdir -p bin && nim c --incremental:on -d:release -o:bin/streamClient ../../src/ellipse/streaming/dumbClient.nim && bin/streamClient --hotload . --main src/uisnap.nim --socket bin/.hotload.sock --size 640x420@1"

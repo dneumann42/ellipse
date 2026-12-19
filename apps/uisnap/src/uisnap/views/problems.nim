@@ -31,5 +31,5 @@ widget ProblemsPane(m: var EditorModel, rt: HotloadRuntime) -> WidgetNode {.Regi
       nodes.add Label("floated: " & paneId & " - " & $stt.placement &
         (if stt.detail.len > 0: " - " & stt.detail else: ""),
         size = 12, muted = true, height = 18)
-  column(nodes, gap = 2'px, padding = 6'px,
+  Column(nodes, gap = 2'px, padding = 6'px,
     overflowY = OvAuto).withSizing(grow = 1, limits = SizeLimits(min: px(0)))

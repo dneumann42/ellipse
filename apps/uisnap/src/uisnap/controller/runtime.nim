@@ -74,6 +74,7 @@ proc startRuntime*(rt: var HotloadRuntime; root, entryRel: string) =
   let sup = newHotloadSupervisor(root, entryRel,
     root / "bin" / ".hotload.sock", "1280x720@1")
   sup.keepServerOnFailure = true
+  sup.editorPreview = true
   if rt.previewBuild.len > 0:
     sup.binaryPath = rt.previewBuild / extractFilename(sup.binaryPath)
     sup.nextBinaryPath = sup.binaryPath & ".next"

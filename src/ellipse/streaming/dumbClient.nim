@@ -5,6 +5,7 @@ import ../applications
 import ../ui/widgets
 import ./client
 import ./hotload
+import ./protocol
 import ./remoteView
 
 type ClientMode = enum
@@ -180,6 +181,7 @@ plugin DumbClient:
     if clientMode == cmHotload:
       supervisor = newHotloadSupervisor(dumbProjectDir, dumbMainFile,
         dumbSocketPath, dumbSizeSpec)
+      dumbSocketPath = supervisor.socketPath
       supervisor.start()
     else:
       dumbSession = newRemoteSession(dumbSocketPath)
@@ -195,25 +197,38 @@ plugin DumbClient:
       supervisor.pollTick(now)
       if supervisor.building:
         buildLogVisibleUntilTicks = now + 2_500_000_000
-      if supervisor.state == hsRunning and dumbSession == nil:
-        try:
-          dumbSession = newRemoteSession(dumbSocketPath)
-          registerRemoteSession(widgetId("remote"), dumbSession)
-        except CatchableError:
-          dumbSession = nil
       if dumbSession != nil:
         dumbSession.poll(artist)
         if dumbSession.frameSeq() != lastFrameCounter:
           lastFrameCounter = dumbSession.frameSeq()
           ui.gui.requestFrame()
-        if dumbSession.closed and supervisor.serverRunning() and
-            now - lastReconnectTicks >= 250_000_000:
-          lastReconnectTicks = now
-          if dumbSession.tryReconnect():
-            registerRemoteSession(widgetId("remote"), dumbSession)
-      if supervisor.needsPoll() or (supervisor.state == hsRunning and
-          (dumbSession == nil or dumbSession.closed) and supervisor.serverRunning()):
-        ui.gui.wakeIn(initDuration(milliseconds = 100))
+      let running = supervisor.serverRunning()
+      let waitingForConnection = running and (dumbSession == nil or dumbSession.closed)
+      if waitingForConnection and now - lastReconnectTicks >= 250_000_000:
+        lastReconnectTicks = now
+        var connected: bool
+        if dumbSession == nil:
+          try:
+            dumbSession = newRemoteSession(dumbSocketPath)
+            connected = true
+          except CatchableError:
+            discard
+        else:
+          connected = dumbSession.tryReconnect()
+        if connected:
+          registerRemoteSession(widgetId("remote"), dumbSession)
+          ui.gui.invalidate(widgetId("remote"))
+          ui.gui.requestFrame()
+      if dumbSession != nil and not dumbSession.closed:
+        supervisor.onBeforeRestart = proc() =
+          dumbSession.sendEditorCmd(EditorCmdMsg(kind: ecReloadStop))
+      else:
+        supervisor.onBeforeRestart = nil
+      let waitingForFrame = running and dumbSession != nil and
+        not dumbSession.closed and not dumbSession.hasFrame
+      if supervisor.needsPoll() or waitingForConnection or waitingForFrame:
+        # This hook runs before GUI.update advances the frame clock.
+        ui.gui.wakeAt(getMonoTime() + initDuration(milliseconds = 100))
     else:
       if dumbSession == nil: return
       dumbSession.poll(artist)

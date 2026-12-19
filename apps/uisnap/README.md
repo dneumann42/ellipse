@@ -48,6 +48,9 @@ container first (it is selected when a project opens), drop a
 column on it, select that column, then drop Buttons into it.
 If a leaf widget is selected, drops go to its parent container.
 Clicking the canvas selects the widget under the pointer.
+Add **Row** and **Column** from the widget palette to lay out children
+horizontally or vertically. Hover over a container on the canvas to
+see its outline. The preview gives empty containers a small hover area.
 
 ## Projects
 

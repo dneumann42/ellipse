@@ -114,7 +114,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
         ProblemsPane(mp[], rp[])
       center "canvas", "Canvas":
         CanvasPane(mp[], sp[], rp[], artist)
-    rootNode = column([Toolbar(m, rt), dockNode], gap = 0'px).withSizing(
+    rootNode = Column([Toolbar(m, rt), dockNode], gap = 0'px).withSizing(
       grow = 1, limits = SizeLimits(min: px(0)))
     discard ProjectDialog(m, st)
   ## route recorded intents to the model, after the tree is built

@@ -37,7 +37,7 @@ widget Toolbar(m: var EditorModel,
     else:
       "No project open"
   let build = if rt.supervisor != nil: rt.supervisor.statusText() else: ""
-  row([newBtn, resetBtn, saveBtn,
+  Row([newBtn, resetBtn, saveBtn,
        Label(title, size = 14, height = 26).withSizing(
          grow = 1, shrink = 1, limits = SizeLimits(min: px(0))),
        Label(build, size = 13, muted = true, height = 26).withSizing(

@@ -1,6 +1,7 @@
 import std/[monotimes, options, os, times]
 import bumpy
 import ../applications
+import ../platform/fdwatch
 import ../ui/widgets/tooltip
 import ./protocol
 import ./serverHost
@@ -38,6 +39,8 @@ var editorSelected: seq[int]
 var editorHasSelection: bool
 var editorPendingSelect: bool
 var editorPendingX, editorPendingY: float32
+when defined(ellipseEditorPreview):
+  var editorConnected: bool
 
 proc editorMixKey(a, b: uint64): uint64 =
   ## mirrors runtime.mixKey (region identity derivation)
@@ -92,6 +95,8 @@ proc processEditorCmds(app: var Application; ui: var WidgetUi;
   for cmd in host.takeEditorCmds():
     case cmd.kind
     of ecSetMap:
+      when defined(ellipseEditorPreview):
+        editorConnected = true
       editorMap = cmd.map
       editorRects = newSeq[Option[Rect]](editorMap.len)
       editorRectIds = newSeq[WidgetId](editorMap.len)
@@ -142,7 +147,11 @@ plugin StreamHost:
       if wake.isSome:
         let remaining = int((wake.get - getMonoTime().ticks) div 1_000_000)
         waitMs = min(waitMs, max(0, remaining))
+    # The network wait cannot see SDL wakes from a nested stream or file watcher.
+    if hasFdWatches():
+      waitMs = min(waitMs, fdWatchIntervalMs)
     discard presenter.host.waitForWork(waitMs)
+    runReadyFds(discardWakeEvent = true)
     var changed = presenter.drainMessages(artist, ui, uiInput)
     presenter.sendPending(artist)
     if presenter.host.quitRequested():
@@ -167,6 +176,11 @@ plugin StreamHost:
       editorRects[i] = bounds
     if editorPendingSelect:
       resolveEditorSelect(streamPresenter.host)
+    when defined(ellipseEditorPreview):
+      if editorConnected and streamPresenter.focus.pointerInside and
+          streamPresenter.focus.windowFocused:
+        for bounds in ui.gui.runtime.previewContainersAt(streamPresenter.lastPointer):
+          ui.gui.paint(bounds, outline(ui.theme.muted))
     if editorHasSelection:
       for i, entry in editorMap:
         if entry.path == editorSelected and editorRects[i].isSome:

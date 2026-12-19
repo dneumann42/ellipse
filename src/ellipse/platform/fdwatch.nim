@@ -25,7 +25,7 @@ else:
 const
   fdWakeCode* = 0x46445757 ## "FDWW" user-event code for fdwatch wakes
   POLLIN = 1'i16
-  pollIntervalMs = 50
+  fdWatchIntervalMs* = 50
   maxWatchers = 16
 
 var
@@ -52,11 +52,11 @@ proc pollThread() {.thread, gcsafe.} =
   while shStop == nil or shStop[] == 0:
     let count = shCount[]
     if count <= 0:
-      discard cPoll(nil, 0, cint(pollIntervalMs))
+      discard cPoll(nil, 0, cint(fdWatchIntervalMs))
       continue
     for i in 0 ..< count:
       pollFds[i] = PollFd(fd: shFds[i], events: POLLIN, revents: 0)
-    let ready = cPoll(addr pollFds[0], culong(count), cint(pollIntervalMs))
+    let ready = cPoll(addr pollFds[0], culong(count), cint(fdWatchIntervalMs))
     if ready > 0:
       var woke = false
       for i in 0 ..< count:
@@ -106,8 +106,13 @@ proc unwatchFd*(fd: cint) =
     watchers = kept
     syncShared()
 
-proc runReadyFds*() =
+proc hasFdWatches*(): bool = watchers.len > 0
+
+proc runReadyFds*(discardWakeEvent = false) =
   if not watchStarted: return
+  if discardWakeEvent and wakeType != 0:
+    # Headless hosts dispatch directly and have no SDL event consumer.
+    flushEvent(wakeType)
   var ready: seq[FdCallback] = @[]
   withLock watchLock:
     for i, w in watchers:

@@ -16,7 +16,7 @@ widget PropRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusabl
   let kind = st.propRows[index].kind
   if st.propRows[index].isVar or kind == pkSource:
     let value = st.propRows[index].curText
-    return row([Label(rowName, size = 13, height = 24),
+    return Row([Label(rowName, size = 13, height = 24),
       Label(if value.len > 0: value else: "See Source", size = 13, height = 24,
         muted = true).withSizing(grow = 1, shrink = 1, limits = SizeLimits(min: px(0)))],
       gap = 6'px)
@@ -42,7 +42,7 @@ widget PropRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusabl
       fired = true
   if fired and valid:
     emit PropApplyRequested(name: rowName, text: text)
-  row([Label(rowName, size = 13, height = 24),
+  Row([Label(rowName, size = 13, height = 24),
        field.withSizing(grow = 1, shrink = 1,
          limits = SizeLimits(min: px(0))),
        applyBtn], gap = 6'px)
@@ -61,9 +61,9 @@ widget EventRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusab
   if fired:
     emit EventApplyRequested(name: evName,
       text: st.eventRows[index].body.value)
-  column([
+  Column([
     Label("event " & evName, size = 13, height = 20),
-    row([bodyF.withSizing(grow = 1, shrink = 1,
+    Row([bodyF.withSizing(grow = 1, shrink = 1,
       limits = SizeLimits(min: px(0)))], gap = 0'px),
     applyBtn], gap = 4'px)
 
@@ -99,10 +99,10 @@ widget ChildrenTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Re
       emit ChildMoveRequested(path: kidPath, dir: 1)
     if doDel:
       emit ChildDeleteRequested(path: kidPath)
-    nodes.add row([selBtn.withSizing(grow = 1, shrink = 1,
+    nodes.add Row([selBtn.withSizing(grow = 1, shrink = 1,
         limits = SizeLimits(min: px(0))),
       upBtn, downBtn, delBtn], gap = 4'px)
-  column(nodes, gap = 4'px)
+  Column(nodes, gap = 4'px)
 
 widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   emits CallSourceApplyRequested()
@@ -116,7 +116,7 @@ widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regi
     MultilineField(widgetId("uisnap/callsrc"), v, "widget call nim",
       width = 200, rows = 5, maxLines = 12)
   nodes.add Label("Call source", size = 13, height = 20)
-  nodes.add row([callF.withSizing(grow = 1, shrink = 1,
+  nodes.add Row([callF.withSizing(grow = 1, shrink = 1,
     limits = SizeLimits(min: px(0)))], gap = 0'px)
   nodes.add callBtn
   if doCall:
@@ -130,7 +130,7 @@ widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regi
     let defF = st.defSource.bound(v):
       MultilineField(widgetId("uisnap/defsrc"), v, "widget definition nim",
         width = 200, rows = 8, maxLines = 20)
-    nodes.add row([defF.withSizing(grow = 1, shrink = 1,
+    nodes.add Row([defF.withSizing(grow = 1, shrink = 1,
       limits = SizeLimits(min: px(0)))], gap = 0'px)
     nodes.add defBtn
     if doDef:
@@ -149,7 +149,7 @@ widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regi
     nodes.add Label("Standard library definitions are read-only. " &
       "You can still edit every call site in your project.",
       size = 12, muted = true, height = 32)
-  column(nodes, gap = 4'px)
+  Column(nodes, gap = 4'px)
 
 widget InspectorHeader(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   ## pinned above the scroll area: name, origin, breadcrumb, tabs
@@ -171,7 +171,7 @@ widget InspectorHeader(m: var EditorModel, st: var EditorUiState) -> WidgetNode 
   let tabs = st.inspTab.bound(v):
     TabStrip("uisnap/insp", ["Props", "Events", "Children", "Source"], v)
   nodes.add tabs
-  column(nodes, gap = 5'px)
+  Column(nodes, gap = 5'px)
 
 widget InspectorBody(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   ## the scroll area: root is the OvAuto column (filling scroller)
@@ -181,7 +181,7 @@ widget InspectorBody(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
   if m.selectedTop.value < 0 or ci < 0 or ci >= m.flatCalls.len:
     nodes.add Label("Select a widget (canvas click, or insert one).",
       size = 14, muted = true, height = 22)
-    return column(nodes, gap = 6'px,
+    return Column(nodes, gap = 6'px,
       overflowY = OvAuto).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
   case st.inspTab.value
   of 0:
@@ -200,10 +200,10 @@ widget InspectorBody(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
     nodes.add ChildrenTab(m, st)
   else:
     nodes.add SourceTab(m, st)
-  column(nodes, gap = 5'px,
+  Column(nodes, gap = 5'px,
     overflowY = OvAuto).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
 
 widget Inspector(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
-  column([InspectorHeader(m, st), InspectorBody(m, st)],
+  Column([InspectorHeader(m, st), InspectorBody(m, st)],
     gap = 5'px, padding = 8'px).withSizing(
       grow = 1, limits = SizeLimits(min: px(0)))
