@@ -100,7 +100,7 @@ proc processEditorCmds(app: var Application; ui: var WidgetUi;
       editorSelected = cmd.path
       editorHasSelection = cmd.path.len > 0
     of ecSelectAt:
-      ## resolve after the next draw refreshes rects (map may be new)
+      ## Resolve against the widget bounds when preparing the next frame.
       editorPendingSelect = true
       editorPendingX = cmd.x
       editorPendingY = cmd.y
@@ -156,7 +156,7 @@ plugin StreamHost:
       root = WidgetNode()
       ui.beginWidgets(presenter.viewportRect, presenter.viewportRect, uiInput)
 
-  proc draw*(ui: var WidgetUi, root: WidgetNode, artist: Artist2D) {.order: 100.} =
+  proc buildUi*(ui: var WidgetUi) {.order: 100.} =
     if streamPresenter == nil: return
     if editorRects.len != editorMap.len:
       editorRects = newSeq[Option[Rect]](editorMap.len)
@@ -172,4 +172,7 @@ plugin StreamHost:
         if entry.path == editorSelected and editorRects[i].isSome:
           ui.gui.paint(editorRectIds[i], outline(ui.theme.accent))
           break
-    streamPresenter.render(ui, root, artist)
+
+  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: 100.} =
+    if streamPresenter != nil:
+      streamPresenter.paintFrame(ui, artist)

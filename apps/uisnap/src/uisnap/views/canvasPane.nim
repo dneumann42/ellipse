@@ -17,7 +17,7 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
   if rt.session != nil and rt.session.connected and not suppressSelect and
       not st.drag.active:
     let press = pressIn(canvasId)
-    if press.isSome and not pointerUsed:
+    if press.isSome and not pointerUsed and over(canvasId, press.get):
       pointerUsed = true
       st.canvasPressActive = true
       st.canvasPressX = press.get.x
@@ -43,9 +43,11 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
     if st.drag.active:
       currentUi().gui.paint(canvasId, outline(theme.accent))
   else:
+    let message = if rt.supervisor != nil: rt.supervisor.statusText()
+                  elif m.projectEntry.len > 0: "Preview unavailable"
+                  else: "No project open"
     node = currentUi().gui.build:
-      column(gap = 10'px, padding = 20'px):
-        Label("No project open", size = 20, height = 28)
-        Label("Create or open a project, then drag widgets from the gallery onto the canvas.",
-          size = 14, muted = true, height = 22)
+      box(canvasId, id = canvasId, width = containerFraction(1),
+          height = containerFraction(1)):
+        textPaint(message, 20, theme.text)
   node

@@ -12,6 +12,7 @@ type
     mainFile*: string
     socketPath*: string
     sizeSpec*: string
+    serverDataDir*: string
     binaryPath*: string
     nextBinaryPath*: string
     state*: HotloadState
@@ -203,6 +204,8 @@ proc startServer(s: HotloadSupervisor) =
     let eq = pair.find('=')
     if eq > 0:
       envTable[pair[0 ..< eq]] = pair[eq + 1 ..^ 1]
+  if s.serverDataDir.len > 0:
+    envTable["XDG_DATA_HOME"] = s.serverDataDir
   s.server = startProcess(s.binaryPath, workingDir = s.projectDir, env = envTable, options = {poParentStreams})
 
 proc shortSocketPath(path: string): string =
@@ -246,6 +249,9 @@ proc serverRunning*(s: HotloadSupervisor): bool =
 
 proc failed*(s: HotloadSupervisor): bool {.inline.} =
   s.state == hsFailed
+
+func needsPoll*(s: HotloadSupervisor): bool =
+  s.building or s.dirty or s.buildDonePending or s.restartWait
 
 proc statusText*(s: HotloadSupervisor): string =
   case s.state
@@ -324,7 +330,8 @@ proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
           stderr.writeLine("hotload| " & outLines[i])
       if not s.keepServerOnFailure:
         s.killServer()
-  if not s.building and s.dirty and nowTicks - s.dirtyAtTicks >= debounceNs:
+  if not s.building and not s.restartWait and s.dirty and
+      nowTicks - s.dirtyAtTicks >= debounceNs:
     s.dirty = false
     s.startBuild()
 

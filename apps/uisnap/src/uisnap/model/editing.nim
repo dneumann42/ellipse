@@ -1,22 +1,22 @@
 ## document edits: insert/delete/move calls, apply prop/event/source
 ## edits. Every edit validates as Nim first; invalid input leaves the
-## doc untouched. Edits stay in memory until an explicit save.
+## doc untouched. Scratch edits stay in memory until an explicit save.
 
 import std/strutils
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup, inspector, catalog, selection]
+import ./[types, lookup, inspector, catalog, selection, properties]
 
 proc commitDoc*(m: var EditorModel): bool =
   ## sync the working doc into the project file table. In project
-  ## mode edits autosave straight to disk (the hotload supervisor
-  ## rebuilds from the filesystem change - no manual Save needed);
-  ## single-file scratch documents (no project root) stay in memory
-  ## until saveCurrent, like before.
+  ## mode edits autosave and trigger hotload. Scratch edits only
+  ## invalidate the disposable preview.
   if m.files.len > 0 and m.activeFile >= 0 and m.activeFile < m.files.len:
     m.files[m.activeFile].doc = m.doc
   m.dirty = true
   m.mapDirty = true
+  if m.isScratch:
+    m.previewDirty = true
   if m.projectRoot.len > 0:
     try:
       saveDoc(m.doc, m.path.value)
@@ -38,20 +38,21 @@ proc applyPropNamed*(m: var EditorModel; ui: var EditorUiState;
     m.status = "no call selected"
     bump(m)
     return
-  let (ok, errors) = setPropText(el[], propName, propText)
-  if not ok:
-    m.status = "prop rejected: " & errors.join("; ")
-    bump(m)
-    return
-  commitWidget(m.doc, w)
-  if not commitDoc(m):
+  for prop in callProperties(m, el[]):
+    if prop.spec.name != propName:
+      continue
+    let value = propertyValue(prop.kind, propText)
+    if value.tag == "empty":
+      break
+    setProperty(el[], prop, value)
+    commitWidget(m.doc, w)
+    discard commitDoc(m)
+    m.status = "prop " & propName & " applied"
     refreshFlat(m)
     loadCallFields(m, ui)
     bump(m)
     return
-  m.status = "prop " & propName & " applied"
-  refreshFlat(m)
-  loadCallFields(m, ui)
+  m.status = "prop rejected: invalid value for " & propName
   bump(m)
 
 proc applyEventNamed*(m: var EditorModel; ui: var EditorUiState;
@@ -109,6 +110,7 @@ proc defaultTextFor(name, param: string): string =
 
 proc makeInsertElem(m: var EditorModel; name: string): UiElem =
   var args: seq[NifNode]
+  var childFromBracket = false
   let (found, entry) = findWidget(name)
   type PInfo = tuple[name, typ: string, hasDefault, isVar: bool]
   var infos: seq[PInfo]
@@ -142,6 +144,12 @@ proc makeInsertElem(m: var EditorModel; name: string): UiElem =
       args.add floatLitNode(0.0)
     elif typ == "bool":
       args.add boolLitNode(false)
+    elif typ == "openArray[WidgetNode]" and not childFromBracket:
+      args.add NifNode(tag: "bracket")
+      childFromBracket = true
+    elif typ.startsWith("openArray[") and typ.endsWith("]"):
+      let itemType = typ["openArray[".len ..< typ.high]
+      args.add snippetNode("default(seq[" & itemType & "])")
     elif typ.len > 0:
       args.add snippetNode("default(" & typ & ")")
     else:
@@ -149,7 +157,7 @@ proc makeInsertElem(m: var EditorModel; name: string): UiElem =
   var children = @[identNode(name)]
   children.add args
   UiElem(kind: ueCall, nif: NifNode(tag: "call", children: children),
-    callName: name)
+    callName: name, childFromBracket: childFromBracket)
 
 proc effectiveParentPath(m: EditorModel; w: UiWidget): seq[int] =
   let sel = m.selectedPath.value
@@ -350,6 +358,7 @@ proc applyRawTop*(m: var EditorModel; ui: var EditorUiState) =
   m.doc.tops[idx].nif = root.children[0]
   m.doc.tops[idx].dirty = true
   classifyDoc(m.doc)
+  discard commitDoc(m)
   refreshKnown(m)
   m.status = "raw nim applied at top " & $idx
   selectTop(m, ui, idx)

@@ -515,9 +515,12 @@ proc measureRegion(rt: var Runtime; slot: int) =
   region.size = size
   region.placeholder = placeholder
 
+func fillTrack(bounds: Rect): Rect =
+  rect(bounds.x + bounds.w - 9, bounds.y, 9'f32, bounds.h)
+
 proc paintFillBar(artist: Artist2D; bounds: Rect; state: BarState) =
   if state.page <= 0 or bounds.w <= 9 or bounds.h <= 0: return
-  let track = rect(bounds.x + bounds.w - 9, bounds.y, 9'f32, bounds.h)
+  let track = fillTrack(bounds)
   artist.fillRoundedRect(track, 4, state.panel)
   if state.content <= state.page:
     if state.scrollAlways:
@@ -635,12 +638,16 @@ proc noteScroll(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
   let shown: tuple[offset, content, page: float32] =
     (region.scrollSpring.shownOffset, region.size.height, region.bounds.h)
+  if shown == region.scrollShown: return
+  region.scrollShown = shown
   if region.barState != nil:
     region.barState.offset = shown.offset
     region.barState.content = shown.content
     region.barState.page = shown.page
-  if shown == region.scrollShown: return
-  region.scrollShown = shown
+    # The cached draw command reads mutable bar state, so its placement
+    # comparison won't detect a moving thumb.
+    let track = fillTrack(region.bounds)
+    rt.damage.add(if region.clipped: intersect(track, region.clip) else: track)
   for other in 0 ..< rt.regions.len:
     if not rt.regions[other].live or other == rt.current: continue
     for entry in rt.regions[other].interests:
@@ -1320,8 +1327,6 @@ proc placeDrawing(rt: var Runtime; slot: int) =
   rt.refreshSubtree(slot)
   inc rt.stats.replaced
 
-proc fillTrack(bounds: Rect): Rect
-
 proc refreshGrid(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
   var entries: seq[SpatialEntry]
@@ -1553,9 +1558,6 @@ proc routeFocus*(rt: var Runtime; before, after: WidgetId) =
 func inside(bounds: Rect; point: Vec2): bool =
   point.x >= bounds.x and point.x < bounds.x + bounds.w and
     point.y >= bounds.y and point.y < bounds.y + bounds.h
-
-proc fillTrack(bounds: Rect): Rect =
-  rect(bounds.x + bounds.w - 9, bounds.y, 9'f32, bounds.h)
 
 proc routeFillBars(rt: var Runtime; input: RouteInput) =
   rt.cursorHeld = false

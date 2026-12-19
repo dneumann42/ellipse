@@ -275,14 +275,13 @@ proc presentFrame*(h: OwlHost; root: WidgetNode) =
     h.building = false
     return
   let artist = h.app.artist2D
-  if h.ui.messages.len > 0 or h.ui.toasts.len > 0 or h.ui.hasTooltips():
-    discard h.ui.build:
-      PopupLayer()
+  h.ui.buildWidgetPopups()
   h.ensureCanvas()
+  h.ui.gui.resolveOnly(root)
   artist.beginFrame()
   let bg = h.ui.theme.background
   try:
-    discard h.ui.gui.renderDamage(artist, h.canvas, root,
+    discard h.ui.gui.paintResolvedDamage(artist, h.canvas,
       if bg.a >= 1: some(bg) else: none(chroma.Color))
     h.presentCanvas()
     h.ui.drawDebugOverlay(artist, h.viewportRect)

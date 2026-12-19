@@ -2,7 +2,7 @@ import std/[math, monotimes, options, os, times]
 import sdl3
 import plugnim
 import ./applications
-import ./ui/widgets/[context, popups, tooltip, debugOverlay]
+import ./ui/widgets/[context, tooltip, debugOverlay]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
 import ./input/sdlWidgetInput
@@ -125,6 +125,12 @@ proc presentGuiCanvas(artist: Artist2D; ui: var WidgetUi) =
   else:
     artist.draw(guiCanvas, guiViewport())
   ui.drawDebugOverlay(artist, guiViewport())
+
+proc drawGuiOverlayOnly*(ui: var WidgetUi; artist: Artist2D) =
+  if streamMode or not guiOverlayOnly: return
+  artist.beginFrame()
+  presentGuiCanvas(artist, ui)
+  artist.endFrame()
 
 proc roundUpCanvas(v: int): int = ((max(1, v) + 255) div 256) * 256
 
@@ -489,11 +495,7 @@ plugin GUI:
           2 * guiPresentIntervalNs, now + guiPresentIntervalNs)
         inc guiDiagnostics.skippedSincePrint
     guiOverlayOnly = not guiActive and ui.debugOverlayLive and guiCanvas != nil
-    if guiOverlayOnly and not app.stopped:
-      artist.beginFrame()
-      presentGuiCanvas(artist, ui)
-      artist.endFrame()
-    if guiActive:
+    if guiActive and not app.stopped:
       root = WidgetNode()
       let beginStart = getMonoTime().ticks
       ui.beginWidgets(guiViewport(), guiViewport(), effectiveInput)
@@ -501,20 +503,15 @@ plugin GUI:
         guiDiagnostics.afterBeginTicks = getMonoTime().ticks
         guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
 
-  proc draw*(ui: var WidgetUi, root: WidgetNode, artist: Artist2D) {.order: 100.} =
+  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: 100.} =
     if streamMode: return
-    let popups = ui.messages.len > 0 or ui.toasts.len > 0 or ui.hasTooltips()
-    if popups:
-      discard ui.build:
-        PopupLayer()
     let bg = ui.theme.background
     let paintStart = getMonoTime().ticks
-    if guiDiagnostics.enabled(): guiDiagnostics.stageBuildNs = paintStart - guiDiagnostics.afterBeginTicks
     let background = if bg.a >= 1: some(bg) else: none(chroma.Color)
     if guiDirectWindow:
-      discard ui.gui.renderWindow(artist, root, background)
+      discard ui.gui.paintResolvedWindow(artist, background)
     else:
-      discard ui.gui.renderDamage(artist, guiCanvas, root, background)
+      discard ui.gui.paintResolvedDamage(artist, guiCanvas, background)
     if guiDiagnostics.enabled(): guiDiagnostics.stagePaintNs = getMonoTime().ticks - paintStart
     syncCursor(ui)
     discard ui.gui.takePresent()

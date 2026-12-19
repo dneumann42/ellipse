@@ -6,33 +6,41 @@ import std/[hashes, sequtils, strutils]
 import ellipse/ui/widgets
 import ../model/types
 import ../model/selection
+import ../model/properties
 
 widget PropRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusable, Region.}:
   ## Focusable id (call site, by prop name) keys this region by name,
   ## not sibling index - stale regions can't own prop/<name> twice
   emits PropApplyRequested(name: string, text: string)
   let rowName = st.propRows[index].name
-  let rowTyp = st.propRows[index].typ
+  let kind = st.propRows[index].kind
+  if st.propRows[index].isVar or kind == pkSource:
+    let value = st.propRows[index].curText
+    return row([Label(rowName, size = 13, height = 24),
+      Label(if value.len > 0: value else: "See Source", size = 13, height = 24,
+        muted = true).withSizing(grow = 1, shrink = 1, limits = SizeLimits(min: px(0)))],
+      gap = 6'px)
   var fired = false
   var field: WidgetNode
-  if st.propRows[index].isVar:
-    field = currentUi().gui.build:
-      Label("(bound) " & st.propRows[index].curText, size = 13, height = 24)
-  elif rowTyp == "bool":
+  if kind == pkBool:
     field = st.propRows[index].onVal.bound(v):
       Switch(widgetId("uisnap/propbool/" & rowName), rowName, v)
   else:
+    let hint = case kind
+      of pkInt: "Whole number"
+      of pkFloat, pkFloat32: "Number"
+      of pkLength: "Pixels"
+      else: "Text"
     field = st.propRows[index].value.bound(v):
-      TextField(widgetId("uisnap/prop/" & rowName), v,
-        if rowTyp.len > 0: rowTyp else: "nim expr", width = 170)
-  let applyBtn = Button(widgetId("uisnap/propapply/" & rowName), "Apply"):
+      TextField(widgetId("uisnap/prop/" & rowName), v, hint, width = 170)
+  let text = if kind == pkBool: $st.propRows[index].onVal.value
+             else: st.propRows[index].value.value
+  let valid = propertyValue(kind, text).tag != "empty"
+  let applyBtn = Button(widgetId("uisnap/propapply/" & rowName), "Apply",
+    enabled = valid):
     event Pressed:
       fired = true
-  if fired:
-    let text = if rowTyp == "bool":
-        (if st.propRows[index].onVal.value: "true" else: "false")
-      else:
-        st.propRows[index].value.value
+  if fired and valid:
     emit PropApplyRequested(name: rowName, text: text)
   row([Label(rowName, size = 13, height = 24),
        field.withSizing(grow = 1, shrink = 1,

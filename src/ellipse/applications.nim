@@ -3,7 +3,7 @@ import sdl3
 import plugnim
 import nifkit
 
-import ./ui/widgets/context
+import ./ui/widgets/[context, popups]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
 import ./profiles/gameProfiles
@@ -440,6 +440,7 @@ applicationStates:
   var config: ApplicationConfig
 
 template startApplication*(applicationConfig: ApplicationConfig) =
+  mixin ui
   block:
     let ellipseConform = runConformSpritesCommandLine()
     if ellipseConform.handled:
@@ -472,7 +473,17 @@ template startApplication*(applicationConfig: ApplicationConfig) =
       dispatchPluginHook("loadScene")
       discard scenes.handleLoad()
       dispatchPluginHook("update")
-      if guiDiagnostics.enabled(): guiDiagnostics.stampAfterUpdate = getMonoTime().ticks
+      let timing = guiDiagnostics.enabled()
+      if timing: guiDiagnostics.stageBuildNs = 0
+      if guiActive and not app.stopped and ui.gui.widgetFrameOpen():
+        let buildStart = if timing: getMonoTime().ticks else: 0'i64
+        dispatchPluginHook("buildUi")
+        if not app.stopped:
+          ui.buildWidgetPopups()
+          ui.gui.resolveOnly(root)
+        if timing:
+          guiDiagnostics.stageBuildNs = getMonoTime().ticks - buildStart
+      if timing: guiDiagnostics.stampAfterUpdate = getMonoTime().ticks
       if guiActive and not app.stopped:
         beginDraw(app)
         if guiDiagnostics.enabled(): guiDiagnostics.stampAfterBeginDraw = getMonoTime().ticks
@@ -503,6 +514,8 @@ template startApplication*(applicationConfig: ApplicationConfig) =
             guiDiagnostics.iterNs = getMonoTime().ticks - guiDiagnostics.stampIterStart
           dispatchPluginHook("afterPresent")
         else: app.artist2D.cancelFrame()
+      elif not app.stopped:
+        ui.drawGuiOverlayOnly(artist)
       guiDiagnostics.traceIteration(artist, guiActive, guiPresentBlocked,
         guiWindowSize, vec2(guiLastPresentWinW, guiLastPresentWinH))
     let ellipseMode = app.shutdownMode

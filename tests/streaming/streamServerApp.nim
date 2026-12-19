@@ -5,12 +5,12 @@ import ellipse/ui/widgets
 var clicks = 0
 
 plugin StreamFixture:
-  proc draw(ui: var WidgetUi, root: var WidgetNode) =
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode) =
     let bumpButton = Button(widgetId("bump"), "bump"):
       event Pressed:
         inc clicks
         stderr.writeLine("FIXTURE CLICK " & $clicks)
-    root = currentUi().gui.build:
+    root = ui.build:
       column([
         Label( "stream fixture clicks=" & $clicks),
         bumpButton

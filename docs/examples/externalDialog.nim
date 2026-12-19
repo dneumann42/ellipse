@@ -170,7 +170,7 @@ plugin ExternalDialog:
     if getEnv("ELLIPSE_EXAMPLE_OPEN_DIALOG") == "1":
       showDialog = true
 
-  proc draw(ui: var WidgetUi, root: var WidgetNode) =
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode) =
     root = ui.build:
       ExternalDialogBody()
 

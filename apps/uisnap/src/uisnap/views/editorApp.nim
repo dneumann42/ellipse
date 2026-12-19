@@ -34,11 +34,12 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   let mp = addr m
   let sp = addr st
   let rp = addr rt
-  var saveHit, newHit, resetHit, createHit, openHit: bool
+  var saveHit, saveProjectHit, newHit, resetHit, createHit, openHit: bool
   var callSrcHit, defSrcHit, finderDropCancelled: bool
-  var browseNewHit, browseOpenHit: bool
+  var browseNewHit, browseOpenHit, browseSaveHit: bool
   var finderPicked, finderDroppedName, finderEditName: string
   var finderDropX, finderDropY: float32
+  var canvasClick: bool
   var canvasClickX, canvasClickY: float32
   var propApplyName, propApplyText: string
   var eventApplyName, eventApplyText: string
@@ -65,6 +66,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     event FinderEditRequested(e):
       finderEditName = e.name
     event CanvasClickedAt(e):
+      canvasClick = true
       canvasClickX = e.x
       canvasClickY = e.y
     event PropApplyRequested(e):
@@ -88,10 +90,14 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       createHit = true
     event OpenProjectRequested:
       openHit = true
+    event SaveProjectRequested:
+      saveProjectHit = true
     event BrowseNewParentRequested:
       browseNewHit = true
     event BrowseOpenRequested:
       browseOpenHit = true
+    event BrowseSaveParentRequested:
+      browseSaveHit = true
     event DockPaneClosed(e):
       closedId = e.id
     event DockPaneUndocked(e):
@@ -110,12 +116,18 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
         CanvasPane(mp[], sp[], rp[], artist)
     rootNode = column([Toolbar(m, rt), dockNode], gap = 0'px).withSizing(
       grow = 1, limits = SizeLimits(min: px(0)))
-    discard ProjectDialog(st)
+    discard ProjectDialog(m, st)
   ## route recorded intents to the model, after the tree is built
   if saveHit:
-    saveCurrent(m)
+    if m.isScratch:
+      st.savePath := getCurrentDir() / m.projectName
+      st.savingProject := true
+      st.showNewForm := true
+    else:
+      saveCurrent(m)
   if newHit:
     st.showNewForm := not st.showNewForm.value
+    st.savingProject := false
   if resetHit:
     resetDock(currentUi(), "uisnap-dock")
   if st.dragDropKind != dragNone:
@@ -146,7 +158,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     st.defName = finderEditName
     st.inspTab := 3
     loadCallFields(m, st)
-  if canvasClickX >= 0 or canvasClickY >= 0:
+  if canvasClick:
     if rt.session != nil and rt.session.connected:
       rt.session.sendEditorCmd(EditorCmdMsg(kind: ecSelectAt,
         x: canvasClickX, y: canvasClickY))
@@ -174,18 +186,22 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     of fptNewParent:
       st.newParent := picked
     of fptOpenProject:
-      if openProject(m, st, rt, picked):
+      st.newParent := picked
+      if not (m.isScratch and m.dirty) and openProject(m, st, rt, picked):
         st.showNewForm := false
+    of fptSaveParent:
+      st.savePath := picked / m.projectName
     of fptNone:
       discard
     st.pickFor = fptNone
-  if browseNewHit or browseOpenHit:
-    st.pickFor = if browseNewHit: fptNewParent else: fptOpenProject
-    let loc = if browseNewHit: st.newParent.value
-              elif st.newParent.value.len > 0: st.newParent.value
-              else: getHomeDir()
+  if browseNewHit or browseOpenHit or browseSaveHit:
+    st.pickFor = if browseNewHit: fptNewParent
+                 elif browseSaveHit: fptSaveParent
+                 else: fptOpenProject
+    let loc = if browseSaveHit: st.savePath.value.parentDir
+              else: st.newParent.value
     try:
-      discard openFolderDialog(rt.window, loc)
+      discard openFolderDialog(rt.window, if loc.len > 0: loc else: getHomeDir())
     except SDLError as err:
       st.pickFor = fptNone
       m.status = "folder picker unavailable: " & err.msg
@@ -195,6 +211,8 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   if openHit:
     if openProject(m, st, rt, st.newParent.value):
       st.showNewForm := false
+  if saveProjectHit:
+    discard saveScratchProject(m, st, rt, st.savePath.value)
   if closedId.len > 0:
     m.status = "pane closed: " & closedId
     bump(m)
@@ -204,4 +222,5 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   if dockedId.len > 0:
     m.status = "pane docked: " & dockedId & " (" & $dockedZone & ")"
     bump(m)
+  syncScratchPreview(rt, m)
   rootNode

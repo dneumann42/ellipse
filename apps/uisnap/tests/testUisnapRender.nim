@@ -1,11 +1,12 @@
-import std/[unittest, os, options, sets, strutils]
+import std/[unittest, hashes, monotimes, os, options, osproc, sets, strutils, tempfiles]
 import sdl3
 import ellipse/ui/widgets
 import ellipse/platform/video
+import ellipse/platform/fdwatch
 import ellipse/uisnap/uisnap
 import uisnap/model/[types, editor]
 import uisnap/model/project
-import uisnap/controller/[uiState, runtime]
+import uisnap/controller/[uiState, runtime, projectSession]
 import ellipse/streaming/client
 import ellipse/streaming/remoteView
 import uisnap/views/editorApp
@@ -37,7 +38,7 @@ proc frame(h: var Harness; input: WidgetInput) =
   h.ui.gui.runtime.flashes.setLen(0)
   h.ui.beginWidgets(h.view, h.view, input)
   let tree = h.ui.build:
-    EditorApp(h.m, h.st, h.rt, nil)
+    EditorApp(h.m, h.st, h.rt, h.artist)
   if h.artist != nil:
     h.artist.beginFrame()
     discard h.ui.gui.renderDamage(h.artist, h.canvas, tree,
@@ -48,6 +49,32 @@ proc frame(h: var Harness; input: WidgetInput) =
 
 proc idleFrame(h: var Harness) =
   h.frame(WidgetInput(pointer: h.pointer))
+
+proc waitForPreview(h: var Harness; previousPid = 0;
+                    previousConnection = 0'i64; previousFrame = 0'u32): bool =
+  # Exercise redraws from runtime deadlines and file-descriptor wakes
+  # without injecting pointer, resize, or other window events.
+  h.ui.gui.runtime.clock.source = proc(): int64 = getMonoTime().ticks
+  let deadline = getMonoTime().ticks + 45_000_000_000'i64
+  while getMonoTime().ticks < deadline and not h.rt.supervisor.failed():
+    if h.rt.session != nil and h.rt.session.hasFrame and not h.rt.session.closed and
+        h.rt.lastReconnectTicks > previousConnection and
+        h.rt.session.frameSeq() > previousFrame and
+        h.rt.supervisor.serverRunning() and
+        h.rt.supervisor.server.processID() != previousPid and
+        h.ui.gui.widgetBounds(widgetId(canvasKey & "/content")).isSome:
+      return true
+    let due = min(deadline, h.ui.gui.nextWake().get(deadline))
+    let timeout = if h.ui.gui.frameWanted(): 0
+                  else: max(0'i64, (due - getMonoTime().ticks + 999_999) div 1_000_000)
+    var event: Event
+    let ready = waitEventTimeout(event, cint(timeout))
+    let fdReady = ready and event.type == EVENT_USER and event.user.code == fdWakeCode
+    if fdReady:
+      runReadyFds()
+    if fdReady or h.ui.gui.frameWanted():
+      pollRuntime(h.rt, h.m, h.st, h.ui, h.artist)
+      h.idleFrame()
 
 proc settle(h: var Harness) =
   for i in 0 ..< 240:
@@ -294,6 +321,32 @@ suite "uisnap render":
         inserted = true
     check inserted
 
+  test "the finder and problems scrollbar thumbs repaint on wheel input":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    for i in 0 ..< 50:
+      h.m.errors.add "Problem " & $i
+    h.ui.gui.debug = true
+    h.idleFrame()
+    var areas: seq[bumpy.Rect]
+    for flash in h.ui.gui.runtime.flashes:
+      if flash.name in ["FinderList", "ProblemsPane"]:
+        areas.add flash.area
+    require areas.len == 2
+    h.ui.gui.debug = false
+    h.settle()
+    for area in areas:
+      let x = int(area.x + area.w - 4)
+      let y = int(area.y + 10)
+      let pixelIndex = y * int(h.canvas.size.x) + x
+      let initial = h.artist.readPixels(h.canvas)[pixelIndex]
+      h.pointer = area.xy + area.wh * 0.5'f32
+      h.frame(WidgetInput(pointer: h.pointer, wheel: vec2(0, -300)))
+      h.settle()
+      check h.artist.readPixels(h.canvas)[pixelIndex] != initial
+
   test "poll finalizes a drag drop FinderItem missed":
     var h = startHarness()
     defer:
@@ -358,7 +411,83 @@ suite "uisnap render":
       h.rt.supervisor.stop()
     removeDir(parent)
 
-  test "new/open project dialog: tabs, browse, create and cancel":
+  test "scratch canvas builds before choosing a destination and saves the full project":
+    var h = startHarness()
+    let parent = createTempDir("uisnap-save-test-", "")
+    defer:
+      stopRuntime(h.rt)
+      h.artist.close()
+      sdl3.quit()
+      removeDir(parent)
+    let destination = parent / "saved-scratch"
+    openScratchProject(h.m, h.st, h.rt)
+    require h.rt.supervisor != nil
+    let previewRoot = h.rt.previewRoot
+    let previewBuild = h.rt.previewBuild
+    check h.m.isScratch
+    check h.m.selectedPath.value == @[0]
+    check h.m.files.len == 3
+    check h.m.errors.len == 0
+    h.idleFrame()
+    h.settle()
+    doAssert h.waitForPreview(), "scratch preview " & $h.rt.supervisor.state &
+      ": " & h.rt.supervisor.output
+    let previewPid = h.rt.supervisor.server.processID()
+    let previewConnection = h.rt.lastReconnectTicks
+    let previewFrame = h.rt.session.frameSeq()
+    nowNs = getMonoTime().ticks
+    h.ui.gui.runtime.clock.source = proc(): int64 = nowNs
+    let fromP = h.center("uisnap/pal/Button")
+    let toP = h.center(canvasKey)
+    h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
+    h.frame(WidgetInput(pointer: toP, held: true))
+    h.frame(WidgetInput(pointer: toP))
+    check "Button" in renderDoc(h.m.doc)
+    check h.m.dirty
+    check not dirExists(destination)
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/prop/label")
+    h.frame(WidgetInput(pointer: h.pointer,
+      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+              KeyEvent(kind: Text, text: "Tits")]))
+    h.click("uisnap/propapply/label")
+    require "label = \"Tits\"" in renderDoc(h.m.doc)
+    require readFile(previewRoot / "src/scratch/views.nim") == renderDoc(h.m.doc)
+    doAssert h.waitForPreview(previewPid, previewConnection, previewFrame),
+      $h.rt.supervisor.state & " / " & h.rt.supervisor.output
+
+    nowNs = getMonoTime().ticks
+    h.ui.gui.runtime.clock.source = proc(): int64 = nowNs
+    h.click("uisnap/save")
+    h.settle()
+    check h.st.savingProject.value
+    check h.st.showNewForm.value
+    h.st.savePath := parent
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/saveproj")
+    check h.m.isScratch
+    check h.m.dirty
+    check "already exists" in h.m.status
+    let selection = h.m.selectedPath.value
+    h.st.savePath := destination
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/saveproj")
+    check not h.st.showNewForm.value
+    check not h.m.isScratch
+    check not h.m.dirty
+    check h.m.selectedPath.value == selection
+    check not dirExists(previewRoot)
+    check not dirExists(previewBuild)
+    check detectProject(destination).ok
+    check fileExists(destination / "src/scratch.nim")
+    require fileExists(destination / "src/scratch/state.nim")
+    check readFile(destination / "src/scratch/views.nim") == renderDoc(h.m.doc)
+    doAssert h.waitForPreview(), h.rt.supervisor.output
+
+  test "new/open dialog creates a project whose inserted containers compile":
     var h = startHarness()
     defer:
       h.artist.close()
@@ -398,8 +527,14 @@ suite "uisnap render":
     h.click("uisnap/projtab/0")
     h.settle()
     doAssert h.ui.gui.widgetBounds(widgetId("uisnap/newname")).isSome
-    let parent = "/tmp/opencode/uisnap-dialog-test"
-    createDir(parent)
+    let parent = createTempDir("uisnap-dialog-test-", "")
+    defer: removeDir(parent)
+    let ellipseRoot = currentSourcePath.parentDir.parentDir.parentDir.parentDir
+    createSymlink(ellipseRoot, parent / "ellipse")
+    for dep in ["nifkit", "niftree", "plugnim"]:
+      let checkout = ellipseRoot.parentDir / dep
+      if dirExists(checkout / "src"):
+        createSymlink(checkout, parent / dep)
     h.st.newName := "dialogapp"
     h.st.newParent := parent
     h.idleFrame()
@@ -408,9 +543,32 @@ suite "uisnap render":
     h.settle()
     check h.m.projectName == "dialogapp"
     check not h.st.showNewForm.value
-    if h.rt.supervisor != nil:
-      h.rt.supervisor.stop()
-    removeDir(parent)
+    defer: stopRuntime(h.rt)
+    doAssert h.waitForPreview(), h.rt.supervisor.output
+    let session = h.rt.session
+    let firstPid = h.rt.supervisor.server.processID()
+    let firstConnection = h.rt.lastReconnectTicks
+    let firstFrame = session.frameSeq()
+    h.click("uisnap/pal/BaseContainer")
+    check h.m.selectedPath.value == @[0, 1]
+    doAssert h.waitForPreview(firstPid, firstConnection, firstFrame), h.rt.supervisor.output
+    check h.rt.session == session
+    check h.rt.session.frameSeq() > firstFrame
+    let appDir = parent / "dialogapp"
+    let viewsPath = appDir / "src/dialogapp/views.nim"
+    check "uisnap/1-basecontainer" in readFile(viewsPath)
+
+    let secondPid = h.rt.supervisor.server.processID()
+    let secondConnection = h.rt.lastReconnectTicks
+    let secondFrame = session.frameSeq()
+    let secondImage = hash(session.canvasPixels())
+    h.click("uisnap/pal/Button")
+    check h.m.selectedPath.value == @[0, 1, 0]
+    check "Button" in readFile(viewsPath)
+    doAssert h.waitForPreview(secondPid, secondConnection, secondFrame), h.rt.supervisor.output
+    check h.rt.session == session
+    check h.rt.session.frameSeq() > secondFrame
+    check hash(session.canvasPixels()) != secondImage
     ## reopen and cancel via the footer button
     h.click("uisnap/newproj")
     h.settle()

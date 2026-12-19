@@ -18,9 +18,12 @@ type
     path*: string
     doc*: Doc
 
+  PropKind* = enum
+    pkSource, pkText, pkBool, pkInt, pkFloat, pkFloat32, pkLength
+
   PropRow* = object
     name*: string
-    typ*: string
+    kind*: PropKind
     curText*: string ## current call-site text ("" when using default)
     hasCur*: bool
     isVar*: bool
@@ -59,13 +62,14 @@ type
     projectRoot*: string
     projectName*: string
     projectEntry*: string
+    previewDirty*: bool
     projectWidgets*: seq[string]
     defFileOf*: Table[string, int]
     nextId*: int
     mapDirty*: bool ## selection map needs resending to the canvas
 
   FolderPickTarget* = enum
-    fptNone, fptNewParent, fptOpenProject
+    fptNone, fptNewParent, fptOpenProject, fptSaveParent
 
   DragOutcome* = enum
     dragNone, dragPicked, dragDropped, dragCancelled
@@ -89,6 +93,8 @@ type
     gallerySearch*: Watched[string]
     showNewForm*: Watched[bool] ## new/open project dialog open
     projDialogTab*: Watched[int] ## 0 = new, 1 = open
+    savingProject*: Watched[bool]
+    savePath*: Watched[string]
     projDialogShown*: bool ## dialog still rendering (exit fade)
     projDialogWasOpen*: bool
     projDialogLastTab*: int
@@ -108,3 +114,6 @@ type
 
 proc bump*(m: var EditorModel) =
   m.version := m.version.value + 1
+
+proc isScratch*(m: EditorModel): bool =
+  m.projectEntry.len > 0 and m.projectRoot.len == 0

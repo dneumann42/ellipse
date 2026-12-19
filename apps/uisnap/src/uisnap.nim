@@ -49,21 +49,24 @@ plugin Uisnap:
         uiState.newParent := newParent
       createProject(model, uiState, runtime)
     else:
-      openPath(model, uiState, model.path.value)
+      openScratchProject(model, uiState, runtime)
     if not overlayHelperFound():
       model.status &= "  ellipse-overlay helper not found next to the " &
         "executable - pane undock unavailable (nimble run builds it)"
       bump(model)
 
-  proc update(app: var Application, ui: var WidgetUi, artist: Artist2D,
+  proc unload(runtime: var HotloadRuntime) =
+    stopRuntime(runtime)
+
+  proc update(ui: var WidgetUi, artist: Artist2D,
               model: var EditorModel, uiState: var EditorUiState,
               runtime: var HotloadRuntime) {.order: -90.} =
     pollRuntime(runtime, model, uiState, ui, artist)
 
-  proc draw(ui: var WidgetUi, root: var WidgetNode, model: var EditorModel,
-            uiState: var EditorUiState, runtime: var HotloadRuntime,
-            artist: Artist2D) =
-    root = currentUi().gui.build:
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode, model: var EditorModel,
+               uiState: var EditorUiState, runtime: var HotloadRuntime,
+               artist: Artist2D) =
+    root = ui.build:
       EditorApp(model, uiState, runtime, artist)
 
 when isMainModule:

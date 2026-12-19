@@ -11,7 +11,6 @@ import ../ui/gui
 import ../ui/runtime/interest
 import ../ui/widgets/context
 import ../ui/widgets/popups
-import ../ui/widgets/tooltip
 
 export artist2d, gui, context, popups
 
@@ -287,7 +286,8 @@ proc lastAck*(h: StreamServerHost): uint32 =
   unlockHost(h)
 
 proc hasWorkLocked(h: StreamServerHost): bool {.inline.} =
-  h.inputQueue.len > 0 or h.viewportReq.isSome or h.quitFlag or h.focusDirty
+  h.inputQueue.len > 0 or h.editorCmdQueue.len > 0 or
+    h.viewportReq.isSome or h.quitFlag or h.focusDirty
 
 proc waitForWork*(h: StreamServerHost; timeoutMs: int): bool =
   lockHost(h)
@@ -460,15 +460,11 @@ proc currentCursor(p: StreamPresenter; ui: var WidgetUi): CursorKind =
   if held.isSome: result = held.get
   else: result = ui.gui.runtime.cursorAt(p.lastPointer)
 
-proc render*(p: StreamPresenter; ui: var WidgetUi; root: WidgetNode;
-             artist: Artist2D) =
+proc paintFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D) =
   if p.canvas == nil: return
-  if ui.messages.len > 0 or ui.toasts.len > 0 or ui.hasTooltips():
-    discard ui.build:
-      PopupLayer()
   let bg = ui.theme.background
   let background = if bg.a >= 1: some(bg) else: none(chroma.Color)
-  discard ui.gui.renderDamage(artist, p.canvas, root, background)
+  discard ui.gui.paintResolvedDamage(artist, p.canvas, background)
   let rt = ui.gui.runtime
   let isFull = rt.lastDamageFull or rt.lastPaintFull or p.forceFull
   var rects = p.toDeviceRects(rt.lastDamage, isFull)
@@ -487,6 +483,13 @@ proc render*(p: StreamPresenter; ui: var WidgetUi; root: WidgetNode;
     p.host.queueControl(encodeMessage(mkCursor, 0,
       encodeCursor(uint8(cursor), visible)))
   discard ui.gui.takePresent()
+
+proc render*(p: StreamPresenter; ui: var WidgetUi; root: WidgetNode;
+             artist: Artist2D) =
+  if p.canvas == nil: return
+  ui.buildWidgetPopups()
+  ui.gui.resolveOnly(root)
+  p.paintFrame(ui, artist)
 
 proc sendPending*(p: StreamPresenter; artist: Artist2D) =
   if p.pendingRects.len == 0 or p.canvas == nil: return
@@ -536,9 +539,12 @@ proc pollFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D;
 
 proc presentFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D;
                    root: WidgetNode) =
+  if p.canvas != nil:
+    ui.buildWidgetPopups()
+    ui.gui.resolveOnly(root)
   artist.beginFrame()
   try:
-    p.render(ui, root, artist)
+    p.paintFrame(ui, artist)
   except CatchableError:
     artist.cancelFrame()
     raise

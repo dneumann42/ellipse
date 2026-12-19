@@ -188,7 +188,7 @@ plugin DumbClient:
 
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
-               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: -101.} =
+               artist: Artist2D) {.order: -101.} =
     if clientMode == cmHotload:
       if supervisor == nil: return
       let now = getMonoTime().ticks
@@ -209,9 +209,10 @@ plugin DumbClient:
         if dumbSession.closed and supervisor.serverRunning() and
             now - lastReconnectTicks >= 250_000_000:
           lastReconnectTicks = now
-          discard dumbSession.tryReconnect()
-      if supervisor.building or supervisor.dirty or
-          (dumbSession != nil and dumbSession.closed) or supervisor.buildDonePending:
+          if dumbSession.tryReconnect():
+            registerRemoteSession(widgetId("remote"), dumbSession)
+      if supervisor.needsPoll() or (supervisor.state == hsRunning and
+          (dumbSession == nil or dumbSession.closed) and supervisor.serverRunning()):
         ui.gui.wakeIn(initDuration(milliseconds = 100))
     else:
       if dumbSession == nil: return
@@ -222,7 +223,7 @@ plugin DumbClient:
       if dumbSession.closed:
         app.stop()
 
-  proc draw*(ui: var WidgetUi, root: var WidgetNode, artist: Artist2D) =
+  proc buildUi*(ui: var WidgetUi, root: var WidgetNode, artist: Artist2D) =
     if clientMode == cmHotload:
       if supervisor == nil: return
       root = ui.build:

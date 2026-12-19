@@ -38,8 +38,8 @@ plugin App:
   proc load(app: var Application) =
     discard app.setWindowTitle("__NAME__")
 
-  proc draw(ui: var WidgetUi, root: var WidgetNode, counter: var CounterState) =
-    root = currentUi().gui.build:
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode, counter: var CounterState) =
+    root = ui.build:
       column(gap = 12'px, padding = 20'px):
         Label( "__NAME__", size = 26, height = 40)
         CounterView( counter)
@@ -64,8 +64,8 @@ plugin App:
   proc load(app: var Application) =
     discard app.setWindowTitle("__NAME__")
 
-  proc draw(ui: var WidgetUi, root: var WidgetNode) =
-    root = currentUi().gui.build:
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode) =
+    root = ui.build:
       BlankView()
 
 when isMainModule:
@@ -152,7 +152,7 @@ task hotload, "Watch sources, rebuild the headless __NAME__ on save, keep the du
   result = result.replace("__MODULE__", moduleNameFor(name))
   result = result.renderTemplate(name)
 
-proc nimConfigSource*(): string =
+proc nimConfigSource*(ellipseFallback = ""): string =
   ## Generated config.nims: prefer the sibling ../ellipse checkout (the
   ## Workspace2 layout) via its nimble.paths + src, with local nifkit /
   ## niftree checkouts like ellipse's own config.nims. Falls back to
@@ -162,11 +162,25 @@ when withDir(thisDir(), system.fileExists("nimble.paths")):
   include "nimble.paths"
 # end Nimble config
 
-let ellipseRoot = thisDir() & "/../ellipse"
+let siblingEllipse = thisDir() & "/../ellipse"
+"""
+  if ellipseFallback.len == 0:
+    result.add "let ellipseRoot = siblingEllipse\n"
+  else:
+    result.add "let ellipseRoot = if dirExists(siblingEllipse & \"/src\"): siblingEllipse\n" &
+      "                  else: " & ellipseFallback.escape & "\n"
+  result.add """
 let ellipseSource = ellipseRoot & "/src"
 if dirExists(ellipseSource):
   when withDir(thisDir(), system.fileExists("../ellipse/nimble.paths")):
     include "../ellipse/nimble.paths"
+"""
+  if ellipseFallback.len > 0:
+    let paths = (ellipseFallback & "/nimble.paths").escape
+    result.add "  if ellipseRoot != siblingEllipse:\n" &
+      "    when system.fileExists(" & paths & "):\n" &
+      "      include " & paths & "\n"
+  result.add """
   let localNifkit = ellipseRoot & "/../nifkit/src"
   if dirExists(localNifkit):
     switch("path", localNifkit)

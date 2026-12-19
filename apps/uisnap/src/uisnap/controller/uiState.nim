@@ -1,6 +1,5 @@
 ## view-state initialisation (fields live in model/types.nim).
 
-import std/os
 import ellipse/ui/widgets
 import ../model/types
 
@@ -11,5 +10,6 @@ proc initEditorUiState*(): EditorUiState =
     rawText: watched(""), inspTab: watched(0),
     callSource: watched(""), defSource: watched(""),
     gallerySearch: watched(""), showNewForm: watched(false),
+    savingProject: watched(false), savePath: watched(""),
     projDialogTab: watched(0), pickSeq: watched(0), dragSeq: watched(0),
-    newName: watched(""), newParent: watched(getCurrentDir()))
+    newName: watched(""), newParent: watched(""))

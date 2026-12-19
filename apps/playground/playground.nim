@@ -53,8 +53,8 @@ widget PlaygroundBody() -> WidgetNode {.Region.}:
     ], gap = 18'px, padding = 36'px, align = AlignCenter)
 
 plugin Playground:
-  proc draw(ui: var WidgetUi, root: var WidgetNode) =
-    root = currentUi().gui.build:
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode) =
+    root = ui.build:
       PlaygroundBody()
 
 when isMainModule:

@@ -109,7 +109,7 @@ proc printResize*(d: var GuiDiagnostics; artist: Artist2D;
     (printTicks - d.lastResizePrintTicks) div 1_000_000 else: 0
   d.lastResizePrintTicks = printTicks
   let otherUpdateUs = if d.afterBeginTicks > 0:
-    (d.stampAfterUpdate - d.afterBeginTicks) div 1000 else: 0
+    (d.stampAfterUpdate - d.afterBeginTicks - d.stageBuildNs) div 1000 else: 0
   let beginDrawUs = (d.stampAfterBeginDraw - d.stampAfterUpdate) div 1000
   let stats = artist.lastFrameStats
   let logFile = d.log()

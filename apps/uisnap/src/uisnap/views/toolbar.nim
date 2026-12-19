@@ -18,7 +18,9 @@ widget Toolbar(m: var EditorModel,
   let resetBtn = Button(widgetId("uisnap/resetdock"), "Reset layout"):
     event Pressed:
       doReset = true
-  let saveLabel = if m.dirty: "Save *" else: "Save"
+  let saveLabel = if m.isScratch: "Save project…"
+                 elif m.dirty: "Save *"
+                 else: "Save"
   let saveBtn = Button(widgetId("uisnap/save"), saveLabel):
     event Pressed:
       doSave = true
@@ -28,7 +30,9 @@ widget Toolbar(m: var EditorModel,
     emit DockResetRequested()
   if doSave:
     emit SaveRequested()
-  let title = if m.projectName.len > 0:
+  let title = if m.isScratch:
+      m.projectName & (if m.dirty: " (unsaved changes)" else: " (scratch)")
+    elif m.projectName.len > 0:
       m.projectName & "  -  " & m.projectRoot
     else:
       "No project open"

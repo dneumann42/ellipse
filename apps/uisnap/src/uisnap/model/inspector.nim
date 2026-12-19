@@ -4,7 +4,7 @@
 import std/[os, strutils]
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup]
+import ./[types, lookup, properties]
 
 proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
   ui.propRows = @[]
@@ -20,27 +20,11 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
     return
   let callName = el[].callName
   ui.callSource := nifToNim(el[].nif)
-  ## props
-  type PInfo = tuple[name, typ, defaultText: string, hasDefault, isVar: bool]
-  var infos: seq[PInfo]
   let (found, entry) = findWidget(callName)
-  if found:
-    for p in entry.params:
-      if p.injected or p.isSlot:
-        continue
-      infos.add (name: p.name, typ: p.typ, defaultText: p.defaultText,
-        hasDefault: p.hasDefault, isVar: p.typ.startsWith("var "))
-  else:
-    for p in projectWidgetParams(m, callName):
-      infos.add (name: p.name, typ: p.typeText,
-        defaultText: p.defaultText, hasDefault: p.hasDefault, isVar: false)
-  for info in infos:
-    let (hasCur, valNode) = getProp(el[], info.name)
-    let cur = if hasCur: nifToNim(valNode)
-      elif info.defaultText.len > 0: info.defaultText
-      else: ""
-    ui.propRows.add PropRow(name: info.name, typ: info.typ,
-      curText: cur, hasCur: hasCur, isVar: info.isVar,
+  for prop in callProperties(m, el[]):
+    let cur = fieldText(prop)
+    ui.propRows.add PropRow(name: prop.spec.name, kind: prop.kind,
+      curText: cur, hasCur: prop.argument >= 0, isVar: prop.spec.typ.startsWith("var "),
       value: watched(cur), onVal: watched(cur == "true"))
   ## events
   var evNames: seq[string]
@@ -67,10 +51,8 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
   if fileIdx >= 0 and fileIdx < m.files.len:
     ui.defEditable = true
     var rel = m.files[fileIdx].path
-    try:
-      rel = relativePath(m.files[fileIdx].path, m.projectRoot)
-    except OSError:
-      discard
+    if m.projectRoot.len > 0:
+      rel = relativePath(rel, m.projectRoot)
     ui.defOrigin = "project \u00b7 " & rel
     let d = if fileIdx == m.activeFile: m.doc else: m.files[fileIdx].doc
     ui.defSource := ""
@@ -97,14 +79,13 @@ proc loadCallFields*(m: var EditorModel; ui: var EditorUiState) =
   var w = widgetView(m.doc, idx, m.knownWidgets)
   let el = selectedElem(m, w)
   if el != nil:
-    for c in el[].nif.children:
-      if c.tag in ["vv", "kv"] and c.children.len >= 2 and
-          c.children[0].tag == "ident":
-        ui.propName := c.children[0].atom
-        ui.propValue := nifToNim(c.children[1])
-        break
     let events = callEvents(el[])
     if events.len > 0:
       ui.eventName := events[0].name
       ui.eventBody := stmtsText(events[0].body)
   loadInspector(m, ui)
+  for row in ui.propRows:
+    if row.hasCur and row.kind != pkSource:
+      ui.propName := row.name
+      ui.propValue := row.curText
+      break

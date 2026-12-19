@@ -583,12 +583,15 @@ suite "overflow scrollers":
     scrollMode = OvAuto
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
+    discard rt.takeDamage(view)
     let grab = vec2(395, 290)
     discard ui.frame(WidgetInput(pointer: grab, pressed: some(grab), held: true),
       scrollerRoot)
+    check rt.takeDamage(view).rects.anyIt(it.contains(grab))
     let mid = vec2(395, 150)
     discard ui.frame(WidgetInput(pointer: mid, held: true), scrollerRoot)
     check abs(rt.scrollMetrics(widgetId("page")).offset - 100) < 0.01
+    check rt.takeDamage(view).rects.anyIt(it.contains(mid))
     discard ui.frame(WidgetInput(pointer: mid), scrollerRoot)
     check abs(rt.scrollMetrics(widgetId("page")).offset - 100) < 0.01
 
@@ -773,8 +776,8 @@ proc testDamageMatchesFullRepaint() =
   let full = artist.createCanvas(800, 600)
   let background = color(0.05, 0.06, 0.08)
   var ui = fresh()
-  theme = darkWidgets()
-  rt.canvasScale = 1
+  ui.theme = darkWidgets()
+  ui.gui.runtime.canvasScale = 1
   clockNs = 0
   tint = color(1, 0, 0)
   proc stepAt(ui: var WidgetUi; viewport: bumpy.Rect;

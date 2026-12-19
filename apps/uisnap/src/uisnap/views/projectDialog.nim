@@ -8,15 +8,21 @@ import ellipse/ui/widgets
 import ../model/types
 import ../model/project
 
-widget ProjectDialog(st: var EditorUiState) -> WidgetNode {.Region.}:
+widget ProjectDialog(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   emits CreateProjectRequested()
   emits OpenProjectRequested()
   emits BrowseNewParentRequested()
   emits BrowseOpenRequested()
-  watches st.showNewForm, st.projDialogTab, st.newName, st.newParent
+  emits SaveProjectRequested()
+  emits BrowseSaveParentRequested()
+  watches m.version, st.showNewForm, st.projDialogTab, st.newName, st.newParent,
+    st.savingProject, st.savePath
   let openNow = st.showNewForm.value
   let tab = st.projDialogTab.value
-  let focusId = widgetId(if tab == 0: "uisnap/newname"
+  let saving = st.savingProject.value
+  let willDiscard = m.isScratch and m.dirty
+  let focusId = widgetId(if saving: "uisnap/savepath"
+                         elif tab == 0: "uisnap/newname"
                          else: "uisnap/openpath")
   if openNow and (not st.projDialogWasOpen or
       tab != st.projDialogLastTab):
@@ -31,14 +37,29 @@ widget ProjectDialog(st: var EditorUiState) -> WidgetNode {.Region.}:
   ## the dialog with closing = true until Modal reports DialogClosed
   let closing = not openNow
   var body, footer: seq[WidgetNode]
-  var createHit, openHit, cancelHit: bool
-  var browseNewHit, browseOpenHit: bool
+  var createHit, openHit, cancelHit, saveHit: bool
+  var browseNewHit, browseOpenHit, browseSaveHit: bool
   var dismissReason = ""
   var gone = false
-  let tabs = st.projDialogTab.bound(v):
-    TabStrip("uisnap/projtab", ["New project", "Open project"], v)
-  body.add tabs
-  if tab == 0:
+  if not saving:
+    let tabs = st.projDialogTab.bound(v):
+      TabStrip("uisnap/projtab", ["New project", "Open project"], v)
+    body.add tabs
+    if willDiscard:
+      body.add Label("Switching projects will discard this scratch project's changes.",
+        size = 13, muted = true, height = 20)
+  if saving:
+    let pathF = st.savePath.bound(v):
+      TextField(widgetId("uisnap/savepath"), v, "new project folder", width = 240)
+    let browseBtn = Button(widgetId("uisnap/browse-saveparent"), "Browse…"):
+      event Pressed:
+        browseSaveHit = true
+    body.add Labeled("New project folder",
+      row([pathF.withSizing(grow = 1, shrink = 1,
+        limits = SizeLimits(min: px(0))), browseBtn], gap = 6'px))
+    if m.status.startsWith("save failed:"):
+      body.add Label(m.status, size = 13, muted = true, height = 20)
+  elif tab == 0:
     let nameF = st.newName.bound(v):
       TextField(widgetId("uisnap/newname"), v, "project-name", width = 240)
     let parentF = st.newParent.bound(v):
@@ -49,7 +70,7 @@ widget ProjectDialog(st: var EditorUiState) -> WidgetNode {.Region.}:
     body.add Labeled("Project name",
       row([nameF.withSizing(grow = 1, shrink = 1,
         limits = SizeLimits(min: px(0)))], gap = 0'px))
-    body.add Labeled("Parent folder",
+    body.add Labeled("Parent folder (optional)",
       row([parentF.withSizing(grow = 1, shrink = 1,
         limits = SizeLimits(min: px(0))), browseBtn], gap = 6'px))
     let name = st.newName.value.strip()
@@ -59,8 +80,8 @@ widget ProjectDialog(st: var EditorUiState) -> WidgetNode {.Region.}:
         size = 13, muted = true, height = 20)
       for problem in forgeProblems(parent, name):
         body.add Label(problem, size = 13, muted = true, height = 20)
-    else:
-      body.add Label("Name the project and choose where it will be created.",
+    elif parent.len == 0:
+      body.add Label("Leave the folder blank to work in memory.",
         size = 13, muted = true, height = 20)
   else:
     let pathF = st.newParent.bound(v):
@@ -84,14 +105,22 @@ widget ProjectDialog(st: var EditorUiState) -> WidgetNode {.Region.}:
     event Pressed:
       cancelHit = true
   footer.add cancelBtn
-  if tab == 0:
-    let createBtn = Button(widgetId("uisnap/createproj"), "Create project",
+  if saving:
+    let saveBtn = Button(widgetId("uisnap/saveproj"), "Save project",
+      selected = true):
+      event Pressed:
+        saveHit = true
+    footer.add saveBtn
+  elif tab == 0:
+    let createBtn = Button(widgetId("uisnap/createproj"),
+      if willDiscard: "Discard & create" else: "Create project",
       selected = true):
       event Pressed:
         createHit = true
     footer.add createBtn
   else:
-    let openBtn = Button(widgetId("uisnap/openproj"), "Open project",
+    let openBtn = Button(widgetId("uisnap/openproj"),
+      if willDiscard: "Discard & open" else: "Open project",
       selected = true):
       event Pressed:
         openHit = true
@@ -103,7 +132,8 @@ widget ProjectDialog(st: var EditorUiState) -> WidgetNode {.Region.}:
     event DialogClosed:
       gone = true
     discard Modal("uisnap/project-dialog",
-      if tab == 0: "New project" else: "Open project", body, footer,
+      if saving: "Save project" elif tab == 0: "New project" else: "Open project",
+      body, footer,
       width = 560'f32,
       header = DialogHeader(enabled: true, draggable: true,
         closeButton: true),
@@ -117,9 +147,13 @@ widget ProjectDialog(st: var EditorUiState) -> WidgetNode {.Region.}:
       emit BrowseNewParentRequested()
     if browseOpenHit:
       emit BrowseOpenRequested()
-    if createHit or (enterHit and tab == 0):
+    if browseSaveHit:
+      emit BrowseSaveParentRequested()
+    if saveHit or (enterHit and saving):
+      emit SaveProjectRequested()
+    elif createHit or (enterHit and tab == 0 and not willDiscard):
       emit CreateProjectRequested()
-    elif openHit or (enterHit and tab == 1):
+    elif openHit or (enterHit and tab == 1 and not willDiscard):
       emit OpenProjectRequested()
     elif cancelHit or dismissReason.len > 0:
       st.showNewForm := false

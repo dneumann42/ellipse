@@ -144,6 +144,11 @@ widget PopupLayer() -> WidgetNode {.category = "overlay", Region.}:
     invalidateAll()
   WidgetNode()
 
+proc buildWidgetPopups*(ui: var WidgetUi) =
+  if ui.messages.len > 0 or ui.toasts.len > 0 or ui.hasTooltips():
+    discard ui.build:
+      PopupLayer()
+
 # ambient forwards (toast intentionally stays ui-taking: its name
 # collides with the Toast widget)
 proc messageBox*(message: string; buttons: openArray[string];

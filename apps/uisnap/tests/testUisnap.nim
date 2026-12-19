@@ -42,6 +42,22 @@ suite "uisnap editor glue":
     check renderDoc(m.doc) == before
     check "rejected" in m.status
 
+  test "text props preserve literal text and replace positional arguments":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, sample, "sample.nim")
+    require st.propRows[0].name == "label"
+    check st.propRows[0].value.value == "Save"
+    for label in ["Tits", "Say \"hi\" at C:\\test", "", "two\nlines"]:
+      applyPropNamed(m, st, "label", label)
+      check st.propRows[0].value.value == label
+      let source = renderDoc(m.doc)
+      check "label =" notin source
+      check "width = 120" in source
+      openSource(m, st, source, "sample.nim")
+      check m.errors.len == 0
+      check st.propRows[0].value.value == label
+
   test "palette insert + save roundtrip":
     var m = initEditorModel()
     var st = initEditorUiState()

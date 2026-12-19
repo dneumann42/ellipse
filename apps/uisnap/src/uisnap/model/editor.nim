@@ -7,10 +7,8 @@ import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
 import ./[types, catalog, selection]
 
-const defaultPath = "../gallery/src/gallery/views.nim"
-
 proc initEditorModel*(): EditorModel =
-  EditorModel(path: watched(defaultPath), version: watched(0),
+  EditorModel(path: watched(""), version: watched(0),
     selectedTop: watched(-1), selectedCall: watched(-1),
     selectedPath: watched(newSeq[int]()),
     activeFile: -1, defFileOf: initTable[string, int]())
@@ -42,9 +40,11 @@ proc openSource*(m: var EditorModel; ui: var EditorUiState; src, label: string) 
   m.activeFile = 0
   m.projectRoot = ""
   m.projectName = ""
+  m.projectEntry = ""
+  m.dirty = false
+  m.previewDirty = false
   rebuildDefs(m)
-  if label.len > 0:
-    m.path := label
+  m.path := label
   refreshKnown(m)
   scanIds(m)
   m.status = label & ": " & $m.doc.tops.len & " tops, " &
@@ -66,6 +66,10 @@ proc openPath*(m: var EditorModel; ui: var EditorUiState; path: string) =
     bump(m)
 
 proc saveCurrent*(m: var EditorModel) =
+  if m.isScratch or m.path.value.len == 0:
+    m.status = "Choose a project folder to save."
+    bump(m)
+    return
   try:
     saveDoc(m.doc, m.path.value)
     if m.files.len > 0 and m.activeFile >= 0 and

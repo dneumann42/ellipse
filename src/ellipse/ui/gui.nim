@@ -9,7 +9,10 @@ type
 
 proc requireBuild(gui: Gui) =
   if not gui.building:
-    raise newException(ValueError, "begin a GUI frame before building or rendering it")
+    raise newException(ValueError, "widget construction requires an open GUI frame; " &
+      "build application UI in the buildUi hook")
+
+func widgetFrameOpen*(gui: Gui): bool = gui.building
 
 proc beginFrame*(gui: var Gui; viewport: Rect; fontSize = 16'f32) =
   gui.runtime.beginFrame(viewport, fontSize)
@@ -176,23 +179,33 @@ proc render*[Widget](gui: var Gui; artist: Artist2D; tree: LayoutNode[Widget];
   gui.update(tree, bounds)
   submitAll[Widget](gui, artist)
 
-proc renderDamage*(gui: var Gui; artist: Artist2D; canvas: Canvas;
-                   tree: LayoutNode[WidgetId]; background = none(Color)): bool =
+proc paintResolvedDamage*(gui: var Gui; artist: Artist2D; canvas: Canvas;
+                          background = none(Color)): bool =
+  ## Paint the damage computed by resolveOnly.
   let viewport = gui.runtime.layout.viewport
-  gui.update(tree, viewport)
   gui.runtime.background = background
   gui.runtime.paintDamage(artist, canvas, viewport)
 
-proc renderWindow*(gui: var Gui; artist: Artist2D; tree: LayoutNode[WidgetId];
-                    background = none(Color)): bool =
+proc paintResolvedWindow*(gui: var Gui; artist: Artist2D;
+                          background = none(Color)): bool =
+  ## Replay the frame prepared by resolveOnly into the window target.
   let viewport = gui.runtime.layout.viewport
-  gui.update(tree, viewport)
   gui.runtime.background = background
   gui.runtime.discardDamage()
   let logical = some(vec2(viewport.x + viewport.w, viewport.y + viewport.h))
   artist.setTarget(nil, some(background.get(transparent2D)), logical, some(Stretch))
   gui.runtime.replayAll(artist)
   true
+
+proc renderDamage*(gui: var Gui; artist: Artist2D; canvas: Canvas;
+                   tree: LayoutNode[WidgetId]; background = none(Color)): bool =
+  gui.resolveOnly(tree)
+  gui.paintResolvedDamage(artist, canvas, background)
+
+proc renderWindow*(gui: var Gui; artist: Artist2D; tree: LayoutNode[WidgetId];
+                   background = none(Color)): bool =
+  gui.resolveOnly(tree)
+  gui.paintResolvedWindow(artist, background)
 
 proc damageAll*(gui: var Gui) = gui.runtime.damageAll()
 

@@ -23,7 +23,7 @@ widget FinderItem(st: var EditorUiState, itemName: string,
   proc onCanvas(x, y: float32): bool =
     canvasBounds.isSome and canvasBounds.get.contains(vec2(x, y))
   let press = pressIn(id)
-  if press.isSome and not pointerUsed and not st.drag.wasHeld:
+  if press.isSome and not pointerUsed and not st.drag.wasHeld and over(id, press.get):
     pointerUsed = true
     capture(id, ckMove)
     st.drag = DragState(active: true, name: itemName,

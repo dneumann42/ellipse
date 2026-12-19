@@ -33,8 +33,9 @@ type
     lastFrameSeq*: uint32
     lastEditorSeq*: uint32
     lastReconnectTicks*: int64
-    lastSessionConnected*: bool
     mapDirty*: bool
+    previewRoot*: string
+    previewBuild*: string
 
 proc collectMap(m: EditorModel; el: UiElem; path: seq[int];
                 dest: var seq[EditorMapEntry]) =
@@ -55,8 +56,17 @@ proc stopRuntime*(rt: var HotloadRuntime) =
     try: rt.session.close()
     except CatchableError: discard
     rt.session = nil
+    registerRemoteSession(widgetId(canvasKey), nil)
+  for dir in [rt.previewRoot, rt.previewBuild]:
+    if dir.len > 0:
+      try: removeDir(dir)
+      except OSError as err:
+        stderr.writeLine("uisnap: could not remove preview: " & err.msg)
+  rt.previewRoot = ""
+  rt.previewBuild = ""
   rt.socketPath = ""
-  rt.lastSessionConnected = false
+  rt.lastReconnectTicks = 0
+  rt.mapDirty = false
   rt.lastEditorSeq = 0
   rt.lastFrameSeq = 0
 
@@ -64,13 +74,27 @@ proc startRuntime*(rt: var HotloadRuntime; root, entryRel: string) =
   let sup = newHotloadSupervisor(root, entryRel,
     root / "bin" / ".hotload.sock", "1280x720@1")
   sup.keepServerOnFailure = true
-  let rp = addr rt
-  sup.onBeforeRestart = proc() =
-    if rp[].session != nil and rp[].session.connected:
-      rp[].session.sendEditorCmd(EditorCmdMsg(kind: ecReloadStop))
+  if rt.previewBuild.len > 0:
+    sup.binaryPath = rt.previewBuild / extractFilename(sup.binaryPath)
+    sup.nextBinaryPath = sup.binaryPath & ".next"
+    sup.serverDataDir = rt.previewRoot / "bin" / "appdata"
   rt.supervisor = sup
   rt.socketPath = sup.socketPath
   sup.start()
+
+proc syncScratchPreview*(rt: HotloadRuntime; m: var EditorModel) =
+  if rt.previewRoot.len == 0 or not m.previewDirty:
+    return
+  m.previewDirty = false
+  try:
+    for file in m.files:
+      let path = rt.previewRoot / file.path
+      let source = renderDoc(file.doc)
+      if not fileExists(path) or readFile(path) != source:
+        writeFile(path, source)
+  except CatchableError as err:
+    m.status = "preview update failed: " & err.msg
+    bump(m)
 
 proc sendMapAndSelection*(rt: HotloadRuntime; m: EditorModel) =
   if rt.session == nil or not rt.session.connected:
@@ -123,34 +147,45 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
     ui.dragJustEnded = true
     ui.drag.name = ""
     ui.dragSeq := ui.dragSeq.value + 1
-  if rt.supervisor == nil:
-    return
+  let supervisor = rt.supervisor
+  if supervisor == nil: return
+  syncScratchPreview(rt, m)
   let now = getMonoTime().ticks
-  rt.supervisor.pollTick(now)
-  if rt.supervisor.state == hsRunning and
-      (rt.session == nil or rt.session.closed):
-    try:
-      rt.session = newRemoteSession(rt.socketPath)
+  let priorState = supervisor.state
+  supervisor.pollTick(now)
+  if supervisor.state != priorState:
+    bump(m)
+  if rt.session != nil: rt.session.poll(artist)
+  let waitingForConnection = (rt.session == nil or rt.session.closed) and
+    supervisor.serverRunning()
+  if waitingForConnection and now - rt.lastReconnectTicks >= 250_000_000:
+    rt.lastReconnectTicks = now
+    if rt.session == nil:
+      try:
+        let session = newRemoteSession(rt.socketPath)
+        session.setArtist(artist)
+        rt.session = session
+        supervisor.onBeforeRestart = proc() =
+          if session.connected and not session.closed:
+            session.sendEditorCmd(EditorCmdMsg(kind: ecReloadStop))
+        registerRemoteSession(widgetId(canvasKey), session)
+        rt.mapDirty = true
+        bump(m)
+      except CatchableError:
+        discard
+    elif rt.session.tryReconnect():
       registerRemoteSession(widgetId(canvasKey), rt.session)
-      rt.lastEditorSeq = rt.session.editorStateWatched.value
-      rt.lastFrameSeq = rt.session.frameSeq()
       rt.mapDirty = true
-    except CatchableError:
-      rt.session = nil
+  let waitingForFrame = rt.session != nil and not rt.session.closed and
+    not rt.session.hasFrame and supervisor.serverRunning()
+  if supervisor.needsPoll() or waitingForConnection or waitingForFrame:
+    # The update hook runs before beginWidgets advances the frame clock.
+    widgetUi.gui.wakeAt(getMonoTime() + initDuration(milliseconds = 100))
   if rt.session == nil:
     return
-  let wasConnected = rt.lastSessionConnected
-  rt.session.poll(artist)
-  if rt.session.connected and not wasConnected:
-    rt.mapDirty = true
-  rt.lastSessionConnected = rt.session.connected
   if rt.session.frameSeq() != rt.lastFrameSeq:
     rt.lastFrameSeq = rt.session.frameSeq()
     widgetUi.gui.requestFrame()
-  if rt.session.closed and rt.supervisor.serverRunning() and
-      now - rt.lastReconnectTicks >= 250_000_000:
-    rt.lastReconnectTicks = now
-    discard rt.session.tryReconnect()
   if rt.session.editorStateWatched.value != rt.lastEditorSeq:
     rt.lastEditorSeq = rt.session.editorStateWatched.value
     let st = rt.session.editorState
@@ -158,10 +193,7 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
       selectPath(m, ui, st.path)
     elif st.message.len > 0:
       m.status = st.message
-  if (rt.mapDirty or m.mapDirty) and rt.session.connected:
+  if (rt.mapDirty or m.mapDirty) and rt.session.connected and not rt.session.closed:
     rt.mapDirty = false
     m.mapDirty = false
     sendMapAndSelection(rt, m)
-  if rt.supervisor.building or rt.supervisor.dirty or
-      rt.session.closed or rt.supervisor.buildDonePending:
-    widgetUi.gui.wakeIn(initDuration(milliseconds = 100))

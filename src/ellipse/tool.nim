@@ -14,8 +14,8 @@ plugin EllipseTool:
     tool.projects := loadProjects(appData)
     tool.note("Ready")
 
-  proc draw(ui: var WidgetUi, root: var WidgetNode, tool: var Tool,
-            appData: var ApplicationDataManager) =
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode, tool: var Tool,
+               appData: var ApplicationDataManager) =
     pollFolderDialogs(ui, tool, appData)
     root = ui.build:
       ToolApp( tool, appData)

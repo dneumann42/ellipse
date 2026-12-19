@@ -51,7 +51,14 @@ Clicking the canvas selects the widget under the pointer.
 
 ## Projects
 
-**New / Open** (toolbar) creates or opens a project. Generated projects:
+UISnap opens a scratch project with its base container selected. You
+can add widgets immediately while the live preview builds. **Save
+project…** lets you choose a new folder and writes the entire project.
+Scratch changes are discarded when you close UISnap without saving.
+
+Use **New / Open** to open an existing project or create another one.
+Leave the parent folder blank to create a named scratch project.
+Generated projects contain these files.
 
     <name>/
       ellipse.nif, <name>.nimble, config.nims
@@ -66,24 +73,23 @@ everything else is built into. It cannot be deleted.
 CLI equivalents:
 
     uisnap --project <dir>
+    uisnap --new <name>
     uisnap --new <name> --parent <dir>
 
 ## Live rebuild + state
 
-In project mode edits autosave: every change (insert, prop, event,
-source) is written to the active file immediately, and the
-in-process hotload supervisor (the playground dumbClient --hotload
-mechanism, embedded) rebuilds the project headless and restarts
-it — drag a widget onto the canvas and it appears once the rebuild
-lands. The toolbar **Save** button (labelled Save * while dirty)
-still writes explicitly; it matters for single-file scratch
-documents opened without a project, whose edits stay in memory
-until saved. The bridge plugin in the generated
+Scratch projects keep their editable files in memory. The compiler
+uses a disposable preview workspace with a RAM-backed source directory
+when available. UISnap removes the workspace when you save, switch
+projects, or exit. Projects with a saved folder autosave their edits.
+
+The hotload supervisor rebuilds and restarts the headless preview
+when you edit. The bridge plugin in the generated
 app is asked to shut down via plugnim's reload lifecycle
 (stop(ShutdownReload)): its unload hook saves AppState, the new
 process's reload hook restores it — so app state survives rebuilds.
-A failed build leaves the previous version running; fix and save to
-retry. Build output lands in the Problems pane.
+A failed build leaves the previous version running. Editing again
+retries the build. Build output lands in the Problems pane.
 
 ## Editing rules
 
@@ -92,9 +98,11 @@ retry. Build output lands in the Problems pane.
 - **Standard library widgets are read-only.** You can use them and
   edit how you call them, but their definitions show as metadata
   (module, category, params, events) with no editing.
-- Every prop/event/source edit is parsed as Nim first; invalid input
-  is rejected with the doc untouched. Raw Nim expressions are always
-  available as the escape hatch in the inspector.
+- Enter text properties as plain text. UISnap adds the Nim quotes
+  and escapes punctuation automatically. Boolean properties use
+  switches, and numeric fields only apply valid numbers.
+- Use the Source tab for expressions and properties that require Nim
+  code. Invalid Nim syntax is rejected before it changes the document.
 - Widgets may declare parameter defaults (opt-in, standard Nim
   defaults in the widget head). Inserted calls omit defaulted
   params - the widget's default fills them in - and the inspector

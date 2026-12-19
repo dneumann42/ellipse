@@ -78,10 +78,12 @@ proc flushOut(s: RemoteSession) =
     s.closed = true
 
 proc queueMessage(s: RemoteSession; framed: seq[byte]) =
+  if not s.connected or s.closed: return
   for b in framed: s.outQueue.add b
   flushOut(s)
 
 proc sendViewport*(s: RemoteSession; logical: Vec2; pixelScale: float32) =
+  if not s.connected or s.closed: return
   if s.viewportSent and abs(logical.x - s.lastViewportW) < 0.01'f32 and
       abs(logical.y - s.lastViewportH) < 0.01'f32 and
       abs(pixelScale - s.lastViewportScale) < 0.001'f32:
@@ -123,7 +125,9 @@ proc ensureMirror(s: RemoteSession) =
   if s.mirror != nil:
     s.artist.destroyTexture(s.mirror)
     s.mirror = nil
-  s.mirrorPixels = newSeq[byte](s.canvasW * s.canvasH * 4)
+  let pixelBytes = s.canvasW * s.canvasH * 4
+  if s.mirrorPixels.len != pixelBytes:
+    s.mirrorPixels = newSeq[byte](pixelBytes)
   if s.canvasW > 0 and s.canvasH > 0:
     s.mirror = s.artist.createTexture(s.canvasW, s.canvasH, s.mirrorPixels, Nearest)
 

@@ -133,6 +133,7 @@ task owlAbiTest, "Run the headless Owl ABI tests":
 task streamTest, "Check stream protocol/codec/transport and the headless loopback (pixel-identical)":
   exec "nim c -r --path:src -o:bin/testStreamProtocol tests/streaming/testStreamProtocol.nim"
   exec "nim c -r --path:src -o:bin/testStreamLoopback tests/streaming/testStreamLoopback.nim"
+  exec "nim c -r --path:src -o:bin/testApplicationUiPhases tests/streaming/testApplicationUiPhases.nim"
   exec "nim c -r --path:src -o:bin/testStreamHotload tests/streaming/testStreamHotload.nim"
   exec "nim c -r --path:src -o:bin/testStreamSdlSim tests/streaming/testStreamSdlSim.nim"
 

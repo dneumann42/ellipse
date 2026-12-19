@@ -1,10 +1,60 @@
 #+TITLE: Ellipse
 #+SUBTITLE: Application Framework for Nim
 
-* Dependencies
+* What is ellipse?
 
-=SDL3=
+Ellipse is an framework designed for desktop applications and video games. It comes with a powerful ui system that can run headless, or in the terminal.
 
-* Examples
+* Quick start
 
+=nimble add ellipse=
 
+In your projects entrypoint put this
+
+#+begin_src nim
+
+import ellipse
+
+plugin Playground:
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode) =
+    root = ui.build:
+      Label("Hello, World", size = 32)
+
+when isMainModule:
+  let cfg = ApplicationConfig(applicationId: "my-app", title: "My App", size: vec2(1280, 720))
+  startApplication(cfg)
+
+#+end_src
+
+* Anatomy of an Application
+
+Ellipse applications are built using plugins, plugins segment your code into separate systems that can hook into the lifecycle of the application. The plugin system ellipse uses can be found here: [[https://github.com/dneumann42/plugnim][plugnim]]
+
+* Building user interfaces
+
+Put the widget tree in the =buildUi= plugin hook. Ellipse routes input,
+runs =update=, then calls =buildUi= when a UI frame is needed. Assign the
+root with =ui.build:=. Ellipse resolves the tree before calling =draw=,
+where you can submit drawing commands with =Artist2D=.
+
+To migrate an existing app, rename the hook that assigns the widget root
+from =draw= to =buildUi=. If the hook also submits drawing commands, move
+those commands into a separate =draw= hook.
+
+* What happens when the UI changes
+
+* Headless apps
+
+* Hot-loating
+
+Ellipses hotloading system is fairly simple and mostly smoke and mirrors, its designed to give the benefits of a more complex dll based hotloading system while avoiding the technical complexity and bugs that can come from it.
+
+When running in hotload mode, the application runs headlessly. A lightweight client opens and communicates with the headless application over a Unix socket. Ellipse tracks UI damage and transmits only the pixels that have changed. The client sends SDL3 events and relevant application state back to the application. To reload the application, simply terminate, rebuild, and restart it. The application automatically reconnects to the existing client, allowing the client window to remain open throughout the reload process. The application can hook into the reload lifecycle to save and restore data across reloads. Ellipse comes with a powerful serialization module that can be used to store / restore app data. All this together works better than a typical hot-loading system that builds modules into dlls, because everything recompiles together, there is never a time when one compilation unit is incompatible with a change in a different one. Build errors are sent to the client.
+
+* Project tools, UISnap
+
+* Nim and Owl integration
+
+* Architecture and repository map
+
+* Build, Test and contribution

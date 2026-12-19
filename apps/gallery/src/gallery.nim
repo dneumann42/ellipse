@@ -10,8 +10,8 @@ plugin Gallery:
     gallery.overlayMonitors = overlayMonitors()
     new(gallery.overlayFeedback)
 
-  proc draw(ui: var WidgetUi, root: var WidgetNode, gallery: var Gallery) =
-    root = currentUi().gui.build:
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode, gallery: var Gallery) =
+    root = ui.build:
       GalleryApp( gallery)
 
 when isMainModule:
