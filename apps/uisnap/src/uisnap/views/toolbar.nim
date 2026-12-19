@@ -12,10 +12,10 @@ widget Toolbar(m: var EditorModel,
   emits DockResetRequested()
   watches m.version
   var doNew, doReset, doSave: bool
-  let newBtn = Button(widgetId("uisnap/newproj"), "New / Open"):
+  let newBtn = Button(widgetId("uisnap/newproj"), "File", flat = true):
     event Pressed:
       doNew = true
-  let resetBtn = Button(widgetId("uisnap/resetdock"), "Reset layout"):
+  let resetBtn = Button(widgetId("uisnap/resetdock"), "Reset layout", flat = true):
     event Pressed:
       doReset = true
   let saveLabel = if m.isScratch: "Save project…"
@@ -44,4 +44,4 @@ widget Toolbar(m: var EditorModel,
          shrink = 1, limits = SizeLimits(min: px(0))),
        Label(m.status, size = 13, muted = true, height = 26).withSizing(
          grow = 1, shrink = 1, limits = SizeLimits(min: px(0)))],
-      gap = 8'px, padding = (4'px, 8'px))
+      gap = 6'px, padding = (3'px, 6'px), align = AlignCenter)

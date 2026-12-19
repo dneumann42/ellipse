@@ -297,25 +297,28 @@ suite "dock":
         "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")], icons = [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/lucide/lucide.ttf")])
     h.ui.gui.debug = false
     discard h.idle()
-    h.settle()
-    h.ui.gui.damageAll()
-    discard h.idle()
-    h.settle()
     let pixels = h.artist.readPixels(h.canvas)
+    proc pixelAt(x, y: float32): ColorRGBX =
+      pixels[int(y) * 1280 + int(x)]
     proc far(c: ColorRGBX; ink: chroma.Color): bool =
       let d = proc(v: float32; b: uint8): float32 =
         abs(v * 255'f32 - b.float32)
       d(ink.r, c.r) > 14 or d(ink.g, c.g) > 14 or d(ink.b, c.b) > 14
-    # pane corner (pad 6 + bar 30 + gap 4 above body) from body bounds
-    proc corner(bodyKey: string): tuple[x, y: int] =
-      let b = h.ui.gui.widgetBounds(widgetId(bodyKey)).get
-      (int(b.x - 5), int(b.y - 39))
-    let (rx, ry) = corner("dock-body/explorer")   # radius 12
-    let (sx, sy) = corner("dock-body/inspector")  # radius 0
-    let roundedCorner = pixels[ry * 1280 + rx]
-    let squareCorner = pixels[sy * 1280 + sx]
-    check far(roundedCorner, h.ui.theme.panel)
-    check not far(squareCorner, h.ui.theme.panel)
+    let rounded = h.ui.gui.widgetBounds(widgetId("main/panel/explorer")).get
+    let square = h.ui.gui.widgetBounds(widgetId("main/panel/inspector")).get
+    check pixelAt(rounded.x + 1, rounded.y + 1) ==
+      pixelAt(rounded.x + rounded.w + 3, rounded.y + 50)
+    check not far(pixelAt(square.x + 1, square.y + 1), h.ui.theme.panel)
+
+    # On the initial frame the body fill reaches the bottom outline
+    # without another horizontal stroke inside the panel.
+    let bottom = rounded.y + rounded.h
+    let body = h.ui.gui.widgetBounds(widgetId("dock-body/explorer")).get
+    let interior = pixelAt(rounded.x + 20, bottom - 2)
+    check not far(interior, h.ui.theme.panel)
+    require int(body.y + body.h) < int(bottom - 2)
+    for y in int(body.y + body.h) .. int(bottom - 2):
+      check pixelAt(rounded.x + 20, y.float32) == interior
 
   test "small window clamps zones effectively without mutating stored sizes":
     var h = start()

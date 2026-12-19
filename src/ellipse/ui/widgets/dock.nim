@@ -17,7 +17,7 @@
 ## sizes) lives in DockState and survives re-declaration.
 
 import std/[macros, tables]
-import ./[context, button, icon, icons, label, popover, tooltip, windowDecoration]
+import ./[context, button, icon, icons, label, popover, regions, tooltip, windowDecoration]
 
 defineEvent DockPaneClosed(id: string)
 defineEvent DockPaneUndocked(id: string)
@@ -32,7 +32,11 @@ type
 
 const allZones = [dzLeft, dzTop, dzRight, dzBottom, dzCenter]
 const minZoneSize = 110'f32
-const splitterSize = 8'f32
+const
+  splitterSize = 6'f32
+  dockHeaderHeight = 26'f32
+  dockRadius = 5'f32
+  dockGap = 4'px
 const defaultZoneSizes: array[DockZone, float32] = [280, 180, 300, 180, 0]
 
 proc zoneName(zone: DockZone): string =
@@ -211,15 +215,18 @@ proc splitterDrag(ui: var WidgetUi; st: var DockState; key: string;
 proc splitterNode(ui: var WidgetUi; key: string; zone: DockZone;
                   horizontal: bool; dragging: bool): WidgetNode =
   let id = splitWidgetId(key, zone)
-  let ink = if dragging: ui.theme.accent else: withAlpha(ui.theme.border, 0.55'f32)
+  let active = dragging or ui.hovered(id)
+  let ink = if dragging: ui.theme.accent else: ui.theme.border
   if horizontal:
     ui.build:
       box(id, id = id, width = px(splitterSize), shrink = 0):
-        fill(ink, 4)
+        if active:
+          fill(ink, 1, insetArea(2, 0, 2, 0))
   else:
     ui.build:
       box(id, id = id, height = px(splitterSize), shrink = 0):
-        fill(ink, 4)
+        if active:
+          fill(ink, 1, insetArea(0, 2, 0, 2))
 
 proc paneInteractions(ui: var WidgetUi; st: var DockState;
                       events: var seq[DockEvent]; key: string) =
@@ -269,24 +276,24 @@ proc dockedBar(ui: var WidgetUi; key: string; st: DockState;
   let activeId = st.active.getOrDefault(zone, "")
   for pid in ids:
     bar.add Button(tabWidgetId(key, pid), st.panes[pid].decl.title,
-      selected = pid == activeId, height = px(30))
+      selected = ids.len > 1 and pid == activeId, height = px(dockHeaderHeight),
+      flat = true).withSizing(shrink = 1, limits = SizeLimits(min: px(0)))
   let spacerId = if activeId != "": paneWidgetId(key, activeId)
                  else: widgetId(key & "/barspacer/" & zoneName(zone))
   if activeId != "": ui.noteCursor(spacerId, ckMove)
   let spacer = ui.build:
-    box(spacerId, id = spacerId, height = px(30), grow = 1):
-      fill(ui.theme.field, 0)
+    box(spacerId, id = spacerId, height = px(dockHeaderHeight), grow = 1)
   bar.add spacer
   if activeId != "":
     let undockId = widgetId(key & "/undock/" & activeId)
     ui.tooltip(undockId, "Undock pane into its own window")
     bar.add IconButton(undockId, iconSquareArrowOutUpRight,
-      width = px(32), height = px(30))
+      width = 24'px, height = px(dockHeaderHeight), padding = 6, flat = true)
     if st.panes[activeId].decl.closable:
       let closeId = widgetId(key & "/close/" & activeId)
       ui.tooltip(closeId, "Close pane")
-      bar.add IconButton(closeId, iconX, width = px(32), height = px(30))
-  row(bar, gap = 4'px)
+      bar.add IconButton(closeId, iconX, width = 24'px, height = px(dockHeaderHeight), padding = 6, flat = true)
+  row(bar, gap = 2'px, padding = (0'px, 4'px)).withSizing(shrink = 0)
 
 proc paneRadius(decl: DockPaneDecl; dockRadius: float32): float32 =
   if decl.radius >= 0: decl.radius else: dockRadius
@@ -333,56 +340,34 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
   let activeId = st.active.getOrDefault(zone, ids[0])
   let pane = st.panes[activeId]
   let rad = paneRadius(pane.decl, radius)
-  let paneId = paneWidgetId(key, activeId)
-  let footId = widgetId(key & "/foot/" & activeId)
-  ## pane fill/outline painted BEFORE bar/body (scrollArea order), anchored
-  ## on the bar spacer box (id above): area extends last frame's spacer
-  ## bounds to the foot spacer so the fill covers the stretched pane
-  ## exactly once settled (one frame of lag while a splitter is dragged)
-  let headB = ui.gui.widgetBounds(paneId)
-  let footB = ui.gui.widgetBounds(footId)
-  var area: DrawArea
-  var totalH = 0'f32
-  if headB.isSome and footB.isSome:
-    let paneX = footB.get.x - 6'f32
-    let paneW = footB.get.w + 12'f32
-    let paneH = footB.get.y + 1'f32 + 6'f32 - (headB.get.y - 6'f32)
-    area = DrawArea(offsetX: paneX - headB.get.x, offsetY: -6'f32,
-      offsetWidth: paneW - headB.get.w, offsetHeight: paneH - headB.get.h)
-    ui.gui.paint(paneId, fill(ui.theme.panel, rad, area))
-    var outlineArea = area
-    outlineArea.offsetX += 0.5'f32
-    outlineArea.offsetY += 0.5'f32
-    outlineArea.offsetWidth -= 1'f32
-    outlineArea.offsetHeight -= 1'f32
-    ui.gui.paint(paneId, OutlineRoundedRect(roundedStroke: ui.theme.border,
-      cornerRadius: rad, area: outlineArea))
-  let bar = dockedBar(ui, key, st, zone)
-  var body = if pane.decl.body != nil: pane.decl.body() else: WidgetNode()
-  if not body.isEmpty:
-    body = body.withSizing(grow = 1, limits = SizeLimits(min: px(0)))
-  let foot = ui.build:
-    box(footId, id = footId, height = px(1), shrink = 0):
-      fill(ui.theme.field, 0)
-  var node = column([bar, body, foot], gap = 4'px, padding = 6'px)
-  if not (headB.isSome and footB.isSome):
-    st.needsRepaint = true
-    ## first frame: paint under the just-built children via insert
-    let total = contentSize(node, ui.viewport(),
-      ui.gui.runtime.layout.fontSize).height
-    let firstArea = DrawArea(offsetY: -6'f32, offsetHeight: total - 18'f32)
-    ui.gui.paintAt(0, paneId, fill(ui.theme.panel, rad, firstArea))
-  case zone
-  of dzLeft, dzRight:
-    node.setNodeSize(px(effSize), px(0))
-    node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
-  of dzTop, dzBottom:
-    node.setNodeSize(px(0), px(effSize))
-    node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
-  of dzCenter:
-    node = node.withSizing(grow = 1, shrink = 1,
+  let panelId = widgetId(key & "/panel/" & activeId)
+  # Refresh the pane body whenever the caller builds the dock. The region
+  # provides resolved panel bounds even on the first frame.
+  region(panelId, onChange(), ui.frameIndex()):
+    ui.gui.paint(panelId, fill(ui.theme.panel, rad))
+    ui.gui.paint(panelId, OutlineRoundedRect(roundedStroke: ui.theme.border,
+      cornerRadius: rad, area: insetArea(0.5, 0.5, 0.5, 0.5)))
+    ui.gui.paint(panelId, PaintRect(fill: withAlpha(ui.theme.border, 0.65),
+      area: DrawArea(width: 1, height: 0, offsetX: 1, offsetY: dockHeaderHeight,
+        offsetWidth: -2, offsetHeight: 1)))
+    let bar = dockedBar(ui, key, st, zone)
+    var body = if pane.decl.body != nil: pane.decl.body() else: WidgetNode()
+    if not body.isEmpty:
+      body = body.withSizing(grow = 1, limits = SizeLimits(min: px(0)))
+    let content = column([body], padding = 5'px).withSizing(grow = 1,
       limits = SizeLimits(min: px(0)))
-  node
+    var node = column([bar, content])
+    case zone
+    of dzLeft, dzRight:
+      node.setNodeSize(px(effSize), px(0))
+      node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
+    of dzTop, dzBottom:
+      node.setNodeSize(px(0), px(effSize))
+      node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
+    of dzCenter:
+      node = node.withSizing(grow = 1, shrink = 1,
+        limits = SizeLimits(min: px(0)))
+    node
 
 proc centerPlaceholder(ui: var WidgetUi; key: string;
                        radius: float32): WidgetNode =
@@ -419,7 +404,8 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
     st.menuFor = if st.menuFor == paneId: "" else: paneId
   ui.tooltip(tabBtnId, "Dock into a zone...")
   let trailing = @[
-    IconButton(tabBtnId, iconDock, width = px(32), height = px(windowBarHeight))]
+    IconButton(tabBtnId, iconDock, width = px(windowBarHeight),
+      height = px(windowBarHeight), flat = true)]
   var minHit, fsHit, closeHit = false
   var actions = WindowActions(fullscreenOn: p.full)
   actions.onMinimize = proc() {.closure.} = minHit = true
@@ -543,21 +529,14 @@ proc renderDock(ui: var WidgetUi; key: string;
   for paneId in floating:
     st.floatPane(ui, key, events, paneId, radius)
   if events.len > 0: ui.dockChanged()
-  if st.needsRepaint:
-    st.needsRepaint = false
-    ui.docks[dockId] = st
-    ui.gui.invalidateAll()
-    return (node: root, events: events)
   ui.docks[dockId] = st
   (node: root, events: events)
 
 proc DockView*(ui: var WidgetUi; key: string; panes: openArray[DockPaneDecl];
-                gap = 8'px; radius = 12'f32): WidgetNode =
+                gap = dockGap; radius = dockRadius): WidgetNode =
   ## dock layout from pane declarations; see module doc. Panes are
   ## usually declared with the Dock macro. Emits DockPaneClosed /
   ## DockPaneUndocked / DockPaneDocked as the user rearranges panes.
-  ## Plain proc (not a widget): runs every frame so pane paints always
-  ## resolve against last frame's bounds instead of a cached region.
   let rendered = renderDock(ui, key, panes, gap, radius)
   for ev in rendered.events:
     case ev.kind
@@ -714,8 +693,8 @@ macro Dock*(args: varargs[untyped]): untyped =
         closable: `closablePart`,
         body: proc(): WidgetNode =
           `procBody`)
-  let gapPart = if gapArg != nil: gapArg else: newCall(ident("px"), newLit(8))
-  let radiusPart = if radiusArg != nil: radiusArg else: newLit(12.0)
+  let gapPart = if gapArg != nil: gapArg else: bindSym"dockGap"
+  let radiusPart = if radiusArg != nil: radiusArg else: bindSym"dockRadius"
   build.add quote do:
     DockView(`uiArg`, `keyArg`, `declsVar`, gap = `gapPart`,
       radius = `radiusPart`)

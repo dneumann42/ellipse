@@ -137,7 +137,6 @@ type
     leftW*, rightW*, topH*, bottomH*: float32
     declOrder*: seq[string] ## declaration order (reset rebuilds from this)
     seeded*: bool
-    needsRepaint*: bool ## first-frame fallback paint used: invalidate once
     dragZone*: DockZone
     dragActive*: bool
     dragStartPos*, dragStartSize*: float32
@@ -361,10 +360,10 @@ proc menuBarLast*(ui: var WidgetUi): seq[WidgetId] =
   for entry in placed: result.add entry[1]
 
 func darkWidgets*(): WidgetTheme =
-  WidgetTheme(background: color(0.07, 0.09, 0.13), panel: color(0.11, 0.14, 0.20),
-    field: color(0.16, 0.20, 0.28), border: color(0.24, 0.30, 0.39),
-    text: color(0.93, 0.95, 0.98), muted: color(0.66, 0.72, 0.81),
-    accent: color(0.36, 0.69, 1), onAccent: color(0.04, 0.11, 0.18),
+  WidgetTheme(background: color(0.07, 0.08, 0.10), panel: color(0.10, 0.11, 0.14),
+    field: color(0.135, 0.15, 0.185), border: color(0.22, 0.25, 0.30),
+    text: color(0.91, 0.93, 0.96), muted: color(0.65, 0.69, 0.75),
+    accent: color(0.55, 0.73, 0.98), onAccent: color(0.07, 0.11, 0.18),
     danger: color(1, 0.51, 0.51),
     syntax: SyntaxPalette(
       string: color(0.9, 0.78, 0.42), number: color(0.55, 0.85, 0.6),
@@ -817,11 +816,16 @@ proc released*(input: var TrackedInput; chord: string): bool =
 proc released*(ui: var WidgetUi; chord: string): bool =
   ui.input.released(chord)
 
-func fill*(ink: chroma.Color; radius = 6'f32; area = DrawArea()): DrawCommand =
+const
+  controlHeight* = 28'f32
+  controlTextSize* = 14'f32
+  controlRadius = 3'f32
+
+func fill*(ink: chroma.Color; radius = controlRadius; area = DrawArea()): DrawCommand =
   PaintRoundedRect(roundedFill: ink, radius: radius, area: area)
 
 func outline*(ink: chroma.Color; area = insetArea(0.5, 0.5, 0.5, 0.5)): DrawCommand =
-  OutlineRoundedRect(roundedStroke: ink, cornerRadius: 6, area: area)
+  OutlineRoundedRect(roundedStroke: ink, cornerRadius: controlRadius, area: area)
 
 proc textPaint*(ui: WidgetUi; label: string; size: float32; ink: chroma.Color;
                 area = insetArea(10, 0, 10, 0)): DrawCommand =
@@ -831,16 +835,20 @@ proc textPaint*(ui: WidgetUi; label: string; size: float32; ink: chroma.Color;
                                    options: DrawOptions) =
     font.drawWidgetText(artist, label, bounds, size, ink))
 
-proc controlFill*(ui: var WidgetUi; id: WidgetId; selected: bool): chroma.Color =
+proc controlFill*(ui: var WidgetUi; id: WidgetId; selected: bool; flat = false): chroma.Color =
   ## resting fill: disabled dims, depressed darkens, hovered lifts,
   ## selected accents - custom interactive widgets get all four states
   ## for free by painting with this (and controlBorder for the outline)
-  let base = if selected: ui.theme.accent else: ui.theme.field
+  let base = if selected and flat: withAlpha(ui.theme.accent, 0.16'f32)
+             elif selected: ui.theme.accent
+             elif flat: withAlpha(ui.theme.field, 0'f32)
+             else: ui.theme.field
   let forced = ui.activeForced()
   let hov = if ui.interactionCache.hasKey(id): ui.interactionCache[id].hovered
             elif forced.isSome: forced.get in {wsHovered, wsDepressed}
             else: ui.over(id, ui.input.state.pointer)
   let target = if ui.effDisabled(id): withAlpha(base, 0.45'f32)
+               elif ui.effDepressed(id) and flat: withAlpha(ui.theme.accent, 0.26'f32)
                elif ui.effDepressed(id): shade(base, 0.72'f32)
                elif selected: base
                elif hov: ui.theme.border
@@ -994,8 +1002,8 @@ proc noteCursor*(id: WidgetId; kind: CursorKind) =
   currentUi().noteCursor(id, kind)
 proc flushReads*() = currentUi().flushReads()
 proc viewport*(): Rect = currentUi().viewport()
-proc controlFill*(id: WidgetId; selected: bool): chroma.Color =
-  currentUi().controlFill(id, selected)
+proc controlFill*(id: WidgetId; selected: bool; flat = false): chroma.Color =
+  currentUi().controlFill(id, selected, flat)
 proc controlBorder*(id: WidgetId): chroma.Color =
   currentUi().controlBorder(id)
 proc animStep*[T](a: var Animated[T]; target: T): T =

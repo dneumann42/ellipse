@@ -2,7 +2,7 @@ import ./[context, button, popover]
 
 widget ComboBox(key: string, labels: openArray[string],
                           selected: var int, placeholder = "Pick one",
-                          width = 250'f32, height = 36'px) -> WidgetNode {.category = "input", Focusable, Region.}:
+                          width = 250'f32, height = px(controlHeight)) -> WidgetNode {.category = "input", Focusable, Region.}:
   emits Picked
   let popKey = childId(key, "pop")
   if activated(id):
@@ -21,12 +21,12 @@ widget ComboBox(key: string, labels: openArray[string],
     box(id, id = id, width = px(width), height = height):
       fill(controlFill(id, false))
       outline(if open: theme.accent else: controlBorder(id))
-      textPaint(label, 16, ink, insetArea(10, 0, 30, 0))
+      textPaint(label, controlTextSize, ink, insetArea(8, 0, 22, 0))
       PaintTriangle(corners: (if open: [vec2(0, 1), vec2(1, 1), vec2(0.5, 0)]
                               else: [vec2(0, 0), vec2(1, 0), vec2(0.5, 1)]),
                     triangleColor: theme.muted,
-                    area: DrawArea(x: 1, y: 0.5, width: 0, height: 0, offsetX: -24,
-                                   offsetY: -3, offsetWidth: 10, offsetHeight: 6))
+                    area: DrawArea(x: 1, y: 0.5, width: 0, height: 0, offsetX: -16,
+                                   offsetY: -2, offsetWidth: 8, offsetHeight: 4))
   if open:
     ## dock flush to the trigger's actual bounds: layouts may stretch
     ## the trigger past the declared width (e.g. Labeled grow in a row)

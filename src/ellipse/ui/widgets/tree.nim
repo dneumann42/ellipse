@@ -12,7 +12,11 @@ defineEvent TreePicked(id: WidgetId, nodeId: string, label: string)
 defineEvent TreeReordered(id: WidgetId, nodeId: string, fromIndex: int,
                           toIndex: int)
 
-const treeRowHeight* = 30'f32
+const
+  treeRowHeight* = 24'f32
+  treeScrollbarWidth = 9'f32
+  treeScrollbarGap = 3'f32
+  treeScrollbarSpace* = treeScrollbarWidth + treeScrollbarGap
 
 type
   TreeNode* = object
@@ -127,7 +131,7 @@ widget Tree(key: string, items: openArray[TreeNode],
   let id = widgetId(key)
   let trackId = childId(key, "scrollbar")
   let rowHeight = treeRowHeight
-  let indentStep = 18'f32
+  let indentStep = 14'f32
   let pageRows = max(1, visibleRows)
 
   # drop stale ids: a dead selection highlights nothing, dead expansion is noise
@@ -142,8 +146,8 @@ widget Tree(key: string, items: openArray[TreeNode],
   let page = pageRows.float32 * rowHeight
   let content = rows.len.float32 * rowHeight
   let priorTrack = widgetBounds(trackId).get(rect(0, 0, 0, 0))
-  let wheel = takeWheel(id, rect(priorTrack.x - width - 4'f32, priorTrack.y,
-                                width + 13'f32, priorTrack.h))
+  let wheel = takeWheel(id, rect(priorTrack.x - width - treeScrollbarGap, priorTrack.y,
+                                width + treeScrollbarSpace, priorTrack.h))
   scroll.offset -= wheel.y * rowHeight
   scrollbar(trackId, priorTrack, content, page, scroll)
   scroll.offset = clamp(scroll.offset, 0'f32, max(0'f32, content - page))
@@ -177,11 +181,11 @@ widget Tree(key: string, items: openArray[TreeNode],
     registerFocus(rowId)
     noteFocusStop(rowId)
     let prior = widgetBounds(rowId).get(rect(0, 0, 0, 0))
-    let twistyX = 10'f32 + entry.depth.float32 * indentStep
+    let twistyX = 4'f32 + entry.depth.float32 * indentStep
     let press = pressIn(rowId)
     let rowPressed = press.isSome and not pointerUsed and over(rowId, press.get)
     let onTwisty = entry.hasChildren and rowPressed and
-      rect(prior.x + twistyX, prior.y, 22'f32, rowHeight).contains(press.get)
+      rect(prior.x + twistyX, prior.y, 16'f32, rowHeight).contains(press.get)
     if onTwisty:
       toggleTreeNode(expanded, entry.nodeId)
     else:
@@ -272,19 +276,19 @@ widget Tree(key: string, items: openArray[TreeNode],
     let isSelected = selected == entry.nodeId
     let isFocused = isFocused(rowId)
     let theme = theme
-    let shade = if isSelected: theme.accent
+    let shade = if isSelected: lerp(theme.panel, theme.accent, 0.18'f32)
                 elif visualState(rowId) == wsDepressed:
                   withAlpha(theme.accent, 0.4'f32)
                 elif hovered(rowId): theme.border
                 else: theme.panel  ## opaque rows: no see-through to the window
-    let ink = if isSelected: theme.onAccent else: theme.text
-    let twistyX = 10'f32 + entry.depth.float32 * indentStep
-    let textX = twistyX + 22'f32
+    let ink = if isSelected: theme.accent else: theme.text
+    let twistyX = 4'f32 + entry.depth.float32 * indentStep
+    let textX = twistyX + 16'f32
     let node = currentUi().gui.build:
       box(rowId, id = rowId, width = px(width), height = px(rowHeight),
           shrink = 0):
         if shade.a > 0.004'f32:
-          fill(shade, 4)
+          fill(shade)
         if isFocused or entry.nodeId == dragNodeId:
           outline(theme.accent)
         if index == dragInsertAt:
@@ -302,9 +306,9 @@ widget Tree(key: string, items: openArray[TreeNode],
                         [vec2(0, 0), vec2(0, 1), vec2(1, 0.5)]),
             triangleColor: theme.muted,
             area: DrawArea(x: 0, y: 0.5, width: 0, height: 0,
-                           offsetX: twistyX + 5'f32, offsetY: -4'f32,
-                           offsetWidth: 10'f32, offsetHeight: 8'f32))
-        textPaint(entry.label, 15, ink, insetArea(textX, 0, 8, 0))
+                           offsetX: twistyX + 3'f32, offsetY: -3'f32,
+                           offsetWidth: 7'f32, offsetHeight: 6'f32))
+        textPaint(entry.label, controlTextSize, ink, insetArea(textX, 0, 8, 0))
     body.add node
   if body.len == 0:
     if rows.len == 0:
@@ -320,6 +324,6 @@ widget Tree(key: string, items: openArray[TreeNode],
     paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
       artist.scrollbarPaint(bounds, shownContent, page, current, theme))
   let track = currentUi().gui.build:
-    box(trackId, id = trackId, width = 9'px, height = px(page), shrink = 0):
+    box(trackId, id = trackId, width = px(treeScrollbarWidth), height = px(page), shrink = 0):
       bar
-  row([column(body, gap = 0'px), track], gap = 4'px, align = AlignStart)
+  row([column(body, gap = 0'px), track], gap = px(treeScrollbarGap), align = AlignStart)

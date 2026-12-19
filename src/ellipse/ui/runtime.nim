@@ -521,11 +521,11 @@ func fillTrack(bounds: Rect): Rect =
 proc paintFillBar(artist: Artist2D; bounds: Rect; state: BarState) =
   if state.page <= 0 or bounds.w <= 9 or bounds.h <= 0: return
   let track = fillTrack(bounds)
-  artist.fillRoundedRect(track, 4, state.panel)
   if state.content <= state.page:
     if state.scrollAlways:
       artist.fillRoundedRect(track, 4, state.border)
     return
+  artist.fillRoundedRect(track, 4, state.panel)
   let thumb = min(bounds.h, max(20'f32, bounds.h * state.page / state.content))
   let offset = (bounds.h - thumb) *
     clamp(state.offset / (state.content - state.page), 0'f32, 1'f32)

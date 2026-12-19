@@ -254,10 +254,13 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
         hi = mid
     max(0, lo - 1)
   let heightRows = clamp(lines.len, rows, maxLines)
-  let lineHeight = 22'f32
+  let singleLine = maxLines == 1
+  let lineHeight = if singleLine: 20'f32 else: 22'f32
+  let padY = if singleLine: (controlHeight - lineHeight) / 2 else: 6'f32
+  let textSize = if singleLine: controlTextSize else: 16'f32
   let area = ui.gui.widgetBounds(id)
   let shownRows = if area.isSome:
-    max(heightRows, int((area.get.h - 12) / lineHeight))
+    max(heightRows, int((area.get.h - 2 * padY) / lineHeight))
   else:
     heightRows
   let isFocused = ui.focused(id)
@@ -266,21 +269,21 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
   let first = clamp(edit.scroll, 0, max(0, lines.len - shownRows))
   let theme = ui.theme
   let font = ui.font
-  let height = max(36'f32, lineHeight * heightRows.float32 + 12)
+  let height = max(controlHeight, lineHeight * heightRows.float32 + 2 * padY)
   let ink = if vst == wsDisabled: theme.muted
             elif value.len > 0: theme.text else: theme.muted
   if isFocused and area.isSome and ui.input.pressed.isSome and
       ui.over(id, ui.input.pressed.get) and value.len > 0:
     let point = ui.input.pressed.get
-    let targetLine = clamp(first + int((point.y - area.get.y - 6) / lineHeight), 0, lines.high)
+    let targetLine = clamp(first + int((point.y - area.get.y - padY) / lineHeight), 0, lines.high)
     var at = 0
     for i in 0 ..< targetLine: at += lines[i].runeLen + 1
     let target = max(0'f32, point.x - area.get.x - 10)
     var prefix = ""
     for ch in lines[targetLine].runes:
-      let previous = font.textWidth(prefix, 16)
+      let previous = font.textWidth(prefix, textSize)
       prefix.add ch
-      if (previous + font.textWidth(prefix, 16)) / 2 > target: break
+      if (previous + font.textWidth(prefix, textSize)) / 2 > target: break
       inc at
     edit.caret = at
     edit.anchor = at
@@ -290,7 +293,7 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
   let liveCaret = min(characters.len, edit.caret)
   let caretAvail = max(0'f32,
     (if area.isSome: area.get.w else: width) - 20)
-  var caretTargetLocal = vec2(10, 6 + (caretLine - first).float32 * lineHeight)
+  var caretTargetLocal = vec2(10, padY + (caretLine - first).float32 * lineHeight)
   if caretLine >= 0 and caretLine < lineRunes.len:
     let rowRunes = lineRunes[caretLine]
     let lineOff = if caretLine < lineStarts.len: lineStarts[caretLine] else: 0
@@ -298,10 +301,10 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     var hStart = 0
     if value.len > 0:
       while hStart < localCaret and
-          widthOf(font, rowRunes, hStart, localCaret, 16) > caretAvail - 4:
+          widthOf(font, rowRunes, hStart, localCaret, textSize) > caretAvail - 4:
         inc hStart
     caretTargetLocal.x = 10 + min(caretAvail,
-      widthOf(font, rowRunes, hStart, localCaret, 16))
+      widthOf(font, rowRunes, hStart, localCaret, textSize))
   var caretDrawingPos = caretTargetLocal
   var caretGrowNow = 1'f32
   if isFocused:
@@ -329,31 +332,31 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     theme.border.r, theme.accent.r,
     int(snapCaretPos.x * 8), int(snapCaretPos.y * 8),
     int(snapCaretGrow * 100))), paint: proc(artist: Artist2D; bounds: bumpy.Rect; options: DrawOptions) =
-    let paintRows = max(1, int((bounds.h - 12'f32) / lineHeight))
+    let paintRows = max(1, int((bounds.h - 2 * padY) / lineHeight))
     var offset = 0
     for row, line in lines:
       let count = line.runeLen
       if row >= first and row < first + paintRows:
-        let top = bounds.y + 6 + (row - first).float32 * lineHeight
+        let top = bounds.y + padY + (row - first).float32 * lineHeight
         let chars = lineRunes[row]
         var start = 0
         if isFocused and value.len > 0 and cursor >= offset and cursor <= offset + count:
           let localCaret = cursor - offset
           while start < localCaret and
-              widthOf(font, chars, start, localCaret, 16) > bounds.w - 24:
+              widthOf(font, chars, start, localCaret, textSize) > bounds.w - 24:
             inc start
         let left = bounds.x + 10
         let avail = max(0'f32, bounds.w - 20)
         if isFocused and value.len > 0:
           let a = clamp(selectionStart - offset, start, count)
           let b = clamp(selectionEnd - offset, start, count)
-          let beginX = min(avail, widthOf(font, chars, start, a, 16))
-          let endX = min(avail, widthOf(font, chars, start, b, 16))
+          let beginX = min(avail, widthOf(font, chars, start, a, textSize))
+          let endX = min(avail, widthOf(font, chars, start, b, textSize))
           if endX > beginX:
             artist.fillRect(rect(left + beginX, top, endX - beginX, lineHeight), theme.border)
         if count > start:
           font.drawWidgetRunes(artist, chars.toOpenArray(start, count - 1),
-            rect(left, top, avail, lineHeight), 16, ink)
+            rect(left, top, avail, lineHeight), textSize, ink)
       offset += count + 1
     if isFocused and snapCaretGrow > 0.01'f32 and
         (value.len > 0 or caretLine == 0):
@@ -371,7 +374,7 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
       outline(ui.controlBorder(id))
       command
   if grow > 0:
-    node.withSizing(grow = grow, limits = SizeLimits(min: 34'px))
+    node.withSizing(grow = grow, limits = SizeLimits(min: px(if singleLine: controlHeight else: 34'f32)))
   else:
     node
 

@@ -19,7 +19,8 @@ widget FinderFilters(st: var EditorUiState) -> WidgetNode {.Region.}:
   Row([search.withSizing(grow = 1, shrink = 1,
     limits = SizeLimits(min: px(0)))], gap = 0'px)
 
-widget FinderList(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
+widget FinderList(m: var EditorModel, st: var EditorUiState,
+                  available: Rect) -> WidgetNode {.Region.}:
   emits RootSelectRequested(name: string)
   emits FinderPicked(name: string)
   emits FinderDropped(name: string, x: float32, y: float32)
@@ -56,17 +57,7 @@ widget FinderList(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Reg
     st.finderSearchExpanded = expandedTreeNodes(items)
 
   var nodes: seq[WidgetNode]
-  let view = viewport()
-  let header = widgetBounds(widgetId("uisnap-dock/pane/gallery"))
-  let footer = widgetBounds(widgetId("uisnap-dock/foot/gallery"))
-  let paneWidth = if footer.isSome: footer.get.w else: min(268'f32, view.w)
-  let topY = if header.isSome: header.get.y else: view.y + 50
-  let viewEnd = view.y + view.h
-  let bottomSplit = widgetBounds(widgetId("uisnap-dock/split/bottom"))
-  let dockEnd = if bottomSplit.isSome: bottomSplit.get.y else: viewEnd - 178
-  let paneEnd = if footer.isSome: footer.get.y else: viewEnd
-  let paneHeight = min(paneEnd, if topY < dockEnd: dockEnd else: viewEnd) - topY
-  let pickerHeight = if m.projectWidgets.len > 0: 40 else: 0
+  let pickerHeight = if m.projectWidgets.len > 0: controlHeight + 4 else: 0'f32
   if m.projectWidgets.len > 0:
     st.finderRootChoice = m.projectWidgets.find(rootName)
     var pickedRoot = -1
@@ -75,7 +66,7 @@ widget FinderList(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Reg
         pickedRoot = e.index
       ComboBox(widgetId("uisnap/project-root"), "uisnap/project-root",
         m.projectWidgets, st.finderRootChoice, "Project root",
-        width = max(78, paneWidth - 100))
+        width = available.w).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
     let source = Button(widgetId("uisnap/edit-root"), "Source",
         enabled = rootName.len > 0):
       event Pressed:
@@ -105,8 +96,9 @@ widget FinderList(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Reg
     Tree(widgetId(finderKey), finderKey, items,
       expanded[],
       st.finderSelected, st.finderScroll, nil, st.finderTreeDrag,
-      visibleRows = max(2, int((paneHeight - 76 - pickerHeight.float32) / treeRowHeight)),
-      width = max(72, paneWidth - 25), stableRowIds = true, fixedSelection = true)
+      visibleRows = max(1, int((available.h - pickerHeight) / treeRowHeight)),
+      width = max(0, available.w - treeScrollbarSpace), stableRowIds = true,
+      fixedSelection = true)
   nodes.add hierarchy
 
   if rootActivated:
@@ -138,5 +130,8 @@ widget FinderList(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Reg
   Column(nodes, gap = 4'px).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
 
 widget WidgetFinder(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
-  Column([FinderFilters(st), FinderList(m, st)], gap = 4'px,
-    padding = 6'px).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
+  let filters = FinderFilters(st)
+  let list = SceneCanvas(currentUi(), "uisnap/finder-list", backdrop = false,
+      limits = SizeLimits(min: px(0)), body = FinderList(m, st, viewport()))
+  Column([filters, list], gap = 4'px,
+    padding = 4'px).withSizing(grow = 1, limits = SizeLimits(min: px(0)))

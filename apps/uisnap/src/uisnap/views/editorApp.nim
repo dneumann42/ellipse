@@ -97,12 +97,12 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     event DockPaneDocked(e):
       dockedId = e.id
       dockedZone = e.zone
-    let dockNode = Dock("uisnap-dock", gap = 8'px, radius = 12'f32):
-      left "gallery", "Widgets", 280'px:
+    let dockNode = Dock("uisnap-dock"):
+      left "gallery", "Widgets", 256'px:
         WidgetFinder(mp[], sp[])
-      right "inspector", "Inspector", 360'px, radius = 0:
+      right "inspector", "Inspector", 320'px:
         Inspector(mp[], sp[])
-      bottom "problems", "Problems", 170'px:
+      bottom "problems", "Problems", 146'px:
         ProblemsPane(mp[], rp[])
       center "canvas", "Canvas":
         CanvasPane(mp[], sp[], rp[], artist)

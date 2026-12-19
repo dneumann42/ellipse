@@ -1,7 +1,7 @@
 import std/hashes
 import ./context
 
-widget Icon(glyph: IconGlyph, size = 20'f32,
+widget Icon(glyph: IconGlyph, size = 16'f32,
             muted = false) -> WidgetNode {.category = "display", Region.}:
   ## inside a text label? use iconText(glyph) instead
   let ink = if muted: theme.muted else: theme.text
@@ -14,12 +14,15 @@ widget Icon(glyph: IconGlyph, size = 20'f32,
     command
 
 widget IconButton(glyph: IconGlyph, selected = false,
-                  enabled = true, width = px(36), height = px(32),
-                  padding = 6'f32) -> WidgetNode {.category = "controls", Focusable, Interactive, Region.}:
+                  enabled = true, width = px(controlHeight), height = px(controlHeight),
+                  padding = 7'f32, flat = false) -> WidgetNode {.category = "controls", Focusable, Interactive, Region.}:
   ## needs .tip(...) for an accessible name
-  let bg = controlFill(id, selected)
+  let bg = controlFill(id, selected, flat)
   let ink = if interaction.disabled: theme.muted
-            elif selected: theme.onAccent else: theme.text
+            elif selected and flat: theme.accent
+            elif selected: theme.onAccent
+            elif flat and not interaction.hovered: theme.muted
+            else: theme.text
   let font = currentUi().font
   let command = CustomDraw(
     signature: hash((Rune(glyph), ink.r, ink.g, ink.b, ink.a, selected,
@@ -31,5 +34,6 @@ widget IconButton(glyph: IconGlyph, selected = false,
       font.drawIcon(artist, glyph, inner, ink))
   box(id, id = id, width = width, height = height, shrink = 0):
     fill(bg)
-    outline(controlBorder(id))
+    if not flat or interaction.focused:
+      outline(controlBorder(id))
     command

@@ -135,15 +135,15 @@ widget InspectorHeader(m: var EditorModel, st: var EditorUiState) -> WidgetNode 
     elif foundEntry: "stdlib - " & entry.module
     else: "local definition"
   var nodes: seq[WidgetNode]
-  nodes.add Label(name, size = 18, height = 24)
-  nodes.add Label(origin, size = 12, muted = true, height = 18)
+  nodes.add Label(name, size = 16, height = 22)
+  nodes.add Label(origin, size = 12, muted = true, height = 16)
   let crumbs = breadcrumb(m)
-  if crumbs.len > 0:
+  if crumbs.len > 0 and crumbs != name:
     nodes.add Label(crumbs, size = 12, muted = true, height = 18)
   let tabs = st.inspTab.bound(v):
     TabStrip("uisnap/insp", ["Props", "Events", "Children", "Source"], v)
   nodes.add tabs
-  Column(nodes, gap = 5'px)
+  Column(nodes, gap = 3'px)
 
 widget InspectorBody(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   ## the scroll area: root is the OvAuto column (filling scroller)
@@ -171,5 +171,5 @@ widget InspectorBody(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
 
 widget Inspector(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   Column([InspectorHeader(m, st), InspectorBody(m, st)],
-    gap = 5'px, padding = 8'px).withSizing(
+    gap = 4'px, padding = 4'px).withSizing(
       grow = 1, limits = SizeLimits(min: px(0)))

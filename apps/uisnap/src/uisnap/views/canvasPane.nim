@@ -49,5 +49,5 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
     node = currentUi().gui.build:
       box(canvasId, id = canvasId, width = containerFraction(1),
           height = containerFraction(1)):
-        textPaint(message, 20, theme.text)
+        textPaint(message, 14, theme.muted)
   node
