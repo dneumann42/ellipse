@@ -12,38 +12,38 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
   let (okw, w0) = selectedWidget(m)
   if not okw:
     ui.callSource := ""
+    ui.defSource := ""
+    ui.defEditable = false
+    ui.defOrigin = ""
     return
   var w = w0
   let el = selectedElem(m, w)
-  if el == nil:
-    ui.callSource := ""
-    return
-  let callName = el[].callName
-  ui.callSource := nifToNim(el[].nif)
-  let (found, entry) = findWidget(callName)
-  for prop in callProperties(m, el[]):
-    let cur = fieldText(prop)
-    ui.propRows.add PropRow(name: prop.spec.name, kind: prop.kind,
-      curText: cur, hasCur: prop.argument >= 0, isVar: prop.spec.typ.startsWith("var "),
-      value: watched(cur), onVal: watched(cur == "true"))
-  ## events
-  var evNames: seq[string]
-  if found:
-    for n in entry.events:
-      if n notin evNames:
-        evNames.add n
-  for ev in callEvents(el[]):
-    if ev.name notin evNames:
-      evNames.add ev.name
-  let existing = callEvents(el[])
-  for n in evNames:
-    var body = "discard"
-    for ev in existing:
-      if ev.name == n:
-        body = stmtsText(ev.body)
-        break
-    ui.eventRows.add EventRow(name: n, body: watched(body))
-  ## definition source / origin
+  ui.callSource := (if el == nil: "" else: nifToNim(el[].nif))
+  let callName = if el == nil: w.name else: el[].callName
+  if el != nil:
+    let (found, entry) = findWidget(callName)
+    for prop in callProperties(m, el[]):
+      let cur = fieldText(prop)
+      ui.propRows.add PropRow(name: prop.spec.name, kind: prop.kind,
+        curText: cur, hasCur: prop.argument >= 0, isVar: prop.spec.typ.startsWith("var "),
+        value: watched(cur), onVal: watched(cur == "true"))
+    ## events
+    var evNames: seq[string]
+    if found:
+      for n in entry.events:
+        if n notin evNames:
+          evNames.add n
+    for ev in callEvents(el[]):
+      if ev.name notin evNames:
+        evNames.add ev.name
+    let existing = callEvents(el[])
+    for n in evNames:
+      var body = "discard"
+      for ev in existing:
+        if ev.name == n:
+          body = stmtsText(ev.body)
+          break
+      ui.eventRows.add EventRow(name: n, body: watched(body))
   if ui.defName.len == 0:
     ui.defName = callName
   let defName = ui.defName
@@ -58,7 +58,9 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
     ui.defSource := ""
     for t in d.tops:
       if t.isWidget and t.widgetName == defName:
-        let defText = if t.dirty: nifToNim(t.nif) else: t.srcText
+        let defText = if t.dirty:
+                        nifToNim(NifNode(tag: "stmts", children: @[t.nif]))
+                      else: t.srcText
         ui.defSource := defText
         break
   else:
@@ -67,11 +69,17 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
     ui.defOrigin = if hasEntry: "stdlib \u00b7 " & ent.module else: "unknown"
     ui.defSource := ""
 
-proc loadCallFields*(m: var EditorModel; ui: var EditorUiState) =
+proc loadCallFields*(m: var EditorModel; ui: var EditorUiState;
+                     preserveRejected = false) =
+  if not preserveRejected:
+    ui.rejectedEdits.clear()
   let idx = m.selectedTop.value
   let ci = m.selectedCall.value
   if idx < 0 or ci < 0 or ci >= m.flatCalls.len:
     loadInspector(m, ui)
+    if ui.defEditable:
+      let key = (ifDefinition, ui.defName)
+      ui.defSource := ui.rejectedEdits.getOrDefault(key, ui.defSource.value)
     return
   if idx >= m.doc.tops.len or not m.doc.tops[idx].isWidget:
     loadInspector(m, ui)
@@ -84,6 +92,16 @@ proc loadCallFields*(m: var EditorModel; ui: var EditorUiState) =
       ui.eventName := events[0].name
       ui.eventBody := stmtsText(events[0].body)
   loadInspector(m, ui)
+  # Refresh the committed values while keeping drafts that need fixing.
+  for row in ui.propRows.mitems:
+    if row.kind notin {pkBool, pkSource}:
+      row.value := ui.rejectedEdits.getOrDefault((ifProp, row.name), row.value.value)
+  for row in ui.eventRows.mitems:
+    row.body := ui.rejectedEdits.getOrDefault((ifEvent, row.name), row.body.value)
+  ui.callSource := ui.rejectedEdits.getOrDefault((ifCall, ""), ui.callSource.value)
+  if ui.defEditable:
+    ui.defSource := ui.rejectedEdits.getOrDefault((ifDefinition, ui.defName),
+      ui.defSource.value)
   for row in ui.propRows:
     if row.hasCur and row.kind != pkSource:
       ui.propName := row.name

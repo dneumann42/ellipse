@@ -5,6 +5,7 @@
 import std/tables
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
+import ./debounce
 
 export tables
 
@@ -20,6 +21,12 @@ type
 
   PropKind* = enum
     pkSource, pkText, pkBool, pkInt, pkFloat, pkFloat32, pkLength
+
+  InspectorFieldKind* = enum
+    ifProp, ifEvent, ifCall, ifDefinition
+
+  InspectorField* = tuple[kind: InspectorFieldKind, name: string]
+  InspectorEdit* = tuple[key: InspectorField, value: string]
 
   PropRow* = object
     name*: string
@@ -51,7 +58,7 @@ type
     version*: Watched[int]
     errors*: seq[string]
     status*: string
-    dirty*: bool ## unsaved in-memory edits pending (explicit save only)
+    dirty*: bool ## unsaved in-memory edits
     selectedTop*: Watched[int]
     selectedCall*: Watched[int]
     selectedPath*: Watched[seq[int]]
@@ -83,6 +90,17 @@ type
     eventBody*: Watched[string]
     rawText*: Watched[string]
     inspTab*: Watched[int]
+    pendingEdits*: Debounce[InspectorField, string]
+    editWakeAt*: int64
+    rejectedEdits*: Table[InspectorField, string]
+    finderExpanded*: seq[string]
+    finderSearchExpanded*: seq[string]
+    finderSelected*: string
+    finderRootChoice*: int
+    finderScroll*: ScrollPosition
+    finderTreeDrag*: TreeDragState
+    finderBuilt*: bool
+    finderQuery*: string
     propRows*: seq[PropRow]
     eventRows*: seq[EventRow]
     callSource*: Watched[string]

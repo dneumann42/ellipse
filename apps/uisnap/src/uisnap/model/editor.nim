@@ -53,8 +53,11 @@ proc openSource*(m: var EditorModel; ui: var EditorUiState; src, label: string) 
   var first = -1
   for i, t in m.doc.tops:
     if t.isWidget:
-      first = i
-      break
+      if first < 0:
+        first = i
+      if t.widgetName == "RootView":
+        first = i
+        break
   selectTop(m, ui, first)
   bump(m)
 

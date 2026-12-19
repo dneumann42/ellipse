@@ -3,11 +3,16 @@
 ## Tab rows: Up/Down move, Right expands (again: first child), Left
 ## collapses (again: parent), Enter/Space picks.
 
+import std/hashes
 import ./[context, label, scrollbar, tooltip]
 
+defineEvent TreeRowPressed(nodeId: string, rowId: WidgetId, x: float32, y: float32)
+defineEvent TreeActivated(nodeId: string, byPointer: bool)
 defineEvent TreePicked(id: WidgetId, nodeId: string, label: string)
 defineEvent TreeReordered(id: WidgetId, nodeId: string, fromIndex: int,
                           toIndex: int)
+
+const treeRowHeight* = 30'f32
 
 type
   TreeNode* = object
@@ -111,14 +116,17 @@ widget Tree(key: string, items: openArray[TreeNode],
             expanded: var seq[string], selected: var string,
             scroll: var ScrollPosition, draggable: TreeDragPredicate,
             drag: var TreeDragState, visibleRows = 10,
-            width = 280'f32) -> WidgetNode {.category = "data", Focusable, Region.}:
-  ## emits TreePicked on selection, TreeReordered on drag-drop. caller
-  ## owns the data and applies the reorder itself.
+            width = 280'f32, stableRowIds = false, fixedSelection = false) -> WidgetNode {.category = "data", Focusable, Region.}:
+  ## TreePicked tracks selection changes and TreeActivated tracks actions.
+  ## Fixed selection leaves the highlight caller-owned while moving focus.
+  ## The caller applies TreeReordered to its own data.
   emits TreePicked
+  emits TreeRowPressed
+  emits TreeActivated
   emits TreeReordered
   let id = widgetId(key)
   let trackId = childId(key, "scrollbar")
-  let rowHeight = 30'f32
+  let rowHeight = treeRowHeight
   let indentStep = 18'f32
   let pageRows = max(1, visibleRows)
 
@@ -141,10 +149,13 @@ widget Tree(key: string, items: openArray[TreeNode],
   scroll.offset = clamp(scroll.offset, 0'f32, max(0'f32, content - page))
   let first = int(scroll.offset / rowHeight)
 
+  proc rowKey(index: int): WidgetId =
+    childId(key, if stableRowIds: rows[index].nodeId else: $index)
+
   var pickedId = ""
   var pickedLabel = ""
   template pick(nodeId, label: string) =
-    if selected != nodeId:
+    if not fixedSelection and selected != nodeId:
       selected = nodeId
       pickedId = nodeId
       pickedLabel = label
@@ -160,21 +171,25 @@ widget Tree(key: string, items: openArray[TreeNode],
   let lastRow = min(first + pageRows, rows.len)
   for index in first ..< lastRow:
     let entry = rows[index]
-    let rowId = childId(key, $index)
+    let rowId = rowKey(index)
     if entry.tip.len > 0:
       tooltip(rowId, entry.tip)
     registerFocus(rowId)
     noteFocusStop(rowId)
     let prior = widgetBounds(rowId).get(rect(0, 0, 0, 0))
     let twistyX = 10'f32 + entry.depth.float32 * indentStep
-    let onTwisty = entry.hasChildren and
-      pressIn(rowId, rect(prior.x + twistyX, prior.y, 22'f32,
-                             rowHeight)).isSome
+    let press = pressIn(rowId)
+    let rowPressed = press.isSome and not pointerUsed and over(rowId, press.get)
+    let onTwisty = entry.hasChildren and rowPressed and
+      rect(prior.x + twistyX, prior.y, 22'f32, rowHeight).contains(press.get)
     if onTwisty:
       toggleTreeNode(expanded, entry.nodeId)
     else:
+      if rowPressed:
+        emit TreeRowPressed(nodeId: entry.nodeId, rowId: rowId,
+          x: press.get.x, y: press.get.y)
       if not drag.active and not draggable.isNil and
-          draggable(entry.nodeId) and pressIn(rowId).isSome:
+          draggable(entry.nodeId) and rowPressed:
         var siblingIndex = 0
         for other in rows[0 ..< index]:
           if other.parentId == entry.parentId: inc siblingIndex
@@ -183,25 +198,29 @@ widget Tree(key: string, items: openArray[TreeNode],
           targetIndex: siblingIndex, insertAt: index)
         capture(rowId, ckMove)
       if activated(rowId):
-        pick(entry.nodeId, entry.label)
+        emit TreeActivated(nodeId: entry.nodeId, byPointer: rowPressed)
+        if entry.hasChildren and fixedSelection:
+          toggleTreeNode(expanded, entry.nodeId)
+        else:
+          pick(entry.nodeId, entry.label)
     if isFocused(rowId):
       if takeKey(Down):
         if index + 1 < rows.len:
           pick(rows[index + 1].nodeId, rows[index + 1].label)
           ensureVisible(index + 1)
-          setFocus(childId(key, $(index + 1)))
+          setFocus(rowKey(index + 1))
       elif takeKey(Up):
         if index > 0:
           pick(rows[index - 1].nodeId, rows[index - 1].label)
           ensureVisible(index - 1)
-          setFocus(childId(key, $(index - 1)))
+          setFocus(rowKey(index - 1))
       elif takeKey(Right):
         if entry.hasChildren and not entry.expanded:
           toggleTreeNode(expanded, entry.nodeId)
         elif entry.hasChildren and index + 1 < rows.len:
           pick(rows[index + 1].nodeId, rows[index + 1].label)
           ensureVisible(index + 1)
-          setFocus(childId(key, $(index + 1)))
+          setFocus(rowKey(index + 1))
       elif takeKey(Left):
         if entry.hasChildren and entry.expanded:
           toggleTreeNode(expanded, entry.nodeId)
@@ -210,10 +229,10 @@ widget Tree(key: string, items: openArray[TreeNode],
             if parent.nodeId == entry.parentId:
               pick(parent.nodeId, parent.label)
               ensureVisible(parentIndex)
-              setFocus(childId(key, $parentIndex))
+              setFocus(rowKey(parentIndex))
               break
   if drag.active and input.held and rows.len > 0:
-    let anchor = widgetBounds(childId(key, $first))
+    let anchor = widgetBounds(rowKey(first))
       .get(rect(0, 0, width, rowHeight))
     let rel = clamp((input.pointer.y - anchor.y) / rowHeight,
                     -0.5'f32, pageRows.float32 + 0.5'f32)
@@ -242,12 +261,14 @@ widget Tree(key: string, items: openArray[TreeNode],
   if pickedId.len > 0:
     emit TreePicked(id: id, nodeId: pickedId, label: pickedLabel)
 
+  let shownContent = rows.len.float32 * rowHeight
+  scroll.offset = clamp(scroll.offset, 0'f32, max(0'f32, shownContent - page))
   let firstShown = int(scroll.offset / rowHeight)
   let shownLast = min(firstShown + pageRows, rows.len)
   var body: seq[WidgetNode]
   for index in firstShown ..< shownLast:
     let entry = rows[index]
-    let rowId = childId(key, $index)
+    let rowId = rowKey(index)
     let isSelected = selected == entry.nodeId
     let isFocused = isFocused(rowId)
     let theme = theme
@@ -295,9 +316,9 @@ widget Tree(key: string, items: openArray[TreeNode],
       body.add empty
   let current = scroll
   let theme = theme
-  let bar = CustomDraw(paint: proc(artist: Artist2D; bounds: Rect;
-      options: DrawOptions) =
-    artist.scrollbarPaint(bounds, content, page, current, theme))
+  let bar = CustomDraw(signature: hash((current.shownOffset, shownContent, page)),
+    paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
+      artist.scrollbarPaint(bounds, shownContent, page, current, theme))
   let track = currentUi().gui.build:
     box(trackId, id = trackId, width = 9'px, height = px(page), shrink = 0):
       bar

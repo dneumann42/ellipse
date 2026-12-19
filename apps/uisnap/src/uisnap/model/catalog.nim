@@ -58,22 +58,11 @@ proc isContainerName*(m: EditorModel; name: string): bool =
   false
 
 type
-  FinderItem* = tuple[name: string, badge: string, origin: string]
+  FinderItem* = tuple[name: string, badge: string]
   FinderGroup* = tuple[heading: string, items: seq[FinderItem]]
 
 proc finderGroups*(m: EditorModel; search: string): seq[FinderGroup] =
-  ## gallery contents grouped for the finder widget: project widgets
-  ## first, then stdlib categories in catalog order, filtered by search.
   let filter = search.toLowerAscii()
-  proc matches(name: string): bool =
-    filter.len == 0 or filter in name.toLowerAscii()
-  if m.projectWidgets.len > 0:
-    var items: seq[FinderItem]
-    for name in m.projectWidgets:
-      if matches(name):
-        items.add (name: name, badge: " - def", origin: "project")
-    if items.len > 0:
-      result.add (heading: "Project widgets", items: items)
   for cat in widgetCategories():
     var items: seq[FinderItem]
     for entry in widgetsInCategory(cat):
@@ -81,9 +70,9 @@ proc finderGroups*(m: EditorModel; search: string): seq[FinderGroup] =
         continue
       if isEditorWidget(entry):
         continue
-      if not matches(entry.name):
+      if filter.len > 0 and filter notin entry.name.toLowerAscii():
         continue
       let badge = if "Container" in entry.features: "  [container]" else: ""
-      items.add (name: entry.name, badge: badge, origin: "stdlib")
+      items.add (name: entry.name, badge: badge)
     if items.len > 0:
       result.add (heading: cat, items: items)

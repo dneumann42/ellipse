@@ -8,7 +8,7 @@ import ellipse/applications
 import ellipse/ui/widgets
 import ellipse/streaming/serverPlugin
 import ./uisnap/model/[types, editor]
-import ./uisnap/controller/[uiState, runtime, projectSession]
+import ./uisnap/controller/[uiState, runtime, projectSession, inspectorEdits]
 import ./uisnap/views/editorApp
 
 plugin Uisnap:
@@ -55,7 +55,10 @@ plugin Uisnap:
         "executable - pane undock unavailable (nimble run builds it)"
       bump(model)
 
-  proc unload(runtime: var HotloadRuntime) =
+  proc unload(model: var EditorModel; uiState: var EditorUiState;
+              runtime: var HotloadRuntime) =
+    if model.projectRoot.len > 0:
+      flushInspectorEdits(model, uiState)
     stopRuntime(runtime)
 
   proc update(ui: var WidgetUi, artist: Artist2D,

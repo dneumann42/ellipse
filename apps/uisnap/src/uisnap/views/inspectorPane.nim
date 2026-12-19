@@ -1,17 +1,14 @@
-## inspector pane: header + tabs (props/events/children/source).
-## Leaf row widgets handle their own Apply buttons and emit
-## *Requested events that bubble to the EditorApp controller.
+## Inspector tabs for properties, events, children and source.
 
 import std/[hashes, sequtils, strutils]
 import ellipse/ui/widgets
 import ../model/types
 import ../model/selection
-import ../model/properties
+import ../controller/inspectorEdits
 
 widget PropRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusable, Region.}:
   ## Focusable id (call site, by prop name) keys this region by name,
   ## not sibling index - stale regions can't own prop/<name> twice
-  emits PropApplyRequested(name: string, text: string)
   let rowName = st.propRows[index].name
   let kind = st.propRows[index].kind
   if st.propRows[index].isVar or kind == pkSource:
@@ -20,10 +17,9 @@ widget PropRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusabl
       Label(if value.len > 0: value else: "See Source", size = 13, height = 24,
         muted = true).withSizing(grow = 1, shrink = 1, limits = SizeLimits(min: px(0)))],
       gap = 6'px)
-  var fired = false
   var field: WidgetNode
   if kind == pkBool:
-    field = st.propRows[index].onVal.bound(v):
+    field = st.debouncedField(st.propRows[index].onVal, (ifProp, rowName), v):
       Switch(widgetId("uisnap/propbool/" & rowName), rowName, v)
   else:
     let hint = case kind
@@ -31,47 +27,36 @@ widget PropRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusabl
       of pkFloat, pkFloat32: "Number"
       of pkLength: "Pixels"
       else: "Text"
-    field = st.propRows[index].value.bound(v):
+    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
       TextField(widgetId("uisnap/prop/" & rowName), v, hint, width = 170)
-  let text = if kind == pkBool: $st.propRows[index].onVal.value
-             else: st.propRows[index].value.value
-  let valid = propertyValue(kind, text).tag != "empty"
-  let applyBtn = Button(widgetId("uisnap/propapply/" & rowName), "Apply",
-    enabled = valid):
-    event Pressed:
-      fired = true
-  if fired and valid:
-    emit PropApplyRequested(name: rowName, text: text)
   Row([Label(rowName, size = 13, height = 24),
        field.withSizing(grow = 1, shrink = 1,
-         limits = SizeLimits(min: px(0))),
-       applyBtn], gap = 6'px)
+         limits = SizeLimits(min: px(0)))], gap = 6'px)
 
 widget EventRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusable, Region.}:
-  ## Focusable id (call site, by event name): see PropRowWidget
-  emits EventApplyRequested(name: string, text: string)
   let evName = st.eventRows[index].name
-  var fired = false
-  let applyBtn = Button(widgetId("uisnap/evapply/" & evName), "Apply " & evName):
-    event Pressed:
-      fired = true
-  let bodyF = st.eventRows[index].body.bound(v):
+  let bodyF = st.debouncedField(st.eventRows[index].body, (ifEvent, evName), v):
     MultilineField(widgetId("uisnap/ev/" & evName), v,
       "handler nim", width = 200, rows = 3, maxLines = 8)
-  if fired:
-    emit EventApplyRequested(name: evName,
-      text: st.eventRows[index].body.value)
   Column([
     Label("event " & evName, size = 13, height = 20),
     Row([bodyF.withSizing(grow = 1, shrink = 1,
-      limits = SizeLimits(min: px(0)))], gap = 0'px),
-    applyBtn], gap = 4'px)
+      limits = SizeLimits(min: px(0)))], gap = 0'px)], gap = 4'px)
 
 widget ChildrenTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   emits ChildSelectRequested(path: seq[int])
   emits ChildMoveRequested(path: seq[int], dir: int)
   emits ChildDeleteRequested(path: seq[int])
   var nodes: seq[WidgetNode]
+  let path = m.selectedPath.value
+  if path.len > 1:
+    var parentPicked = false
+    let parent = Button(widgetId("uisnap/inspect-parent"), "Select parent"):
+      event Pressed:
+        parentPicked = true
+    if parentPicked:
+      emit ChildSelectRequested(path: path[0 .. ^2])
+    nodes.add parent
   let kids = childRows(m)
   if kids.len == 0:
     nodes.add Label("No children. Drop widgets onto this container.",
@@ -105,36 +90,22 @@ widget ChildrenTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Re
   Column(nodes, gap = 4'px)
 
 widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
-  emits CallSourceApplyRequested()
-  emits DefSourceApplyRequested()
   var nodes: seq[WidgetNode]
-  var doCall, doDef: bool
-  let callBtn = Button(widgetId("uisnap/applycall"), "Apply call source"):
-    event Pressed:
-      doCall = true
-  let callF = st.callSource.bound(v):
-    MultilineField(widgetId("uisnap/callsrc"), v, "widget call nim",
-      width = 200, rows = 5, maxLines = 12)
-  nodes.add Label("Call source", size = 13, height = 20)
-  nodes.add Row([callF.withSizing(grow = 1, shrink = 1,
-    limits = SizeLimits(min: px(0)))], gap = 0'px)
-  nodes.add callBtn
-  if doCall:
-    emit CallSourceApplyRequested()
+  if m.selectedCall.value >= 0:
+    let callF = st.debouncedField(st.callSource, (ifCall, ""), v):
+      MultilineField(widgetId("uisnap/callsrc"), v, "widget call nim",
+        width = 200, rows = 5, maxLines = 12)
+    nodes.add Label("Call source", size = 13, height = 20)
+    nodes.add Row([callF.withSizing(grow = 1, shrink = 1,
+      limits = SizeLimits(min: px(0)))], gap = 0'px)
   nodes.add Label("Definition: " & st.defName, size = 13, height = 20)
   nodes.add Label(st.defOrigin, size = 12, muted = true, height = 18)
   if st.defEditable:
-    let defBtn = Button(widgetId("uisnap/applydef"), "Apply definition"):
-      event Pressed:
-        doDef = true
-    let defF = st.defSource.bound(v):
+    let defF = st.debouncedField(st.defSource, (ifDefinition, st.defName), v):
       MultilineField(widgetId("uisnap/defsrc"), v, "widget definition nim",
         width = 200, rows = 8, maxLines = 20)
     nodes.add Row([defF.withSizing(grow = 1, shrink = 1,
       limits = SizeLimits(min: px(0)))], gap = 0'px)
-    nodes.add defBtn
-    if doDef:
-      emit DefSourceApplyRequested()
   else:
     let (hasEnt, ent) = findWidget(st.defName)
     if hasEnt:
@@ -153,17 +124,18 @@ widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regi
 
 widget InspectorHeader(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   ## pinned above the scroll area: name, origin, breadcrumb, tabs
-  watches m.selectedTop, m.selectedCall, m.selectedPath, st.inspTab
+  watches m.version, m.selectedTop, m.selectedCall, m.selectedPath, st.inspTab
   let ci = m.selectedCall.value
-  if m.selectedTop.value < 0 or ci < 0 or ci >= m.flatCalls.len:
-    return WidgetNode()
-  let fc = m.flatCalls[ci]
-  let (foundEntry, entry) = findWidget(fc.name)
-  let origin = if fc.name in m.projectWidgets: "project widget"
+  let top = m.selectedTop.value
+  let name = if ci >= 0 and ci < m.flatCalls.len: m.flatCalls[ci].name
+             elif top >= 0 and top < m.doc.tops.len: m.doc.tops[top].widgetName
+             else: "Inspector"
+  let (foundEntry, entry) = findWidget(name)
+  let origin = if name in m.projectWidgets: "project widget"
     elif foundEntry: "stdlib - " & entry.module
     else: "local definition"
   var nodes: seq[WidgetNode]
-  nodes.add Label(fc.name, size = 18, height = 24)
+  nodes.add Label(name, size = 18, height = 24)
   nodes.add Label(origin, size = 12, muted = true, height = 18)
   let crumbs = breadcrumb(m)
   if crumbs.len > 0:
@@ -177,12 +149,6 @@ widget InspectorBody(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
   ## the scroll area: root is the OvAuto column (filling scroller)
   watches m.selectedTop, m.selectedCall, m.selectedPath, m.version, st.inspTab
   var nodes: seq[WidgetNode]
-  let ci = m.selectedCall.value
-  if m.selectedTop.value < 0 or ci < 0 or ci >= m.flatCalls.len:
-    nodes.add Label("Select a widget (canvas click, or insert one).",
-      size = 14, muted = true, height = 22)
-    return Column(nodes, gap = 6'px,
-      overflowY = OvAuto).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
   case st.inspTab.value
   of 0:
     if st.propRows.len == 0:

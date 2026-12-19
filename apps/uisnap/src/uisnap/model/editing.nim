@@ -25,60 +25,121 @@ proc commitDoc*(m: var EditorModel): bool =
       m.status = "autosave failed: " & err.msg
   true
 
+proc editCall(m: EditorModel; el: var UiElem; edit: InspectorEdit): string =
+  let (key, text) = edit
+  case key.kind
+  of ifProp:
+    for prop in callProperties(m, el):
+      if prop.spec.name == key.name:
+        let value = propertyValue(prop.kind, text)
+        if value.tag != "empty":
+          setProperty(el, prop, value)
+          return ""
+        break
+    "property " & key.name & " rejected: invalid value"
+  of ifEvent:
+    let (ok, errors) = setEventBody(el, key.name, text)
+    if ok: "" else: "event " & key.name & " rejected: " & errors.join("; ")
+  of ifCall:
+    let (root, errors) = nimToNif(text, "call.nim")
+    if errors.len > 0:
+      return "call source rejected: " & errors.join("; ")
+    if root.children.len != 1:
+      return "call source rejected: expected one widget call"
+    let replacement = classifyOne(root.children[0], m.knownWidgets)
+    if replacement.kind != ueCall:
+      return "call source rejected: expected a widget call"
+    el = replacement
+    ""
+  of ifDefinition:
+    doAssert false
+    ""
+
+proc editDefinition(m: var EditorModel; edit: InspectorEdit): string =
+  let defName = edit.key.name
+  let fileIdx = m.defFileOf.getOrDefault(defName, -1)
+  if fileIdx < 0:
+    return "definition of " & defName & " is read-only"
+  let (root, errors) = nimToNif(edit.value, defName & ".nim")
+  if errors.len > 0:
+    return "definition rejected: " & errors.join("; ")
+  if root.children.len != 1:
+    return "definition rejected: expected one widget definition"
+  let info = widgetHeadInfo(root.children[0])
+  if not info.isWidget or info.name != defName:
+    return "definition rejected: must define widget " & defName
+  var doc = if fileIdx == m.activeFile: m.doc else: m.files[fileIdx].doc
+  for top in doc.tops.mitems:
+    if top.isWidget and top.widgetName == defName:
+      top.nif = root.children[0]
+      top.dirty = true
+      classifyDoc(doc)
+      if fileIdx == m.activeFile:
+        m.doc = doc
+        discard commitDoc(m)
+      else:
+        if m.projectRoot.len > 0:
+          try:
+            saveDoc(doc, m.files[fileIdx].path)
+          except CatchableError as err:
+            return "autosave failed: " & err.msg
+        else:
+          m.dirty = true
+          m.previewDirty = m.isScratch
+        m.files[fileIdx].doc = doc
+      return ""
+  "definition not found: " & defName
+
+proc applyInspectorEdits*(m: var EditorModel; ui: var EditorUiState;
+                          edits: openArray[InspectorEdit]) =
+  if edits.len == 0:
+    return
+  var (hasWidget, w) = selectedWidget(m)
+  var callChanged, changed: bool
+  var failures: seq[string]
+  template commitCall() =
+    if callChanged:
+      commitWidget(m.doc, w)
+      discard commitDoc(m)
+      callChanged = false
+  for edit in edits:
+    var error: string
+    if edit.key.kind == ifDefinition:
+      commitCall()
+      error = editDefinition(m, edit)
+      (hasWidget, w) = selectedWidget(m)
+    elif hasWidget:
+      let el = selectedElem(m, w)
+      if el != nil:
+        error = editCall(m, el[], edit)
+        callChanged = callChanged or error.len == 0
+      else:
+        error = "no call selected"
+    else:
+      error = "no widget selected"
+    if error.len == 0:
+      changed = true
+      ui.rejectedEdits.del(edit.key)
+    else:
+      failures.add error
+      ui.rejectedEdits[edit.key] = edit.value
+  commitCall()
+  if changed:
+    refreshFlat(m)
+    loadCallFields(m, ui, preserveRejected = true)
+  if failures.len > 0:
+    m.status = failures.join("; ")
+  elif not (m.dirty and m.projectRoot.len > 0):
+    m.status = "Changes applied"
+  bump(m)
+
 proc applyPropNamed*(m: var EditorModel; ui: var EditorUiState;
                      propName, propText: string) =
-  let idx = m.selectedTop.value
-  if idx < 0 or idx >= m.doc.tops.len or not m.doc.tops[idx].isWidget:
-    m.status = "no widget selected"
-    bump(m)
-    return
-  var w = widgetView(m.doc, idx, m.knownWidgets)
-  let el = selectedElem(m, w)
-  if el == nil:
-    m.status = "no call selected"
-    bump(m)
-    return
-  for prop in callProperties(m, el[]):
-    if prop.spec.name != propName:
-      continue
-    let value = propertyValue(prop.kind, propText)
-    if value.tag == "empty":
-      break
-    setProperty(el[], prop, value)
-    commitWidget(m.doc, w)
-    discard commitDoc(m)
-    m.status = "prop " & propName & " applied"
-    refreshFlat(m)
-    loadCallFields(m, ui)
-    bump(m)
-    return
-  m.status = "prop rejected: invalid value for " & propName
-  bump(m)
+  applyInspectorEdits(m, ui, [((ifProp, propName), propText)])
 
 proc applyEventNamed*(m: var EditorModel; ui: var EditorUiState;
                       eventName, bodyText: string) =
-  let idx = m.selectedTop.value
-  if idx < 0 or idx >= m.doc.tops.len or not m.doc.tops[idx].isWidget:
-    m.status = "no widget selected"
-    bump(m)
-    return
-  var w = widgetView(m.doc, idx, m.knownWidgets)
-  let el = selectedElem(m, w)
-  if el == nil:
-    m.status = "no call selected"
-    bump(m)
-    return
-  let (ok, errors) = setEventBody(el[], eventName, bodyText)
-  if not ok:
-    m.status = "event rejected: " & errors.join("; ")
-    bump(m)
-    return
-  commitWidget(m.doc, w)
-  discard commitDoc(m)
-  m.status = "event " & eventName & " applied"
-  refreshFlat(m)
-  loadCallFields(m, ui)
-  bump(m)
+  applyInspectorEdits(m, ui, [((ifEvent, eventName), bodyText)])
 
 proc applyProp*(m: var EditorModel; ui: var EditorUiState) =
   applyPropNamed(m, ui, ui.propName.value, ui.propValue.value)
@@ -269,81 +330,6 @@ proc moveSelected*(m: var EditorModel; ui: var EditorUiState; dir: int) =
   m.selectedPath := np
   refreshFlat(m)
   loadCallFields(m, ui)
-  bump(m)
-
-proc applyCallSource*(m: var EditorModel; ui: var EditorUiState) =
-  let (okw, w0) = selectedWidget(m)
-  if not okw:
-    m.status = "no call selected"
-    bump(m)
-    return
-  var w = w0
-  let el = selectedElem(m, w)
-  if el == nil:
-    m.status = "no call selected"
-    bump(m)
-    return
-  let (root, errors) = nimToNif(ui.callSource.value, "call.nim")
-  if errors.len > 0 or root.children.len == 0:
-    m.status = "call source rejected: " &
-      (if errors.len > 0: errors.join("; ") else: "empty")
-    bump(m)
-    return
-  let newElem = classifyOne(root.children[0], m.knownWidgets)
-  if newElem.kind != ueCall:
-    m.status = "call source rejected: must be a widget call"
-    bump(m)
-    return
-  el[] = newElem
-  commitWidget(m.doc, w)
-  discard commitDoc(m)
-  m.status = "call source applied"
-  refreshFlat(m)
-  loadCallFields(m, ui)
-  bump(m)
-
-proc applyDefSource*(m: var EditorModel; ui: var EditorUiState) =
-  let defName = if ui.defName.len > 0: ui.defName
-    else:
-      let (_, w) = selectedWidget(m)
-      if m.selectedPath.value.len > 0:
-        let (ok, elem) = elemAtSafe(w, m.selectedPath.value)
-        if ok and elem.kind == ueCall: elem.callName else: ""
-      else: ""
-  if defName.len == 0:
-    m.status = "no definition selected"
-    bump(m)
-    return
-  let fileIdx = m.defFileOf.getOrDefault(defName, -1)
-  if fileIdx < 0:
-    m.status = "definition of " & defName & " is read-only (stdlib)"
-    bump(m)
-    return
-  let (root, errors) = nimToNif(ui.defSource.value, defName & ".nim")
-  if errors.len > 0 or root.children.len == 0:
-    m.status = "definition rejected: " &
-      (if errors.len > 0: errors.join("; ") else: "empty")
-    bump(m)
-    return
-  let info = widgetHeadInfo(root.children[0])
-  if not info.isWidget or info.name != defName:
-    m.status = "definition rejected: must define widget " & defName
-    bump(m)
-    return
-  switchToFile(m, ui, fileIdx, defName)
-  for i, t in m.doc.tops:
-    if t.isWidget and t.widgetName == defName:
-      m.doc.tops[i].nif = root.children[0]
-      m.doc.tops[i].dirty = true
-      break
-  classifyDoc(m.doc)
-  discard commitDoc(m)
-  refreshKnown(m)
-  m.status = "definition " & defName & " applied"
-  for i, t in m.doc.tops:
-    if t.isWidget and t.widgetName == defName:
-      selectTop(m, ui, i)
-      break
   bump(m)
 
 proc applyRawTop*(m: var EditorModel; ui: var EditorUiState) =

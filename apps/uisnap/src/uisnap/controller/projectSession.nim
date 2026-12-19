@@ -25,7 +25,10 @@ proc loadProject(m: var EditorModel; ui: var EditorUiState;
   m.previewDirty = false
   m.nextId = 0
   rebuildDefs(m)
-  let viewsIdx = m.defFileOf.getOrDefault("RootView", 0)
+  let defaultRoot = if "RootView" in m.projectWidgets: "RootView"
+                    elif m.projectWidgets.len > 0: m.projectWidgets[0]
+                    else: ""
+  let viewsIdx = m.defFileOf.getOrDefault(defaultRoot, 0)
   m.activeFile = viewsIdx
   m.doc = m.files[viewsIdx].doc
   m.path := m.files[viewsIdx].path
@@ -33,7 +36,7 @@ proc loadProject(m: var EditorModel; ui: var EditorUiState;
   scanIds(m)
   var topIdx = -1
   for i, t in m.doc.tops:
-    if t.isWidget and t.widgetName == "RootView":
+    if t.isWidget and t.widgetName == defaultRoot:
       topIdx = i
       break
   if topIdx < 0:

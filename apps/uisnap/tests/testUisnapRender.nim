@@ -6,7 +6,7 @@ import ellipse/platform/fdwatch
 import ellipse/uisnap/uisnap
 import uisnap/model/[types, editor, selection]
 import uisnap/model/project
-import uisnap/controller/[uiState, runtime, projectSession]
+import uisnap/controller/[uiState, runtime, projectSession, inspectorEdits]
 import ellipse/streaming/client
 import ellipse/streaming/remoteView
 import uisnap/views/editorApp
@@ -35,6 +35,7 @@ var nowNs: int64
 
 proc frame(h: var Harness; input: WidgetInput) =
   nowNs += 16_666_667
+  pollInspectorEdits(h.m, h.st, h.ui.gui, nowNs)
   h.ui.gui.runtime.flashes.setLen(0)
   h.ui.beginWidgets(h.view, h.view, input)
   let tree = h.ui.build:
@@ -153,11 +154,13 @@ suite "uisnap render":
     h.settle()
     doAssert h.ui.gui.widgetBounds(widgetId("uisnap/newproj")).isSome
     doAssert h.ui.gui.widgetBounds(widgetId("uisnap/resetdock")).isSome
-    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/pal/Label")).isSome
-    let before = renderDoc(h.m.doc)
-    h.click("uisnap/pal/Header")
+    h.st.gallerySearch := "label"
+    h.idleFrame()
     h.settle()
-    check "Header" in renderDoc(h.m.doc)
+    let before = renderDoc(h.m.doc)
+    h.click("uisnap/finder-tree/pal/Label")
+    h.settle()
+    check "Label()" in renderDoc(h.m.doc)
     check renderDoc(h.m.doc) != before
     h.ui.gui.damageAll()
     h.idleFrame()
@@ -207,10 +210,136 @@ suite "uisnap render":
         widgetId("uisnap-dock/pane/inspector")).get
       doAssert inspB.x - (galB.x + galB.w) > 100'f32,
         "canvas squeezed away at " & $w
+      h.st.gallerySearch := "label"
+      h.idleFrame()
+      h.settle()
       let before = renderDoc(h.m.doc)
-      h.click("uisnap/pal/Header")
+      h.click("uisnap/finder-tree/pal/Label")
       h.settle()
       check renderDoc(h.m.doc) != before
+
+  test "finder tree shows one project root and the Children tab selects a parent":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    openSource(h.m, h.st, viewsSource, "views.nim")
+    h.idleFrame()
+    h.settle()
+    check h.m.doc.tops[h.m.selectedTop.value].widgetName == "RootView"
+    check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/root")).isSome
+    check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/pal/BaseContainer")).isNone
+    check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/pal/RootView")).isNone
+    check h.st.finderSelected == "root"
+    h.click("uisnap/finder-tree/category/Project components")
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/pal/BaseContainer")).isSome
+    check h.st.finderSelected == "root"
+    h.click("uisnap/finder-tree/category/Project components")
+    h.settle()
+    selectPath(h.m, h.st, @[0, 0])
+    h.click("uisnap/insp/2")
+    h.settle()
+    h.click("uisnap/inspect-parent")
+    h.settle()
+    check h.m.selectedPath.value == @[0]
+    check h.st.inspTab.value == 2
+    check h.ui.gui.widgetBounds(widgetId("uisnap/inspect-parent")).isNone
+    h.click("uisnap/project-root")
+    h.settle()
+    h.click("uisnap/project-root/0")
+    h.settle()
+    check h.m.doc.tops[h.m.selectedTop.value].widgetName == "BaseContainer"
+    check h.st.finderSelected == "root"
+
+  test "inspector coalesces field input and applies after the last change":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    selectRoot(h.m, h.st, "Actions")
+    h.idleFrame()
+    h.settle()
+    let before = renderDoc(h.m.doc)
+    proc replaceField(h: var Harness; key, text: string) =
+      h.click(key)
+      h.frame(WidgetInput(pointer: h.pointer,
+        keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+                KeyEvent(kind: Text, text: text)]))
+    h.replaceField("uisnap/prop/label", "Apply together")
+    nowNs += 250_000_000
+    h.replaceField("uisnap/prop/width", "222")
+    nowNs += 200_000_000
+    h.idleFrame()
+    check renderDoc(h.m.doc) == before
+    nowNs += 300_000_000
+    h.idleFrame()
+    check "Apply together" in renderDoc(h.m.doc)
+    check "222" in renderDoc(h.m.doc)
+    check h.ui.gui.widgetBounds(widgetId("uisnap/propapply/width")).isNone
+    h.replaceField("uisnap/prop/width", "bad")
+    h.replaceField("uisnap/prop/label", "Valid sibling")
+    nowNs += 500_000_000
+    h.idleFrame()
+    check "Valid sibling" in renderDoc(h.m.doc)
+    check "222" in renderDoc(h.m.doc)
+    check "rejected" in h.m.status
+    for row in h.st.propRows:
+      if row.name == "width":
+        check row.value.value == "bad"
+
+  test "editing an event or source uses the same idle deadline":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    selectRoot(h.m, h.st, "Actions")
+    h.idleFrame()
+    h.settle()
+    proc replaceField(h: var Harness; key, text: string) =
+      let field = h.ui.gui.widgetBounds(widgetId(key)).get
+      let point = field.xy + vec2(field.w / 2, 12)
+      h.pointer = point
+      h.frame(WidgetInput(pointer: point, pressed: some(point), held: true))
+      h.idleFrame()
+      require h.ui.gui.focusedId() == widgetId(key)
+      var keys: seq[KeyEvent]
+      for i in 0 ..< 12:
+        keys.add KeyEvent(kind: Down)
+      keys.add KeyEvent(kind: End)
+      keys.add KeyEvent(kind: Home, shift: true)
+      for i in 0 ..< 12:
+        keys.add KeyEvent(kind: Up, shift: true)
+      keys.add KeyEvent(kind: Text, text: text)
+      h.frame(WidgetInput(pointer: h.pointer, keys: keys))
+    h.click("uisnap/insp/1")
+    h.settle()
+    h.replaceField("uisnap/ev/Pressed", "echo 123")
+    h.click("uisnap/insp/3")
+    check "echo 123" notin renderDoc(h.m.doc)
+    nowNs += 500_000_000
+    h.idleFrame()
+    check "echo 123" in renderDoc(h.m.doc)
+    h.replaceField("uisnap/callsrc", "Label(\"New source\")")
+    check "New source" notin renderDoc(h.m.doc)
+    nowNs += 500_000_000
+    h.idleFrame()
+    check "New source" in renderDoc(h.m.doc)
+    check h.m.selectedPath.value == @[0]
+    h.click("uisnap/edit-root")
+    h.settle()
+    let definition = """
+widget Actions(g: int) -> WidgetNode {.Region.}:
+  Label("New definition")
+"""
+    h.replaceField("uisnap/defsrc", definition)
+    check h.st.defSource.value == definition
+    check "New definition" notin renderDoc(h.m.doc)
+    nowNs += 500_000_000
+    h.idleFrame()
+    check "New definition" in renderDoc(h.m.doc)
+    check h.m.doc.tops[h.m.selectedTop.value].widgetName == "Actions"
+    check h.m.selectedPath.value == @[0]
 
   test "undock floats a pane and resetDock brings it back":
     var h = startHarness()
@@ -249,7 +378,7 @@ suite "uisnap render":
     h.settle()
     typeText(h, "button")
     check h.st.gallerySearch.value == "button"
-    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/pal/Button")).isSome
+    require h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/pal/Button")).isSome
     typeText(h, "s")
     check h.st.gallerySearch.value == "buttons"
     h.st.gallerySearch := "s"
@@ -260,18 +389,13 @@ suite "uisnap render":
     h.st.gallerySearch := ""
     h.idleFrame()
     h.settle()
-    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/pal/Label")).isSome
     ## search stays pinned above the scroll area while scrolling,
     ## and the list really scrolls (content moves under the wheel)
     let searchY = h.ui.gui.widgetBounds(widgetId("uisnap/gsearch")).get.y
-    let labelY0 = h.ui.gui.widgetBounds(widgetId("uisnap/pal/Label")).get.y
-    h.pointer = h.center("uisnap/pal/Header")
+    h.pointer = h.center("uisnap/finder-tree/root")
     h.frame(WidgetInput(pointer: h.pointer, wheel: vec2(0, -300)))
-    for i in 0 ..< 6:
-      h.idleFrame()
     h.settle()
-    let labelY1 = h.ui.gui.widgetBounds(widgetId("uisnap/pal/Label")).get.y
-    check labelY1 < labelY0 - 100'f32
+    check h.st.finderScroll.offset > 100
     check h.inView("uisnap/gsearch")
     check abs(h.ui.gui.widgetBounds(widgetId("uisnap/gsearch")).get.y -
       searchY) < 1.0'f32
@@ -301,8 +425,11 @@ suite "uisnap render":
     h.idleFrame()
     h.settle()
     doAssert h.ui.gui.widgetBounds(widgetId(canvasKey)).isSome
+    h.st.gallerySearch := "button"
+    h.idleFrame()
+    h.settle()
     let before = renderDoc(h.m.doc)
-    let fromP = h.center("uisnap/pal/Button")
+    let fromP = h.center("uisnap/finder-tree/pal/Button")
     let toP = h.center(canvasKey)
     h.pointer = fromP
     h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
@@ -332,15 +459,18 @@ suite "uisnap render":
       h.m.errors.add "Problem " & $i
     h.ui.gui.debug = true
     h.idleFrame()
-    var areas: seq[bumpy.Rect]
+    var problemsArea: bumpy.Rect
     for flash in h.ui.gui.runtime.flashes:
-      if flash.name in ["FinderList", "ProblemsPane"]:
-        areas.add flash.area
-    require areas.len == 2
+      if flash.name == "ProblemsPane":
+        problemsArea = flash.area
+    require problemsArea.w > 0
     h.ui.gui.debug = false
     h.settle()
-    for area in areas:
-      let x = int(area.x + area.w - 4)
+    let finderTrack = h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/scrollbar"))
+    require finderTrack.isSome
+    for (pane, area) in [("Finder", finderTrack.get), ("Problems", problemsArea)]:
+      checkpoint pane & ": " & $area
+      let x = int(area.x + area.w - (if pane == "Problems": 8 else: 4))
       let y = int(area.y + 10)
       let pixelIndex = y * int(h.canvas.size.x) + x
       let initial = h.artist.readPixels(h.canvas)[pixelIndex]
@@ -349,7 +479,7 @@ suite "uisnap render":
       h.settle()
       check h.artist.readPixels(h.canvas)[pixelIndex] != initial
 
-  test "poll finalizes a drag drop FinderItem missed":
+  test "poll finalizes a drag drop the finder missed":
     var h = startHarness()
     defer:
       h.artist.close()
@@ -364,7 +494,7 @@ suite "uisnap render":
     doAssert h.ui.gui.widgetBounds(widgetId(canvasKey)).isSome
     let toP = h.center(canvasKey)
     h.st.drag = DragState(active: true, name: "Button",
-      itemId: widgetId("uisnap/pal/Button"), fromX: 10, fromY: 10,
+      itemId: widgetId("uisnap/finder-tree/pal/Button"), fromX: 10, fromY: 10,
       x: toP.x, y: toP.y, wasHeld: true)
     pollRuntime(h.rt, h.m, h.st, h.ui, nil)
     check h.st.dragDropKind == dragDropped
@@ -439,7 +569,10 @@ suite "uisnap render":
     let previewFrame = h.rt.session.frameSeq()
     nowNs = getMonoTime().ticks
     h.ui.gui.runtime.clock.source = proc(): int64 = nowNs
-    let fromP = h.center("uisnap/pal/Button")
+    h.st.gallerySearch := "button"
+    h.idleFrame()
+    h.settle()
+    let fromP = h.center("uisnap/finder-tree/pal/Button")
     let toP = h.center(canvasKey)
     h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
     h.frame(WidgetInput(pointer: toP, held: true))
@@ -452,9 +585,12 @@ suite "uisnap render":
     h.click("uisnap/prop/label")
     h.frame(WidgetInput(pointer: h.pointer,
       keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-              KeyEvent(kind: Text, text: "Tits")]))
-    h.click("uisnap/propapply/label")
-    require "label = \"Tits\"" in renderDoc(h.m.doc)
+              KeyEvent(kind: Text, text: "Updated button")]))
+    check "label = \"Updated button\"" notin renderDoc(h.m.doc)
+    check h.ui.gui.nextWake().isSome
+    nowNs += 500_000_000
+    h.idleFrame()
+    require "label = \"Updated button\"" in renderDoc(h.m.doc)
     require readFile(previewRoot / "src/scratch/views.nim") == renderDoc(h.m.doc)
     doAssert h.waitForPreview(previewPid, previewConnection, previewFrame),
       $h.rt.supervisor.state & " / " & h.rt.supervisor.output
@@ -554,7 +690,7 @@ suite "uisnap render":
     h.st.gallerySearch := "row"
     h.idleFrame()
     h.settle()
-    h.click("uisnap/pal/Row")
+    h.click("uisnap/finder-tree/pal/Row")
     check h.m.selectedPath.value == @[0, 1]
     doAssert h.waitForPreview(firstPid, firstConnection, firstFrame), h.rt.supervisor.output
     check h.rt.session == session
@@ -569,7 +705,7 @@ suite "uisnap render":
     h.st.gallerySearch := "column"
     h.idleFrame()
     h.settle()
-    h.click("uisnap/pal/Column")
+    h.click("uisnap/finder-tree/pal/Column")
     check h.m.selectedPath.value == @[0, 1, 0]
     check "uisnap/2-column" in readFile(viewsPath)
     doAssert h.waitForPreview(secondPid, secondConnection, secondFrame), h.rt.supervisor.output
@@ -591,7 +727,7 @@ suite "uisnap render":
     doAssert h.waitForPreview(previousFrame = beforeFrame,
       matches = proc(): bool = not edgeIsClear())
     beforeFrame = session.frameSeq()
-    h.pointer = h.center("uisnap/pal/Column")
+    h.pointer = h.center("uisnap/finder-tree/pal/Column")
     h.idleFrame()
     doAssert h.waitForPreview(previousFrame = beforeFrame, matches = edgeIsClear)
 
@@ -603,7 +739,7 @@ suite "uisnap render":
     h.st.gallerySearch := "button"
     h.idleFrame()
     h.settle()
-    h.click("uisnap/pal/Button")
+    h.click("uisnap/finder-tree/pal/Button")
     check h.m.selectedPath.value == @[0, 1, 0, 0]
     check "Button" in readFile(viewsPath)
     doAssert h.waitForPreview(thirdPid, thirdConnection, thirdFrame), h.rt.supervisor.output

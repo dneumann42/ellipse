@@ -15,6 +15,8 @@ import ellipse/overlays/host
 import ellipse/uisnap/uisnap
 import ../model/[types, lookup, catalog, selection]
 
+import ./inspectorEdits
+
 export hotload, protocol
 
 const canvasKey* = "uisnap-canvas"
@@ -148,6 +150,7 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
     ui.dragJustEnded = true
     ui.drag.name = ""
     ui.dragSeq := ui.dragSeq.value + 1
+  pollInspectorEdits(m, ui, widgetUi.gui, widgetUi.gui.runtime.clock.read())
   let supervisor = rt.supervisor
   if supervisor == nil: return
   syncScratchPreview(rt, m)
@@ -191,7 +194,9 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
     rt.lastEditorSeq = rt.session.editorStateWatched.value
     let st = rt.session.editorState
     if st.hasSelection and st.path.len > 0:
-      selectPath(m, ui, st.path)
+      if st.path != m.selectedPath.value:
+        flushInspectorEdits(m, ui)
+        selectPath(m, ui, st.path)
     elif st.message.len > 0:
       m.status = st.message
   if (rt.mapDirty or m.mapDirty) and rt.session.connected and not rt.session.closed:

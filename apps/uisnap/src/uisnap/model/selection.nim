@@ -42,12 +42,14 @@ proc selectPath*(m: var EditorModel; ui: var EditorUiState; path: seq[int]) =
   if not exists:
     return
   m.selectedPath := path
+  m.mapDirty = true
   ui.defName = ""
   refreshFlat(m)
   loadCallFields(m, ui)
 
 proc selectTop*(m: var EditorModel; ui: var EditorUiState; idx: int) =
   m.selectedTop := idx
+  m.mapDirty = true
   m.selectedCall := -1
   m.selectedPath := newSeq[int]()
   ui.defName = ""
@@ -88,6 +90,12 @@ proc switchToFile*(m: var EditorModel; ui: var EditorUiState; fileIdx: int;
         topIdx = i
         break
   selectTop(m, ui, topIdx)
+
+proc selectRoot*(m: var EditorModel; ui: var EditorUiState; name: string) =
+  let fileIdx = m.defFileOf.getOrDefault(name, -1)
+  if fileIdx >= 0:
+    switchToFile(m, ui, fileIdx, name)
+    bump(m)
 
 proc childRows*(m: EditorModel): seq[tuple[name: string, path: seq[int]]] =
   let sel = m.selectedPath.value

@@ -17,7 +17,7 @@ import ../model/editing
 import ../model/selection
 import ../model/inspector
 import ../controller/runtime
-import ../controller/projectSession
+import ../controller/[projectSession, inspectorEdits]
 import ./[toolbar, finder, canvasPane, inspectorPane, problems,
   projectDialog]
 
@@ -35,14 +35,13 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   let sp = addr st
   let rp = addr rt
   var saveHit, saveProjectHit, newHit, resetHit, createHit, openHit: bool
-  var callSrcHit, defSrcHit, finderDropCancelled: bool
+  var finderDropCancelled, childSelected: bool
   var browseNewHit, browseOpenHit, browseSaveHit: bool
   var finderPicked, finderDroppedName, finderEditName: string
   var finderDropX, finderDropY: float32
   var canvasClick: bool
   var canvasClickX, canvasClickY: float32
-  var propApplyName, propApplyText: string
-  var eventApplyName, eventApplyText: string
+  var rootSelection: string
   var childSelPath, childMovePath, childDelPath: seq[int]
   var childMoveDir: int
   var closedId, undockedId, dockedId: string
@@ -69,23 +68,16 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       canvasClick = true
       canvasClickX = e.x
       canvasClickY = e.y
-    event PropApplyRequested(e):
-      propApplyName = e.name
-      propApplyText = e.text
-    event EventApplyRequested(e):
-      eventApplyName = e.name
-      eventApplyText = e.text
+    event RootSelectRequested(e):
+      rootSelection = e.name
     event ChildSelectRequested(e):
+      childSelected = true
       childSelPath = e.path
     event ChildMoveRequested(e):
       childMovePath = e.path
       childMoveDir = e.dir
     event ChildDeleteRequested(e):
       childDelPath = e.path
-    event CallSourceApplyRequested:
-      callSrcHit = true
-    event DefSourceApplyRequested:
-      defSrcHit = true
     event CreateProjectRequested:
       createHit = true
     event OpenProjectRequested:
@@ -118,18 +110,6 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       grow = 1, limits = SizeLimits(min: px(0)))
     discard ProjectDialog(m, st)
   ## route recorded intents to the model, after the tree is built
-  if saveHit:
-    if m.isScratch:
-      st.savePath := getCurrentDir() / m.projectName
-      st.savingProject := true
-      st.showNewForm := true
-    else:
-      saveCurrent(m)
-  if newHit:
-    st.showNewForm := not st.showNewForm.value
-    st.savingProject := false
-  if resetHit:
-    resetDock(currentUi(), "uisnap-dock")
   if st.dragDropKind != dragNone:
     ## drop finalized by runtime poll (FinderItem missed the release)
     case st.dragDropKind
@@ -142,6 +122,26 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     of dragCancelled, dragNone:
       finderDropCancelled = true
     st.dragDropKind = dragNone
+  # Finish the current field edits before an action changes their target
+  # or saves the project.
+  if newHit or saveHit or saveProjectHit or createHit or openHit or
+      (st.pickedPath.len > 0 and st.pickFor == fptOpenProject) or
+      finderPicked.len > 0 or finderDroppedName.len > 0 or
+      finderEditName.len > 0 or rootSelection.len > 0 or childSelected or
+      childMovePath.len > 0 or childDelPath.len > 0:
+    flushInspectorEdits(m, st)
+  if saveHit:
+    if m.isScratch:
+      st.savePath := getCurrentDir() / m.projectName
+      st.savingProject := true
+      st.showNewForm := true
+    else:
+      saveCurrent(m)
+  if newHit:
+    st.showNewForm := not st.showNewForm.value
+    st.savingProject := false
+  if resetHit:
+    resetDock(currentUi(), "uisnap-dock")
   if finderPicked.len > 0:
     insertChild(m, st, finderPicked)
   if finderDroppedName.len > 0:
@@ -162,11 +162,9 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     if rt.session != nil and rt.session.connected:
       rt.session.sendEditorCmd(EditorCmdMsg(kind: ecSelectAt,
         x: canvasClickX, y: canvasClickY))
-  if propApplyName.len > 0:
-    applyPropNamed(m, st, propApplyName, propApplyText)
-  if eventApplyName.len > 0:
-    applyEventNamed(m, st, eventApplyName, eventApplyText)
-  if childSelPath.len > 0:
+  if rootSelection.len > 0:
+    selectRoot(m, st, rootSelection)
+  if childSelected:
     selectPath(m, st, childSelPath)
   if childMovePath.len > 0:
     selectPath(m, st, childMovePath)
@@ -174,10 +172,6 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   if childDelPath.len > 0:
     selectPath(m, st, childDelPath)
     deleteSelected(m, st)
-  if callSrcHit:
-    applyCallSource(m, st)
-  if defSrcHit:
-    applyDefSource(m, st)
   if st.pickedPath.len > 0:
     ## native folder picker result, drained by runtime poll
     let picked = st.pickedPath

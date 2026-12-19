@@ -36,6 +36,10 @@ nimcache/
 # this directory; the compiled libellipse_owl.so also lands in bin/.
 .owlcache/
 
+# Org Babel Nim render cache and generated README preview.
+/.ob-nim/
+/res/hello.png
+
 # Misc
 __pycache__/
 *~

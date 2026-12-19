@@ -32,14 +32,9 @@ proc selectedWidget*(m: EditorModel): tuple[ok: bool, w: UiWidget] =
 proc selectedElem*(m: var EditorModel; w: var UiWidget): ptr UiElem =
   let sp = m.selectedPath.value
   if sp.len > 0:
-    let (ok, _) = elemAtSafe(w, sp)
-    if ok:
+    let (ok, elem) = elemAtSafe(w, sp)
+    if ok and elem.kind == ueCall:
       return elemAt(w.body[sp[0]], sp[1 .. ^1])
-  let ci = m.selectedCall.value
-  if ci < 0 or ci >= m.flatCalls.len:
-    return nil
-  let path = m.flatCalls[ci].path
-  elemAt(w.body[path[0]], path[1 .. ^1])
 
 proc stmtsText*(n: NifNode): string =
   var parts: seq[string]

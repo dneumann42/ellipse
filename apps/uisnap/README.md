@@ -10,16 +10,18 @@ Docked editor (ellipse dock widget) with a toolbar above the dock:
 
 - **Toolbar** (above the dock, not a pane) — project name/path,
   New/Open project, dock reset, build status
-- **Left** — widget finder: grouped by category, plus a *Project widgets*
-  group for widgets defined in your project. Search filters by name.
-  The list scrolls inside its pane. Click a widget to insert it,
-  or drag it onto the canvas.
+- **Left** — the Widget Finder tree shows one selected project root.
+  Use the picker to change roots and **Source** to edit the active
+  definition. Expand **Project components** for reusable definitions
+  or browse the library categories. Search filters the available
+  widgets. Click a library or component row to insert it, or drag it
+  onto the canvas.
 - **Center** — the canvas: a dumb client rendering the actual project
   app headless (ellipse streaming). Click a widget to select it;
   the selection is outlined in the canvas.
-- **Right** — inspector for the selected widget call: typed props,
-  event handler bodies, children list (select / reorder / delete),
-  and source tabs (call source, widget definition). Scrolls too.
+- **Right** — inspector for the selected widget call, with properties,
+  event handlers, children, and Nim source. In **Children**, use
+  **Select parent** to move the inspector up one level.
 - **Bottom** — status, parse errors, build output.
 
 Panes resize with the window: dock zones clamp (without losing your
@@ -104,6 +106,9 @@ retries the build. Build output lands in the Problems pane.
 - Enter text properties as plain text. UISnap adds the Nim quotes
   and escapes punctuation automatically. Boolean properties use
   switches, and numeric fields only apply valid numbers.
+- Inspector edits apply together after half a second without changes.
+  Selecting another node or saving finishes pending edits immediately.
+  Rejected values stay editable while you remain on the same node.
 - Use the Source tab for expressions and properties that require Nim
   code. Invalid Nim syntax is rejected before it changes the document.
 - Widgets may declare parameter defaults (opt-in, standard Nim
@@ -124,7 +129,7 @@ retries the build. Build output lands in the Problems pane.
 - Only widgets with explicit ids (most Focusable widgets, project
   widgets) can be click-selected/outlined on the canvas; plain
   layout containers select via their nearest id-bearing ancestor or
-  the inspector Children list.
+  the inspector’s Children tab.
 - State model editing (fields beyond the generated empty AppState)
   and if/loop code blocks in the visual tree come later.
 - Generated projects assume the sibling ../ellipse checkout layout
