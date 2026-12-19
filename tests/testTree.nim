@@ -29,8 +29,8 @@ proc frame(h: Harness; input: WidgetInput) =
       let layer = h.data[0].children[0].children[e.fromIndex]
       h.data[0].children[0].children.delete(e.fromIndex)
       h.data[0].children[0].children.insert(layer, e.toIndex.Natural)
-    h.ui.gui.build:
-      Tree(widgetId("tree"), h.ui, "tree", h.data, h.expanded, h.selected,
+    h.ui.build:
+      Tree(widgetId("tree"), "tree", h.data, h.expanded, h.selected,
            h.scroll,
            proc(nodeId: string): bool {.closure.} =
              nodeId == "0/0/0" or nodeId == "0/0/1",
@@ -46,7 +46,7 @@ proc settle(h: Harness) =
     h.idle()
 
 proc start(expanded: seq[string]): Harness =
-  result = Harness(data: items(), expanded: expanded)
+  result = Harness(ui: newWidgetUi(), data: items(), expanded: expanded)
   result.idle()
   result.settle()
 

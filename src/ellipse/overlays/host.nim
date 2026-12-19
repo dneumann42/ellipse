@@ -49,11 +49,27 @@ proc fail(process: OverlayProcess; message: string) =
   process.dismissReason = "external-error"
   process.release()
 
+proc findOverlayHelper*(): string =
+  ## locate the ellipse-overlay helper: ELLIPSE_OVERLAY_HELPER env
+  ## override, else next to the executable, else the repo-root bin/
+  ## relative to an app-local exe dir (apps/<app>/bin/../../bin),
+  ## else ./bin or ./ from the working directory. Falls back to the
+  ## exe-dir path so failure messages name the expected location.
+  let envPath = getEnv("ELLIPSE_OVERLAY_HELPER")
+  if envPath.len > 0:
+    return envPath
+  let exe = addFileExt("ellipse-overlay", ExeExt)
+  let exeDir = getAppDir()
+  for cand in [exeDir / exe, exeDir / ".." / ".." / "bin" / exe,
+               getCurrentDir() / "bin" / exe, getCurrentDir() / exe]:
+    if fileExists(cand):
+      return cand
+  exeDir / exe
+
 proc launchOverlay*(): OverlayProcess =
   result = OverlayProcess(status: OverlayStatus(placement: overlayPending),
     inputs: initDeque[InputMsg](), sentCursor: -1, deadline: getMonoTime() + startupTimeout)
-  let defaultPath = getAppDir() / addFileExt("ellipse-overlay", ExeExt)
-  let helper = getEnv("ELLIPSE_OVERLAY_HELPER", defaultPath)
+  let helper = findOverlayHelper()
   if not helper.isAbsolute or not fileExists(helper):
     result.fail("Ellipse overlay helper was not found at " & helper)
     return

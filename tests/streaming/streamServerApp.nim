@@ -6,13 +6,13 @@ var clicks = 0
 
 plugin StreamFixture:
   proc draw(ui: var WidgetUi, root: var WidgetNode) =
-    let bumpButton = Button(widgetId("bump"), ui, "bump"):
+    let bumpButton = Button(widgetId("bump"), "bump"):
       event Pressed:
         inc clicks
         stderr.writeLine("FIXTURE CLICK " & $clicks)
-    root = ui.gui.build:
+    root = currentUi().gui.build:
       column([
-        Label(ui, "stream fixture clicks=" & $clicks),
+        Label( "stream fixture clicks=" & $clicks),
         bumpButton
       ], gap = 8'px, padding = 12'px)
 

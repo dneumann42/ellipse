@@ -11,16 +11,16 @@ var pgWord = watched("hotload me")
 var pgHeadlineSize = watched(84.0)
 var pgStepSize = watched(1.0)
 
-widget PgLoopBody(ui: var WidgetUi) -> WidgetNode:
+widget PgLoopBody() -> WidgetNode {.Region.}:
   watches pgCount, pgWord, pgHeadlineSize, pgStepSize
   var minus, plus, reset = false
-  let decButton = Button(widgetId("pg/dec"), ui, "Decrease"):
+  let decButton = Button(widgetId("pg/dec"), "Decrease"):
     event Pressed:
       minus = true
-  let incButton = Button(widgetId("pg/inc"), ui, "Increase"):
+  let incButton = Button(widgetId("pg/inc"), "Increase"):
     event Pressed:
       plus = true
-  let resetButton = Button(widgetId("pg/reset"), ui, "Reset"):
+  let resetButton = Button(widgetId("pg/reset"), "Reset"):
     event Pressed:
       reset = true
   if plus:
@@ -30,18 +30,17 @@ widget PgLoopBody(ui: var WidgetUi) -> WidgetNode:
   if reset:
     pgCount := 0
   let stepSlider = pgStepSize.bound(v):
-    Slider(widgetId("pg/step"), ui, "pg/step", v, 1.0, 10.0, 1.0, width = 280'px)
+    Slider(widgetId("pg/step"), "pg/step", v, 1.0, 10.0, 1.0, width = 280'px)
   let wordField = pgWord.bound(v):
-    TextField(widgetId("pg/word"), ui, v, "Type something", width = 360)
-  ui.gui.build:
-    column([
-      Label(ui, "ELLIPSE PLAYGROUND", size = 13, muted = true, height = 20),
-      Label(ui, $pgCount.value, size = pgHeadlineSize.value,
-        height = pgHeadlineSize.value + 16),
-      row([decButton, incButton, resetButton], gap = 12'px),
-      Labeled(ui, "Step", stepSlider),
-      wordField
-    ], gap = 18'px, padding = 36'px, align = AlignCenter)
+    TextField(widgetId("pg/word"), v, "Type something", width = 360)
+  column([
+    Label( "ELLIPSE PLAYGROUND", size = 13, muted = true, height = 20),
+    Label( $pgCount.value, size = pgHeadlineSize.value,
+      height = pgHeadlineSize.value + 16),
+    row([decButton, incButton, resetButton], gap = 12'px),
+    Labeled( "Step", stepSlider),
+    wordField
+  ], gap = 18'px, padding = 36'px, align = AlignCenter)
 
 const interFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
 
@@ -52,14 +51,14 @@ type SceneState = object
   toggle: bool
 
 proc scene(ui: var WidgetUi; state: var SceneState): WidgetNode =
-  let inter = ui.interactionOf(widgetId("swatch"))
+  let inter = interactionOf(widgetId("swatch"))
   if inter.pressedNow:
     state.pressed = true
   state.toggle = not state.toggle
   let ink = if state.pressed: color(0.1, 0.8, 0.2)
     elif state.toggle: color(0.8, 0.1, 0.1)
     else: color(0.1, 0.1, 0.8)
-  result = ui.gui.build:
+  result = currentUi().gui.build:
     box(widgetId("swatch"), width = px(120), height = px(60), id = widgetId("swatch")):
       fill(ink)
 
@@ -75,7 +74,7 @@ suite "stream loopback":
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()
-    var ui = WidgetUi()
+    var ui = newWidgetUi()
     ui.gui.runtime.clock.source = proc(): int64 = clockNs
     ui.theme = darkWidgets()
     let path = getTempDir() / "ellipse-stream-loopback.sock"
@@ -92,9 +91,9 @@ suite "stream loopback":
     proc step(ui: var WidgetUi; artist: Artist2D; presenter: StreamPresenter;
               input: var WidgetInput; state: var SceneState) =
       clockNs += 16_666_667
-      doAssert presenter.pollFrame(ui, artist, input, 200)
+      doAssert presenter.pollFrame(ui,  artist, input, 200)
       let tree = scene(ui, state)
-      presenter.presentFrame(ui, artist, tree)
+      presenter.presentFrame(ui,  artist, tree)
     proc settle(session: RemoteSession; artist: Artist2D; presenter: StreamPresenter) =
       for _ in 0 ..< 200:
         session.poll(artist)
@@ -102,7 +101,7 @@ suite "stream loopback":
           break
         sleep(2)
     for _ in 0 ..< 3:
-      step(ui, artist, presenter, input, state)
+      step(ui,  artist, presenter, input, state)
     settle(session, artist, presenter)
     doAssert session.hasFrame
     doAssert session.canvasW == 400 and session.canvasH == 300
@@ -110,7 +109,7 @@ suite "stream loopback":
 
     session.sendViewport(vec2(320, 240), 2'f32)
     for _ in 0 ..< 3:
-      step(ui, artist, presenter, input, state)
+      step(ui,  artist, presenter, input, state)
     settle(session, artist, presenter)
     doAssert session.canvasW == 640 and session.canvasH == 480
     doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))
@@ -119,7 +118,7 @@ suite "stream loopback":
       pointer: vec2(20, 20), pressed: some(vec2(20, 20)),
       pressedButton: pbLeft, held: true))
     session.sendInput(press)
-    step(ui, artist, presenter, input, state)
+    step(ui,  artist, presenter, input, state)
     settle(session, artist, presenter)
     doAssert state.pressed
     let greenAt = (20 * session.canvasW + 20) * 4
@@ -127,7 +126,7 @@ suite "stream loopback":
     doAssert streamed[greenAt] < 80 and streamed[greenAt + 1] > 150
 
     for _ in 0 ..< 4:
-      step(ui, artist, presenter, input, state)
+      step(ui,  artist, presenter, input, state)
     settle(session, artist, presenter)
     doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))
 
@@ -136,7 +135,7 @@ suite "stream loopback":
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()
-    var ui = WidgetUi()
+    var ui = newWidgetUi()
     ui.gui.runtime.clock.source = proc(): int64 = clockNs
     ui.theme = darkWidgets()
     ui.font = artist.loadWidgetFontData(interFont)
@@ -155,41 +154,41 @@ suite "stream loopback":
     proc step2(ui: var WidgetUi; artist: Artist2D; presenter: StreamPresenter;
                input: var WidgetInput; value: var float; clicks: var int) =
       clockNs += 16_666_667
-      doAssert presenter.pollFrame(ui, artist, input, 200)
-      let tree = ui.gui.build:
+      doAssert presenter.pollFrame(ui,  artist, input, 200)
+      let tree = currentUi().gui.build:
         column([
-          Slider(widgetId("pg2/slider"), ui, "pg2/slider", value, 0.0, 1.0, 0.1,
+          Slider(widgetId("pg2/slider"), "pg2/slider", value, 0.0, 1.0, 0.1,
             width = px(200)),
-          Button(widgetId("pg2/inc"), ui, "Increment")
+          Button(widgetId("pg2/inc"), "Increment")
         ], gap = 8'px, padding = 12'px)
-      if ui.activated(widgetId("pg2/inc")):
+      if activated(widgetId("pg2/inc")):
         inc clicks
-      presenter.presentFrame(ui, artist, tree)
+      presenter.presentFrame(ui,  artist, tree)
     for _ in 0 ..< 3:
-      step2(ui, artist, presenter, input, sliderValue, clicks)
-    let sliderBounds = ui.gui.widgetBounds(widgetId("pg2/slider")).get
-    let buttonBounds = ui.gui.widgetBounds(widgetId("pg2/inc")).get
+      step2(ui,  artist, presenter, input, sliderValue, clicks)
+    let sliderBounds = widgetBounds(widgetId("pg2/slider")).get
+    let buttonBounds = widgetBounds(widgetId("pg2/inc")).get
     let sliderPoint = sliderBounds.xy + sliderBounds.wh * 0.75'f32
     session.sendInput(inputToWire(WidgetInput(pointer: sliderPoint)))
-    step2(ui, artist, presenter, input, sliderValue, clicks)
+    step2(ui,  artist, presenter, input, sliderValue, clicks)
     doAssert abs(sliderValue - 0.5) < 0.001
     session.sendInput(inputToWire(WidgetInput(
       pointer: sliderPoint, wheel: vec2(0, 1))))
-    step2(ui, artist, presenter, input, sliderValue, clicks)
+    step2(ui,  artist, presenter, input, sliderValue, clicks)
     doAssert abs(sliderValue - 0.6) < 0.001
     session.sendInput(inputToWire(WidgetInput(pointer: sliderPoint)))
-    step2(ui, artist, presenter, input, sliderValue, clicks)
+    step2(ui,  artist, presenter, input, sliderValue, clicks)
     doAssert abs(sliderValue - 0.6) < 0.001
     let buttonPoint = buttonBounds.xy + buttonBounds.wh * 0.5'f32
     session.sendInput(inputToWire(WidgetInput(
       pointer: buttonPoint, pressed: some(buttonPoint),
       pressedButton: pbLeft, held: true)))
-    step2(ui, artist, presenter, input, sliderValue, clicks)
+    step2(ui,  artist, presenter, input, sliderValue, clicks)
     doAssert clicks == 1
     session.sendInput(inputToWire(WidgetInput(
       pointer: buttonPoint, pointerReleased: some(buttonPoint),
       releasedButton: pbLeft)))
-    step2(ui, artist, presenter, input, sliderValue, clicks)
+    step2(ui,  artist, presenter, input, sliderValue, clicks)
     doAssert clicks == 1
 
   test "dumbclient widget forwards clicks and keys to the child app":
@@ -201,11 +200,11 @@ suite "stream loopback":
     let parentPath = getTempDir() / "ellipse-stream-nested-parent.sock"
     removeSocket(childPath)
     removeSocket(parentPath)
-    var childUi = WidgetUi()
+    var childUi = newWidgetUi()
     childUi.gui.runtime.clock.source = proc(): int64 = clockNs
     childUi.theme = darkWidgets()
     childUi.font = artist.loadWidgetFontData(interFont)
-    var parentUi = WidgetUi()
+    var parentUi = newWidgetUi()
     parentUi.gui.runtime.clock.source = proc(): int64 = clockNs
     parentUi.theme = darkWidgets()
     parentUi.font = artist.loadWidgetFontData(interFont)
@@ -229,24 +228,24 @@ suite "stream loopback":
                    input: var WidgetInput; clicks: var int; fieldText: var string) =
       sleep(20)
       clockNs += 16_666_667
-      doAssert presenter.pollFrame(ui, artist, input, 100)
-      let tree = ui.gui.build:
+      doAssert presenter.pollFrame(ui,  artist, input, 100)
+      let tree = currentUi().gui.build:
         column([
-          Button(widgetId("n/inc"), ui, "Increment"),
-          TextField(widgetId("n/field"), ui, fieldText, "type here", width = 200)
+          Button(widgetId("n/inc"), "Increment"),
+          TextField(widgetId("n/field"), fieldText, "type here", width = 200)
         ], gap = 8'px, padding = 12'px)
-      if ui.activated(widgetId("n/inc")):
+      if activated(widgetId("n/inc")):
         inc clicks
-      presenter.presentFrame(ui, artist, tree)
+      presenter.presentFrame(ui,  artist, tree)
     proc stepParent(ui: var WidgetUi; artist: Artist2D; presenter: StreamPresenter;
                     input: var WidgetInput; childPath: string;
                     session: RemoteSession) =
       sleep(20)
       clockNs += 16_666_667
-      doAssert presenter.pollFrame(ui, artist, input, 100)
-      let tree = ui.gui.build:
-        DumbClient(ui, "remote", childPath, artist = artist)
-      presenter.presentFrame(ui, artist, tree)
+      doAssert presenter.pollFrame(ui,  artist, input, 100)
+      let tree = currentUi().gui.build:
+        DumbClient(currentUi(),  "remote", childPath, artist = artist)
+      presenter.presentFrame(ui,  artist, tree)
       session.poll(artist)
     proc settleAll(childUi: var WidgetUi; parentUi: var WidgetUi; artist: Artist2D;
                    childPresenter, parentPresenter: StreamPresenter;
@@ -298,7 +297,7 @@ suite "stream loopback":
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()
-    var ui = WidgetUi()
+    var ui = newWidgetUi()
     ui.gui.runtime.clock.source = proc(): int64 = clockNs
     ui.theme = darkWidgets()
     ui.font = artist.loadWidgetFontData(interFont)
@@ -319,24 +318,24 @@ suite "stream loopback":
     proc stepPg(ui: var WidgetUi; artist: Artist2D; presenter: StreamPresenter;
                 input: var WidgetInput) =
       clockNs += 16_666_667
-      doAssert presenter.pollFrame(ui, artist, input, 200)
-      let tree = ui.gui.build:
-        PgLoopBody(ui)
-      presenter.presentFrame(ui, artist, tree)
+      doAssert presenter.pollFrame(ui,  artist, input, 200)
+      let tree = currentUi().gui.build:
+        PgLoopBody()
+      presenter.presentFrame(ui,  artist, tree)
     for _ in 0 ..< 3:
-      stepPg(ui, artist, presenter, input)
+      stepPg(ui,  artist, presenter, input)
     let pixelsBefore = toBytes(artist.readPixels(presenter.canvas))
-    let incBounds = ui.gui.widgetBounds(widgetId("pg/inc")).get
+    let incBounds = widgetBounds(widgetId("pg/inc")).get
     let incPoint = incBounds.xy + incBounds.wh * 0.5'f32
     session.sendInput(inputToWire(WidgetInput(
       pointer: incPoint, pressed: some(incPoint),
       pressedButton: pbLeft, held: true)))
-    stepPg(ui, artist, presenter, input)
+    stepPg(ui,  artist, presenter, input)
     doAssert pgCount.value == 1, $pgCount.value
     session.sendInput(inputToWire(WidgetInput(
       pointer: incPoint, pointerReleased: some(incPoint),
       releasedButton: pbLeft)))
-    stepPg(ui, artist, presenter, input)
+    stepPg(ui,  artist, presenter, input)
     doAssert pgCount.value == 1, $pgCount.value
     for _ in 0 ..< 200:
       session.poll(artist)

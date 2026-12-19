@@ -94,18 +94,18 @@ suite "external overlay placement":
       check decodeWindowAction(message) == action
 
   test "child pointer and keyboard activate only the child widget":
-    var widgets: WidgetUi
+    var widgets: WidgetUi = newWidgetUi()
     widgets.theme = darkWidgets()
     let key = widgetId("separate-popover")
     let child = widgetId("child-choice")
     let parent = widgetId("parent-choice")
     var childHits, parentHits: int
     proc body(): WidgetNode =
-      let content = Button(child, widgets, "Child"):
+      let content = Button(child, "Child"):
         event Pressed: inc childHits
       widgets.popover(key, WidgetId(), content,
         presentation = externalOverlay("DP-1", 80, 90))
-      result = Button(parent, widgets, "Parent"):
+      result = Button(parent, "Parent"):
         event Pressed: inc parentHits
     proc frame(input: WidgetInput; surface = WidgetId()) =
       widgets.externalOverlays.inputSurface = surface
@@ -150,7 +150,7 @@ suite "external overlay placement":
     check entry.panel.x < -8192
 
   test "an external form dialog yields its values to the parent on submit":
-    var widgets: WidgetUi
+    var widgets: WidgetUi = newWidgetUi()
     widgets.theme = darkWidgets()
     widgets.externalOverlays.enabled = true
     let key = widgetId("form-dialog")
@@ -164,11 +164,11 @@ suite "external overlay placement":
     var submitHits, seenSubmit = 0
     var submitted = ""
     proc body(): WidgetNode =
-      let text = name.bound(v): TextField(widgetId("form/name"), widgets, v,
+      let text = name.bound(v): TextField(widgetId("form/name"), v,
         "Name", width = 160)
-      let comboNode = ComboBox(combo, widgets, "form/combo",
+      let comboNode = ComboBox(combo, "form/combo",
         ["Alpha", "Beta", "Gamma"], choice, width = 160)
-      let submitBtn = Button(submit, widgets, "Submit"):
+      let submitBtn = Button(submit, "Submit"):
         event Pressed: inc submitHits
       if submitHits > seenSubmit:
         seenSubmit = submitHits
@@ -176,7 +176,7 @@ suite "external overlay placement":
       widgets.popover(key, WidgetId(),
         column([text, comboNode, submitBtn], gap = 6'px),
         presentation = externalOverlay("DP-1", 80, 90), title = "Form")
-      result = Label(widgets, "parent")
+      result = Label("parent")
     proc frame(input: WidgetInput; surface = WidgetId()) =
       widgets.externalOverlays.inputSurface = surface
       widgets.externalOverlays.keyboardSurface = surface
@@ -226,7 +226,7 @@ suite "external overlay placement":
     check submitted == "Ada/Beta"
 
   test "combo popover in an external modal sits below the combo":
-    var widgets: WidgetUi
+    var widgets: WidgetUi = newWidgetUi()
     widgets.theme = darkWidgets()
     widgets.externalOverlays.enabled = true
     let dialogKey = widgetId("member-dialog")
@@ -235,19 +235,19 @@ suite "external overlay placement":
     var role = 0
     var dummy = 0
     proc body(): WidgetNode =
-      let roleCombo = ComboBox(combo, widgets, "form/role",
+      let roleCombo = ComboBox(combo, "form/role",
         ["Engineer", "Designer", "Product manager", "Support", "Contractor"], role)
-      let teamCombo = ComboBox(widgetId("form/team"), widgets, "form/team",
+      let teamCombo = ComboBox(widgetId("form/team"), "form/team",
         ["Platform", "Renderer"], role)
-      let okBtn = Button(widgetId("dlg/ok"), widgets, "OK"):
+      let okBtn = Button(widgetId("dlg/ok"), "OK"):
         event Pressed: inc dummy
-      let bodyNodes = @[row([Labeled(widgets, "Role", roleCombo),
-                             Labeled(widgets, "Team", teamCombo)], gap = 12'px, align = AlignStart)]
+      let bodyNodes = @[row([Labeled("Role", roleCombo),
+                             Labeled("Team", teamCombo)], gap = 12'px, align = AlignStart)]
       handleEvents:
         event DialogDismissed(e): discard e.reason
-        discard Modal(widgets, "member-dialog", "Add team member", bodyNodes,
+        discard Modal("member-dialog", "Add team member", bodyNodes,
           [okBtn], width = 760, presentation = externalOverlay("DP-1", 80, 90))
-      result = Label(widgets, "parent")
+      result = Label("parent")
     proc frame(input: WidgetInput; surface = WidgetId()) =
       widgets.externalOverlays.inputSurface = surface
       widgets.externalOverlays.keyboardSurface = surface
@@ -282,7 +282,7 @@ suite "external overlay placement":
 
   test "backdrop dismissal is ignored when focus returned to anchor surface":
     proc scenario(keyboardBack: bool): tuple[entry: ExternalOverlayEntry, dismissed: string, placement: OverlayPlacement] =
-      var widgets: WidgetUi
+      var widgets: WidgetUi = newWidgetUi()
       widgets.theme = darkWidgets()
       widgets.externalOverlays.enabled = true
       let dialogKey = widgetId("member-dialog")
@@ -319,7 +319,7 @@ suite "external overlay placement":
         discard execCmdEx("chmod +x " & helperPath)
         putEnv("ELLIPSE_OVERLAY_HELPER", helperPath)
         putEnv("FAKE_OVERLAY_LOG", logPath)
-        var widgets: WidgetUi
+        var widgets: WidgetUi = newWidgetUi()
         widgets.theme = darkWidgets()
         widgets.externalOverlays.enabled = true
         let parentWindow = createWindow("zone-menu parent", 1280, 720, WINDOW_HIDDEN)
@@ -338,11 +338,11 @@ suite "external overlay placement":
           var dockNode: WidgetNode
           handleEvents:
             event DockPaneClosed(e): discard e.id
-            dockNode = Dock(widgets, "main", gap = 8'px, radius = 12'f32):
+            dockNode = Dock("main", gap = 8'px, radius = 12'f32):
               left "explorer", "Explorer", 280'px:
-                Label(widgets, "Explorer body")
+                Label("Explorer body")
               center "canvas", "Canvas":
-                Label(widgets, "Canvas body")
+                Label("Canvas body")
           result = dockNode
         proc frame(input: WidgetInput; surface = WidgetId()) =
           widgets.externalOverlays.inputSurface = surface
@@ -431,7 +431,7 @@ suite "external overlay placement":
         discard execCmdEx("chmod +x " & helperPath)
         putEnv("ELLIPSE_OVERLAY_HELPER", helperPath)
         putEnv("FAKE_OVERLAY_LOG", logPath)
-        var widgets: WidgetUi
+        var widgets: WidgetUi = newWidgetUi()
         widgets.theme = darkWidgets()
         widgets.externalOverlays.enabled = true
         let artist = createArtist2D(nil, vec2(1280, 720))
@@ -448,16 +448,16 @@ suite "external overlay placement":
         var role = 0
         var dummy = 0
         proc body(): WidgetNode =
-          let roleCombo = ComboBox(combo, widgets, "form/role",
+          let roleCombo = ComboBox(combo, "form/role",
             ["Engineer", "Designer"], role)
-          let okBtn = Button(widgetId("dlg/ok"), widgets, "OK"):
+          let okBtn = Button(widgetId("dlg/ok"), "OK"):
             event Pressed: inc dummy
-          let bodyNodes = @[Labeled(widgets, "Role", roleCombo)]
+          let bodyNodes = @[Labeled("Role", roleCombo)]
           handleEvents:
             event DialogDismissed(e): discard e.reason
-            discard Modal(widgets, "member-dialog", "Add team member", bodyNodes,
+            discard Modal("member-dialog", "Add team member", bodyNodes,
               [okBtn], width = 760, presentation = externalOverlay())
-          result = Label(widgets, "parent")
+          result = Label("parent")
         proc frame(input: WidgetInput; surface = WidgetId()) =
           widgets.externalOverlays.inputSurface = surface
           widgets.externalOverlays.keyboardSurface = surface
@@ -525,7 +525,7 @@ suite "external overlay placement":
         discard execCmdEx("chmod +x " & helperPath)
         putEnv("ELLIPSE_OVERLAY_HELPER", helperPath)
         putEnv("FAKE_OVERLAY_LOG", logPath)
-        var widgets: WidgetUi
+        var widgets: WidgetUi = newWidgetUi()
         widgets.theme = darkWidgets()
         widgets.externalOverlays.enabled = true
         let artist = createArtist2D(nil, vec2(1280, 720))
@@ -543,17 +543,17 @@ suite "external overlay placement":
         var dummy = 0
         let monitorId = monitors[0].id
         proc body(): WidgetNode =
-          let roleCombo = ComboBox(combo, widgets, "form/role",
+          let roleCombo = ComboBox(combo, "form/role",
             ["Engineer", "Designer", "Product manager"], role)
-          let okBtn = Button(widgetId("dlg/ok"), widgets, "OK"):
+          let okBtn = Button(widgetId("dlg/ok"), "OK"):
             event Pressed: inc dummy
-          let bodyNodes = @[Labeled(widgets, "Role", roleCombo)]
+          let bodyNodes = @[Labeled("Role", roleCombo)]
           handleEvents:
             event DialogDismissed(e): discard e.reason
-            discard Modal(widgets, "member-dialog", "Add team member", bodyNodes,
+            discard Modal("member-dialog", "Add team member", bodyNodes,
               [okBtn], header = DialogHeader(enabled: true, fullscreen: true),
               width = 760, presentation = externalOverlay(monitorId, 80, 90))
-          result = Label(widgets, "parent")
+          result = Label("parent")
         proc frame(input: WidgetInput; surface = WidgetId()) =
           widgets.externalOverlays.inputSurface = surface
           widgets.externalOverlays.keyboardSurface = surface

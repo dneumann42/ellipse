@@ -4,7 +4,7 @@ import ellipse/ui/widgets
 import ellipse/overlays/native
 import ellipse/platform/video
 
-const view = rect(0, 0, 1280, 720)
+var view = rect(0, 0, 1280, 720)
 
 type Harness = object
   ui: WidgetUi
@@ -17,28 +17,28 @@ var dockComboSel = 0
 
 proc bodyWidget(ui: var WidgetUi; id: string; label: string): WidgetNode =
   let wid = widgetId(id)
-  ui.gui.build:
+  currentUi().gui.build:
     box(wid, id = wid, width = 200'px, height = 80'px):
-      fill(ui.theme.field, 6)
-      ui.textPaint(label, 15, ui.theme.text)
+      fill(theme.field, 6)
+      textPaint(label, 15, theme.text)
 
 proc frame(h: var Harness; input: WidgetInput): HashSet[string] =
   nowNs += 16_666_667
   h.ui.gui.runtime.flashes.setLen(0)
   h.ui.beginWidgets(view, view, input)
-  let tree = h.ui.gui.build:
+  let tree = h.ui.build:
     column(gap = 0'px, grow = 1):
-      Dock(h.ui, "main", gap = 8'px, radius = 12'f32):
+      Dock("main", gap = 8'px, radius = 12'f32):
         left "explorer", "Explorer", 280'px:
-          bodyWidget(ui, "dock-body/explorer", "Explorer body")
+          bodyWidget(currentUi(),  "dock-body/explorer", "Explorer body")
         right "inspector", "Inspector", 300'px, radius = 0:
-          bodyWidget(ui, "dock-body/inspector", "Inspector body")
+          bodyWidget(currentUi(),  "dock-body/inspector", "Inspector body")
         bottom "log", "Log", 170'px:
-          bodyWidget(ui, "dock-body/log", "Log body")
+          bodyWidget(currentUi(),  "dock-body/log", "Log body")
         center "canvas", "Canvas":
-          ComboBox(widgetId("dock-combo"), ui, "dock-combo", ["Alpha", "Beta"], dockComboSel)
+          ComboBox(widgetId("dock-combo"), "dock-combo", ["Alpha", "Beta"], dockComboSel)
         center "preview", "Preview":
-          bodyWidget(ui, "dock-body/preview", "Preview body")
+          bodyWidget(currentUi(),  "dock-body/preview", "Preview body")
   if h.artist != nil:
     h.artist.beginFrame()
     discard h.ui.gui.renderDamage(h.artist, h.canvas, tree, some(h.ui.theme.background))
@@ -69,7 +69,7 @@ proc settle(h: var Harness) =
 
 proc start(): Harness =
   nowNs = 0
-  result.ui = WidgetUi()
+  result.ui = newWidgetUi()
   result.ui.theme = darkWidgets()
   result.ui.gui.runtime.clock.source = proc(): int64 = nowNs
   result.ui.gui.debug = true
@@ -183,7 +183,7 @@ suite "dock":
       nowNs += 16_666_667
       h.ui.gui.runtime.flashes.setLen(0)
       h.ui.beginWidgets(view, view, input)
-      let tree = h.ui.gui.build:
+      let tree = h.ui.build:
         column(gap = 0'px):
           WindowDecoration(h.ui, "deco", "Decorated",
             WindowActions(
@@ -316,3 +316,31 @@ suite "dock":
     let squareCorner = pixels[sy * 1280 + sx]
     check far(roundedCorner, h.ui.theme.panel)
     check not far(squareCorner, h.ui.theme.panel)
+
+  test "small window clamps zones effectively without mutating stored sizes":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    check h.ui.dockSnapshot("main").leftW == 280'f32
+    view = rect(0, 0, 640, 480)
+    defer: view = rect(0, 0, 1280, 720)
+    discard h.idle()
+    h.settle()
+    discard h.idle()
+    h.settle()
+    let splitL = h.ui.gui.widgetBounds(widgetId("main/split/left")).get
+    let splitR = h.ui.gui.widgetBounds(widgetId("main/split/right")).get
+    let centerW = splitR.x - (splitL.x + splitL.w)
+    check centerW > 140'f32
+    let inspector = h.ui.gui.widgetBounds(widgetId("dock-body/inspector")).get
+    check inspector.x + inspector.w <= 641'f32
+    check splitR.x < 640'f32
+    check h.ui.dockSnapshot("main").leftW == 280'f32 ## stored size unmutated
+    check h.ui.dockSnapshot("main").rightW == 300'f32
+    view = rect(0, 0, 1280, 720)
+    discard h.idle()
+    h.settle()
+    discard h.idle()
+    h.settle()
+    let splitL2 = h.ui.gui.widgetBounds(widgetId("main/split/left")).get
+    check splitL2.x > 270'f32 ## declared sizes restored at full width

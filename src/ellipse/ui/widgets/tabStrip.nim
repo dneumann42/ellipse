@@ -1,14 +1,14 @@
 import ./[context, button]
 
-widget TabStrip(ui: var WidgetUi, key: string, labels: openArray[string],
-                selected: var int) -> WidgetNode:
+widget TabStrip(key: string, labels: openArray[string],
+                selected: var int) -> WidgetNode {.category = "navigation", Region.}:
   emits Picked
   var tabs: seq[WidgetNode]
   var picked = -1
   for index, label in labels:
     let tabId = childId(key, $index)
     let choice = index
-    let tab = Button(tabId, ui, label, selected = selected == index):
+    let tab = Button(tabId, label, selected = selected == index):
       event Pressed:
         picked = choice
     tabs.add tab

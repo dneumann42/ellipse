@@ -431,7 +431,7 @@ plugin AppData:
     appData = ApplicationDataManager.init(config.applicationId)
 
 applicationStates:
-  var ui: WidgetUi = WidgetUi()
+  var ui: WidgetUi = newWidgetUi()
   var uiInput: WidgetInput = WidgetInput()
   var root: WidgetNode = WidgetNode()
   var profiles: GameProfileManager

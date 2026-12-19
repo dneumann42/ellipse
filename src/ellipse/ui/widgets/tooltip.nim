@@ -61,35 +61,39 @@ proc tooltipCard*(ui: var WidgetUi; title = ""; body = ""; shortcut = "";
   var rows: seq[WidgetNode]
   let hasTitle = title.strip.len > 0
   if hasTitle:
-    rows.add Label(ui, title, size = 15, height = 24)
+    rows.add Label( title, size = 15, height = 24)
   for line in wrapTipText(ui.font, body, 13, maxWidth):
     if line.len == 0:
-      let gap = ui.gui.build:
+      let gap = ui.build:
         box(WidgetId(), height = 6'px)
       rows.add gap
     else:
-      rows.add Label(ui, line, size = 13, height = 21, muted = hasTitle)
+      rows.add Label( line, size = 13, height = 21, muted = hasTitle)
   if shortcut.strip.len > 0:
     let theme = ui.theme
-    let chip = ui.gui.build:
+    let chip = ui.build:
       box(WidgetId(), width = px(ui.font.textWidth(shortcut, 12) + 16),
           height = 20'px):
         fill(theme.field, 4)
         outline(theme.border)
         ui.textPaint(shortcut, 12, theme.accent, insetArea(8, 0, 8, 0))
-    let spacer = ui.gui.build:
+    let spacer = ui.build:
       box(WidgetId(), height = 1'px)
     rows.add row([spacer.withSizing(grow = 1), chip], gap = 0'px, align = AlignCenter)
   if rows.len == 0:
-    rows.add Label(ui, "", size = 13, height = 21)
+    rows.add Label( "", size = 13, height = 21)
   column(rows, gap = 3'px)
+
+proc tooltipCard*(title = ""; body = ""; shortcut = "";
+                  maxWidth = defaultTipMaxWidth): WidgetNode =
+  currentUi().tooltipCard(title, body, shortcut, maxWidth)
 
 proc tooltipRows*(ui: var WidgetUi;
                   rows: openArray[tuple[key, val: string]]): WidgetNode =
   var cells: seq[WidgetNode]
   for entry in rows:
-    cells.add row([Label(ui, entry.key, size = 13, height = 21, muted = true),
-                   Label(ui, entry.val, size = 13, height = 21)], gap = 12'px)
+    cells.add row([Label( entry.key, size = 13, height = 21, muted = true),
+                   Label( entry.val, size = 13, height = 21)], gap = 12'px)
   column(cells, gap = 2'px)
 
 proc registerTip(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
@@ -122,8 +126,8 @@ proc tooltip*(ui: var WidgetUi; anchor: WidgetId; text: string;
     return
   let tipText = text
   let tipShortcut = shortcut
-  ui.registerTip(anchor, proc(u: var WidgetUi): WidgetNode {.closure.} =
-    u.tooltipCard(body = tipText, shortcut = tipShortcut))
+  ui.registerTip(anchor, proc(): WidgetNode {.closure.} =
+    tooltipCard(body = tipText, shortcut = tipShortcut))
 
 proc tooltipBody*(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
   ui.registerTip(anchor, body)
@@ -195,8 +199,48 @@ proc tooltipLayer*(ui: var WidgetUi) =
   for anchor in gone:
     ui.tips.del(anchor)
   if winnerBody != nil:
-    let content = winnerBody(ui)
+    let content = winnerBody()
     ui.popover(tipKey(winner), winner, content,
                point = AttachTopLeft, anchorPoint = AttachBottomLeft,
                offsetY = 6, z = TooltipZ, padding = 8, radius = 8,
                passThrough = true)
+
+# ambient forwards
+
+proc tooltip*(anchor: WidgetId; text: string; shortcut = "") =
+  currentUi().tooltip(anchor, text, shortcut)
+
+proc tooltipBody*(anchor: WidgetId; body: TooltipBody) =
+  currentUi().tooltipBody(anchor, body)
+
+proc tooltipLayer*() =
+  currentUi().tooltipLayer()
+
+proc tip*(node: WidgetNode; anchor: WidgetId;
+          text: string; shortcut = ""): WidgetNode =
+  tooltip(anchor, text, shortcut)
+  node
+
+proc tip*(node: WidgetNode; text: string; shortcut = ""): WidgetNode =
+  tooltip(node.tipAnchor("tip"), text, shortcut)
+  node
+
+proc tipBody*(node: WidgetNode; anchor: WidgetId;
+              body: TooltipBody): WidgetNode =
+  tooltipBody(anchor, body)
+  node
+
+proc tipBody*(node: WidgetNode; body: TooltipBody): WidgetNode =
+  tooltipBody(node.tipAnchor("tipBody"), body)
+  node
+
+macro withTip*(anchor: untyped; body: untyped): untyped =
+  result = quote do:
+    tooltipBody(`anchor`, proc(): WidgetNode {.closure.} = `body`)
+
+macro withTip*(node: untyped; anchor: untyped; body: untyped): untyped =
+  result = quote do:
+    block:
+      let tipNode = `node`
+      tipNode.tipBody(`anchor`, proc(): WidgetNode {.closure.} = `body`)
+      tipNode

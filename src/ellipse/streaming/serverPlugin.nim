@@ -1,7 +1,10 @@
 import std/[monotimes, options, os, times]
+import bumpy
 import ../applications
 import ../ui/widgets/tooltip
+import ./protocol
 import ./serverHost
+import ../ui/widgetIds
 
 const
   StreamDefaultFont = staticRead("../../../assets/fonts/inter/Inter-Regular.ttf")
@@ -19,6 +22,91 @@ proc clearStreamEdges(input: var WidgetInput) =
 
 var streamPresenter: StreamPresenter
 var streamLastScene: EllipseScene = InvalidScene
+
+proc currentStreamHost*(): StreamServerHost =
+  ## host of the active stream presenter, nil when not headless-streaming
+  if streamPresenter == nil: nil else: streamPresenter.host
+
+## uisnap editor bridge state: selection map + resolved selection for
+## the dumb-client editor. Lives here (not a separate plugin module)
+## so generated apps import serverPlugin exactly once — a second
+## import edge duplicates StreamHost hook registration under IC.
+var editorMap: seq[EditorMapEntry]
+var editorRects: seq[Option[Rect]]
+var editorRectIds: seq[WidgetId]
+var editorSelected: seq[int]
+var editorHasSelection: bool
+var editorPendingSelect: bool
+var editorPendingX, editorPendingY: float32
+
+proc editorMixKey(a, b: uint64): uint64 =
+  ## mirrors runtime.mixKey (region identity derivation)
+  var z = (a xor b) + 0x9E3779B97F4A7C15'u64
+  z = (z xor (z shr 30)) * 0xBF58476D1CE4E5B9'u64
+  z = (z xor (z shr 27)) * 0x94D049BB133111EB'u64
+  z xor (z shr 31)
+
+proc editorRegionId(name, idStr: string): WidgetId =
+  ## Region widgets register bounds under an automatic id derived
+  ## from (widget name, explicit id); recompute it for lookup.
+  var h = 2166136261'u32
+  for ch in name:
+    h = (h xor uint32(ord(ch))) * 16777619'u32
+  let key = editorMixKey(eventIdentity(widgetId(idStr)), uint64(h))
+  automaticWidgetId(name, int(key shr 1))
+
+proc editorBounds(ui: var WidgetUi; entry: EditorMapEntry):
+    tuple[id: WidgetId, bounds: Option[Rect]] =
+  let direct = ui.gui.widgetBounds(widgetId(entry.widgetId))
+  if direct.isSome:
+    return (widgetId(entry.widgetId), direct)
+  if entry.name.len > 0:
+    let regionId = editorRegionId(entry.name, entry.widgetId)
+    return (regionId, ui.gui.widgetBounds(regionId))
+  (WidgetId(), direct)
+
+proc resolveEditorSelect(host: StreamServerHost) =
+  let point = vec2(editorPendingX, editorPendingY)
+  var best = -1
+  var bestDepth = -1
+  for i, entry in editorMap:
+    if i >= editorRects.len or editorRects[i].isNone: continue
+    if editorRects[i].get.contains(point) and
+        entry.path.len >= bestDepth:
+      best = i
+      bestDepth = entry.path.len
+  if best >= 0:
+    editorSelected = editorMap[best].path
+    editorHasSelection = true
+    host.queueEditorState(EditorStateMsg(
+      hasSelection: true, path: editorSelected, message: "selected"))
+  else:
+    editorHasSelection = false
+    editorSelected = @[]
+    host.queueEditorState(EditorStateMsg(
+      hasSelection: false, message: "no widget at point"))
+  editorPendingSelect = false
+
+proc processEditorCmds(app: var Application; ui: var WidgetUi;
+                       host: StreamServerHost) =
+  for cmd in host.takeEditorCmds():
+    case cmd.kind
+    of ecSetMap:
+      editorMap = cmd.map
+      editorRects = newSeq[Option[Rect]](editorMap.len)
+      editorRectIds = newSeq[WidgetId](editorMap.len)
+      ui.gui.requestFrame()
+    of ecSetSelection:
+      editorSelected = cmd.path
+      editorHasSelection = cmd.path.len > 0
+    of ecSelectAt:
+      ## resolve after the next draw refreshes rects (map may be new)
+      editorPendingSelect = true
+      editorPendingX = cmd.x
+      editorPendingY = cmd.y
+      ui.gui.requestFrame()
+    of ecReloadStop:
+      app.stop(ShutdownReload)
 
 plugin StreamHost:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
@@ -60,6 +148,7 @@ plugin StreamHost:
     if presenter.host.quitRequested():
       app.stop()
       changed = true
+    processEditorCmds(app, ui, presenter.host)
     presenter.ensureCanvas(artist, ui)
     ui.routeInput(uiInput)
     guiActive = changed or ui.gui.frameWanted()
@@ -69,4 +158,18 @@ plugin StreamHost:
 
   proc draw*(ui: var WidgetUi, root: WidgetNode, artist: Artist2D) {.order: 100.} =
     if streamPresenter == nil: return
+    if editorRects.len != editorMap.len:
+      editorRects = newSeq[Option[Rect]](editorMap.len)
+      editorRectIds = newSeq[WidgetId](editorMap.len)
+    for i, entry in editorMap:
+      let (rid, bounds) = editorBounds(ui, entry)
+      editorRectIds[i] = rid
+      editorRects[i] = bounds
+    if editorPendingSelect:
+      resolveEditorSelect(streamPresenter.host)
+    if editorHasSelection:
+      for i, entry in editorMap:
+        if entry.path == editorSelected and editorRects[i].isSome:
+          ui.gui.paint(editorRectIds[i], outline(ui.theme.accent))
+          break
     streamPresenter.render(ui, root, artist)

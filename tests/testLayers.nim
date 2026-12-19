@@ -13,18 +13,17 @@ widget Stop(state: ptr LayoutState, width: float32) -> LayoutNode[string] {.Focu
 
 defineEvent NestedPing(value: int)
 
-widget Toggle(ui: var WidgetUi, checked: var bool) -> WidgetNode {.Focusable, Interactive.}:
+widget Toggle(checked: var bool) -> WidgetNode {.Focusable, Interactive, Region.}:
   emits Toggled
   if interaction.activated:
     checked = not checked
     emit Toggled(id: id, on: checked)
-  ui.gui.build:
-    box(id, id = id, width = 40'px, height = 20'px, shrink = 0):
-      fill(ui.theme.panel)
+  box(id, id = id, width = 40'px, height = 20'px, shrink = 0):
+    fill(theme.panel)
 
 proc shapeButton(ui: var WidgetUi; fired: var bool): WidgetNode =
   var hit = false
-  result = Button(widgetId("shape/btn"), ui, "Go"):
+  result = Button(widgetId("shape/btn"), "Go"):
     event Pressed:
       hit = true
   if hit: fired = true
@@ -106,10 +105,10 @@ suite "floated layers":
 
 
 proc frame(ui: var WidgetUi; input: WidgetInput;
-           body: proc (ui: var WidgetUi): WidgetNode): WidgetNode =
+           body: proc(): WidgetNode): WidgetNode =
   ui.beginWidgets(view, view, input)
-  result = ui.gui.build:
-    body(ui)
+  result = currentUi().gui.build:
+    body()
   ui.gui.resolveOnly(result)
 
 proc idle(): WidgetInput = WidgetInput(pointer: vec2(-1, -1))
@@ -121,7 +120,7 @@ proc key(kind: KeyEventKind): WidgetInput =
   WidgetInput(pointer: vec2(-1, -1), keys: @[KeyEvent(kind: kind)])
 
 proc centre(ui: WidgetUi; id: WidgetId): Vec2 =
-  let b = ui.gui.widgetBounds(id).get
+  let b = widgetBounds(id).get
   vec2(b.x + b.w / 2, b.y + b.h / 2)
 
 proc heldAt(point: Vec2): WidgetInput =
@@ -133,34 +132,34 @@ proc upAt(point: Vec2): WidgetInput =
 proc widgetSuite() =
   suite "ported popovers and dialogs":
     test "a menu floats its items, picks with the pointer and closes":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var picked: seq[string]
-      let body = proc (ui: var WidgetUi): WidgetNode =
+      let body = proc(): WidgetNode =
         var menu: WidgetNode
         handleEvents:
           event MenuPicked(e):
             picked.add e.label
-          menu = Menu(ui, "file", "File", ["New\tCtrl+N", "-", "Open"])
-        column([menu, Label(ui, "content")])
+          menu = Menu( "file", "File", ["New\tCtrl+N", "-", "Open"])
+        column([menu, Label( "content")])
       discard ui.frame(idle(), body)
-      let contentBefore = ui.gui.widgetBounds(widgetId("file")).get
+      let contentBefore = widgetBounds(widgetId("file")).get
       discard ui.frame(clickAt(ui.centre(widgetId("file"))), body)
       discard ui.frame(idle(), body)
-      check ui.popup == widgetId("file")
-      check ui.gui.widgetBounds(widgetId("file")).get == contentBefore
-      check ui.gui.layerOf(widgetId("file/2")) == 1
+      check currentPopup() == widgetId("file")
+      check widgetBounds(widgetId("file")).get == contentBefore
+      check layerOf(widgetId("file/2")) == 1
       discard ui.frame(clickAt(ui.centre(widgetId("file/2"))), body)
       check picked == @["Open"]
-      check ui.popup == WidgetId()
+      check currentPopup() == WidgetId()
 
     test "menus open, move and pick from the keyboard":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var picked: seq[string]
-      let body = proc (ui: var WidgetUi): WidgetNode =
+      let body = proc(): WidgetNode =
         handleEvents:
           event MenuPicked(e):
             picked.add e.label
-          result = MenuTree(ui, "edit", "Edit", [menuItem("Cut"), menuSeparator(),
+          result = MenuTree( "edit", "Edit", [menuItem("Cut"), menuSeparator(),
             menuItem("Copy"), subMenu("More", [menuItem("Deep")])])
       discard ui.frame(idle(), body)
       discard ui.frame(clickAt(ui.centre(widgetId("edit"))), body)
@@ -168,20 +167,20 @@ proc widgetSuite() =
       discard ui.frame(key(Down), body)
       discard ui.frame(key(Enter), body)
       check picked == @["Copy"]
-      check ui.popup == WidgetId()
+      check currentPopup() == WidgetId()
       discard ui.frame(key(Down), body)
-      check ui.popup == widgetId("edit")
+      check currentPopup() == widgetId("edit")
       discard ui.frame(key(Escape), body)
-      check ui.popup == WidgetId()
+      check currentPopup() == WidgetId()
 
     test "a submenu opens on hover and its items pick":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var picked: seq[string]
-      let body = proc (ui: var WidgetUi): WidgetNode =
+      let body = proc(): WidgetNode =
         handleEvents:
           event MenuPicked(e):
             picked.add e.label
-          result = MenuTree(ui, "m", "M"):
+          result = MenuTree( "m", "M"):
             menuItem("A")
             subMenu("More"):
               menuItem("Deep")
@@ -192,43 +191,43 @@ proc widgetSuite() =
       hover.pointer = ui.centre(widgetId("m/1"))
       discard ui.frame(hover, body)
       discard ui.frame(hover, body)
-      check ui.gui.layerOf(widgetId("m/1/0")) == 2
+      check layerOf(widgetId("m/1/0")) == 2
       discard ui.frame(clickAt(ui.centre(widgetId("m/1/0"))), body)
       check picked == @["Deep"]
 
     test "a combo box floats its options and a click outside closes them":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var choice = -1
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        column([ComboBox(widgetId("combo"), ui, "combo", ["One", "Two"], choice),
-                Label(ui, "after")])
+      let body = proc(): WidgetNode =
+        column([ComboBox(widgetId("combo"), "combo", ["One", "Two"], choice),
+                Label( "after")])
       discard ui.frame(idle(), body)
       discard ui.frame(clickAt(ui.centre(widgetId("combo"))), body)
       discard ui.frame(idle(), body)
-      check ui.gui.layerOf(widgetId("combo/1")) == 1
+      check layerOf(widgetId("combo/1")) == 1
       discard ui.frame(clickAt(ui.centre(widgetId("combo/1"))), body)
       check choice == 1
       discard ui.frame(clickAt(ui.centre(widgetId("combo"))), body)
       discard ui.frame(clickAt(vec2(390, 290)), body)
-      check ui.popup == WidgetId()
+      check currentPopup() == WidgetId()
 
     test "a modal blocks the app, and Escape or the backdrop dismiss it":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var open = true
       var presses = 0
       var reasons: seq[string]
-      let body = proc (ui: var WidgetUi): WidgetNode =
+      let body = proc(): WidgetNode =
         handleEvents:
           event Pressed:
             inc presses
-          result = Button(widgetId("app/button"), ui, "Under", width = 400'px, height = 300'px)
+          result = Button(widgetId("app/button"), "Under", width = 400'px, height = 300'px)
         if open:
           handleEvents:
             event DialogDismissed(e):
               reasons.add e.reason
-            discard Modal(ui, "dialog", "Title",
-                          footer = [Button(widgetId("dialog/ok"), ui, "OK")]):
-              Label(ui, "Body")
+            discard Modal( "dialog", "Title",
+                          footer = [Button(widgetId("dialog/ok"), "OK")]):
+              Label( "Body")
       discard ui.frame(idle(), body)
       discard ui.frame(clickAt(vec2(5, 5)), body)
       check presses == 0
@@ -243,31 +242,31 @@ proc widgetSuite() =
       check presses == 1
 
     test "a container block can hold layout DSL with a paint block":
-      var ui: WidgetUi
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        ui.gui.build:
-          Section(ui, "Panel"):
+      var ui: WidgetUi = newWidgetUi()
+      let body = proc(): WidgetNode =
+        currentUi().gui.build:
+          Section(  "Panel"):
             row(gap = 4'px):
               box(widgetId("panel/box"), id = widgetId("panel/box"),
                   width = 20'px, height = 10'px):
-                fill(ui.theme.accent)
-            Label(ui, "after")
+                fill(theme.accent)
+            Label( "after")
       discard ui.frame(idle(), body)
-      check ui.gui.widgetBounds(widgetId("panel/box")).isSome
+      check widgetBounds(widgetId("panel/box")).isSome
 
     test "confirm and prompt answer through their callbacks":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var answers: seq[string]
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        discard PopupLayer(ui)
-        Label(ui, "app")
+      let body = proc(): WidgetNode =
+        discard PopupLayer()
+        Label( "app")
       ui.confirm("Delete?", proc (yes: bool) = answers.add $yes)
       discard ui.frame(idle(), body)
       discard ui.frame(idle(), body)
       let key = "ellipse/message/1"
       discard ui.frame(clickAt(ui.centre(childId(key, "1"))), body)
       check answers == @["true"]
-      check ui.messages.len == 0
+      check messages.len == 0
       ui.prompt("Name?", (proc (text: string) = answers.add text), text = "ab")
       discard ui.frame(idle(), body)
       var typed = idle()
@@ -281,37 +280,37 @@ proc widgetSuite() =
       check answers == @["true", "abc", "false"]
 
     test "toasts float and expire":
-      var ui: WidgetUi
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        discard PopupLayer(ui)
-        Label(ui, "app")
+      var ui: WidgetUi = newWidgetUi()
+      let body = proc(): WidgetNode =
+        discard PopupLayer()
+        Label( "app")
       ui.toast("Saved", seconds = 0.0)
       ui.toast("Copied", seconds = 60)
       discard ui.frame(idle(), body)
-      check ui.toasts.len == 1
-      check ui.gui.layerOf(widgetId("ellipse/toast/0")) == 1
+      check toasts.len == 1
+      check layerOf(widgetId("ellipse/toast/0")) == 1
 
 
 proc interactiveSuite() =
   suite "interactive widgets":
     test "standard events fire on interaction edges":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var pressed, released, hoverEntered, hoverLeft = 0
       var focusGained, focusLost = 0
       var releasedHovered = false
       var lastPressedNow, lastActivated = false
       let id = widgetId("interactive/btn")
-      let uiRef = addr ui
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        let node = Button(id, ui, "Go", width = 80'px):
+      var uiRef = ui
+      let body = proc(): WidgetNode =
+        let node = Button(id, "Go", width = 80'px):
           event Pressed:
             inc pressed
-            let snap = uiRef[].interactionOf(id)
+            let snap = uiRef.interactionOf(id)
             lastPressedNow = snap.pressedNow
             lastActivated = snap.activated
           event Released:
             inc released
-            releasedHovered = uiRef[].interactionOf(id).hovered
+            releasedHovered = uiRef.interactionOf(id).hovered
           event HoverEntered:
             inc hoverEntered
           event HoverLeft:
@@ -328,7 +327,7 @@ proc interactiveSuite() =
       check released == 0
       discard ui.frame(heldAt(c), body)
       check hoverEntered == 1
-      ui.gui.invalidateAll()
+      invalidateAll()
       discard ui.frame(heldAt(vec2(c.x + 1, c.y)), body)
       check hoverEntered == 1
       discard ui.frame(clickAt(c), body)
@@ -337,7 +336,7 @@ proc interactiveSuite() =
       check lastActivated
       check focusGained == 1
       discard ui.frame(heldAt(c), body)
-      ui.gui.invalidateAll()
+      invalidateAll()
       discard ui.frame(heldAt(c), body)
       check pressed == 1
       discard ui.frame(heldAt(outside), body)
@@ -361,12 +360,12 @@ proc interactiveSuite() =
       check hoverLeft == 2
 
     test "a disabled widget stays silent and re-fires hover when enabled":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var pressed, released, hoverEntered = 0
       var enabled = false
       let id = widgetId("interactive/disabled")
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        Button(id, ui, "Go", width = 80'px, enabled = enabled):
+      let body = proc(): WidgetNode =
+        Button(id, "Go", width = 80'px, enabled = enabled):
           event Pressed:
             inc pressed
           event Released:
@@ -382,24 +381,24 @@ proc interactiveSuite() =
       check released == 0
       check hoverEntered == 0
       enabled = true
-      ui.gui.invalidateAll()
+      invalidateAll()
       discard ui.frame(heldAt(c), body)
       check hoverEntered == 1
       discard ui.frame(clickAt(c), body)
       check pressed == 1
 
     test "tabbing in and out fires focus edges":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var gainedA, lostA, gainedB, lostB = 0
       let idA = widgetId("interactive/a")
       let idB = widgetId("interactive/b")
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        let a = Button(idA, ui, "A"):
+      let body = proc(): WidgetNode =
+        let a = Button(idA, "A"):
           event FocusGained:
             inc gainedA
           event FocusLost:
             inc lostA
-        let b = Button(idB, ui, "B"):
+        let b = Button(idB, "B"):
           event FocusGained:
             inc gainedB
           event FocusLost:
@@ -417,14 +416,14 @@ proc interactiveSuite() =
       check lostB == 1
 
     test "a bubbled event reemits to an enclosing handler with its source":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var inner, outer, nested = 0
       var seen, seenAfter: WidgetId
       var outerPressedNow = false
       var reemitFlag = false
       let id = widgetId("interactive/bubbled")
-      let uiRef = addr ui
-      let body = proc (ui: var WidgetUi): WidgetNode =
+      var uiRef = ui
+      let body = proc(): WidgetNode =
         handleEvents:
           event NestedPing(e):
             inc nested
@@ -434,8 +433,8 @@ proc interactiveSuite() =
               seen = eventSourceId()
               discard emit NestedPing(value: 1)
               seenAfter = eventSourceId()
-              outerPressedNow = uiRef[].interactionOf(id).pressedNow
-            result = Button(id, ui, "Go", width = 80'px):
+              outerPressedNow = uiRef.interactionOf(id).pressedNow
+            result = Button(id, "Go", width = 80'px):
               event Pressed:
                 inc inner
                 if reemitFlag: reemit
@@ -456,17 +455,17 @@ proc interactiveSuite() =
       check outerPressedNow
 
     test "trailing blocks work as gui.build children":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var one, two = 0
       let idA = widgetId("shape/one")
       let idB = widgetId("shape/two")
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        result = ui.gui.build:
+      let body = proc(): WidgetNode =
+        result = currentUi().gui.build:
           column:
-            Button(idA, ui, "One"):
+            Button(idA, "One"):
               event Pressed:
                 inc one
-            Button(idB, ui, "Two"):
+            Button(idB, "Two"):
               event Pressed:
                 inc two
       discard ui.frame(idle(), body)
@@ -478,30 +477,30 @@ proc interactiveSuite() =
       check two == 1
 
     test "trailing blocks work in assignments, loops and plain calls":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var picked = -1
       var fired, linkPressed = false
       let linkId = widgetId("shape/link")
-      let body = proc (ui: var WidgetUi): WidgetNode =
+      let body = proc(): WidgetNode =
         var nodes: seq[WidgetNode]
         for index in 0 ..< 3:
           let choice = index
-          let node = Button(childId("shape/tabs", $index), ui, "T" & $index):
+          let node = Button(childId("shape/tabs", $index), "T" & $index):
             event Pressed:
               picked = choice
           nodes.add node
-        let link = TextLink(linkId, ui, "Link"):
+        let link = TextLink(linkId, "Link"):
           event Pressed:
             linkPressed = true
         nodes.add link
-        nodes.add shapeButton(ui, fired)
-        nodes.add Button(widgetId("shape/plain"), ui, "Plain")
-        nodes.add Button(id = widgetId("shape/named"), ui = ui, label = "Named",
+        nodes.add shapeButton(currentUi(),  fired)
+        nodes.add Button(widgetId("shape/plain"), "Plain")
+        nodes.add Button(id = widgetId("shape/named"), label = "Named",
           width = 70'px)
         column(nodes, align = AlignStart)
       discard ui.frame(idle(), body)
-      check ui.gui.widgetBounds(widgetId("shape/plain")).get.h == 36
-      check ui.gui.widgetBounds(widgetId("shape/named")).get.w == 70
+      check widgetBounds(widgetId("shape/plain")).get.h == 36
+      check widgetBounds(widgetId("shape/named")).get.w == 70
       discard ui.frame(clickAt(ui.centre(childId("shape/tabs", "1"))), body)
       check picked == 1
       discard ui.frame(upAt(ui.centre(childId("shape/tabs", "1"))), body)
@@ -512,13 +511,13 @@ proc interactiveSuite() =
       check fired
 
     test "a widget with its own event keeps it alongside the standard set":
-      var ui: WidgetUi
+      var ui: WidgetUi = newWidgetUi()
       var checked = false
       var toggles = 0
       var seenOn = false
       let id = widgetId("interactive/toggle")
-      let body = proc (ui: var WidgetUi): WidgetNode =
-        result = Toggle(id, ui, checked):
+      let body = proc(): WidgetNode =
+        result = Toggle(id, checked):
           event Toggled(e):
             inc toggles
             seenOn = e.on

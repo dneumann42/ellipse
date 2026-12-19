@@ -14,13 +14,13 @@ var pgWord = watched("hi")
 var pgStepSize = watched(1.0)
 var pgSlider = watched(0.5)
 
-widget PgBody(ui: var WidgetUi) -> WidgetNode:
+widget PgBody() -> WidgetNode {.Region.}:
   watches pgCount, pgWord, pgStepSize, pgSlider
   var minus, plus = false
-  let decButton = Button(widgetId("pg/dec"), ui, "Decrease"):
+  let decButton = Button(widgetId("pg/dec"), "Decrease"):
     event Pressed:
       minus = true
-  let incButton = Button(widgetId("pg/inc"), ui, "Increase"):
+  let incButton = Button(widgetId("pg/inc"), "Increase"):
     event Pressed:
       plus = true
   if plus:
@@ -28,20 +28,19 @@ widget PgBody(ui: var WidgetUi) -> WidgetNode:
   if minus:
     pgCount := pgCount.value - int(pgStepSize.value)
   let slider = pgSlider.bound(v):
-    Slider(widgetId("pg/slider"), ui, "pg/slider", v, 0.0, 1.0, 0.1,
+    Slider(widgetId("pg/slider"), "pg/slider", v, 0.0, 1.0, 0.1,
       width = px(200))
   let wordField = pgWord.bound(v):
-    TextField(widgetId("pg/word"), ui, v, "type here", width = 240)
-  ui.gui.build:
-    column([
-      Label(ui, $pgCount.value, size = 40, height = 52),
-      row([decButton, incButton], gap = 12'px),
-      slider,
-      wordField
-    ], gap = 12'px, padding = 20'px, align = AlignStart)
+    TextField(widgetId("pg/word"), v, "type here", width = 240)
+  column([
+    Label( $pgCount.value, size = 40, height = 52),
+    row([decButton, incButton], gap = 12'px),
+    slider,
+    wordField
+  ], gap = 12'px, padding = 20'px, align = AlignStart)
 
-proc playgroundScene(ui: var WidgetUi): WidgetNode =
-  PgBody(ui)
+proc playgroundScene(): WidgetNode =
+  PgBody()
 
 proc setupEnv(): Artist2D =
   doAssert initEllipseVideo(offscreen = true), $getError()
@@ -91,7 +90,7 @@ suite "sdl-simulated dumbclient (nested)":
     pgSlider := 0.5
     let childPath = getTempDir() / "ellipse-stream-sdlsim-child.sock"
     removeSocket(childPath)
-    var childUi = WidgetUi()
+    var childUi = newWidgetUi()
     childUi.theme = darkWidgets()
     childUi.font = artist.loadWidgetFontData(interFont)
     let childHost = newStreamServerHost(childPath)
@@ -104,10 +103,10 @@ suite "sdl-simulated dumbclient (nested)":
       let polled = childPresenter.pollFrame(childUi, artist, childInput, 100)
       if polled:
         let tree = childUi.gui.build:
-          playgroundScene(childUi)
+          playgroundScene()
         childPresenter.presentFrame(childUi, artist, tree)
-    let parentSim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      DumbClient(ui, "remote", childPath, artist = artist),
+    let parentSim = newUiSim(proc(): WidgetNode =
+      DumbClient(currentUi(),  "remote", childPath, artist = artist),
       rect(0'f32, 0'f32, 1280, 720))
     parentSim.ui.theme = darkWidgets()
     parentSim.ui.font = artist.loadWidgetFontData(interFont)

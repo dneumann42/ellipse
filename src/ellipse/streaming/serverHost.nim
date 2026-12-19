@@ -26,6 +26,7 @@ type
     clientConnected: bool
     connGen: int
     inputQueue: seq[InputMsg]
+    editorCmdQueue: seq[EditorCmdMsg]
     viewportReq: Option[tuple[w, h, scale: float32]]
     focusState: FocusMsg
     focusDirty: bool
@@ -129,6 +130,12 @@ proc handleClientMessage(h: StreamServerHost; msg: WireMessage) =
     unlockHost(h)
   of mkHello:
     discard decodeHello(msg.payload)
+  of mkEditorCmd:
+    let decoded = decodeEditorCmd(msg.payload)
+    lockHost(h)
+    h.editorCmdQueue.add decoded
+    signalHost(h)
+    unlockHost(h)
   else:
     discard
 
@@ -335,6 +342,15 @@ proc takeInput*(h: StreamServerHost; into: var WidgetInput): bool =
   result = true
   for batch in drained: into.mergeInput(batch)
 
+proc takeEditorCmds*(h: StreamServerHost): seq[EditorCmdMsg] =
+  lockHost(h)
+  result = h.editorCmdQueue
+  h.editorCmdQueue.setLen(0)
+  unlockHost(h)
+
+proc queueEditorState*(h: StreamServerHost; msg: EditorStateMsg) =
+  h.queueControl(encodeMessage(mkEditorState, 0, encodeEditorState(msg)))
+
 proc takeFocus*(h: StreamServerHost): tuple[msg: FocusMsg, dirty: bool] =
   lockHost(h)
   result = (h.focusState, h.focusDirty)
@@ -448,8 +464,8 @@ proc render*(p: StreamPresenter; ui: var WidgetUi; root: WidgetNode;
              artist: Artist2D) =
   if p.canvas == nil: return
   if ui.messages.len > 0 or ui.toasts.len > 0 or ui.hasTooltips():
-    discard ui.gui.build:
-      PopupLayer(ui)
+    discard ui.build:
+      PopupLayer()
   let bg = ui.theme.background
   let background = if bg.a >= 1: some(bg) else: none(chroma.Color)
   discard ui.gui.renderDamage(artist, p.canvas, root, background)

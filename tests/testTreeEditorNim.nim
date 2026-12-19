@@ -67,9 +67,9 @@ proc startNim(source: string): NimHarness =
   doAssert r.ok, r.message
   result.state = r.state
   let holder = StateHolder(state: r.state)
-  result.sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-    result = ui.gui.build:
-      TreeEditor(widgetId("tree"), ui, holder.state, width = 640'f32,
+  result.sim = newUiSim(proc(): WidgetNode =
+    result = currentUi().gui.build:
+      TreeEditor(widgetId("tree"), holder.state, width = 640'f32,
         height = 260'f32))
   discard result.sim.idle()
   discard result.sim.settle()

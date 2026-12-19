@@ -18,8 +18,8 @@ type Harness = object
 
 proc frame(h: var Harness; input: WidgetInput) =
   h.ui.beginWidgets(view, view, input)
-  let tree = h.ui.gui.build:
-    TreeEditor(widgetId("tree"), h.ui, h.state, width = 640, height = 260)
+  let tree = h.ui.build:
+    TreeEditor(widgetId("tree"), h.state, width = 640, height = 260)
   if h.artist != nil:
     h.artist.beginFrame()
     discard h.ui.gui.renderDamage(h.artist, h.canvas, tree,
@@ -40,6 +40,7 @@ proc start(path, source: string): Harness =
   let d = driverForPath(path)
   let r = tryTreeEditor(d, path, source, defaultCodecLimits())
   doAssert r.ok, r.message
+  result.ui = newWidgetUi()
   result.state = r.state
   result.idle()
   result.settle()

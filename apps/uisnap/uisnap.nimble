@@ -1,0 +1,29 @@
+# Package
+
+version       = "0.1.0"
+author        = "dneumann42"
+description   = "Graphical Nim UI editor (uisnap)"
+license       = "LGPL-3.0-or-later"
+srcDir        = "src"
+binDir        = "bin"
+bin           = @["uisnap"]
+
+# Dependencies
+
+requires "nim >= 2.4.3"
+# ellipse is wired in by config.nims from the sibling ../ellipse
+# checkout; there is no published ellipse release to require yet.
+
+task app, "Build uisnap + ellipse-overlay helper (helper must sit beside the exe for pane undock)":
+  exec "nim c -d:release -o:bin/ellipse-overlay ../../src/ellipse/overlays/helper.nim"
+  exec "nim c -d:release -o:bin/uisnap src/uisnap.nim"
+
+task run, "Build and run uisnap":
+  exec "nim c -d:release -o:bin/ellipse-overlay ../../src/ellipse/overlays/helper.nim"
+  exec "nim c -r -d:release -o:bin/uisnap src/uisnap.nim"
+
+task test, "Headless editor-glue test (open/edit/save via state ops)":
+  exec "nim c -r --hints:off -o:bin/testUisnap tests/testUisnap.nim"
+
+task renderTest, "Offscreen paint + palette-click proof (writes /tmp/opencode/uisnap.rgba)":
+  exec "nim c -r --hints:off -o:bin/testUisnapRender tests/testUisnapRender.nim"

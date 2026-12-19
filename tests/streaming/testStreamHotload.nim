@@ -11,8 +11,8 @@ import ellipse/streaming/serverPlugin
 
 plugin HotloadFixture:
   proc draw(ui: var WidgetUi, root: var WidgetNode) =
-    root = ui.gui.build:
-      Label(ui, "broken", size = 24, height = 34)
+    root = currentUi().gui.build:
+      Label( "broken", size = 24, height = 34)
 
 when isMainModule:
   startApplication(ApplicationConfig(
@@ -34,7 +34,7 @@ suite "stream hotload supervisor":
   test "inotify rebuilds, reports compile errors, and recovers":
     var original = readFile(mainPath)
     if "hotload fixture v1" notin original or "ui/widgets" notin original:
-      original = "import ellipse/applications\nimport ellipse/streaming/serverPlugin\nimport ellipse/ui/widgets\n\nplugin HotloadFixture:\n  proc draw(ui: var WidgetUi, root: var WidgetNode) =\n    root = ui.gui.build:\n      Label(ui, \"hotload fixture v1\", size = 24, height = 34)\n\nwhen isMainModule:\n  startApplication(ApplicationConfig(\n    applicationId: \"hotload-fixture\", title: \"Hotload Fixture\", size: vec2(640, 480)))\n"
+      original = "import ellipse/applications\nimport ellipse/streaming/serverPlugin\nimport ellipse/ui/widgets\n\nplugin HotloadFixture:\n  proc draw(ui: var WidgetUi, root: var WidgetNode) =\n    root = currentUi().gui.build:\n      Label( \"hotload fixture v1\", size = 24, height = 34)\n\nwhen isMainModule:\n  startApplication(ApplicationConfig(\n    applicationId: \"hotload-fixture\", title: \"Hotload Fixture\", size: vec2(640, 480)))\n"
       writeFile(mainPath, original)
     defer:
       writeFile(mainPath, original)

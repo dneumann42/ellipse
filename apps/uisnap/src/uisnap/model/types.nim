@@ -1,0 +1,110 @@
+## uisnap editor model + view-state types. Pure data, no widgets or
+## runtime here: model/ ops mutate EditorModel, views/ widgets read it
+## and emit events, controller/ wires runtime + project sessions.
+
+import std/tables
+import ellipse/ui/widgets
+import ellipse/uisnap/uisnap
+
+export tables
+
+type
+  FlatCall* = object
+    name*: string
+    depth*: int
+    path*: seq[int] ## indexes into UiWidget.body children tree
+
+  ProjectFile* = object
+    path*: string
+    doc*: Doc
+
+  PropRow* = object
+    name*: string
+    typ*: string
+    curText*: string ## current call-site text ("" when using default)
+    hasCur*: bool
+    isVar*: bool
+    value*: Watched[string]
+    onVal*: Watched[bool]
+
+  EventRow* = object
+    name*: string
+    body*: Watched[string]
+
+  DragState* = object
+    active*: bool
+    name*: string
+    origin*: string
+    itemId*: WidgetId
+    fromX*, fromY*, x*, y*: float32
+    wasHeld*: bool
+
+  EditorModel* = object
+    ## the document model: one project, many open files, one selection.
+    ## All editing ops are plain procs on this type (model/editing.nim)
+    ## so headless tests drive the same code paths as the widgets.
+    path*: Watched[string]
+    doc*: Doc
+    version*: Watched[int]
+    errors*: seq[string]
+    status*: string
+    dirty*: bool ## unsaved in-memory edits pending (explicit save only)
+    selectedTop*: Watched[int]
+    selectedCall*: Watched[int]
+    selectedPath*: Watched[seq[int]]
+    knownWidgets*: seq[string]
+    flatCalls*: seq[FlatCall]
+    files*: seq[ProjectFile]
+    activeFile*: int
+    projectRoot*: string
+    projectName*: string
+    projectEntry*: string
+    projectWidgets*: seq[string]
+    defFileOf*: Table[string, int]
+    nextId*: int
+    mapDirty*: bool ## selection map needs resending to the canvas
+
+  FolderPickTarget* = enum
+    fptNone, fptNewParent, fptOpenProject
+
+  DragOutcome* = enum
+    dragNone, dragPicked, dragDropped, dragCancelled
+
+  EditorUiState* = object
+    ## transient view state owned by the widget controllers: form
+    ## fields, inspector buffers/rows, drag + canvas-press tracking.
+    propName*: Watched[string]
+    propValue*: Watched[string]
+    eventName*: Watched[string]
+    eventBody*: Watched[string]
+    rawText*: Watched[string]
+    inspTab*: Watched[int]
+    propRows*: seq[PropRow]
+    eventRows*: seq[EventRow]
+    callSource*: Watched[string]
+    defSource*: Watched[string]
+    defName*: string
+    defEditable*: bool
+    defOrigin*: string
+    gallerySearch*: Watched[string]
+    showNewForm*: Watched[bool] ## new/open project dialog open
+    projDialogTab*: Watched[int] ## 0 = new, 1 = open
+    projDialogShown*: bool ## dialog still rendering (exit fade)
+    projDialogWasOpen*: bool
+    projDialogLastTab*: int
+    pickFor*: FolderPickTarget ## native folder picker in flight
+    pickedPath*: string ## picker result, drained by the controller
+    pickSeq*: Watched[int] ## bumped per picker result so EditorApp reruns
+    dragSeq*: Watched[int] ## bumped when poll finalizes a drag drop
+    dragDropKind*: DragOutcome
+    dragDropName*: string
+    dragDropX*, dragDropY*: float32
+    newName*: Watched[string]
+    newParent*: Watched[string]
+    drag*: DragState
+    dragJustEnded*: bool
+    canvasPressActive*: bool
+    canvasPressX*, canvasPressY*: float32
+
+proc bump*(m: var EditorModel) =
+  m.version := m.version.value + 1

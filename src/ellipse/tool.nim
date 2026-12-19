@@ -17,8 +17,8 @@ plugin EllipseTool:
   proc draw(ui: var WidgetUi, root: var WidgetNode, tool: var Tool,
             appData: var ApplicationDataManager) =
     pollFolderDialogs(ui, tool, appData)
-    root = ui.gui.build:
-      ToolApp(ui, tool, appData)
+    root = ui.build:
+      ToolApp( tool, appData)
 
 when isMainModule:
   startApplication(ApplicationConfig(applicationId: "ellipse-tool",

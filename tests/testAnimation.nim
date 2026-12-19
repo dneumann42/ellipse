@@ -14,22 +14,22 @@ const stepNs = 16_666_667'i64
 var clockNs: int64
 
 proc fresh(): WidgetUi =
-  result = WidgetUi()
+  result = newWidgetUi()
   result.gui.runtime.clock.source = proc(): int64 = clockNs
 
 proc idle(): WidgetInput = WidgetInput(pointer: vec2(-1, -1))
 
 proc frame(ui: var WidgetUi; input: WidgetInput;
-           body: proc(ui: var WidgetUi): WidgetNode): WidgetNode =
+           body: proc(): WidgetNode): WidgetNode =
   ui.beginWidgets(view, view, input)
-  result = ui.gui.build:
-    body(ui)
+  result = currentUi().gui.build:
+    body()
   ui.gui.resolveOnly(result)
 
-proc frame(ui: var WidgetUi; body: proc(ui: var WidgetUi): WidgetNode): WidgetNode =
+proc frame(ui: var WidgetUi; body: proc(): WidgetNode): WidgetNode =
   ui.frame(idle(), body)
 
-proc advance(ui: var WidgetUi; body: proc(ui: var WidgetUi): WidgetNode;
+proc advance(ui: var WidgetUi; body: proc(): WidgetNode;
              frames: int) =
   for _ in 1 .. frames:
     clockNs += stepNs
@@ -317,13 +317,13 @@ suite "scroll spring":
 var animTarget = 0'f32
 var animSeen = 0'f32
 
-proc animPage(ui: var WidgetUi): WidgetNode =
-  animSeen = ui.animFloat(widgetId("anim/x"), animTarget, mode = amTween,
+proc animPage(): WidgetNode =
+  animSeen = animFloat(widgetId("anim/x"), animTarget, mode = amTween,
     curve = EaseLinear, duration = 0.2, parent = widgetId("anim/box"))
-  ui.gui.build:
+  currentUi().gui.build:
     box(widgetId("anim/box"), width = 300'px, height = 44'px,
         id = widgetId("anim/box")):
-      PaintCircle(fill: ui.theme.accent,
+      PaintCircle(fill: theme.accent,
                   area: localArea(rect(animSeen, 8, 28, 28)))
 
 proc framesToReach(ui: var WidgetUi; cap = 60): int =
@@ -350,7 +350,7 @@ suite "runtime animation":
     check not ui.gui.frameWanted()       # due next tick, not now
     clockNs += stepNs
     check ui.gui.frameWanted()
-    discard framesToReach(ui)
+    discard framesToReach(currentUi())
     check animSeen == 100
     clockNs += stepNs
     discard ui.frame(animPage)           # the final wake fires, settles
@@ -407,20 +407,20 @@ suite "runtime animation":
 var modalShown, modalClosing: bool
 var closedCount, dismissedCount: int
 
-proc modalPage(ui: var WidgetUi): WidgetNode =
-  result = Label(ui, "app")
+proc modalPage(): WidgetNode =
+  result = Label( "app")
   if modalShown:
     handleEvents:
       event DialogClosed:
         inc closedCount
       event DialogDismissed:
         inc dismissedCount
-      discard Modal(ui, "anim/modal", "Title", [Label(ui, "Body")],
-                    [Button(widgetId("anim/modal/ok"), ui, "OK")],
+      discard Modal( "anim/modal", "Title", [Label(  "Body")],
+                    [Button(widgetId("anim/modal/ok"), "OK")],
                     closing = modalClosing)
 
 proc panelY(ui: WidgetUi): float32 =
-  ui.gui.widgetBounds(widgetId("anim/modal/panel")).get.y
+  widgetBounds(widgetId("anim/modal/panel")).get.y
 
 proc advanceUntilClosed(ui: var WidgetUi; cap = 40): int =
   result = 0
@@ -448,7 +448,7 @@ suite "modal fade":
     check abs((firstY - settledY) - 12'f32) < 0.01'f32
     modalShown = false                        # stop calling: instant close
     discard ui.frame(modalPage)
-    check ui.gui.widgetBounds(widgetId("anim/modal/panel")).isNone
+    check widgetBounds(widgetId("anim/modal/panel")).isNone
     modalShown = true
     discard ui.frame(modalPage)               # dt 0 again
     check abs((ui.panelY - settledY) - 12'f32) < 0.01'f32
@@ -462,16 +462,16 @@ suite "modal fade":
     ui.advance(modalPage, 20)
     let settledY = ui.panelY
     modalClosing = true
-    ui.gui.invalidateAll()   # external toggle == a watched change for the caller
+    invalidateAll()   # external toggle == a watched change for the caller
     ui.advance(modalPage, 4)
-    check ui.gui.widgetBounds(widgetId("anim/modal/panel")).isSome
+    check widgetBounds(widgetId("anim/modal/panel")).isSome
     check ui.panelY > settledY + 3'f32        # sliding back down
     check dismissedCount == 0                 # closing is not a dismissal
     discard ui.advanceUntilClosed()
     check closedCount == 1
     discard ui.frame(modalPage)               # caller stopped calling
     check closedCount == 1
-    check ui.gui.widgetBounds(widgetId("anim/modal/panel")).isNone
+    check widgetBounds(widgetId("anim/modal/panel")).isNone
 
   test "reopening mid-exit reverses the fade without DialogClosed":
     var ui = fresh()
@@ -480,11 +480,11 @@ suite "modal fade":
     ui.advance(modalPage, 20)
     let settledY = ui.panelY
     modalClosing = true
-    ui.gui.invalidateAll()
+    invalidateAll()
     ui.advance(modalPage, 3)
     check ui.panelY > settledY
     modalClosing = false
-    ui.gui.invalidateAll()
+    invalidateAll()
     ui.advance(modalPage, 20)
     check ui.panelY == settledY
     check closedCount == 0
@@ -495,7 +495,7 @@ suite "modal fade":
     modalShown = true
     discard ui.frame(modalPage)
     modalClosing = true
-    ui.gui.invalidateAll()
+    invalidateAll()
     discard ui.frame(modalPage)
     check closedCount == 1
 
@@ -503,12 +503,12 @@ suite "modal fade":
 
 var fieldText = "one\ntwo\nthree"
 
-proc fieldPage(ui: var WidgetUi): WidgetNode =
-  row([MultilineField(widgetId("field"), ui, fieldText, "Type", width = 300,
+proc fieldPage(): WidgetNode =
+  row([MultilineField(widgetId("field"), fieldText, "Type", width = 300,
                       rows = 3, maxLines = 3)], align = AlignStart)
 
 proc editOf(ui: WidgetUi): EditState =
-  ui.edits.getOrDefault(widgetId("field"))
+  edits.getOrDefault(widgetId("field"))
 
 suite "text field caret":
   setup:
@@ -520,7 +520,7 @@ suite "text field caret":
     # assert on the line axis, which is font-independent.
     var ui = fresh()
     discard ui.frame(fieldPage)
-    let bounds = ui.gui.widgetBounds(widgetId("field")).get
+    let bounds = widgetBounds(widgetId("field")).get
     let point = bounds.xy + bounds.wh * 0.5'f32
     discard ui.frame(WidgetInput(pointer: point, pressed: some(point),
       held: true), fieldPage)
@@ -552,8 +552,8 @@ suite "text field caret":
 
 var treeState: TreeEditorState
 
-proc treePage(ui: var WidgetUi): WidgetNode =
-  TreeEditor(widgetId("tree"), ui, treeState, width = 640, height = 260)
+proc treePage(): WidgetNode =
+  TreeEditor(widgetId("tree"), treeState, width = 640, height = 260)
 
 proc rectsBox(rs: seq[Rect]): Rect =
   ## Union box of morph rects (outline space), for assertions.
@@ -580,7 +580,7 @@ suite "tree editor pill and caret":
   test "highlighting a new node morphs the pill to its box":
     var ui = fresh()
     discard ui.frame(treePage)
-    let bounds = ui.gui.widgetBounds(widgetId("tree")).get
+    let bounds = widgetBounds(widgetId("tree")).get
     let point = bounds.xy + bounds.wh * 0.5'f32
     discard ui.frame(WidgetInput(pointer: point, pressed: some(point),
       held: true), treePage)
@@ -634,7 +634,7 @@ suite "tree editor pill and caret":
     doAssert built.ok, built.message
     treeState = built.state
     discard ui.frame(treePage)
-    let bounds = ui.gui.widgetBounds(widgetId("tree")).get
+    let bounds = widgetBounds(widgetId("tree")).get
     let point = bounds.xy + bounds.wh * 0.5'f32
     discard ui.frame(WidgetInput(pointer: point, pressed: some(point),
       held: true), treePage)
@@ -646,6 +646,6 @@ suite "tree editor pill and caret":
     check treeState.caretState.selected
     check cursorSummary(treeState).find(":proc") >= 0
     let lastLine = srcText.splitLines()[1]
-    let expectedRight = 10'f32 + ui.font.textWidth(lastLine, 16) + 6'f32
+    let expectedRight = 10'f32 + textWidth(lastLine, 16) + 6'f32
     let box = rectsBox(treeState.pillToRects)
     check abs((box.x + box.w + 6'f32) - expectedRight) < 0.6'f32

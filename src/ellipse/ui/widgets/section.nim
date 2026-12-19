@@ -5,18 +5,18 @@ macro Section*(args: varargs[untyped]): untyped =
   ## macro, not a widget, so the fill can replay under the children:
   ## container children are built before the container body runs, and
   ## a fill painted there would cover them. block form, or pass a seq.
-  if args.len < 2:
-    error("Section needs a ui and a title: `Section(ui, \"Title\")`", args)
-  let uiArg = args[0]
-  let titleArg = args[1]
+  if args.len < 1:
+    error("Section needs a title: `Section(\"Title\")`", args)
+  let uiArg = newCall(newIdentNode("currentUi"))
+  let titleArg = args[0]
   var blockChildren: seq[NimNode] = @[]
   var seqArg: NimNode = nil
-  if args.len > 3:
-    error("Section takes a ui, a title, and children or a trailing block",
-      args[3])
-  if args.len == 3:
-    if args[2].kind == nnkStmtList:
-      for stmt in args[2]:
+  if args.len > 2:
+    error("Section takes a title, and children or a trailing block",
+      args[2])
+  if args.len == 2:
+    if args[1].kind == nnkStmtList:
+      for stmt in args[1]:
         case stmt.kind
         of nnkCommentStmt:
           discard
@@ -28,7 +28,7 @@ macro Section*(args: varargs[untyped]): untyped =
         else:
           blockChildren.add stmt
     else:
-      seqArg = args[2]
+      seqArg = args[1]
   let childrenVar = genSym(nskVar, "sectionChildren")
   let titleVar = genSym(nskLet, "sectionTitle")
   let headingIdVar = genSym(nskLet, "sectionHeadingId")

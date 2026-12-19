@@ -334,3 +334,55 @@ proc emitEventFrame*(dest: var seq[NimNode]; s: EventSections;
     restList.add r.copyNimTree()
   dest.add newTree(nnkTryStmt, restList,
     newTree(nnkFinally, newStmtList(newCall(identNode("popEventFrame")))))
+
+proc yieldsLayoutValue*(node: NimNode): bool =
+  ## can this node yield a layout value? catches stmt-in-value-position early;
+  ## otherwise compiler only says generated block "has no type"
+  case node.kind
+  of nnkAsgn, nnkLetSection, nnkVarSection, nnkConstSection, nnkDiscardStmt,
+      nnkForStmt, nnkWhileStmt, nnkReturnStmt, nnkBreakStmt, nnkContinueStmt,
+      nnkRaiseStmt, nnkCommentStmt, nnkProcDef, nnkFuncDef, nnkIteratorDef,
+      nnkMacroDef, nnkTemplateDef, nnkTypeSection, nnkImportStmt,
+      nnkExportStmt:
+    result = false
+  of nnkIfStmt, nnkWhenStmt:
+    var hasElse = false
+    result = node.len > 0
+    for branch in node:
+      if branch.kind == nnkElse:
+        hasElse = true
+      let branchBody = branch[^1]
+      if branchBody.kind == nnkStmtList:
+        if branchBody.len == 0:
+          result = false
+          break
+        var last = branchBody[^1]
+        for i in countdown(branchBody.len - 1, 0):
+          if branchBody[i].kind != nnkCommentStmt:
+            last = branchBody[i]
+            break
+        if not yieldsLayoutValue(last):
+          result = false
+          break
+      elif not yieldsLayoutValue(branchBody):
+        result = false
+        break
+    result = result and hasElse
+  else:
+    result = true
+
+proc layoutStatementDescription*(node: NimNode): string =
+  case node.kind
+  of nnkAsgn: "an assignment"
+  of nnkDiscardStmt: "`discard ...`"
+  of nnkLetSection, nnkVarSection, nnkConstSection: "a declaration"
+  of nnkIfStmt: "an `if` statement (no yielding `else` branch)"
+  of nnkWhenStmt: "a `when` statement (no yielding `else` branch)"
+  of nnkForStmt: "a `for` loop"
+  of nnkWhileStmt: "a `while` loop"
+  of nnkReturnStmt: "`return ...`"
+  of nnkBreakStmt: "`break`"
+  of nnkContinueStmt: "`continue`"
+  of nnkRaiseStmt: "`raise ...`"
+  else: "a statement"
+

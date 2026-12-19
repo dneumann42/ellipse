@@ -52,7 +52,7 @@ type
 
 type
   WidgetFeature = enum
-    Focusable, Hot, Interactive, Container
+    Focusable, Hot, Interactive, Container, Region
 
 proc featureOf(entry: NimNode): WidgetFeature =
   ## case-insensitive; capitalized spelling canonical in sources
@@ -62,8 +62,9 @@ proc featureOf(entry: NimNode): WidgetFeature =
     of "hot": return Hot
     of "interactive": return Interactive
     of "container": return Container
+    of "region": return Region
   error("widget: unsupported feature `" & entry.repr &
-    "` (supported: Focusable, Hot, Interactive, Container)", entry)
+    "` (supported: Focusable, Hot, Interactive, Container, Region)", entry)
 
 proc stripFeaturePragma(n: NimNode): tuple[node: NimNode; pragma: NimNode] =
   if n.kind == nnkPragmaExpr and n.len >= 2 and n[1].kind == nnkPragma:
@@ -76,6 +77,54 @@ proc isOpenArrayTy(n: NimNode): bool =
     n[0].kind == nnkIdent and n[0].strVal == "openArray"
 
 proc newIdent(s: string): NimNode = newIdentNode(s)
+
+proc catKeyOf(n: NimNode): string =
+  if n.kind in {nnkExprColonExpr, nnkExprEqExpr, nnkCall} and n.len >= 2 and
+      n[0].kind == nnkIdent:
+    return n[0].strVal.toLowerAscii
+  ""
+
+proc catLitOf(n: NimNode): string =
+  if n.kind in {nnkExprColonExpr, nnkExprEqExpr} and n.len >= 2 and
+      n[1].kind == nnkStrLit:
+    return n[1].strVal
+  if n.kind == nnkCall and n.len >= 2 and n[1].kind == nnkStrLit:
+    return n[1].strVal
+  ""
+
+proc categoryOf(entry: NimNode): tuple[handled: bool, cat: string] =
+  ## category = "controls" or category("controls") pragma entry;
+  ## case-insensitive key. Anything else is a feature entry.
+  if catKeyOf(entry) == "category":
+    let cat = catLitOf(entry)
+    if cat.len == 0:
+      error("widget: category needs a string literal, e.g. " &
+        "category = \"controls\"", entry)
+    return (true, cat)
+  (false, "")
+
+proc strSeqNode(items: seq[string]): NimNode =
+  var bracket = newNimNode(nnkBracket)
+  for s in items:
+    bracket.add newLit(s)
+  newTree(nnkPrefix, newIdent("@"), bracket)
+
+proc paramSpecsNode(params: seq[WidgetParam]): NimNode =
+  var bracket = newNimNode(nnkBracket)
+  for p in params:
+    bracket.add newTree(nnkObjConstr, newIdent("WidgetParamSpec"),
+      newTree(nnkExprColonExpr, newIdent("name"), newLit(p.name)),
+      newTree(nnkExprColonExpr, newIdent("typ"),
+        newLit(if p.typ != nil and p.typ.kind != nnkEmpty: p.typ.repr else: "")),
+      newTree(nnkExprColonExpr, newIdent("hasDefault"), newLit(p.hasDefault)),
+      newTree(nnkExprColonExpr, newIdent("defaultText"),
+        newLit(if p.hasDefault and p.defaultVal != nil: p.defaultVal.repr
+               elif p.hasDefault and p.typ != nil: p.typ.repr
+               else: "")),
+      newTree(nnkExprColonExpr, newIdent("isSlot"), newLit(p.isSlot)),
+      newTree(nnkExprColonExpr, newIdent("injected"),
+        newLit(p.injected.len > 0)))
+  newTree(nnkPrefix, newIdent("@"), bracket)
 
 proc exported(name: string): NimNode =
   newTree(nnkPostfix, newIdent("*"), newIdent(name))
@@ -383,10 +432,22 @@ proc argNamesAndDefaults(params: seq[WidgetParam];
     else:
       result.defs.add newLit("emptySlot()")
 
+proc uiArgNode(uiName: string): NimNode =
+  ## explicit ui param ident, or ambient currentUi() when hidden
+  if uiName.len > 0: newIdent(uiName)
+  else: newCall(newIdent("currentUi"))
+
 proc interactivePrologue(uiName, idIdent, enabledName: string): seq[NimNode] =
   let enabledArg = if enabledName.len > 0: newIdent(enabledName)
                    else: newIdent("true")
-  let sampled = newCall(newIdent("interactionOf"), newIdent(uiName),
+  var uiNode = uiArgNode(uiName)
+  if uiName.len == 0:
+    ## var param needs an lvalue; park the ambient ref in a local var
+    let sym = genSym(nskVar, "widgetUi")
+    result.add newTree(nnkVarSection, newTree(nnkIdentDefs, sym,
+      newEmptyNode(), uiNode))
+    uiNode = sym
+  let sampled = newCall(newIdent("interactionOf"), uiNode,
     newIdent(idIdent), enabledArg)
   result.add newTree(nnkLetSection, newTree(nnkIdentDefs,
     newIdent("interaction"), newEmptyNode(), sampled))
@@ -556,11 +617,14 @@ macro widget*(head: untyped, body: untyped): untyped =
   if h.kind == nnkCommand and h.len == 2 and h[0].kind == nnkIdent:
     error("widget: features moved to a trailing pragma, e.g. " &
       "`widget Name(...) -> WidgetNode {.Focusable, Interactive.}:`", h)
+  var category = "custom"
   let (outerNode, outerPragma) = stripFeaturePragma(h)
   h = outerNode
   if outerPragma != nil:
     for entry in outerPragma:
-      features.incl featureOf(entry)
+      let (isCat, cat) = categoryOf(entry)
+      if isCat: category = cat
+      else: features.incl featureOf(entry)
   var retType: NimNode = nil
   var hasRet = false
   if h.kind == nnkInfix and h[0].kind == nnkIdent and h[0].strVal == "->":
@@ -571,7 +635,9 @@ macro widget*(head: untyped, body: untyped): untyped =
     retType = retNode
     if retPragma != nil:
       for entry in retPragma:
-        features.incl featureOf(entry)
+        let (isCat, cat) = categoryOf(entry)
+        if isCat: category = cat
+        else: features.incl featureOf(entry)
   let focusable = Focusable in features
   let hot = Hot in features
   let interactive = Interactive in features
@@ -658,8 +724,6 @@ macro widget*(head: untyped, body: untyped): untyped =
     if blockSlot.len > 0:
       error(owner & ": `Interactive` cannot be combined with a block slot " &
         "(a trailing block would be ambiguous)", head)
-    if uiName.len == 0:
-      error(owner & ": `Interactive` needs a ui: var WidgetUi parameter", head)
     if idIdent.len == 0:
       error(owner & ": `Interactive` needs an id: WidgetId parameter " &
         "(declare one or add `Focusable`)", head)
@@ -705,6 +769,9 @@ macro widget*(head: untyped, body: untyped): untyped =
     result.add n
 
   if hot:
+    if widgetUiParam(params).len > 0:
+      error(owner & ": `Hot` widgets resolve ui ambiently; remove the " &
+        "`ui: var WidgetUi` parameter", head)
     var scaffold: seq[NimNode] = @[]
     emitHotScaffolding(scaffold, name, params, hasRet, focusable, sections,
                        idIdent)
@@ -720,24 +787,78 @@ macro widget*(head: untyped, body: untyped): untyped =
       let statement = sections.rest[i]
       if statement.kind == nnkCommand and statement[0].kind == nnkIdent and
           statement[0].strVal == "watches":
+        var watchArg = uiArgNode(uiName)
+        var watchInit: NimNode = nil
         if uiName.len == 0:
-          error("widget `" & name & "`: `watches` needs a `ui: var WidgetUi` parameter",
-            statement)
-        let call = newCall(newIdent("watch"), newIdent(uiName))
+          let sym = genSym(nskVar, "widgetUi")
+          watchInit = newTree(nnkVarSection, newTree(nnkIdentDefs, sym,
+            newEmptyNode(), watchArg))
+          watchArg = sym
+        let call = newCall(newIdent("watch"), watchArg)
         for j in 1 ..< statement.len: call.add statement[j]
-        sections.rest[i] = call
+        sections.rest[i] = if watchInit == nil: call
+          else: newTree(nnkBlockStmt, newEmptyNode(),
+            newStmtList(watchInit, call))
+    let isNodeWidget = hasRet and retType.kind == nnkIdent and
+      retType.strVal == "WidgetNode"
+    if isNodeWidget:
+      ## last expression is the root node; wrap it in gui.build so bodies
+      ## never write `ui.build:` themselves. explicit build kept.
+      var lastIdx = -1
+      for i, stmt in sections.rest:
+        if stmt.kind != nnkCommentStmt:
+          lastIdx = i
+      if lastIdx < 0:
+        error(owner & ": `-> WidgetNode` widget body has no layout " &
+          "expression to return; end the body with the root node " &
+          "(a layout call or node variable) -- the macro wraps it in " &
+          "`gui.build` for you", head)
+      let last = sections.rest[lastIdx]
+      let headNode = if last.kind in {nnkCall, nnkCommand} and last.len > 0:
+                       last[0] else: nil
+      let isBuildCall = headNode != nil and
+        ((headNode.kind == nnkIdent and headNode.strVal == "build") or
+         (headNode.kind == nnkDotExpr and headNode.len >= 2 and
+          headNode[^1].kind == nnkIdent and headNode[^1].strVal == "build"))
+      if not isBuildCall:
+        if not yieldsLayoutValue(last):
+          let resultAssign = last.kind == nnkAsgn and last[0].kind == nnkIdent and
+            last[0].strVal == "result"
+          error(owner & ": the last statement must be the widget's root " &
+            "layout expression, not " & layoutStatementDescription(last) &
+            (if resultAssign: " (drop the `result =`: the macro wraps the " &
+              "bare expression in `gui.build` and returns it)" else: "") &
+            ". End the body with a bare layout call or node variable " &
+            "(e.g. `box(...)`, `row([...])`, `SomeWidget(...)`); move " &
+            "assignments and declarations above it", last)
+        let guiRecv = if uiName.len > 0:
+                        newTree(nnkDotExpr, newIdent(uiName), newIdent("gui"))
+                      else:
+                        newTree(nnkDotExpr, newCall(newIdent("currentUi")),
+                          newIdent("gui"))
+        let wrapped = newTree(nnkCommand,
+          newTree(nnkDotExpr, guiRecv, newIdent("build")),
+          newStmtList(last.copyNimTree()))
+        wrapped.copyLineInfo(last)
+        sections.rest[lastIdx] = wrapped
     var implBody = newStmtList()
     if focusable:
       implBody.add newCall(newIdent("registerFocus"), newIdent("id"),
         newIdent("tabIndex"))
       if uiName.len > 0:
         implBody.add newCall(newIdent("noteFocusStop"), newIdent(uiName), newIdent("id"))
+      elif hasRet and retType.kind == nnkIdent and retType.strVal == "WidgetNode":
+        ## gui-only modules (LayoutNode[string] widgets) have no context
+        ## import; WidgetNode widgets live in context modules
+        let sym = genSym(nskVar, "widgetUi")
+        implBody.add newTree(nnkVarSection, newTree(nnkIdentDefs, sym,
+          newEmptyNode(), newCall(newIdent("currentUi"))))
+        implBody.add newCall(newIdent("noteFocusStop"), sym, newIdent("id"))
     var frame: seq[NimNode] = @[]
     emitEventFrame(frame, sections, name, idIdent)
     for n in frame:
       implBody.add n
-    let regioned = hasRet and uiName.len > 0 and retType.kind == nnkIdent and
-      retType.strVal == "WidgetNode"
+    let regioned = isNodeWidget and (Region in features or uiName.len > 0)
     if not regioned:
       result.add routine(nnkProcDef, exported(name & "Impl"), fp,
         newEmptyNode(), implBody)
@@ -747,7 +868,9 @@ macro widget*(head: untyped, body: untyped): untyped =
       let entry = genSym(nskLet, "widgetEntry")
       let value = genSym(nskLet, "widgetValue")
       let done = genSym(nskVar, "widgetDone")
-      let ui = newIdent(uiName)
+      let ui = genSym(nskVar, "widgetUi")
+      let uiInit = newTree(nnkVarSection, newTree(nnkIdentDefs, ui.copyNimTree(),
+        newEmptyNode(), uiArgNode(uiName)))
       let idArg = if idIdent.len > 0: newIdent(idIdent) else: newCall(newIdent("WidgetId"))
       let nameHash = newLit(fnv1a(name))
       let nameLabel = newLit(name)
@@ -768,6 +891,7 @@ macro widget*(head: untyped, body: untyped): untyped =
           if not `done`:
             `ui`.flushReads()
             `ui`.gui.runtime.abortWidget(`entry`)
+      wrapper.insert(0, uiInit)
       result.add routine(nnkProcDef, exported(name & "Impl"), fp, newEmptyNode(), wrapper)
 
   if containerParam.len > 0:
@@ -818,6 +942,19 @@ macro widget*(head: untyped, body: untyped): untyped =
     result.add routine(nnkTemplateDef, exported(name), tp, newEmptyNode(),
       call)
 
+  ## catalog registration: runs at module init of every widget definition,
+  ## so uisnap (and tests) can enumerate widgets, categories, events, params
+  var featNames: seq[string]
+  for f in [Focusable, Hot, Interactive, Container, Region]:
+    if f in features:
+      featNames.add $f
+  var eventNames: seq[string]
+  for d in sections.decls:
+    if d.name notin eventNames:
+      eventNames.add d.name
+  result.add newCall(newIdent("registerWidget"), newLit(name),
+    newLit(category), newLit(moduleNameOf(head.lineInfoObj)),
+    strSeqNode(featNames), strSeqNode(eventNames), paramSpecsNode(params))
   if getEnv("WIDGET_DSL_DEBUG").len > 0:
     echo "=== generated for ", name
     echo result.repr

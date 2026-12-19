@@ -1,8 +1,7 @@
 import ./context
 
-widget Label(ui: var WidgetUi, label: string, size = 16'f32,
-             height = 28'f32, muted = false) -> WidgetNode:
-  let ink = if muted: ui.theme.muted else: ui.theme.text
-  ui.gui.build:
-    box(WidgetId(), width = px(ui.font.textWidth(label, size) + 20), height = px(height)):
-      ui.textPaint(label, size, ink)
+widget Label(label = "Label", size = 16'f32,
+             height = 28'f32, muted = false) -> WidgetNode {.category = "display", Region.}:
+  let ink = if muted: theme.muted else: theme.text
+  box(WidgetId(), width = px(textWidth(label, size) + 20), height = px(height)):
+    textPaint(label, size, ink)

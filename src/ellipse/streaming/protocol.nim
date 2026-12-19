@@ -2,7 +2,7 @@ import std/options
 
 const
   protocolMagic* = 0x50534C45'u32
-  protocolVersion* = (1'u32 shl 16) or 1'u32
+  protocolVersion* = (1'u32 shl 16) or 3'u32
   headerSize* = 20
   maxPayload* = 64 * 1024 * 1024
   maxText* = 1_000_000
@@ -12,7 +12,8 @@ type
 
   MessageKind* = enum
     mkHello = 0, mkConfigure, mkFrame, mkCursor, mkBye,
-    mkViewport, mkInput, mkFocus, mkQuit, mkAck, mkWindowAction
+    mkViewport, mkInput, mkFocus, mkQuit, mkAck, mkWindowAction,
+    mkEditorCmd, mkEditorState
 
   DeviceRect* = object
     x*, y*, w*, h*: uint32
@@ -49,6 +50,26 @@ type
 
   FocusMsg* = object
     windowFocused*, viewFocused*, pointerInside*: bool
+
+  EditorCmdKind* = enum
+    ecSelectAt = 0, ecSetMap, ecSetSelection, ecReloadStop
+
+  EditorMapEntry* = object
+    path*: seq[int] ## indexes into the widget body element tree
+    widgetId*: string ## explicit widget id emitted for this call
+    name*: string ## widget proc name (region identity derivation)
+    isContainer*: bool
+
+  EditorCmdMsg* = object
+    kind*: EditorCmdKind
+    x*, y*: float32 ## canvas-local logical coords (ecSelectAt)
+    path*: seq[int] ## selection path (ecSetSelection)
+    map*: seq[EditorMapEntry] ## bounds registry (ecSetMap)
+
+  EditorStateMsg* = object
+    hasSelection*: bool
+    path*: seq[int]
+    message*: string
 
   WireMessage* = object
     kind*: MessageKind
@@ -184,7 +205,7 @@ proc tryTake*(d: var FrameDecoder): Option[WireMessage] =
   if payloadLen > uint32(maxPayload):
     fail("stream payload too large: " & $payloadLen)
   if avail < headerSize + int(payloadLen): return none(WireMessage)
-  if kindRaw > uint16(mkWindowAction):
+  if kindRaw > uint16(mkEditorState):
     fail("stream unknown message kind: " & $kindRaw)
   var payload: seq[byte]
   payload = getBytes(r, int(payloadLen))
@@ -343,3 +364,53 @@ proc decodeFocus*(payload: openArray[byte]): FocusMsg =
   result.windowFocused = getBool(r)
   result.viewFocused = getBool(r)
   result.pointerInside = getBool(r)
+
+proc encodePath(s: var seq[byte]; path: openArray[int]) =
+  putU32(s, uint32(path.len))
+  for i in path: putI32(s, int32(i))
+
+proc decodePath(r: var Reader): seq[int] =
+  let n = int(getU32(r))
+  if n < 0 or n > 100_000: fail("editor path length invalid: " & $n)
+  for _ in 0 ..< n: result.add int(getI32(r))
+
+proc encodeEditorCmd*(msg: EditorCmdMsg): seq[byte] =
+  putU8(result, uint8(msg.kind))
+  putF32(result, msg.x)
+  putF32(result, msg.y)
+  encodePath(result, msg.path)
+  putU32(result, uint32(msg.map.len))
+  for e in msg.map:
+    encodePath(result, e.path)
+    putStr(result, e.widgetId)
+    putStr(result, e.name)
+    putBool(result, e.isContainer)
+
+proc decodeEditorCmd*(payload: openArray[byte]): EditorCmdMsg =
+  var r = Reader(data: @payload, pos: 0)
+  result.kind = EditorCmdKind(getU8(r))
+  result.x = getF32(r)
+  result.y = getF32(r)
+  result.path = decodePath(r)
+  let n = int(getU32(r))
+  if n < 0 or n > 100_000: fail("editor map count invalid: " & $n)
+  for _ in 0 ..< n:
+    var e: EditorMapEntry
+    e.path = decodePath(r)
+    e.widgetId = getStr(r)
+    e.name = getStr(r)
+    e.isContainer = getBool(r)
+    result.map.add e
+  if not atEnd(r): fail("editor cmd payload has trailing bytes")
+
+proc encodeEditorState*(msg: EditorStateMsg): seq[byte] =
+  putBool(result, msg.hasSelection)
+  encodePath(result, msg.path)
+  putStr(result, msg.message)
+
+proc decodeEditorState*(payload: openArray[byte]): EditorStateMsg =
+  var r = Reader(data: @payload, pos: 0)
+  result.hasSelection = getBool(r)
+  result.path = decodePath(r)
+  result.message = getStr(r)
+  if not atEnd(r): fail("editor state payload has trailing bytes")

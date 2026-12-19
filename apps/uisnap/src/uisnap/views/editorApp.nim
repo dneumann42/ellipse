@@ -1,0 +1,207 @@
+## EditorApp: the controller widget. Owns no document logic of
+## its own: child pane widgets emit semantic events, the handlers
+## below record intents, and the body routes them to model ops
+## (model/editing.nim) and project sessions
+## (controller/projectSession.nim) after the tree is built.
+## Layout: toolbar above the dock; the dock holds
+## finder/inspector/problems/canvas.
+
+import std/os
+import ellipse/ui/widgets
+import ellipse/fileDialogs
+import ellipse/streaming/client
+import ellipse/streaming/protocol
+import ../model/types
+import ../model/editor
+import ../model/editing
+import ../model/selection
+import ../model/inspector
+import ../controller/runtime
+import ../controller/projectSession
+import ./[toolbar, finder, canvasPane, inspectorPane, problems,
+  projectDialog]
+
+widget EditorApp(m: var EditorModel, st: var EditorUiState,
+                 rt: var HotloadRuntime, artist: Artist2D) -> WidgetNode {.Region.}:
+  watches m.version, m.selectedTop, m.selectedCall, m.selectedPath, m.path,
+    st.inspTab, st.callSource, st.defSource, st.gallerySearch, st.showNewForm,
+    st.newName, st.newParent, st.projDialogTab, st.pickSeq, st.dragSeq, st.propName, st.propValue, st.eventName,
+    st.eventBody, st.rawText
+  if theme != darkWidgets():
+    theme = darkWidgets()
+  ## dock pane bodies are closures stored in DockState; capture the
+  ## plugin-owned state by pointer so they stay valid across frames
+  let mp = addr m
+  let sp = addr st
+  let rp = addr rt
+  var saveHit, newHit, resetHit, createHit, openHit: bool
+  var callSrcHit, defSrcHit, finderDropCancelled: bool
+  var browseNewHit, browseOpenHit: bool
+  var finderPicked, finderDroppedName, finderEditName: string
+  var finderDropX, finderDropY: float32
+  var canvasClickX, canvasClickY: float32
+  var propApplyName, propApplyText: string
+  var eventApplyName, eventApplyText: string
+  var childSelPath, childMovePath, childDelPath: seq[int]
+  var childMoveDir: int
+  var closedId, undockedId, dockedId: string
+  var dockedZone = dzCenter
+  var rootNode: WidgetNode
+  handleEvents:
+    event SaveRequested:
+      saveHit = true
+    event NewProjectToggled:
+      newHit = true
+    event DockResetRequested:
+      resetHit = true
+    event FinderPicked(e):
+      finderPicked = e.name
+    event FinderDropped(e):
+      finderDroppedName = e.name
+      finderDropX = e.x
+      finderDropY = e.y
+    event FinderDropCancelled(e):
+      finderDropCancelled = true
+    event FinderEditRequested(e):
+      finderEditName = e.name
+    event CanvasClickedAt(e):
+      canvasClickX = e.x
+      canvasClickY = e.y
+    event PropApplyRequested(e):
+      propApplyName = e.name
+      propApplyText = e.text
+    event EventApplyRequested(e):
+      eventApplyName = e.name
+      eventApplyText = e.text
+    event ChildSelectRequested(e):
+      childSelPath = e.path
+    event ChildMoveRequested(e):
+      childMovePath = e.path
+      childMoveDir = e.dir
+    event ChildDeleteRequested(e):
+      childDelPath = e.path
+    event CallSourceApplyRequested:
+      callSrcHit = true
+    event DefSourceApplyRequested:
+      defSrcHit = true
+    event CreateProjectRequested:
+      createHit = true
+    event OpenProjectRequested:
+      openHit = true
+    event BrowseNewParentRequested:
+      browseNewHit = true
+    event BrowseOpenRequested:
+      browseOpenHit = true
+    event DockPaneClosed(e):
+      closedId = e.id
+    event DockPaneUndocked(e):
+      undockedId = e.id
+    event DockPaneDocked(e):
+      dockedId = e.id
+      dockedZone = e.zone
+    let dockNode = Dock("uisnap-dock", gap = 8'px, radius = 12'f32):
+      left "gallery", "Widgets", 280'px:
+        WidgetFinder(mp[], sp[])
+      right "inspector", "Inspector", 360'px, radius = 0:
+        Inspector(mp[], sp[])
+      bottom "problems", "Problems", 170'px:
+        ProblemsPane(mp[], rp[])
+      center "canvas", "Canvas":
+        CanvasPane(mp[], sp[], rp[], artist)
+    rootNode = column([Toolbar(m, rt), dockNode], gap = 0'px).withSizing(
+      grow = 1, limits = SizeLimits(min: px(0)))
+    discard ProjectDialog(st)
+  ## route recorded intents to the model, after the tree is built
+  if saveHit:
+    saveCurrent(m)
+  if newHit:
+    st.showNewForm := not st.showNewForm.value
+  if resetHit:
+    resetDock(currentUi(), "uisnap-dock")
+  if st.dragDropKind != dragNone:
+    ## drop finalized by runtime poll (FinderItem missed the release)
+    case st.dragDropKind
+    of dragPicked:
+      finderPicked = st.dragDropName
+    of dragDropped:
+      finderDroppedName = st.dragDropName
+      finderDropX = st.dragDropX
+      finderDropY = st.dragDropY
+    of dragCancelled, dragNone:
+      finderDropCancelled = true
+    st.dragDropKind = dragNone
+  if finderPicked.len > 0:
+    insertChild(m, st, finderPicked)
+  if finderDroppedName.len > 0:
+    let b = widgetBounds(widgetId(canvasKey))
+    if b.isSome and b.get.contains(vec2(finderDropX, finderDropY)):
+      insertChild(m, st, finderDroppedName)
+    else:
+      m.status = "drop cancelled (outside canvas)"
+      bump(m)
+  if finderDropCancelled:
+    m.status = "drop cancelled (outside canvas)"
+    bump(m)
+  if finderEditName.len > 0:
+    st.defName = finderEditName
+    st.inspTab := 3
+    loadCallFields(m, st)
+  if canvasClickX >= 0 or canvasClickY >= 0:
+    if rt.session != nil and rt.session.connected:
+      rt.session.sendEditorCmd(EditorCmdMsg(kind: ecSelectAt,
+        x: canvasClickX, y: canvasClickY))
+  if propApplyName.len > 0:
+    applyPropNamed(m, st, propApplyName, propApplyText)
+  if eventApplyName.len > 0:
+    applyEventNamed(m, st, eventApplyName, eventApplyText)
+  if childSelPath.len > 0:
+    selectPath(m, st, childSelPath)
+  if childMovePath.len > 0:
+    selectPath(m, st, childMovePath)
+    moveSelected(m, st, childMoveDir)
+  if childDelPath.len > 0:
+    selectPath(m, st, childDelPath)
+    deleteSelected(m, st)
+  if callSrcHit:
+    applyCallSource(m, st)
+  if defSrcHit:
+    applyDefSource(m, st)
+  if st.pickedPath.len > 0:
+    ## native folder picker result, drained by runtime poll
+    let picked = st.pickedPath
+    st.pickedPath = ""
+    case st.pickFor
+    of fptNewParent:
+      st.newParent := picked
+    of fptOpenProject:
+      if openProject(m, st, rt, picked):
+        st.showNewForm := false
+    of fptNone:
+      discard
+    st.pickFor = fptNone
+  if browseNewHit or browseOpenHit:
+    st.pickFor = if browseNewHit: fptNewParent else: fptOpenProject
+    let loc = if browseNewHit: st.newParent.value
+              elif st.newParent.value.len > 0: st.newParent.value
+              else: getHomeDir()
+    try:
+      discard openFolderDialog(rt.window, loc)
+    except SDLError as err:
+      st.pickFor = fptNone
+      m.status = "folder picker unavailable: " & err.msg
+      bump(m)
+  if createHit:
+    createProject(m, st, rt)
+  if openHit:
+    if openProject(m, st, rt, st.newParent.value):
+      st.showNewForm := false
+  if closedId.len > 0:
+    m.status = "pane closed: " & closedId
+    bump(m)
+  if undockedId.len > 0:
+    m.status = "pane undocked: " & undockedId
+    bump(m)
+  if dockedId.len > 0:
+    m.status = "pane docked: " & dockedId & " (" & $dockedZone & ")"
+    bump(m)
+  rootNode

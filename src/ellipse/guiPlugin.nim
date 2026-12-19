@@ -505,8 +505,8 @@ plugin GUI:
     if streamMode: return
     let popups = ui.messages.len > 0 or ui.toasts.len > 0 or ui.hasTooltips()
     if popups:
-      discard ui.gui.build:
-        PopupLayer(ui)
+      discard ui.build:
+        PopupLayer()
     let bg = ui.theme.background
     let paintStart = getMonoTime().ticks
     if guiDiagnostics.enabled(): guiDiagnostics.stageBuildNs = paintStart - guiDiagnostics.afterBeginTicks

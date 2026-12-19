@@ -20,13 +20,13 @@ type Harness = object
 
 proc frame(h: var Harness; input: WidgetInput) =
   h.ui.beginWidgets(view, view, input)
-  let tree = h.ui.gui.build:
+  let tree = h.ui.build:
     column(gap = 10'px):
-      ColorPicker(h.ui, pickerKey, h.ink, h.palette,
+      ColorPicker(pickerKey, h.ink, h.palette,
                   pickerWidth = h.pickerW, squareSize = h.squareSz)
-      Slider(widgetId("test/volume"), h.ui, "test/volume", h.volume,
+      Slider(widgetId("test/volume"), "test/volume", h.volume,
              0.0, 1.0, 0.01)
-      NumberField(widgetId("test/num"), h.ui, "test/num", h.quantity,
+      NumberField(widgetId("test/num"), "test/num", h.quantity,
                   1.0, 0.0, 100.0, decimals = 0)
   h.ui.gui.resolveOnly(tree)
 
@@ -78,6 +78,7 @@ proc clearField(h: var Harness) =
   h.keys(strokes)
 
 proc start(ink: Color; pickerW = 320'f32, squareSz = 0'f32): Harness =
+  result.ui = newWidgetUi()
   result.ink = ink
   result.palette = pico8Palette()
   result.volume = 0.5

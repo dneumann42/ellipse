@@ -32,11 +32,11 @@ proc clampOffset(ui: var WidgetUi; place: var DialogPlacement; id: WidgetId) =
   place.dx = clamp(place.dx, -mx, mx)
   place.dy = clamp(place.dy, -my, my)
 
-widget Modal(ui: var WidgetUi, key: string, title: string,
+widget Modal(key: string, title: string,
              body: openArray[WidgetNode], footer: openArray[WidgetNode],
              header = DialogHeader(), width = 420'f32,
              dismissable = true, closing = false,
-             presentation = OverlayPresentation()) -> WidgetNode {.Container.}:
+             presentation = OverlayPresentation()) -> WidgetNode {.category = "overlay", Container, Region.}:
   ## call every frame while open; discard the result. to close with an
   ## exit animation keep calling with closing = true until DialogClosed,
   ## then stop; without it, stopping the calls closes instantly. the
@@ -51,36 +51,36 @@ widget Modal(ui: var WidgetUi, key: string, title: string,
     emit DialogClosed(id: id)
     return WidgetNode()
   let panelId = id.panelIdOf
-  var place = ui.dialogs.getOrDefault(id, DialogPlacement())
-  let top = not closing and (ui.gui.topModalKey == id or ui.gui.layerOf(id) == 0)
-  var reason = if external: ui.externalOverlays.takeOverlayDismissal(id) else: ""
-  let available = not external or ui.overlayStatus(id).placement notin {overlayFailed, overlayClosed}
-  let keyboardHere = ui.externalOverlays.keyboardSurface == (if external: id else: WidgetId())
-  if dismissable and top and keyboardHere and ui.takeKey(Escape):
+  var place = dialogs().getOrDefault(id, DialogPlacement())
+  let top = not closing and (topModalKey() == id or layerOf(id) == 0)
+  var reason = if external: externalOverlays.takeOverlayDismissal(id) else: ""
+  let available = not external or overlayStatus(id).placement notin {overlayFailed, overlayClosed}
+  let keyboardHere = externalOverlays.keyboardSurface == (if external: id else: WidgetId())
+  if dismissable and top and keyboardHere and takeKey(Escape):
     reason = "escape"
   let full = header.enabled and header.fullscreen and place.full
-  let theme = ui.theme
+  let theme = theme
 
   if place.minimized and not external:
-    ## minimized in-app dialog: a restore pill; state stays in ui.dialogs
+    ## minimized in-app dialog: a restore pill; state stays in dialogs()
     if closing:
-      ui.dialogs.del(id)
+      dialogs().del(id)
       emit DialogClosed(id: id)
       return WidgetNode()
     let pillId = childId(key, "restore-pill")
-    if ui.clicked(pillId):
+    if clicked(pillId):
       place.minimized = false
     else:
-      let pill = ui.gui.build:
+      let pill = currentUi().gui.build:
         box(pillId, id = pillId, width = px(240), height = px(38), shrink = 0):
           fill(theme.panel, 19)
           outline(theme.border)
-          ui.textPaint(title, 15, theme.text, insetArea(16, 0, 70, 0))
-          ui.textPaint("Restore", 14, theme.muted, insetArea(180, 0, 10, 0))
-      ui.gui.floatLayer(LayerSpec[WidgetId](key: id, panelId: pillId, node: pill,
+          textPaint(title, 15, theme.text, insetArea(16, 0, 70, 0))
+          textPaint("Restore", 14, theme.muted, insetArea(180, 0, 10, 0))
+      floatLayer(LayerSpec[WidgetId](key: id, panelId: pillId, node: pill,
         point: AttachBottomLeft, anchorPoint: AttachBottomLeft,
         offsetX: 12'f32, offsetY: -12'f32, z: DialogZ, modal: available))
-      ui.dialogs[id] = place
+      dialogs()[id] = place
       return WidgetNode()
 
   var inner: seq[WidgetNode]
@@ -98,13 +98,13 @@ widget Modal(ui: var WidgetUi, key: string, title: string,
         minHit = true
       actions.onFullscreen = proc() {.closure.} =
         fsHit = true
-    sections.add WindowDecoration(ui, key, title, actions,
+    sections.add WindowDecoration(currentUi(),  key, title, actions,
       draggable = header.draggable and not full)
     if closeHit:
       reason = "close"
     if minHit:
       if external:
-        ui.requestOverlayWindowAction(id, "minimize")
+        requestOverlayWindowAction(id, "minimize")
       else:
         place.minimized = true
     if fsHit:
@@ -114,14 +114,14 @@ widget Modal(ui: var WidgetUi, key: string, title: string,
       place.full = not place.full
       place.dragging = false
     if header.draggable and not external and not full and top:
-      ui.windowDragStep(place, handleId)
+      windowDragStep(place, handleId)
     if external and header.draggable and not closing:
       ## toolbar as drag point: compositor moves the native window
-      if ui.pressIn(handleId).isSome:
-        ui.requestOverlayWindowAction(id, "dragstart")
+      if pressIn(handleId).isSome:
+        requestOverlayWindowAction(id, "dragstart")
   elif title.len > 0:
-    inner.add Label(ui, title, size = 24, height = 40)
-  if not full and not external: ui.clampOffset(place, id)
+    inner.add Label( title, size = 24, height = 40)
+  if not full and not external: clampOffset(currentUi(), place, id)
   inner.add column(body, gap = 8'px).withSizing(limits = SizeLimits(min: px(0)))
   if footer.len > 0:
     inner.add row(footer, gap = 8'px, justify = JustifyEnd)
@@ -132,33 +132,33 @@ widget Modal(ui: var WidgetUi, key: string, title: string,
   let panel = if full: column(sections)
               else: column(sections, width = px(width))
 
-  let press = ui.pressedAt()
-  if dismissable and top and press.isSome and ui.over(id, press.get) and
-      not ui.inLayer(id, press.get):
-    ui.pointerUsed = true
+  let press = pressedAt()
+  if dismissable and top and press.isSome and over(id, press.get) and
+      not inLayer(id, press.get):
+    pointerUsed = true
     reason = "backdrop"
 
-  let fade = if external: 1'f32 else: ui.dialogFade(id, closing, 0.14'f32)
+  let fade = if external: 1'f32 else: dialogFade(id, closing, 0.14'f32)
   if available:
-    ui.gui.paint(id, PaintRect(fill: color(0, 0, 0, 0.45'f32 * fade)))
-  ui.panelPaint(panelId, if full: 0'f32 else: 12'f32)  ## panel stays opaque; fade only drives backdrop + slide
+    paint(id, PaintRect(fill: color(0, 0, 0, 0.45'f32 * fade)))
+  panelPaint(panelId, if full: 0'f32 else: 12'f32)  ## panel stays opaque; fade only drives backdrop + slide
   var pres = presentation
   if external and full:
     pres.fullscreen = true
-    let mon = ui.overlayMonitorFor(id, presentation)
+    let mon = overlayMonitorFor(id, presentation)
     if mon.id.len > 0:
       let sz = mon.logicalSize()
       pres.fullW = sz.w
       pres.fullH = sz.h
-  ui.gui.floatLayer(LayerSpec[WidgetId](key: id, panelId: panelId, node: panel,
+  floatLayer(LayerSpec[WidgetId](key: id, panelId: panelId, node: panel,
     point: AttachCenter, anchorPoint: AttachCenter,
     offsetX: (if full: 0'f32 else: place.dx),
     offsetY: (if full: 0'f32 else: place.dy + (1 - fade) * 12),
     z: DialogZ, fill: full, modal: available,
     presentation: pres, nativeTitle: title))
-  ui.dialogs[id] = place
+  dialogs()[id] = place
   if reason.len > 0:
-    ui.dialogs.del(id)
+    dialogs().del(id)
     emit DialogDismissed(id: id, reason: reason)
   if closing and fade <= 0:
     emit DialogClosed(id: id)

@@ -11,11 +11,11 @@ proc panelOf(sim: UiSim; anchor: WidgetId): Option[Rect] =
 
 suite "tooltips":
   test "text tip shows on hover and hides on leave":
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      let btn = Button(saveId, ui, "Save")
-      ui.tooltip(saveId, "Save the world", shortcut = "Ctrl+S")
-      ui.tooltipLayer()
-      ui.gui.build:
+    let sim = newUiSim(proc(): WidgetNode =
+      let btn = Button(saveId, "Save")
+      tooltip(saveId, "Save the world", shortcut = "Ctrl+S")
+      tooltipLayer()
+      currentUi().gui.build:
         column([btn], gap = 8'px))
     discard sim.idle()
     check sim.panelOf(saveId).isNone
@@ -29,11 +29,11 @@ suite "tooltips":
     check not sim.ui.hasTooltips()
 
   test "the hover delay wakes the runtime once, then shows":
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      let btn = Button(saveId, ui, "Save")
-      ui.tooltip(saveId, "Delayed tip")
-      ui.tooltipLayer()
-      ui.gui.build:
+    let sim = newUiSim(proc(): WidgetNode =
+      let btn = Button(saveId, "Save")
+      tooltip(saveId, "Delayed tip")
+      tooltipLayer()
+      currentUi().gui.build:
         column([btn], gap = 8'px))
     sim.ui.tipDelay = initDuration(milliseconds = 250)
     discard sim.idle()
@@ -47,14 +47,14 @@ suite "tooltips":
 
   test "arbitrary widgets build lazily, only while shown":
     var builds = 0
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      let btn = Button(saveId, ui, "Style")
-      ui.withTip(saveId):
+    let sim = newUiSim(proc(): WidgetNode =
+      let btn = Button(saveId, "Style")
+      withTip(saveId):
         inc builds
-        column([Label(ui, "Fill colour"), Label(ui, "#FF004D pink"),
-                Label(ui, "Click to pick")], gap = 4'px)
-      ui.tooltipLayer()
-      ui.gui.build:
+        column([Label( "Fill colour"), Label( "#FF004D pink"),
+                Label( "Click to pick")], gap = 4'px)
+      tooltipLayer()
+      currentUi().gui.build:
         column([btn], gap = 8'px))
     discard sim.idle()
     check builds == 0
@@ -66,14 +66,14 @@ suite "tooltips":
     check shown.get.h > 60'f32  ## three arbitrary rows, not one line
 
   test "chained .tip anchors on the node's own id":
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
+    let sim = newUiSim(proc(): WidgetNode =
       ## Plugin order: the scene builds (registering tips), then the
       ## layer flushes — exercised here with a chain inside gui.build.
-      let tree = ui.gui.build:
-        column([Button(chainId, ui, "Undo").tip(ui, "Undo the last edit",
+      let tree = currentUi().gui.build:
+        column([Button(chainId, "Undo").tip( "Undo the last edit",
                                                 shortcut = "Ctrl+Z")],
                gap = 8'px)
-      ui.tooltipLayer()
+      tooltipLayer()
       tree)
     discard sim.idle()
     discard sim.moveTo(sim.bounds(chainId).xy +
@@ -81,11 +81,11 @@ suite "tooltips":
     check sim.panelOf(chainId).isSome
 
   test "a held pointer suppresses and forgets the tip":
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      let btn = Button(saveId, ui, "Save")
-      ui.tooltip(saveId, "Save the world")
-      ui.tooltipLayer()
-      ui.gui.build:
+    let sim = newUiSim(proc(): WidgetNode =
+      let btn = Button(saveId, "Save")
+      tooltip(saveId, "Save the world")
+      tooltipLayer()
+      currentUi().gui.build:
         column([btn], gap = 8'px))
     discard sim.idle()
     let centre = sim.bounds(saveId).xy + sim.bounds(saveId).wh * 0.5'f32
@@ -98,12 +98,12 @@ suite "tooltips":
 
   test "a tip survives frames where its region does not re-register":
     var registering = true
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      let btn = Button(saveId, ui, "Save")
+    let sim = newUiSim(proc(): WidgetNode =
+      let btn = Button(saveId, "Save")
       if registering:
-        ui.tooltip(saveId, "Save the world")
-      ui.tooltipLayer()
-      ui.gui.build:
+        tooltip(saveId, "Save the world")
+      tooltipLayer()
+      currentUi().gui.build:
         column([btn], gap = 8'px))
     discard sim.idle()
     discard sim.moveTo(sim.bounds(saveId).xy +
@@ -115,14 +115,14 @@ suite "tooltips":
 
   test "tips inside a modal show; tips under it are occluded away":
     let okId = widgetId("test/modal-ok")
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      let ok = Button(okId, ui, "OK")
-      ui.tooltip(okId, "Inside the modal")
-      let under = Button(saveId, ui, "Under")
-      ui.tooltip(saveId, "Under the modal")
-      ui.tooltipLayer()
-      discard Modal(ui, "test/modal", "Title", @[ok], @[])
-      ui.gui.build:
+    let sim = newUiSim(proc(): WidgetNode =
+      let ok = Button(okId, "OK")
+      tooltip(okId, "Inside the modal")
+      let under = Button(saveId, "Under")
+      tooltip(saveId, "Under the modal")
+      tooltipLayer()
+      discard Modal( "test/modal", "Title", @[ok], @[])
+      currentUi().gui.build:
         column([under], gap = 8'px))
     discard sim.idle()
     check sim.ui.gui.modalOpen()

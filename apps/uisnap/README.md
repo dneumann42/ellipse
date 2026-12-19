@@ -1,0 +1,120 @@
+# uisnap
+
+Visual builder for Nim UI code in the ellipse widget DSL. You snap
+widgets together on a live canvas; uisnap edits the project's .nim
+source underneath. You rarely need to look at the files.
+
+## Layout
+
+Docked editor (ellipse dock widget) with a toolbar above the dock:
+
+- **Toolbar** (above the dock, not a pane) — project name/path,
+  New/Open project, dock reset, build status
+- **Left** — widget finder: grouped by category, plus a *Project widgets*
+  group for widgets defined in your project. Search filters by name.
+  The list scrolls inside its pane. Click a widget to insert it,
+  or drag it onto the canvas.
+- **Center** — the canvas: a dumb client rendering the actual project
+  app headless (ellipse streaming). Click a widget to select it;
+  the selection is outlined in the canvas.
+- **Right** — inspector for the selected widget call: typed props,
+  event handler bodies, children list (select / reorder / delete),
+  and source tabs (call source, widget definition). Scrolls too.
+- **Bottom** — status, parse errors, build output.
+
+Panes resize with the window: dock zones clamp (without losing your
+splitter sizes) when the window gets narrow — tested down to
+560x480. Undocking a pane into its own window needs the
+`ellipse-overlay` helper next to the executable; `nimble run` /
+`nimble app` in this directory build it into `bin/` (the repo-root
+`bin/ellipse-overlay` is also found). If it is missing, uisnap says
+so in the status line and panes stay docked.
+
+## Code layout (MVC)
+
+- `src/uisnap/model/` — document model and editing ops (pure procs
+  on `EditorModel`; headless tests drive these directly)
+- `src/uisnap/controller/` — hotload/canvas runtime polling and
+  project sessions (open/create)
+- `src/uisnap/views/` — one widget per pane; widgets emit semantic
+  events and `EditorApp` (the controller widget) routes them to
+  model ops. Panes are dock-pane bodies, so undocking works per pane.
+
+## How dropping works
+
+A drop adds the widget as a **child of the selected container**
+(appended in flow order — no absolute positioning). Select the base
+container first (it is selected when a project opens), drop a
+column on it, select that column, then drop Buttons into it.
+If a leaf widget is selected, drops go to its parent container.
+Clicking the canvas selects the widget under the pointer.
+
+## Projects
+
+**New / Open** (toolbar) creates or opens a project. Generated projects:
+
+    <name>/
+      ellipse.nif, <name>.nimble, config.nims
+      src/<mod>.nim            entry: plugin App -> RootView(state)
+      src/<mod>/state.nim      AppState (empty to start; fields you add
+                               are saved/restored across rebuilds)
+      src/<mod>/views.nim      RootView + BaseContainer widgets
+
+RootView's body is a single BaseContainer — the base container
+everything else is built into. It cannot be deleted.
+
+CLI equivalents:
+
+    uisnap --project <dir>
+    uisnap --new <name> --parent <dir>
+
+## Live rebuild + state
+
+In project mode edits autosave: every change (insert, prop, event,
+source) is written to the active file immediately, and the
+in-process hotload supervisor (the playground dumbClient --hotload
+mechanism, embedded) rebuilds the project headless and restarts
+it — drag a widget onto the canvas and it appears once the rebuild
+lands. The toolbar **Save** button (labelled Save * while dirty)
+still writes explicitly; it matters for single-file scratch
+documents opened without a project, whose edits stay in memory
+until saved. The bridge plugin in the generated
+app is asked to shut down via plugnim's reload lifecycle
+(stop(ShutdownReload)): its unload hook saves AppState, the new
+process's reload hook restores it — so app state survives rebuilds.
+A failed build leaves the previous version running; fix and save to
+retry. Build output lands in the Problems pane.
+
+## Editing rules
+
+- **Your project files** are fully editable: call sites, props,
+  events, children, and definitions of project widgets.
+- **Standard library widgets are read-only.** You can use them and
+  edit how you call them, but their definitions show as metadata
+  (module, category, params, events) with no editing.
+- Every prop/event/source edit is parsed as Nim first; invalid input
+  is rejected with the doc untouched. Raw Nim expressions are always
+  available as the escape hatch in the inspector.
+- Widgets may declare parameter defaults (opt-in, standard Nim
+  defaults in the widget head). Inserted calls omit defaulted
+  params - the widget's default fills them in - and the inspector
+  shows the declared default as the current value when a call site
+  doesn't override it. Manual code never has to spell defaults out.
+- Untouched regions of edited files keep their original bytes
+  (NIF roundtrip in ellipse/uisnap).
+
+## Tests
+
+    nimble test         # headless editor-glue tests
+    nimble renderTest   # offscreen paint + gallery-insert proof
+
+## Known limits (v1)
+
+- Only widgets with explicit ids (most Focusable widgets, project
+  widgets) can be click-selected/outlined on the canvas; plain
+  layout containers select via their nearest id-bearing ancestor or
+  the inspector Children list.
+- State model editing (fields beyond the generated empty AppState)
+  and if/loop code blocks in the visual tree come later.
+- Generated projects assume the sibling ../ellipse checkout layout
+  (same as ellipse/tool templates).

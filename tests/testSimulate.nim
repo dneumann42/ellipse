@@ -30,11 +30,11 @@ suite "programmatic input simulation":
 
   test "clicks focus and typing reaches a text field":
     var field = ""
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      result = ui.gui.build:
+    let sim = newUiSim(proc(): WidgetNode =
+      result = currentUi().gui.build:
         column([
-          TextField(widgetId("sim/field"), ui, field, "Type here"),
-          Button(widgetId("sim/button"), ui, "Count")])
+          TextField(widgetId("sim/field"), field, "Type here"),
+          Button(widgetId("sim/button"), "Count")])
       )
     discard sim.idle()
     discard sim.settle()

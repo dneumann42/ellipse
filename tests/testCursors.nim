@@ -28,20 +28,20 @@ suite "widget cursors":
     var count = 1.0
     var scrollPos: ScrollPosition
     let items = @["one", "two", "three", "four", "five", "six"]
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      ui.gui.build:
+    let sim = newUiSim(proc(): WidgetNode =
+      currentUi().gui.build:
         column(gap = 8'px):
-          Button(widgetId("cursors/button"), ui, "Go")
-          Button(widgetId("cursors/button-off"), ui, "Off", enabled = false)
-          TextLink(widgetId("cursors/link"), ui, "Docs")
-          TextField(widgetId("cursors/text"), ui, text)
-          NumberField(widgetId("cursors/number"), ui, "cursors/number", count)
-          Checkbox(widgetId("cursors/check"), ui, "Check", checked)
-          Switch(widgetId("cursors/switch"), ui, "Switch", on)
-          Slider(widgetId("cursors/slider"), ui, "cursors/slider", volume)
-          Slider(widgetId("cursors/slider-off"), ui, "cursors/slider-off",
+          Button(widgetId("cursors/button"), "Go")
+          Button(widgetId("cursors/button-off"), "Off", enabled = false)
+          TextLink(widgetId("cursors/link"), "Docs")
+          TextField(widgetId("cursors/text"), text)
+          NumberField(widgetId("cursors/number"), "cursors/number", count)
+          Checkbox(widgetId("cursors/check"), "Check", checked)
+          Switch(widgetId("cursors/switch"), "Switch", on)
+          Slider(widgetId("cursors/slider"), "cursors/slider", volume)
+          Slider(widgetId("cursors/slider-off"), "cursors/slider-off",
                  volume, enabled = false)
-          ScrollPanel(ui, "cursors/scroll", items, scrollPos, visible = 3))
+          ScrollPanel( "cursors/scroll", items, scrollPos, visible = 3))
     discard sim.idle()
     check sim.atCursor(widgetId("cursors/button")) == ckPointer
     check sim.atCursor(widgetId("cursors/button-off")) == ckDefault
@@ -59,10 +59,10 @@ suite "widget cursors":
   test "dragging a slider holds the resize cursor outside its box":
     var volume = 0.25
     let sliderId = widgetId("cursors/drag-slider")
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      ui.gui.build:
+    let sim = newUiSim(proc(): WidgetNode =
+      currentUi().gui.build:
         column(gap = 8'px):
-          Slider(sliderId, ui, "cursors/drag-slider", volume))
+          Slider(sliderId, "cursors/drag-slider", volume))
     discard sim.idle()
     let start = sim.centre(sliderId)
     discard sim.moveTo(start)
@@ -78,21 +78,21 @@ suite "widget cursors":
   test "color picker square, hue strip and swatches":
     var ink = color(1, 0.25, 0.25)
     var palette = pico8Palette()
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      ui.gui.build:
-        ColorPicker(ui, "cursors/picker", ink, palette))
+    let sim = newUiSim(proc(): WidgetNode =
+      currentUi().gui.build:
+        ColorPicker( "cursors/picker", ink, palette))
     discard sim.idle()
     check sim.atCursor(childId("cursors/picker", "square")) == ckCrosshair
     check sim.atCursor(childId("cursors/picker", "hue-strip")) == ckNsResize
     check sim.atCursor(childId("cursors/picker", "swatch-0")) == ckPointer
 
   test "menu trigger and rows":
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
+    let sim = newUiSim(proc(): WidgetNode =
       var items = @[menuItem("Copy"), subMenu("More", [menuItem("Deep")])]
       var nope = menuItem("Nope")
       nope.enabled = false
       items.add nope
-      MenuTree(ui, "cursors/file", "File", items))
+      MenuTree( "cursors/file", "File", items))
     discard sim.idle()
     check sim.atCursor(widgetId("cursors/file")) == ckPointer
     discard sim.click(widgetId("cursors/file"))
@@ -103,13 +103,13 @@ suite "widget cursors":
 
   test "modal: backdrop occludes the button under it, header moves":
     let underId = widgetId("cursors/under")
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      let under = Button(underId, ui, "Under", width = 400'px, height = 300'px)
-      discard Modal(ui, "cursors/modal", "Title",
-                    footer = [Button(widgetId("cursors/modal-ok"), ui, "OK")],
+    let sim = newUiSim(proc(): WidgetNode =
+      let under = Button(underId, "Under", width = 400'px, height = 300'px)
+      discard Modal( "cursors/modal", "Title",
+                    footer = [Button(widgetId("cursors/modal-ok"), "OK")],
                     header = DialogHeader(enabled: true)):
-        Label(ui, "Body")
-      ui.gui.build:
+        Label( "Body")
+      currentUi().gui.build:
         column([under], gap = 8'px))
     discard sim.idle()
     discard sim.settle()
@@ -119,11 +119,11 @@ suite "widget cursors":
     check sim.atCursor(childId("cursors/modal", "close")) == ckPointer
 
   test "scrollable region fill bar":
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("cursors/fill"), onChange()):
+    let sim = newUiSim(proc(): WidgetNode =
+      region(widgetId("cursors/fill"), onChange()):
         var rows: seq[WidgetNode]
         for i in 0 ..< 40:
-          rows.add Label(ui, "row " & $i, height = 30)
+          rows.add Label( "row " & $i, height = 30)
         column(rows, overflowY = OvAuto, gap = 0'px))
     discard sim.idle()
     discard sim.settle()
@@ -139,14 +139,14 @@ suite "widget cursors":
     var forced: Option[WidgetState]
     var off = false
     let probeId = widgetId("cursors/probe")
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      ui.forcedState = forced
-      seen = ui.interactionOf(probeId, enabled = not off)
-      seenState = ui.visualState(probeId, enabled = not off)
-      ui.gui.build:
+    let sim = newUiSim(proc(): WidgetNode =
+      forcedState = forced
+      seen = interactionOf(probeId, enabled = not off)
+      seenState = visualState(probeId, enabled = not off)
+      currentUi().gui.build:
         column(gap = 8'px):
           box(probeId, id = probeId, width = px(120), height = px(36), shrink = 0):
-            fill(ui.theme.field, 0'f32))
+            fill(theme.field, 0'f32))
     discard sim.idle()
     discard sim.settle()
     check not seen.disabled and not seen.depressed and seenState == wsNormal
@@ -195,8 +195,8 @@ suite "widget cursors":
                           defaultCodecLimits())
     doAssert r.ok, r.message
     var state = r.state
-    let sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      TreeEditor(widgetId("cursors/tree-editor"), ui, state,
+    let sim = newUiSim(proc(): WidgetNode =
+      TreeEditor(widgetId("cursors/tree-editor"), state,
                  width = 640, height = 260))
     discard sim.idle()
     check sim.atCursor(widgetId("cursors/tree-editor")) == ckText

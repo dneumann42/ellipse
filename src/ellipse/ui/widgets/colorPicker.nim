@@ -25,15 +25,15 @@ proc sliderNumberRow(ui: var WidgetUi; key: string; text: string;
                      sliderId, numberId: WidgetId; value: var float;
                      minimum, maximum, step: float;
                      stops: seq[Color]; tip = ""): WidgetNode =
-  let slider = Slider(sliderId, ui, key & "/slider", value, minimum,
+  let slider = Slider(sliderId, key & "/slider", value, minimum,
                       maximum, step, stops = stops).withSizing(grow = 1)
-  let number = NumberField(numberId, ui, key & "/number", value, step,
+  let number = NumberField(numberId, key & "/number", value, step,
                            minimum, maximum, decimals = 0,
                            width = 56'f32, stepper = false)
   if tip.len > 0:
     ui.tooltip(sliderId, tip)
     ui.tooltip(numberId, tip)
-  row([Label(ui, text, size = 13, muted = true, height = 32).withSizing(shrink = 0),
+  row([Label( text, size = 13, muted = true, height = 32).withSizing(shrink = 0),
        slider, number.withSizing(shrink = 0)],
       gap = 8'px, align = AlignCenter)
 
@@ -44,21 +44,21 @@ proc numberFieldWidth(font: WidgetFont; label: string; avail: float32): float32 
 proc numberRow(ui: var WidgetUi; key: string; label: string; id: WidgetId;
                value: var float; minimum, maximum: float;
                fieldW: float32; tip = ""): WidgetNode =
-  let number = NumberField(id, ui, key, value, 1.0, minimum, maximum,
+  let number = NumberField(id, key, value, 1.0, minimum, maximum,
                            decimals = 0, width = fieldW, stepper = false)
   if tip.len > 0:
     ui.tooltip(id, tip)
-  row([Label(ui, label, size = 13, muted = true, height = 32).withSizing(shrink = 0),
+  row([Label( label, size = 13, muted = true, height = 32).withSizing(shrink = 0),
        number.withSizing(shrink = 0)], gap = 6'px, align = AlignCenter)
 
 proc numberCell(ui: var WidgetUi; key: string; label: string; id: WidgetId;
                 value: var float; minimum, maximum: float;
                 tip = ""): WidgetNode =
-  let number = NumberField(id, ui, key, value, 1.0, minimum, maximum,
+  let number = NumberField(id, key, value, 1.0, minimum, maximum,
                            decimals = 0, width = 54'f32, stepper = false)
   if tip.len > 0:
     ui.tooltip(id, tip)
-  column([Label(ui, label, size = 13, muted = true, height = 22), number],
+  column([Label( label, size = 13, muted = true, height = 22), number],
          gap = 2'px)
 
 proc colorSquarePaint(artist: Artist2D; bounds: Rect; hue, sat, lum, alpha: float32;
@@ -138,12 +138,12 @@ proc hueStripPaint(artist: Artist2D; bounds: Rect; hue, alpha: float32;
                       vec2(bounds.x + bounds.w, markerY + 5'f32),
                       vec2(bounds.x + bounds.w - 6, markerY), ink)
 
-widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
+widget ColorPicker(key: string, value: var Color,
                    palette: var Palette, pickerWidth = 320'f32,
                    squareSize = 0'f32, squareHeight = 0'f32,
                    paletteColumns = 8, swatchSize = 22'f32,
                    showAlpha = true, showChroma = true,
-                   showNumbers = true) -> WidgetNode:
+                   showNumbers = true) -> WidgetNode {.category = "input", Region.}:
   ## edits value in place, emits ColorChanged. squareSize 0 = derived
   ## from pickerWidth (capped at 200); squareHeight is an old alias.
   ## showChroma deprecated/ignored — no chroma control any more.
@@ -155,7 +155,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   let huesId = widgetId(key)
   var hueDeg = derived.h.float64
   if derived.s <= achromaticSat:
-    hueDeg = ui.pickerHues.getOrDefault(huesId, hueDeg).float64
+    hueDeg = pickerHues.getOrDefault(huesId, hueDeg).float64
   var satPct = derived.s.float64 * 100
   var lumPct = derived.l.float64 * 100
   var alpha255 = value.a.float64 * 255
@@ -169,7 +169,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   let redBefore = redF
   let greenBefore = greenF
   let blueBefore = blueF
-  let theme = ui.theme
+  let theme = theme
 
   # narrow: Hue/Sat/Lum go underneath instead, so the square keeps its size
   let stripW = 24'f32
@@ -183,12 +183,12 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
                      clamp(sqSize - 126'f32, 30'f32, 56'f32)
                    else: sqSize
   let squareId = childId(key, "square")
-  let squareBounds = ui.gui.widgetBounds(squareId)
+  let squareBounds = widgetBounds(squareId)
   # pressIn even before first layout: registers the PressBox wake,
   # else the field stays dead until other input reruns it (see Slider)
-  ui.noteCursor(squareId, ckCrosshair)
-  let squarePress = ui.pressIn(squareId)
-  let squareHeld = if squarePress.isNone: ui.capturing(squareId) else: none(Vec2)
+  noteCursor(squareId, ckCrosshair)
+  let squarePress = pressIn(squareId)
+  let squareHeld = if squarePress.isNone: capturing(squareId) else: none(Vec2)
   if squareBounds.isSome and (squarePress.isSome or squareHeld.isSome):
     let sb = squareBounds.get
     template applyPoint(point: Vec2): untyped =
@@ -196,31 +196,31 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
         satPct = clamp01((point.x - sb.x) / sb.w).float64 * 100
         lumPct = (1 - clamp01((point.y - sb.y) / sb.h).float64) * 100
     if squarePress.isSome:
-      ui.pointerUsed = true
-      ui.capture(squareId, ckCrosshair)
+      pointerUsed = true
+      capture(squareId, ckCrosshair)
       applyPoint(squarePress.get)
     else:
       applyPoint(squareHeld.get)
-  ui.tooltip(squareId,
+  tooltip(squareId,
              "Saturation (across) by luminance (up). Drag to mix the color.")
 
   let stripId = childId(key, "hue-strip")
-  let stripBounds = ui.gui.widgetBounds(stripId)
-  ui.noteCursor(stripId, ckNsResize)
-  let stripPress = ui.pressIn(stripId)
-  let stripHeld = if stripPress.isNone: ui.capturing(stripId) else: none(Vec2)
+  let stripBounds = widgetBounds(stripId)
+  noteCursor(stripId, ckNsResize)
+  let stripPress = pressIn(stripId)
+  let stripHeld = if stripPress.isNone: capturing(stripId) else: none(Vec2)
   if stripBounds.isSome and (stripPress.isSome or stripHeld.isSome):
     let sb = stripBounds.get
     template applyStrip(point: Vec2): untyped =
       if sb.h > 0:
         hueDeg = (1 - clamp01((point.y - sb.y) / sb.h).float64) * 360
     if stripPress.isSome:
-      ui.pointerUsed = true
-      ui.capture(stripId, ckNsResize)
+      pointerUsed = true
+      capture(stripId, ckNsResize)
       applyStrip(stripPress.get)
     else:
       applyStrip(stripHeld.get)
-  ui.tooltip(stripId, "Hue. Drag the rainbow strip.")
+  tooltip(stripId, "Hue. Drag the rainbow strip.")
 
   var swatchPicked: Option[Color]
   var swatchAssign = -1
@@ -231,14 +231,14 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
     var rowCells: seq[WidgetNode]
     for i, ink in palette.colors:
       let swatchId = childId(key, "swatch-" & $i)
-      if ui.hovered(swatchId):
+      if hovered(swatchId):
         hoveredSwatch = i
       let snapped = quantize8(ink)
       # translucent current color still matches its opaque palette twin
       let selected = snapped.r == original.r and snapped.g == original.g and
         snapped.b == original.b and
         (snapped.a == original.a or snapped.a == 1'f32)
-      let cell = ui.gui.build:
+      let cell = currentUi().gui.build:
         box(swatchId, id = swatchId, width = px(swatchSize),
             height = px(swatchSize), shrink = 0):
           fill(theme.border, 3'f32)
@@ -250,12 +250,12 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
       rowCells.add cell
       let swatchTip = snapped
       let swatchName = pico8ColorName(snapped)
-      ui.tooltipBody(swatchId, proc(u: var WidgetUi): WidgetNode {.closure.} =
-        column([u.tooltipRows([("Hex", formatHex(swatchTip)),
+      tooltipBody(swatchId, proc(): WidgetNode {.closure.} =
+        column([tooltipRows(currentUi(), [("Hex", formatHex(swatchTip)),
                                ("Name", if swatchName.len > 0: swatchName else: "-")]),
-                Label(u, "Click to pick - Alt+click to store here",
+                Label("Click to pick - Alt+click to store here",
                       size = 13, height = 21, muted = true)], gap = 4'px))
-      if ui.clicked(swatchId):
+      if clicked(swatchId):
         if keyHeld(LAlt) or keyHeld(RAlt):
           swatchAssign = i
         else:
@@ -264,20 +264,20 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
         paletteRows.add row(rowCells, gap = 3'px)
         rowCells = @[]
   var addClicked, resetClicked = false
-  let addButton = Button(childId(key, "add"), ui, "Add color", height = 28'px):
+  let addButton = Button(childId(key, "add"), "Add color", height = 28'px):
     event Pressed:
       addClicked = true
-  ui.tooltip(childId(key, "add"), "Append the current color to the palette.")
-  let resetButton = Button(childId(key, "reset"), ui, "Reset", height = 28'px):
+  tooltip(childId(key, "add"), "Append the current color to the palette.")
+  let resetButton = Button(childId(key, "reset"), "Reset", height = 28'px):
     event Pressed:
       resetClicked = true
-  ui.tooltip(childId(key, "reset"),
+  tooltip(childId(key, "reset"),
              "Restore the built-in PICO-8 palette (16 colors).")
 
   var alphaRow: WidgetNode
   if showAlpha:
     let rgbNow = color(value.r, value.g, value.b, 1)
-    alphaRow = sliderNumberRow(ui, key & "/alpha", "Alpha",
+    alphaRow = sliderNumberRow(currentUi(),  key & "/alpha", "Alpha",
                                childId(key, "alpha-slider"),
                                childId(key, "alpha-num"), alpha255,
                                0.0, 255.0, 1.0,
@@ -289,26 +289,26 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   var hslFlatRow: WidgetNode
   if showNumbers:
     if stackedHsl:
-      hslStacked.add numberRow(ui, key & "/hue", "Hue",
+      hslStacked.add numberRow(currentUi(),  key & "/hue", "Hue",
                                childId(key, "hue-num"), hueDeg, 0.0, 360.0,
-                               numberFieldWidth(ui.font, "Hue", rightW),
+                               numberFieldWidth(currentUi().font, "Hue", rightW),
                                tip = "Hue in degrees (0-360).")
-      hslStacked.add numberRow(ui, key & "/sat", "Sat",
+      hslStacked.add numberRow(currentUi(),  key & "/sat", "Sat",
                                childId(key, "sat-num"), satPct, 0.0, 100.0,
-                               numberFieldWidth(ui.font, "Sat", rightW),
+                               numberFieldWidth(currentUi().font, "Sat", rightW),
                                tip = "Saturation percent: 0 is grey, 100 vivid.")
-      hslStacked.add numberRow(ui, key & "/lum", "Lum",
+      hslStacked.add numberRow(currentUi(),  key & "/lum", "Lum",
                                childId(key, "lum-num"), lumPct, 0.0, 100.0,
-                               numberFieldWidth(ui.font, "Lum", rightW),
+                               numberFieldWidth(currentUi().font, "Lum", rightW),
                                tip = "Luminance percent: 0 black, 100 white.")
     else:
       hslFlatRow = row([
-        numberCell(ui, key & "/hue", "Hue", childId(key, "hue-num"),
+        numberCell(currentUi(),  key & "/hue", "Hue", childId(key, "hue-num"),
                    hueDeg, 0.0, 360.0, tip = "Hue in degrees (0-360)."),
-        numberCell(ui, key & "/sat", "Sat", childId(key, "sat-num"),
+        numberCell(currentUi(),  key & "/sat", "Sat", childId(key, "sat-num"),
                    satPct, 0.0, 100.0,
                    tip = "Saturation percent: 0 is grey, 100 vivid."),
-        numberCell(ui, key & "/lum", "Lum", childId(key, "lum-num"),
+        numberCell(currentUi(),  key & "/lum", "Lum", childId(key, "lum-num"),
                    lumPct, 0.0, 100.0,
                    tip = "Luminance percent: 0 black, 100 white.")], gap = 10'px)
 
@@ -316,34 +316,34 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   var hexResult: tuple[ok: bool, value: Color, hasAlpha: bool] =
     (false, color(0, 0, 0, 0), false)
   if showNumbers:
-    let redField = NumberField(childId(key, "red"), ui, key & "/red", redF,
+    let redField = NumberField(childId(key, "red"), key & "/red", redF,
                                1.0, 0.0, 255.0, decimals = 0,
                                width = 54'f32, stepper = false)
-    let greenField = NumberField(childId(key, "green"), ui, key & "/green",
+    let greenField = NumberField(childId(key, "green"), key & "/green",
                                  greenF, 1.0, 0.0, 255.0, decimals = 0,
                                  width = 54'f32, stepper = false)
-    let blueField = NumberField(childId(key, "blue"), ui, key & "/blue", blueF,
+    let blueField = NumberField(childId(key, "blue"), key & "/blue", blueF,
                                 1.0, 0.0, 255.0, decimals = 0,
                                 width = 54'f32, stepper = false)
     let hexId = childId(key, "hex")
     let hexText = if value.a < 0.999'f32: formatHexAlpha(value) else: formatHex(value)
-    var hexStored = ui.numberValues.getOrDefault(hexId, hexText)
+    var hexStored = numberValues.getOrDefault(hexId, hexText)
     if not focused(hexId) or gainedFocus(hexId):
       hexStored = hexText
     let hexBefore = hexStored
-    let hexField = TextField(hexId, ui, hexStored, "#RRGGBB", width = 104'f32)
-    ui.tooltip(childId(key, "red"), "Red channel (0-255).")
-    ui.tooltip(childId(key, "green"), "Green channel (0-255).")
-    ui.tooltip(childId(key, "blue"), "Blue channel (0-255).")
-    ui.tooltip(hexId, "Hex color: #RRGGBB, plus AA alpha when translucent.")
-    ui.numberValues[hexId] = hexStored
+    let hexField = TextField(hexId, hexStored, "#RRGGBB", width = 104'f32)
+    tooltip(childId(key, "red"), "Red channel (0-255).")
+    tooltip(childId(key, "green"), "Green channel (0-255).")
+    tooltip(childId(key, "blue"), "Blue channel (0-255).")
+    tooltip(hexId, "Hex color: #RRGGBB, plus AA alpha when translucent.")
+    numberValues[hexId] = hexStored
     if hexStored != hexBefore:
       hexResult = parseHexColor(hexStored)
     rgbHexRow = row([
-      column([Label(ui, "R", size = 13, muted = true, height = 22), redField], gap = 2'px),
-      column([Label(ui, "G", size = 13, muted = true, height = 22), greenField], gap = 2'px),
-      column([Label(ui, "B", size = 13, muted = true, height = 22), blueField], gap = 2'px),
-      column([Label(ui, "Hex", size = 13, muted = true, height = 22), hexField], gap = 2'px)],
+      column([Label( "R", size = 13, muted = true, height = 22), redField], gap = 2'px),
+      column([Label( "G", size = 13, muted = true, height = 22), greenField], gap = 2'px),
+      column([Label( "B", size = 13, muted = true, height = 22), blueField], gap = 2'px),
+      column([Label( "Hex", size = 13, muted = true, height = 22), hexField], gap = 2'px)],
       gap = 10'px)
 
   var candidate = original
@@ -379,14 +379,14 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   let chromatic = finalHsl.s > achromaticSat and finalHsl.l > 0.001'f32 and
                   finalHsl.l < 0.999'f32
   if chromatic:
-    ui.pickerHues[huesId] = finalHsl.h
+    pickerHues[huesId] = finalHsl.h
   elif hueFromHslEdit:
     # hue on grey/black/white is noise — remember the dragged hue so
     # the strip doesn't snap back before saturation actually appears
     var h = hueDeg.float32 mod 360'f32
     if h < 0'f32:
       h += 360'f32
-    ui.pickerHues[huesId] = h
+    pickerHues[huesId] = h
 
   let shown = if hoveredSwatch >= 0 and hoveredSwatch < palette.colors.len:
                 quantize8(palette.colors[hoveredSwatch])
@@ -399,7 +399,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   if shownName.len > 0:
     statusText &= " - " & shownName
   let shownSnapshot = shown
-  let themeSnapshot = ui.theme
+  let themeSnapshot = theme
   let previewId = childId(key, "preview")
   let previewCommand = CustomDraw(
     signature: hash((int(shownSnapshot.r * 255), int(shownSnapshot.g * 255),
@@ -410,13 +410,13 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
       artist.fillRect(rect(bounds.x + 2, bounds.y + 2,
                            bounds.w - 4, bounds.h - 4), shownSnapshot)
       artist.strokeRect(bounds, themeSnapshot.border, 1))
-  let preview = ui.gui.build:
+  let preview = currentUi().gui.build:
     box(previewId, id = previewId, width = px(rightW),
         height = px(previewH), shrink = 0):
       previewCommand
 
   let paintHue = if chromatic: finalHsl.h
-                 else: ui.pickerHues.getOrDefault(huesId, finalHsl.h)
+                 else: pickerHues.getOrDefault(huesId, finalHsl.h)
   let paintSat = finalHsl.s
   let paintLum = finalHsl.l
   let paintAlpha = value.a
@@ -427,7 +427,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
     paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
       artist.colorSquarePaint(bounds, paintHue, paintSat, paintLum,
                               paintAlpha, themeSnapshot))
-  let square = ui.gui.build:
+  let square = currentUi().gui.build:
     box(squareId, id = squareId, width = px(sqSize),
         height = px(sqSize), shrink = 0):
       squareCommand
@@ -437,7 +437,7 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
       themeSnapshot.field.r, themeSnapshot.border.r)),
     paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
       artist.hueStripPaint(bounds, paintHue, paintAlpha, themeSnapshot))
-  let hueStrip = ui.gui.build:
+  let hueStrip = currentUi().gui.build:
     box(stripId, id = stripId, width = px(stripW),
         height = px(sqSize), shrink = 0):
       stripCommand
@@ -452,10 +452,10 @@ widget ColorPicker(ui: var WidgetUi, key: string, value: var Color,
   let paletteLabel = if palette.name.len > 0: palette.name else: "Custom colors"
   var items: seq[WidgetNode]
   items.add band1
-  items.add Label(ui, statusText, size = 13, muted = true, height = 22)
+  items.add Label( statusText, size = 13, muted = true, height = 22)
   if showNumbers and not stackedHsl:
     items.add hslFlatRow
-  items.add Label(ui, paletteLabel, size = 13, muted = true, height = 22)
+  items.add Label( paletteLabel, size = 13, muted = true, height = 22)
   for paletteRow in paletteRows:
     items.add paletteRow
   items.add row([addButton, resetButton], gap = 6'px)

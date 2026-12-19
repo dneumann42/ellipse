@@ -95,9 +95,9 @@ type
     state: WidgetInput
     reads: set[InterestKind]
 
-  IslandBody* = proc(ui: var WidgetUi): WidgetNode {.closure.}
+  IslandBody* = proc(): WidgetNode {.closure.}
 
-  TooltipBody* = proc(ui: var WidgetUi): WidgetNode {.closure.}
+  TooltipBody* = proc(): WidgetNode {.closure.}
     ## built only while shown — no hover/focus registered while hidden
 
   TooltipEntry* = object
@@ -147,7 +147,7 @@ type
     barDragX*, barDragY*: float32
     barDragArmed*: bool
 
-  WidgetUi* = object
+  WidgetUi* = ref object
     gui*: Gui
     externalOverlays*: ExternalOverlayState
     font*: WidgetFont
@@ -204,6 +204,65 @@ type
   ContextField = enum
     PopupField, DraggingField, SubMenuField, MenuCursorField, MenuItemsField,
     DialogsField, MenuBarField, DocksField
+
+proc newWidgetUi*(): WidgetUi =
+  new(result)
+
+## Ambient WidgetUi: one per thread, set by `ui.build` (or pushActiveUi
+## for hosts that drive frames manually). Widget calls and ambient
+## accessors resolve through it, so `ui` never threads through widget
+## signatures. Threadvar = per-thread isolation; nesting restores the
+## previous ref. The owning var must outlive the frame (beginWidgets
+## refreshes nothing here: the ref is the identity, never copied).
+var activeUi {.threadvar.}: WidgetUi
+
+proc currentUi*(): var WidgetUi =
+  if activeUi.isNil:
+    raise newException(ValueError, "no active WidgetUi: widgets must be " &
+      "called inside `ui.build:` (or pushActiveUi in a host frame)")
+  result = activeUi
+
+proc pushActiveUi*(ui: WidgetUi): WidgetUi =
+  ## returns previous ambient ui; pair with popActiveUi(prev)
+  result = activeUi
+  activeUi = ui
+
+proc popActiveUi*(prev: WidgetUi) =
+  activeUi = prev
+
+template build*(ui: var WidgetUi; body: untyped): untyped =
+  ## `ui.build:` = push ambient ui + gui.build for one root node.
+  block:
+    let prevUi = activeUi
+    activeUi = ui
+    try:
+      ui.gui.build(body)
+    finally:
+      activeUi = prevUi
+
+# ambient field accessors: `ui.theme` -> `theme`, `ui.visible` -> `visible`
+template theme*(): var WidgetTheme = currentUi().theme
+template visible*(): var bumpy.Rect = currentUi().visible
+template input*(): var TrackedInput = currentUi().input
+template edits*(): var Table[WidgetId, EditState] = currentUi().edits
+template numberValues*(): var Table[WidgetId, string] =
+  currentUi().numberValues
+template pickerHues*(): var Table[WidgetId, float32] = currentUi().pickerHues
+template columnDrags*(): var Table[WidgetId, Vec2] = currentUi().columnDrags
+template forcedState*(): var Option[WidgetState] = currentUi().forcedState
+template pointerUsed*(): var bool = currentUi().pointerUsed
+template tabClaimed*(): var bool = currentUi().tabClaimed
+template menuKeysDone*(): var bool = currentUi().menuKeysDone
+template messages*(): var seq[MessageRequest] = currentUi().messages
+template messageSerial*(): var int = currentUi().messageSerial
+template toasts*(): var seq[ToastNote] = currentUi().toasts
+template tips*(): var Table[WidgetId, TooltipEntry] = currentUi().tips
+template tipSeq*(): var int = currentUi().tipSeq
+template tipDelay*(): var Duration = currentUi().tipDelay
+template islands*(): var Table[WidgetId, IslandBody] = currentUi().islands
+template externalOverlays*(): var ExternalOverlayState =
+  currentUi().externalOverlays
+template rt*(): var Runtime = currentUi().gui.runtime
 
 proc pointer*(input: var TrackedInput): Vec2 =
   input.reads.incl PointerArea
@@ -486,8 +545,8 @@ proc runIslands(ui: var WidgetUi) =
     var content: WidgetNode
     var done = false
     try:
-      content = ui.gui.build:
-        body(ui)
+      content = ui.build:
+        body()
       done = true
     finally:
       ui.flushReads()
@@ -528,6 +587,7 @@ proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
   ui.routed = true
 
 proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: WidgetInput) =
+  activeUi = ui  ## ambient for the frame; ui.build save/restores around builds
   ui.gui.beginFrame(viewport)
   ui.gui.runtime.barPanel = ui.theme.panel
   ui.gui.runtime.barBorder = ui.theme.border
@@ -882,3 +942,129 @@ proc takeKey*(ui: var WidgetUi; kind: KeyEventKind): bool =
     if stroke.kind == kind:
       ui.input.state.keys.delete(i)
       return true
+
+# --- ambient forwards: ui.foo(args) -> foo(args) ------------------------
+# bodies of widgets (and author code inside ui.build) call these without
+# threading ui; each forwards to the ui-taking original above.
+
+proc textPaint*(label: string; size: float32; ink: chroma.Color;
+                area = insetArea(10, 0, 10, 0)): DrawCommand =
+  currentUi().textPaint(label, size, ink, area)
+
+proc textWidth*(text: string; size: float32): float32 =
+  currentUi().font.textWidth(text, size)
+
+proc pressIn*(id: WidgetId; area: bumpy.Rect): Option[Vec2] =
+  currentUi().pressIn(id, area)
+proc pressIn*(id: WidgetId): Option[Vec2] = currentUi().pressIn(id)
+proc clicked*(id: WidgetId): bool = currentUi().clicked(id)
+proc activated*(id: WidgetId): bool = currentUi().activated(id)
+proc hovered*(id: WidgetId): bool = currentUi().hovered(id)
+proc isFocused*(id: WidgetId): bool = currentUi().focused(id)
+proc visualState*(id: WidgetId; enabled = true): WidgetState =
+  currentUi().visualState(id, enabled)
+proc capture*(id: WidgetId; cursor = ckPointer) =
+  currentUi().capture(id, cursor)
+proc capturing*(id: WidgetId): Option[Vec2] = currentUi().capturing(id)
+proc takeKey*(kind: KeyEventKind): bool = currentUi().takeKey(kind)
+proc takeWheel*(id: WidgetId; area: bumpy.Rect): Vec2 =
+  currentUi().takeWheel(id, area)
+proc takeWheelOver*(id: WidgetId): Vec2 = currentUi().takeWheelOver(id)
+proc pressedAt*(): Option[Vec2] = currentUi().pressedAt()
+proc over*(id: WidgetId; point: Vec2): bool = currentUi().over(id, point)
+proc cursorSuppressed*(): bool = currentUi().cursorSuppressed()
+proc inLayer*(key: WidgetId; point: Vec2): bool =
+  currentUi().inLayer(key, point)
+proc overlayStatus*(key: WidgetId): OverlayStatus =
+  currentUi().overlayStatus(key)
+proc overlayStatus*(key: string): OverlayStatus =
+  currentUi().overlayStatus(key)
+proc overlayMonitorFor*(key: WidgetId;
+                        presentation: OverlayPresentation): OverlayMonitor =
+  currentUi().overlayMonitorFor(key, presentation)
+proc overlayMonitor*(key: WidgetId): OverlayMonitor =
+  currentUi().overlayMonitor(key)
+proc requestOverlayWindowAction*(key: WidgetId; action: string) =
+  currentUi().requestOverlayWindowAction(key, action)
+proc interactionOf*(id: WidgetId; enabled = true): InteractionState =
+  currentUi().interactionOf(id, enabled)
+proc activeForced*(): Option[WidgetState] = currentUi().activeForced()
+proc dragCursorHeld*(): Option[CursorKind] = currentUi().dragCursorHeld()
+proc noteCursor*(id: WidgetId; kind: CursorKind) =
+  currentUi().noteCursor(id, kind)
+proc flushReads*() = currentUi().flushReads()
+proc viewport*(): Rect = currentUi().viewport()
+proc controlFill*(id: WidgetId; selected: bool): chroma.Color =
+  currentUi().controlFill(id, selected)
+proc controlBorder*(id: WidgetId): chroma.Color =
+  currentUi().controlBorder(id)
+proc animStep*[T](a: var Animated[T]; target: T): T =
+  currentUi().animStep(a, target)
+proc animColor*(key: WidgetId; target: chroma.Color;
+                rate = 20'f32; parent = WidgetId()): chroma.Color =
+  currentUi().animColor(key, target, rate, parent)
+proc animFloat*(key: WidgetId; target: float32;
+                mode = amSpring; curve = EaseOutCubic;
+                duration = 0.25'f32; rate = 20'f32;
+                stiffness = 180'f32; damping = 16'f32;
+                epsilon = 0.01'f32; parent = WidgetId()): float32 =
+  currentUi().animFloat(key, target, mode, curve, duration, rate,
+                        stiffness, damping, epsilon, parent)
+proc animVec2*(key: WidgetId; target: Vec2;
+               mode = amDamp; rate = 20'f32; stiffness = 180'f32;
+               damping = 16'f32; parent = WidgetId()): Vec2 =
+  currentUi().animVec2(key, target, mode, rate, stiffness, damping, parent)
+proc animRect*(key: WidgetId; target: bumpy.Rect;
+               mode = amSpring; stiffness = 260'f32; damping = 32'f32;
+               rate = 20'f32; parent = WidgetId()): bumpy.Rect =
+  currentUi().animRect(key, target, mode, stiffness, damping, rate, parent)
+
+proc dialogs*(): var Table[WidgetId, DialogPlacement] =
+  currentUi().dialogs()
+proc docks*(): var Table[WidgetId, DockState] = currentUi().docks()
+proc dockChanged*() = currentUi().dockChanged()
+proc menuBar*(): var seq[WidgetId] = currentUi().menuBar()
+proc menuBarLast*(): seq[WidgetId] = currentUi().menuBarLast()
+
+template currentPopup*(): WidgetId = currentUi().popup()
+proc setCurrentPopup*(value: WidgetId) = currentUi().popup = value
+template currentDragging*(): WidgetId = currentUi().dragging()
+proc setCurrentDragging*(value: WidgetId) = currentUi().dragging = value
+template currentSubMenu*(): WidgetId = currentUi().subMenu()
+proc setCurrentSubMenu*(value: WidgetId) = currentUi().subMenu = value
+template currentMenuCursor*(): int = currentUi().menuCursor()
+proc setCurrentMenuCursor*(value: int) = currentUi().menuCursor = value
+template currentMenuItems*(): int = currentUi().menuItems()
+proc setCurrentMenuItems*(value: int) = currentUi().menuItems = value
+
+# gui forwards (ui.gui.X -> X)
+proc widgetBounds*(id: WidgetId): Option[Rect] =
+  currentUi().gui.widgetBounds(id)
+proc occluded*(id: WidgetId; x, y: float32): bool =
+  currentUi().gui.occluded(id, vec2(x, y))
+proc occluded*(id: WidgetId; point: Vec2): bool =
+  currentUi().gui.occluded(id, point)
+proc layerOf*(id: WidgetId): int = currentUi().gui.layerOf(id)
+proc topModalKey*(): WidgetId = currentUi().gui.topModalKey()
+proc invalidateAll*() = currentUi().gui.invalidateAll()
+proc paint*(id: WidgetId; command: sink DrawCommand) =
+  currentUi().gui.paint(id, command)
+proc paint*[Widget](widget: LayoutNode[Widget]; command: sink DrawCommand) =
+  currentUi().gui.paint(widget, command)
+proc paintAt*(at: int; id: WidgetId; command: sink DrawCommand) =
+  currentUi().gui.paintAt(at, id, command)
+proc floatLayer*(layer: sink LayerSpec[WidgetId]) =
+  currentUi().gui.floatLayer(layer)
+
+# ambient forward
+proc dialogFade*(key: WidgetId; closing: bool;
+                 duration = 0.14'f32; curve = EaseOutCubic): float32 =
+  currentUi().dialogFade(key, closing, duration, curve)
+
+# ambient forward
+proc noteFocusStop*(id: WidgetId) = currentUi().noteFocusStop(id)
+proc frameIndex*(): int = currentUi().gui.frameIndex
+proc frameTime*(): int64 = currentUi().gui.frameTime
+proc frameDelta*(): float32 = currentUi().gui.frameDelta
+proc setAnimationSpeed*(speed: float32) =
+  currentUi().gui.setAnimationSpeed(speed)

@@ -35,33 +35,33 @@ proc validation*(form: MemberForm): seq[string] =
   if person.role == 4 and person.hours > 30: result.add "Contractors are capped at 30 hours per week."
   if not form.agreed: result.add "Confirm the member's details."
 
-widget MemberFields(ui: var WidgetUi, form: var MemberForm) -> WidgetNode:
+widget MemberFields(form: var MemberForm) -> WidgetNode {.Region.}:
   var groups = @[
-    Label(ui, "Everything below is a draft until you press Add member.", size = 14, muted = true),
-    row([Labeled(ui, "Full name", TextField(widgetId("form/name"), ui, form.draft.name, "Grace Hopper")),
-         Labeled(ui, "Email", TextField(widgetId("form/email"), ui, form.draft.email, "grace@example.com"))],
+    Label( "Everything below is a draft until you press Add member.", size = 14, muted = true),
+    row([Labeled( "Full name", TextField(widgetId("form/name"), form.draft.name, "Grace Hopper")),
+         Labeled( "Email", TextField(widgetId("form/email"), form.draft.email, "grace@example.com"))],
         gap = 12'px, align = AlignStart),
-    row([Labeled(ui, "Role", ComboBox(widgetId("form/role"), ui, "form/role",
+    row([Labeled( "Role", ComboBox(widgetId("form/role"), "form/role",
                                       roleNames, form.draft.role)),
-         Labeled(ui, "Team", ComboBox(widgetId("form/team"), ui, "form/team",
+         Labeled( "Team", ComboBox(widgetId("form/team"), "form/team",
                                       teamNames, form.draft.team, "Choose a team"))],
         gap = 12'px, align = AlignStart),
-    Labeled(ui, "Access areas", MultiSelect(widgetId("form/access"), ui, "form/access",
+    Labeled( "Access areas", MultiSelect(widgetId("form/access"), "form/access",
                                             accessNames, form.draft.access)),
-    row([Labeled(ui, "Hours / week", IntNumberField(ui, "form/hours", form.draft.hours, 1, 1, 60)),
-         Labeled(ui, "Hourly rate", NumberField(widgetId("form/rate"), ui, "form/rate",
+    row([Labeled( "Hours / week", IntNumberField(  "form/hours", form.draft.hours, 1, 1, 60)),
+         Labeled( "Hourly rate", NumberField(widgetId("form/rate"), "form/rate",
                                                 form.draft.rate, 5.0, 0.0, 500.0)),
-         Label(ui, &"Weekly cost: ${form.draft.rate * float(form.draft.hours):.2f}", size = 14)],
+         Label( &"Weekly cost: ${form.draft.rate * float(form.draft.hours):.2f}", size = 14)],
         gap = 12'px, align = AlignCenter),
-    row([Switch(widgetId("form/admin"), ui, "Administrator", form.draft.admin),
-         Switch(widgetId("form/remote"), ui, "Remote", form.draft.remote)], gap = 16'px),
-    Labeled(ui, "Bio", MultilineField(widgetId("form/bio"), ui, form.draft.bio, "A few lines for the team page...")),
-    Checkbox(widgetId("form/welcome"), ui, "Send a welcome email", form.draft.welcome),
-    Checkbox(widgetId("form/agree"), ui, "I've checked this person's details with them", form.agreed)]
+    row([Switch(widgetId("form/admin"), "Administrator", form.draft.admin),
+         Switch(widgetId("form/remote"), "Remote", form.draft.remote)], gap = 16'px),
+    Labeled( "Bio", MultilineField(widgetId("form/bio"), form.draft.bio, "A few lines for the team page...")),
+    Checkbox(widgetId("form/welcome"), "Send a welcome email", form.draft.welcome),
+    Checkbox(widgetId("form/agree"), "I've checked this person's details with them", form.agreed)]
   if form.tried:
     for message in form.validation():
-      let node = ui.gui.build:
+      let node = currentUi().gui.build:
         box(WidgetId(), height = 22'px):
-          ui.textPaint(message, 14, ui.theme.danger)
+          textPaint(message, 14, theme.danger)
       groups.add node
   column(groups, gap = 5'px)

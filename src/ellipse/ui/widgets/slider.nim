@@ -94,13 +94,13 @@ proc sliderPaint(artist: Artist2D; bounds: Rect; theme: WidgetTheme;
   artist.strokeRoundedRect(thumb, 4,
     if focused or dragging: theme.accent else: theme.border, 1)
 
-widget Slider(ui: var WidgetUi, key: string, value: var float,
+widget Slider(key: string, value: var float,
               minimum = 0.0, maximum = 1.0, step = 0.0,
               width = Length(), enabled = true,
-              stops = newSeq[Color]()) -> WidgetNode {.Focusable.}:
+              stops = newSeq[Color]()) -> WidgetNode {.category = "input", Focusable, Region.}:
   ## step 0 = continuous, keys move 1% of range. `stops` = gradient track
   emits SliderChanged
-  let enabled = enabled and ui.visualState(id, enabled) != wsDisabled
+  let enabled = enabled and visualState(id, enabled) != wsDisabled
   let original = value
   if classify(value) in {fcNan, fcInf, fcNegInf}:
     value = minimum
@@ -112,24 +112,24 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
       snapped = clamp(minimum + round((snapped - minimum) / step) * step,
                       minimum, maximum)
     snapped
-  let bounds = ui.gui.widgetBounds(id)
+  let bounds = widgetBounds(id)
   if enabled and range > 0:
     # pressIn/capturing even before first layout: registers the
     # PressBox wake, else dead until other input happens to rerun it
     let track = if bounds.isSome: sliderTrack(bounds.get) else: Rect()
     proc fractionAt(point: Vec2): float =
       clamp((point.x.float64 - track.x.float64) / track.w.float64, 0.0, 1.0)
-    let press = ui.pressIn(id)
+    let press = pressIn(id)
     if press.isSome and bounds.isSome:
-      ui.pointerUsed = true
-      ui.capture(id, ckEwResize)
+      pointerUsed = true
+      capture(id, ckEwResize)
       value = quantize(minimum + fractionAt(press.get) * range)
     else:
-      let held = ui.capturing(id)
+      let held = capturing(id)
       if held.isSome and bounds.isSome and track.w > 0:
         value = quantize(minimum + fractionAt(held.get) * range)
     if focused(id):
-      for stroke in ui.input.keys:
+      for stroke in input.keys:
         let unit = keyUnit * (if stroke.shift: 10.0 else: 1.0)
         case stroke.kind
         of Left, Down: value = quantize(value - unit)
@@ -139,7 +139,7 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
         of Home: value = minimum
         of End: value = maximum
         else: discard
-    let wheel = ui.takeWheelOver(id)
+    let wheel = takeWheelOver(id)
     if wheel.y != 0:
       let unit = keyUnit * (if keyHeld(LShift) or keyHeld(RShift): 10.0 else: 1.0)
       value = quantize(value + (if wheel.y > 0: unit else: -unit))
@@ -151,17 +151,17 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
   # after interaction so the thumb moves on the click frame itself,
   # not a frame later (a stationary hold reruns nothing until release).
   let clampedValue = clamp(value, minimum, maximum)
-  if enabled and not ui.cursorSuppressed(): ui.noteCursor(id, ckEwResize)
+  if enabled and not cursorSuppressed(): noteCursor(id, ckEwResize)
   let fraction = (if range > 0: float32((clampedValue - minimum) / range) else: 0'f32)
   let stopsSnapshot = stops
   var stopsHash = hash(stops.len)
   for stop in stopsSnapshot:
     stopsHash = stopsHash !& hash((stop.r, stop.g, stop.b, stop.a))
   let isFocused = focused(id)
-  let isHovered = ui.hovered(id)
-  let isDragging = enabled and ui.visualState(id, enabled) == wsDepressed
+  let isHovered = hovered(id)
+  let isDragging = enabled and visualState(id, enabled) == wsDepressed
   let paintStops = stopsSnapshot
-  let themeSnapshot = ui.theme
+  let themeSnapshot = theme
   let signature = hash((int(fraction * 1000), stopsHash, enabled, isFocused,
     isHovered, isDragging,
     themeSnapshot.field.r, themeSnapshot.field.g, themeSnapshot.field.b,
@@ -173,8 +173,7 @@ widget Slider(ui: var WidgetUi, key: string, value: var float,
       artist.sliderPaint(bounds, themeSnapshot, fraction, paintStops, enabled,
                          isFocused, isHovered, isDragging))
   let boxWidth = if width.isSet: width else: px(180)
-  ui.gui.build:
-    box(id, id = id, width = boxWidth, height = px(sliderHeight), shrink = 0):
-      command
-      if isFocused:
-        outline(ui.theme.accent)
+  box(id, id = id, width = boxWidth, height = px(sliderHeight), shrink = 0):
+    command
+    if isFocused:
+      outline(theme.accent)

@@ -91,7 +91,7 @@ proc buildOutputScreen(ui: var WidgetUi; title, subtitle, output: string;
     getMonoTime().ticks - copiedAtTicks < 2_000_000_000
   let command = errorOutputCommand(ui, output, lines)
   let contentId = widgetId("hotload/output-body")
-  let scroller = scrollArea(ui, "hotload/output", errorScroll,
+  let scroller = scrollArea("hotload/output", errorScroll,
     max(200'f32, view.w - 64), max(160'f32, view.h - 300)):
     box(contentId, width = px(max(200'f32, view.w - 64)),
         height = px(bodyH), id = contentId)
@@ -99,19 +99,19 @@ proc buildOutputScreen(ui: var WidgetUi; title, subtitle, output: string;
   ui.gui.paint(contentId, command)
   let footer: WidgetNode =
     if showCopy:
-      ui.gui.build:
+      ui.build:
         row([
-          Button(widgetId("hotload/copy"), ui, if copied: "Copied \u2713" else: "Copy output"),
-          Label(ui, "last build " & supervisor.lastBuildAt, size = 13, muted = true, height = 20)
+          Button(widgetId("hotload/copy"), if copied: "Copied \u2713" else: "Copy output"),
+          Label( "last build " & supervisor.lastBuildAt, size = 13, muted = true, height = 20)
         ], gap = 12'px)
     else:
-      ui.gui.build:
-        Label(ui, "Streaming compiler output live \u2014 the app appears when the build succeeds.",
+      ui.build:
+        Label( "Streaming compiler output live \u2014 the app appears when the build succeeds.",
           size = 13, muted = true, height = 20)
-  result = ui.gui.build:
+  result = ui.build:
     column([
-      Label(ui, title, size = 26, height = 36),
-      Label(ui, subtitle, size = 14, muted = true, height = 22),
+      Label( title, size = 26, height = 36),
+      Label( subtitle, size = 14, muted = true, height = 22),
       scroller,
       footer
     ], gap = 14'px, padding = 28'px, align = AlignStart)
@@ -156,7 +156,7 @@ proc notificationsCommand(ui: var WidgetUi): DrawCommand =
 
 proc initialScreen(ui: var WidgetUi): WidgetNode =
   let command = notificationsCommand(ui)
-  result = ui.gui.build:
+  result = ui.build:
     box(widgetId("hotload/initial"), width = containerFraction(1.0'f32),
         height = containerFraction(1.0'f32), id = widgetId("hotload/initial")):
       fill(ui.theme.background)
@@ -225,11 +225,11 @@ plugin DumbClient:
   proc draw*(ui: var WidgetUi, root: var WidgetNode, artist: Artist2D) =
     if clientMode == cmHotload:
       if supervisor == nil: return
-      root = ui.gui.build:
+      root = ui.build:
         hotloadBody(ui, artist)
     else:
       if dumbSession == nil: return
-      root = ui.gui.build:
+      root = ui.build:
         DumbClient(ui, "remote", dumbSocketPath, artist = artist)
 
 when isMainModule:

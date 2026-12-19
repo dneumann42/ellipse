@@ -12,23 +12,23 @@ type CounterState = object
 proc initCounterState(): CounterState =
   CounterState(count: watched(0))
 
-widget CounterView(ui: var WidgetUi, state: var CounterState) -> WidgetNode:
+widget CounterView(state: var CounterState) -> WidgetNode {.Region.}:
   watches state.count
   var minus = false
   var plus = false
-  let decrement = Button(widgetId("counter/minus"), ui, "-", width = 44'px):
+  let decrement = Button(widgetId("counter/minus"), "-", width = 44'px):
     event Pressed:
       minus = true
-  let increment = Button(widgetId("counter/plus"), ui, "+", width = 44'px):
+  let increment = Button(widgetId("counter/plus"), "+", width = 44'px):
     event Pressed:
       plus = true
   if minus:
     state.count := state.count.value - 1
   if plus:
     state.count := state.count.value + 1
-  ui.gui.build:
+  currentUi().gui.build:
     row(gap = 10'px, align = AlignCenter):
-      Label(ui, $state.count.value, size = 40'f32, height = 54'f32)
+      Label( $state.count.value, size = 40'f32, height = 54'f32)
       decrement
       increment
 
@@ -39,10 +39,10 @@ plugin App:
     discard app.setWindowTitle("__NAME__")
 
   proc draw(ui: var WidgetUi, root: var WidgetNode, counter: var CounterState) =
-    root = ui.gui.build:
+    root = currentUi().gui.build:
       column(gap = 12'px, padding = 20'px):
-        Label(ui, "__NAME__", size = 26, height = 40)
-        CounterView(ui, counter)
+        Label( "__NAME__", size = 26, height = 40)
+        CounterView( counter)
 
 when isMainModule:
   startApplication(ApplicationConfig(applicationId: "__NAME__",
@@ -53,11 +53,11 @@ when isMainModule:
 import ellipse/streaming/serverPlugin
 import ellipse/ui/widgets
 
-widget BlankView(ui: var WidgetUi) -> WidgetNode:
-  ui.gui.build:
+widget BlankView() -> WidgetNode {.Region.}:
+  currentUi().gui.build:
     column(gap = 12'px, padding = 20'px):
-      Label(ui, "__NAME__", size = 26, height = 40)
-      Label(ui, "A blank ellipse application. Build something beautiful.",
+      Label( "__NAME__", size = 26, height = 40)
+      Label( "A blank ellipse application. Build something beautiful.",
             size = 16, muted = true)
 
 plugin App:
@@ -65,8 +65,8 @@ plugin App:
     discard app.setWindowTitle("__NAME__")
 
   proc draw(ui: var WidgetUi, root: var WidgetNode) =
-    root = ui.gui.build:
-      BlankView(ui)
+    root = currentUi().gui.build:
+      BlankView()
 
 when isMainModule:
   startApplication(ApplicationConfig(applicationId: "__NAME__",

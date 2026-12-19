@@ -1,6 +1,6 @@
 import ./[context, tabStrip]
 
-widget TabbedView(ui: var WidgetUi, key: string, tabs: openArray[string],
-                  selected: var int, page: WidgetNode) -> WidgetNode:
-  let strip = TabStrip(ui, key, tabs, selected)
+widget TabbedView(key: string, tabs: openArray[string],
+                  selected: var int, page: WidgetNode) -> WidgetNode {.category = "navigation", Region.}:
+  let strip = TabStrip( key, tabs, selected)
   column([strip, page], gap = 10'px)

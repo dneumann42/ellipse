@@ -36,6 +36,7 @@ type
     canvasScale*: float32
     savedLayout: ptr LayoutState
     savedEvents: ptr EventState
+    savedUi: WidgetUi
     layoutActive: bool
 
 proc refreshWindowSize(h: OwlHost) =
@@ -54,7 +55,7 @@ proc viewportRect(h: OwlHost): bumpy.Rect =
 proc newOwlHost*(appId, title: string; width, height: float32;
                     layer = LayerConfig();
                     primaryFont = ""; iconFont = ""; boldFont = ""): OwlHost =
-  result = OwlHost(viewportW: width, viewportH: height)
+  result = OwlHost(viewportW: width, viewportH: height, ui: newWidgetUi())
   result.app = createApplication(ApplicationConfig(
     applicationId: appId, title: title, size: vec2(width, height),
     layer: layer))
@@ -82,7 +83,8 @@ proc newOwlHost*(appId, title: string; width, height: float32;
   result.refreshWindowSize()
 
 proc newOwlHostHeadless*(width, height: float32): OwlHost =
-  result = OwlHost(headless: true, viewportW: width, viewportH: height)
+  result = OwlHost(headless: true, viewportW: width, viewportH: height,
+                  ui: newWidgetUi())
   result.ui.theme = darkWidgets()
   result.ui.tipDelay = defaultTipDelay
 
@@ -163,11 +165,13 @@ proc activateBuild(h: OwlHost) =
   let prev = activateLayout(h.ui.gui.runtime.layout)
   h.savedLayout = prev.layout
   h.savedEvents = prev.events
+  h.savedUi = pushActiveUi(h.ui)
   h.layoutActive = true
 
 proc deactivateBuild(h: OwlHost) =
   if h.layoutActive:
     deactivateLayout((layout: h.savedLayout, events: h.savedEvents))
+    popActiveUi(h.savedUi)
     h.layoutActive = false
 
 proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
@@ -272,8 +276,8 @@ proc presentFrame*(h: OwlHost; root: WidgetNode) =
     return
   let artist = h.app.artist2D
   if h.ui.messages.len > 0 or h.ui.toasts.len > 0 or h.ui.hasTooltips():
-    discard h.ui.gui.build:
-      PopupLayer(h.ui)
+    discard h.ui.build:
+      PopupLayer()
   h.ensureCanvas()
   artist.beginFrame()
   let bg = h.ui.theme.background

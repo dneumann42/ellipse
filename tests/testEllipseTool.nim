@@ -44,8 +44,8 @@ type Harness = object
 proc frame(h: var Harness; input: WidgetInput) =
   h.ui.gui.runtime.flashes.setLen(0)
   h.ui.beginWidgets(view, view, input)
-  let tree = h.ui.gui.build:
-    ToolApp(h.ui, h.tool, h.data)
+  let tree = h.ui.build:
+    ToolApp( h.tool, h.data)
   h.ui.gui.resolveOnly(tree)
 
 proc idle(h: var Harness) =
@@ -73,7 +73,7 @@ proc settle(h: var Harness) =
 proc startHarness(): Harness =
   result.tool = initTool()
   result.data = newManager()
-  result.ui = WidgetUi()
+  result.ui = newWidgetUi()
   result.ui.gui.debug = true
   result.pointer = vec2(-1, -1)
 

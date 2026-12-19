@@ -4,8 +4,8 @@ import ellipse/ui/widgets
 
 plugin HotloadFixture:
   proc draw(ui: var WidgetUi, root: var WidgetNode) =
-    root = ui.gui.build:
-      Label(ui, "hotload fixture v1", size = 24, height = 34)
+    root = currentUi().gui.build:
+      Label( "hotload fixture v1", size = 24, height = 34)
 
 when isMainModule:
   startApplication(ApplicationConfig(

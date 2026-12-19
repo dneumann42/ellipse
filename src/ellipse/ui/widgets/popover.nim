@@ -72,3 +72,20 @@ proc pressedOutside*(ui: var WidgetUi; layerKey: WidgetId;
     let bounds = ui.gui.widgetBounds(anchor)
     if bounds.isSome and bounds.get.contains(press.get): return false
   true
+
+# ambient forwards
+proc panelPaint*(panelId: WidgetId; radius = 10'f32; alpha = 1'f32) =
+  currentUi().panelPaint(panelId, radius, alpha)
+
+proc popover*(key, anchor: WidgetId; content: WidgetNode;
+              point = AttachTopLeft; anchorPoint = AttachBottomLeft;
+              offsetX = 0'f32; offsetY = 6'f32; z = PopoverZ;
+              padding = 6'f32; radius = 10'f32; passThrough = false;
+              presentation = OverlayPresentation(); title = "") =
+  currentUi().popover(key, anchor, content, point, anchorPoint, offsetX,
+                      offsetY, z, padding, radius, passThrough,
+                      presentation, title)
+
+proc pressedOutside*(layerKey: WidgetId;
+                     anchors: varargs[WidgetId]): bool =
+  currentUi().pressedOutside(layerKey, anchors)

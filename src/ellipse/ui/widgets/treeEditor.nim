@@ -3841,39 +3841,39 @@ proc captureColor(theme: WidgetTheme; capture: string): Color =
   of "@comment": pick(syn.comment, theme.muted)
   else: theme.text
 
-widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
+widget TreeEditor(state: var TreeEditorState,
                             width = 640'f32, height = 0'f32, minRows = 6,
-                            grow = 0'f32) -> WidgetNode {.Focusable.}:
+                            grow = 0'f32) -> WidgetNode {.category = "editors", Focusable, Region.}:
   emits CursorMoved
   emits TreeChanged
   emits EditRejected
   let s = state
   s.ensureCache()
-  ui.noteCursor(id, ckText)
+  noteCursor(id, ckText)
   let isFocused = focused(id)
   var changed = false
   var rejected = ""
   let beforeKey = indicesKey(s.caretIdx) & "|" & $s.caretInNode &
     "|" & (indicesKey(s.selIdx) & "|" & $s.selActive)
   if isFocused:
-    let r = ui.processKeys(s)
+    let r = processKeys(currentUi(), s)
     changed = r.changed
     rejected = r.rejected
-    if ui.handleClick(s, id): s.endHistoryGroup()
-    if ui.handleDrag(s, id): s.endHistoryGroup()
-    if s.mouseAnchor and not ui.input.held:
+    if handleClick(currentUi(), s, id): s.endHistoryGroup()
+    if handleDrag(currentUi(), s, id): s.endHistoryGroup()
+    if s.mouseAnchor and not input.held:
       s.mouseAnchor = false
   else:
     s.endHistoryGroup()
     s.closeCompletion()
-  ui.tabClaimed = isFocused and s.complActive
+  tabClaimed = isFocused and s.complActive
   let moved = indicesKey(s.caretIdx) & "|" & $s.caretInNode &
     "|" & (indicesKey(s.selIdx) & "|" & $s.selActive) != beforeKey
-  let area = ui.gui.widgetBounds(id)
+  let area = widgetBounds(id)
   var shownRows = max(1, minRows)
   if area.isSome:
     shownRows = max(1, int((area.get.h - 12'f32) / treeLineHeight))
-  let wheel = ui.takeWheelOver(id)
+  let wheel = takeWheelOver(id)
   if wheel.y != 0:
     s.scrollLine = clamp(s.scrollLine - int(round(wheel.y * 2)), 0,
       max(0, s.lines.len - shownRows))
@@ -3884,8 +3884,8 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
       path: pathStringFor(s.cursor.rootNode, s.pillIndices()))
   if rejected.len > 0: emit EditRejected(id: id, message: rejected)
 
-  let theme = ui.theme
-  let font = ui.font
+  let theme = theme
+  let font = currentUi().font
   let snapRunes = s.lineRunes
   let snapRuns = s.runsByLine
   let snapScroll = s.scrollLine
@@ -3912,7 +3912,7 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
     if s.pending: (s.pendingLine, s.pendingCaretCol())
     elif s.selActive: (-1, -1)
     else: s.caretRenderedPos()
-  let frameNow = ui.gui.frameIndex
+  let frameNow = frameIndex()
   let flashing = isFocused and frameNow - s.rejectFrame >= 0 and
     frameNow - s.rejectFrame <= 24
   # pill rects morph old->new by line order; caret damps/grows in.
@@ -3963,7 +3963,7 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
       s.pillFromRects = s.pillCurRects
       s.pillMorph.snapValue(0'f32)
     s.pillToRects = pillTargetRects
-  let morphT = ui.animStep(s.pillMorph, 1'f32)
+  let morphT = animStep(s.pillMorph, 1'f32)
   let snapMorphRects = morphPillRects(s.pillFromRects, s.pillToRects, morphT)
   s.pillCurRects = snapMorphRects
   var morphHash = 0
@@ -3989,8 +3989,8 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
       s.caretGrowAnim = initAnimated(0'f32, amSpring, stiffness = 320,
         damping = 36)
       s.caretAnimInit = true
-    snapCaretPos = ui.animStep(s.caretPosAnim, caretTargetPos)
-    snapCaretGrow = ui.animStep(s.caretGrowAnim, 1'f32)
+    snapCaretPos = animStep(s.caretPosAnim, caretTargetPos)
+    snapCaretGrow = animStep(s.caretGrowAnim, 1'f32)
   else:
     s.caretAnimInit = false
     s.caretPosAnim.snapTo(caretTargetPos)
@@ -4117,10 +4117,10 @@ widget TreeEditor(ui: var WidgetUi, state: var TreeEditorState,
     max(36'f32, treeLineHeight * minRows.float32 + 12)
   else:
     max(36'f32, treeLineHeight * clamp(s.lines.len, minRows, 40).float32 + 12)
-  let node = ui.gui.build:
+  let node = currentUi().gui.build:
     box(id, id = id, width = px(width), height = px(boxHeight)):
       fill(theme.field)
-      outline(ui.controlBorder(id))
+      outline(controlBorder(id))
       command
   if grow > 0:
     node.withSizing(grow = grow, limits = SizeLimits(min: 34'px))

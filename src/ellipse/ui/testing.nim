@@ -12,7 +12,7 @@ import ./widgets/context
 export context, options
 
 type
-  SimDraw* = proc (ui: var WidgetUi): WidgetNode {.closure.}
+  SimDraw* = proc(): WidgetNode {.closure.}
 
   UiSim* = ref object
     ui*: WidgetUi
@@ -27,6 +27,7 @@ proc newUiSim*(draw: SimDraw; viewport = rect(0, 0, 1280, 720)): UiSim =
   ## debug on, so lastRan names what ran
   result = UiSim(viewport: viewport, visible: viewport, draw: draw,
     pointer: vec2(-1, -1))
+  result.ui = newWidgetUi()
   result.ui.gui.debug = true
 
 proc collectRan(s: UiSim): HashSet[string] =
@@ -38,8 +39,8 @@ proc collectRan(s: UiSim): HashSet[string] =
 proc frame*(s: UiSim; input: WidgetInput): HashSet[string] =
   s.ui.gui.runtime.flashes.setLen(0)
   s.ui.beginWidgets(s.viewport, s.visible, input)
-  let tree = s.ui.gui.build:
-    s.draw(s.ui)
+  let tree = s.ui.build:
+    s.draw()
   s.ui.gui.resolveOnly(tree)
   result = s.collectRan()
   s.lastRan = result

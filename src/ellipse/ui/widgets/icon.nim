@@ -1,27 +1,26 @@
 import std/hashes
 import ./context
 
-widget Icon(ui: var WidgetUi, glyph: IconGlyph, size = 20'f32,
-            muted = false) -> WidgetNode:
+widget Icon(glyph: IconGlyph, size = 20'f32,
+            muted = false) -> WidgetNode {.category = "display", Region.}:
   ## inside a text label? use iconText(glyph) instead
-  let ink = if muted: ui.theme.muted else: ui.theme.text
-  let font = ui.font
+  let ink = if muted: theme.muted else: theme.text
+  let font = currentUi().font
   let command = CustomDraw(
     signature: hash((Rune(glyph), ink.r, ink.g, ink.b, ink.a)),
     paint: proc(artist: Artist2D; bounds: bumpy.Rect; options: DrawOptions) =
       font.drawIcon(artist, glyph, bounds, ink))
-  ui.gui.build:
-    box(WidgetId(), width = px(size), height = px(size), shrink = 0):
-      command
+  box(WidgetId(), width = px(size), height = px(size), shrink = 0):
+    command
 
-widget IconButton(ui: var WidgetUi, glyph: IconGlyph, selected = false,
+widget IconButton(glyph: IconGlyph, selected = false,
                   enabled = true, width = px(36), height = px(32),
-                  padding = 6'f32) -> WidgetNode {.Focusable, Interactive.}:
+                  padding = 6'f32) -> WidgetNode {.category = "controls", Focusable, Interactive, Region.}:
   ## needs .tip(...) for an accessible name
-  let bg = ui.controlFill(id, selected)
-  let ink = if interaction.disabled: ui.theme.muted
-            elif selected: ui.theme.onAccent else: ui.theme.text
-  let font = ui.font
+  let bg = controlFill(id, selected)
+  let ink = if interaction.disabled: theme.muted
+            elif selected: theme.onAccent else: theme.text
+  let font = currentUi().font
   let command = CustomDraw(
     signature: hash((Rune(glyph), ink.r, ink.g, ink.b, ink.a, selected,
       enabled, padding)),
@@ -30,8 +29,7 @@ widget IconButton(ui: var WidgetUi, glyph: IconGlyph, selected = false,
         max(bounds.w - 2 * padding, 0'f32),
         max(bounds.h - 2 * padding, 0'f32))
       font.drawIcon(artist, glyph, inner, ink))
-  ui.gui.build:
-    box(id, id = id, width = width, height = height, shrink = 0):
-      fill(bg)
-      outline(ui.controlBorder(id))
-      command
+  box(id, id = id, width = width, height = height, shrink = 0):
+    fill(bg)
+    outline(controlBorder(id))
+    command

@@ -38,6 +38,8 @@ type
     lastViewportW*, lastViewportH*, lastViewportScale*: float32
     viewportSent*: bool
     frameCounter: uint32
+    editorState*: EditorStateMsg
+    editorStateWatched*: Watched[uint32]
     watchCb: FdCallback
     wakeProc*: proc() {.closure.}
 
@@ -99,6 +101,9 @@ proc sendFocus*(s: RemoteSession; msg: FocusMsg) =
 
 proc sendQuit*(s: RemoteSession; reason = "") =
   s.queueMessage(encodeMessage(mkQuit, 0, encodeText(reason)))
+
+proc sendEditorCmd*(s: RemoteSession; msg: EditorCmdMsg) =
+  s.queueMessage(encodeMessage(mkEditorCmd, 0, encodeEditorCmd(msg)))
 
 proc sendAckFor(s: RemoteSession; seq: uint32) =
   s.queueMessage(encodeMessage(mkAck, seq, []))
@@ -192,6 +197,10 @@ proc handleServerMessage(s: RemoteSession; msg: WireMessage) =
     s.serverTitle = hello.title
   of mkBye:
     s.closed = true
+  of mkEditorState:
+    s.editorState = decodeEditorState(msg.payload)
+    s.editorStateWatched := s.editorStateWatched.value + 1
+    if s.wakeProc != nil: s.wakeProc()
   else:
     discard
 
@@ -274,7 +283,8 @@ proc tryReconnect*(s: RemoteSession): bool =
 
 proc newRemoteSession*(path: string): RemoteSession =
   result = RemoteSession(
-    path: path, fd: -1, frameWatched: watched(0'u32), connected: false)
+    path: path, fd: -1, frameWatched: watched(0'u32),
+    editorStateWatched: watched(0'u32), connected: false)
   let session = result
   result.watchCb = proc() =
     if session != nil:

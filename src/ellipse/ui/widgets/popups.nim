@@ -61,9 +61,9 @@ proc messageDialog(ui: var WidgetUi; index: int) =
   var req = ui.messages[index]
   let key = "ellipse/message/" & $req.serial
   let fieldId = childId(key, "field")
-  var body = @[Label(ui, req.message)]
+  var body = @[Label( req.message)]
   if req.detail.len > 0:
-    body.add Label(ui, req.detail, size = 14, muted = true)
+    body.add Label( req.detail, size = 14, muted = true)
   let enter = ui.externalOverlays.keyboardSurface ==
     (if req.presentation.external: widgetId(key) else: WidgetId()) and ui.input.hasKey(Enter)
   if req.input:
@@ -72,11 +72,11 @@ proc messageDialog(ui: var WidgetUi; index: int) =
         if enter:
           req.answered = true
           req.answer = req.default
-      body.add TextField(fieldId, ui, req.text, req.placeholder, width = 400)
+      body.add TextField(fieldId, req.text, req.placeholder, width = 400)
   var footer: seq[WidgetNode]
   for i, caption in req.buttons:
     let choice = i
-    let button = Button(childId(key, $i), ui, caption, selected = i == req.default):
+    let button = Button(childId(key, $i), caption, selected = i == req.default):
       event Pressed:
         req.answered = true
         req.answer = choice
@@ -90,7 +90,7 @@ proc messageDialog(ui: var WidgetUi; index: int) =
     event DialogDismissed:
       req.answered = true
       req.answer = req.cancelIndex
-    discard Modal(ui, key, req.title, body, footer, width = 460, presentation = req.presentation)
+    discard Modal( key, req.title, body, footer, width = 460, presentation = req.presentation)
   ui.messages[index] = req
 
 proc toastLayer(ui: var WidgetUi) =
@@ -115,7 +115,7 @@ proc toastLayer(ui: var WidgetUi) =
       alpha = min(applyCurve(EaseOutCubic, clamp(age / 0.18'f32, 0'f32, 1'f32)),
                   applyCurve(EaseOutCubic, clamp(remain / 0.3'f32, 0'f32, 1'f32)))
       if alpha < 1: ui.gui.wakeNextFrame()
-    let node = ui.gui.build:
+    let node = ui.build:
       box(noteId, id = noteId, width = px(ui.font.textWidth(note.message, 16) + 32),
           height = 42'px):
         fill(withAlpha(theme.accent, alpha), 8)
@@ -127,19 +127,54 @@ proc toastLayer(ui: var WidgetUi) =
     point: AttachBottom, anchorPoint: AttachBottom, offsetY: -28,
     z: ToastZ, passThrough: true))
 
-widget PopupLayer(ui: var WidgetUi) -> WidgetNode:
+widget PopupLayer() -> WidgetNode {.category = "overlay", Region.}:
   ## latest queued dialog on top; answered callbacks run here
-  ui.tooltipLayer()
-  for i in 0 ..< ui.messages.len:
-    ui.messageDialog(i)
+  tooltipLayer()
+  for i in 0 ..< messages.len:
+    messageDialog(currentUi(), i)
   var done, open: seq[MessageRequest]
-  for req in ui.messages:
+  for req in messages:
     if req.answered: done.add req else: open.add req
-  ui.messages = open
-  ui.toastLayer()
+  messages = open
+  toastLayer(currentUi(), )
   for req in done:
     if req.onDone != nil:
       req.onDone(req.answer, req.text)
   if done.len > 0:
-    ui.gui.invalidateAll()
+    invalidateAll()
   WidgetNode()
+
+# ambient forwards (toast intentionally stays ui-taking: its name
+# collides with the Toast widget)
+proc messageBox*(message: string; buttons: openArray[string];
+                 title = ""; detail = ""; default = 0; cancelIndex = -1;
+                 input = false; text = ""; placeholder = "";
+                 onDone: proc (index: int; text: string) {.closure.} = nil;
+                 presentation = OverlayPresentation()) =
+  currentUi().messageBox(message, buttons, title, detail, default,
+                         cancelIndex, input, text, placeholder, onDone,
+                         presentation)
+
+proc alert*(message: string; title = ""; detail = "";
+            onDone: proc () {.closure.} = nil;
+            presentation = OverlayPresentation()) =
+  currentUi().alert(message, title, detail, onDone, presentation)
+
+proc confirm*(message: string; onAnswer: proc (yes: bool) {.closure.};
+              title = ""; yes = "OK"; no = "Cancel"; detail = "";
+              presentation = OverlayPresentation()) =
+  currentUi().confirm(message, onAnswer, title, yes, no, detail,
+                      presentation)
+
+proc ask*(message: string; buttons: openArray[string];
+          onAnswer: proc (index: int) {.closure.}; title = ""; detail = "";
+          default = 0; cancelIndex = -1;
+          presentation = OverlayPresentation()) =
+  currentUi().ask(message, buttons, onAnswer, title, detail, default,
+                  cancelIndex, presentation)
+
+proc prompt*(message: string; onText: proc (text: string) {.closure.};
+             title = ""; text = ""; placeholder = ""; ok = "OK";
+             cancelLabel = "Cancel"; presentation = OverlayPresentation()) =
+  currentUi().prompt(message, onText, title, text, placeholder, ok,
+                     cancelLabel, presentation)

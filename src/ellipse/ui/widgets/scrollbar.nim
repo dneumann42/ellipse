@@ -77,3 +77,9 @@ proc scrollbarPaint*(artist: Artist2D; track: Rect; content, page: float32;
   let bounds = if horizontal: rect(track.x + geom.cur, track.y, geom.thumb, track.h)
                else: rect(track.x, track.y + geom.cur, track.w, geom.thumb)
   artist.fillRoundedRect(bounds, 4, theme.border)
+
+# ambient forward
+proc scrollbar*(id: WidgetId; track: Rect;
+                content, page: float32; position: var ScrollPosition;
+                horizontal = false) =
+  currentUi().scrollbar(id, track, content, page, position, horizontal)

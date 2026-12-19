@@ -89,7 +89,7 @@ proc remoteContent(ui: var WidgetUi; id: WidgetId; bounds: bumpy.Rect;
   let boxWidth = if width.isSet: width else: containerFraction(1.0'f32)
   let boxHeight = if height.isSet: height else: containerFraction(1.0'f32)
   let contentId = widgetId(widgetIdLabel(id) & "/content")
-  result = ui.gui.build:
+  result = ui.build:
     box(contentId, id = contentId, width = boxWidth, height = boxHeight):
       fill(ui.theme.panel)
       command

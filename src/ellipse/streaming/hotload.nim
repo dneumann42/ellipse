@@ -30,6 +30,17 @@ type
     pendingExitCode: int
     buildDonePending*: bool
     rescanDirs: bool
+    onBeforeRestart*: proc() {.closure.}
+      ## called after a successful build, before the old server is
+      ## stopped; hosts use it to ask the app to shut down gracefully
+      ## (e.g. send a reload-stop editor command so unload hooks save
+      ## state). the swap waits for the server to exit (2s, then kill).
+    keepServerOnFailure*: bool
+      ## when true, a failed build leaves the old server running
+      ## instead of killing it (the client keeps showing the last
+      ## good frame while the user fixes the build)
+    restartWait: bool
+    restartAtTicks: int64
 
 proc cInotifyInit1(flags: cint): cint {.
   importc: "inotify_init1", header: "<sys/inotify.h>".}
@@ -71,8 +82,10 @@ proc excludedPath(path: string): bool =
 
 proc addWatchesRecursive(s: HotloadSupervisor) =
   s.addWatch(s.projectDir)
-  for (kind, path) in walkDir(s.projectDir):
-    if kind != pcDir: continue
+  ## walkDirRec, not walkDir: walkDir yields depth-1 entries only,
+  ## so src/<mod>/ sources (depth 2) were never watched and edits
+  ## there never triggered a rebuild
+  for path in walkDirRec(s.projectDir, {pcDir}):
     if excludedPath(relativePath(path, s.projectDir)): continue
     s.addWatch(path)
 
@@ -266,13 +279,13 @@ proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
   if s.rescanDirs:
     s.rescanDirs = false
     s.addWatchesRecursive()
-  if s.buildDonePending:
-    s.buildDonePending = false
-    s.building = false
-    s.output = s.pendingOutput
-    s.lastBuildAt = now().format("HH:mm:ss")
-    if s.pendingExitCode == 0 and fileExists(s.nextBinaryPath):
-      s.killServer()
+  if s.restartWait:
+    let exited = not s.serverRunning()
+    if exited or nowTicks - s.restartAtTicks >= 2_000_000_000:
+      if not exited:
+        stderr.writeLine("hotload: graceful restart timed out, killing server")
+        s.killServer()
+      s.restartWait = false
       moveFile(s.nextBinaryPath, s.binaryPath)
       s.startServer()
       s.state = hsRunning
@@ -281,6 +294,26 @@ proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
         stderr.writeLine("hotload: server restarted pid=" & $s.server.processID())
       except CatchableError:
         stderr.writeLine("hotload: server restarted")
+  if s.buildDonePending:
+    s.buildDonePending = false
+    s.building = false
+    s.output = s.pendingOutput
+    s.lastBuildAt = now().format("HH:mm:ss")
+    if s.pendingExitCode == 0 and fileExists(s.nextBinaryPath):
+      if s.onBeforeRestart != nil and s.serverRunning():
+        s.restartWait = true
+        s.restartAtTicks = nowTicks
+        s.onBeforeRestart()
+      else:
+        s.killServer()
+        moveFile(s.nextBinaryPath, s.binaryPath)
+        s.startServer()
+        s.state = hsRunning
+        s.output.setLen(0)
+        try:
+          stderr.writeLine("hotload: server restarted pid=" & $s.server.processID())
+        except CatchableError:
+          stderr.writeLine("hotload: server restarted")
     else:
       s.state = hsFailed
       stderr.writeLine("hotload: build failed (see client window for output)")
@@ -289,7 +322,8 @@ proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
         let firstLine = max(0, outLines.len - 20)
         for i in firstLine ..< outLines.len:
           stderr.writeLine("hotload| " & outLines[i])
-      s.killServer()
+      if not s.keepServerOnFailure:
+        s.killServer()
   if not s.building and s.dirty and nowTicks - s.dirtyAtTicks >= debounceNs:
     s.dirty = false
     s.startBuild()

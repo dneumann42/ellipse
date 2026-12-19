@@ -8,6 +8,8 @@ nimcache/
 # Build outputs: nimble tasks write here (-o:bin/...). Binaries are
 # never committed; rebuild with the matching nimble task instead.
 /bin/
+# Per-app build outputs follow the same convention (apps/*/bin).
+/apps/*/bin/
 *.so
 *.out
 

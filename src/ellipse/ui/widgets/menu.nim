@@ -93,7 +93,7 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
   for i, item in items:
     if item.separator:
       let theme = ui.theme
-      let node = ui.gui.build:
+      let node = ui.build:
         box(WidgetId(), width = px(width), height = px(separatorHeight)):
           PaintLine(lineFrom: vec2(0, 0.5), lineTo: vec2(1, 0.5),
                     lineColor: theme.border)
@@ -126,7 +126,7 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
       elif highlighted: theme.accent
       else: color(theme.accent.r, theme.accent.g, theme.accent.b, 0),
       parent = rowId)
-    let node = ui.gui.build:
+    let node = ui.build:
       box(rowId, id = rowId, width = px(width), height = px(rowHeight)):
         if hl.a > 0.004'f32:
           fill(hl, 5)
@@ -170,104 +170,103 @@ proc closeMenu(ui: var WidgetUi) =
   ui.popup = WidgetId()
   ui.subMenu = WidgetId()
 
-widget MenuTree(ui: var WidgetUi, key: string, title: string,
-                items: openArray[MenuItem], height = 36'px) -> WidgetNode {.Container.}:
+widget MenuTree(key: string, title: string,
+                items: openArray[MenuItem], height = 36'px) -> WidgetNode {.category = "navigation", Container, Region.}:
   emits MenuPicked
   let id = widgetId(key)
   let popKey = childId(key, "pop")
-  if id notin ui.menuBar: ui.menuBar.add id
-  let subKey = if ui.subMenu != WidgetId(): ui.subMenu.subLayer else: WidgetId()
+  if id notin menuBar(): menuBar().add id
+  let subKey = if currentSubMenu() != WidgetId(): currentSubMenu().subLayer else: WidgetId()
   registerFocus(id, 0, popKey, subKey)
-  ui.noteCursor(id, ckPointer)
+  noteCursor(id, ckPointer)
 
-  if ui.popup == id:
-    let press = ui.pressedAt()
+  if currentPopup() == id:
+    let press = pressedAt()
     if press.isSome:
       let point = press.get
-      if ui.over(id, point):
-        ui.closeMenu()
-        ui.pointerUsed = true
-      elif not ui.inLayer(popKey, point) and
-          not (subKey != WidgetId() and ui.inLayer(subKey, point)):
-        ui.closeMenu()
-  elif ui.clicked(id):
-    ui.popup = id
-    ui.menuCursor = -1
-  if ui.popup != id and ui.popup in ui.menuBarLast and
-      ui.hovered(id) and not ui.input.held:
-    ui.popup = id
-    ui.menuCursor = -1
-    ui.subMenu = WidgetId()
+      if over(id, point):
+        closeMenu(currentUi(), )
+        pointerUsed = true
+      elif not inLayer(popKey, point) and
+          not (subKey != WidgetId() and inLayer(subKey, point)):
+        closeMenu(currentUi(), )
+  elif clicked(id):
+    setCurrentPopup(id)
+    setCurrentMenuCursor(-1)
+  if currentPopup() != id and currentPopup() in menuBarLast() and
+      hovered(id) and not input.held:
+    setCurrentPopup(id)
+    setCurrentMenuCursor(-1)
+    setCurrentSubMenu(WidgetId())
     setFocus(id)
 
   var picked = ""
   let count = items.selectableCount
   if focused(id):
-    if not ui.menuKeysDone:
-      ui.menuKeysDone = true
-      var kept: typeof(ui.input.keys)
-      for stroke in ui.input.keys:
-        let open = ui.popup == id
+    if not menuKeysDone:
+      menuKeysDone = true
+      var kept: typeof(input.keys)
+      for stroke in input.keys:
+        let open = currentPopup() == id
         var used = true
         case stroke.kind
         of Enter:
           if not open:
-            ui.popup = id
-            ui.menuCursor = 0
-          elif ui.menuCursor >= 0:
-            let at = items.selectableAt(ui.menuCursor)
+            setCurrentPopup(id)
+            setCurrentMenuCursor(0)
+          elif currentMenuCursor() >= 0:
+            let at = items.selectableAt(currentMenuCursor())
             if at >= 0 and items[at].children.len == 0: picked = items[at].label
-          else: ui.closeMenu()
+          else: closeMenu(currentUi(), )
         of Text:
           if stroke.text == " " and not open:
-            ui.popup = id
-            ui.menuCursor = 0
+            setCurrentPopup(id)
+            setCurrentMenuCursor(0)
         of Down:
           if not open:
-            ui.popup = id
-            ui.menuCursor = 0
+            setCurrentPopup(id)
+            setCurrentMenuCursor(0)
           elif count > 0:
-            ui.menuCursor = (ui.menuCursor + 1) mod count
+            setCurrentMenuCursor((currentMenuCursor() + 1) mod count)
         of Up:
           if open and count > 0:
-            ui.menuCursor = if ui.menuCursor <= 0: count - 1 else: ui.menuCursor - 1
+            setCurrentMenuCursor(if currentMenuCursor() <= 0: count - 1 else: currentMenuCursor() - 1)
           else: used = false
         of Escape:
-          if open: ui.closeMenu() else: used = false
-        of Left: ui.stepBar(id, -1, open)
-        of Right: ui.stepBar(id, 1, open)
+          if open: closeMenu(currentUi(), ) else: used = false
+        of Left: stepBar(currentUi(), id, -1, open)
+        of Right: stepBar(currentUi(), id, 1, open)
         else: used = false
         if not used: kept.add stroke
-      ui.input.keys = kept
-  elif ui.popup == id:
-    ui.closeMenu()
+      input.keys = kept
+  elif currentPopup() == id:
+    closeMenu(currentUi(), )
 
-  let open = ui.popup == id
+  let open = currentPopup() == id
   if open:
-    if ui.menuCursor >= count: ui.menuCursor = count - 1
-    let rows = ui.menuRows(key, items, ui.menuCursor, 0, picked)
-    ui.popover(popKey, id, rows, offsetY = 4)
+    if currentMenuCursor() >= count: setCurrentMenuCursor(count - 1)
+    let rows = menuRows(currentUi(), key, items, currentMenuCursor(), 0, picked)
+    popover(popKey, id, rows, offsetY = 4)
   if picked.len > 0:
-    ui.closeMenu()
+    closeMenu(currentUi(), )
     emit MenuPicked(label: picked)
-  let theme = ui.theme
-  let vst = ui.visualState(id)
-  let bg = ui.animColor(widgetId(id.widgetIdLabel & "/bg"),
+  let theme = theme
+  let vst = visualState(id)
+  let bg = animColor(widgetId(id.widgetIdLabel & "/bg"),
     if vst == wsDisabled: withAlpha(theme.field, 0.45'f32)
     elif open: theme.accent
     elif vst == wsDepressed: shade(theme.field, 0.72'f32)
-    elif ui.hovered(id): theme.border
+    elif hovered(id): theme.border
     else: theme.field, parent = id)
   let ink = if vst == wsDisabled: theme.muted
             elif open: theme.onAccent else: theme.text
-  ui.gui.build:
-    box(id, id = id, width = px(ui.font.textWidth(title, 16) + 24), height = height,
-        shrink = 0):
-      fill(bg)
-      outline(ui.controlBorder(id))
-      ui.textPaint(title, 16, ink)
+  box(id, id = id, width = px(textWidth(title, 16) + 24), height = height,
+      shrink = 0):
+    fill(bg)
+    outline(controlBorder(id))
+    textPaint(title, 16, ink)
 
-widget Menu(ui: var WidgetUi, key: string, title: string,
-            items: openArray[string], height = 36'px) -> WidgetNode {.Container.}:
+widget Menu(key: string, title: string,
+            items: openArray[string], height = 36'px) -> WidgetNode {.category = "navigation", Container, Region.}:
   emits MenuPicked
-  MenuTree(ui, key, title, menuItems(items), height = height)
+  MenuTree( key, title, menuItems(items), height = height)

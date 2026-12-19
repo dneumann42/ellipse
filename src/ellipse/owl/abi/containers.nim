@@ -104,7 +104,7 @@ proc ellipse_section_end*(app: pointer): pointer {.exportc, dynlib.} =
   guarded(app):
     let h = hostOf(app)
     let f = h.popFrame()
-    result = h.addNode(Section(h.ui, f.title, h.childSeq(f.nodes)))
+    result = h.addNode(Section( f.title, h.childSeq(f.nodes)))
 
 proc ellipse_toolbar_begin*(app: pointer; align: cint): cint {.exportc, dynlib.} =
   guarded(app):
@@ -153,7 +153,7 @@ proc ellipse_card_end*(app: pointer): pointer {.exportc, dynlib.} =
     let body = h.singleOrColumn(f.nodes)
     let actions = if f.footer.len > 0: h.singleOrColumn(f.footer)
                   else: default(WidgetNode)
-    result = h.addNode(Card(h.ui, f.title, body, actions))
+    result = h.addNode(Card( f.title, body, actions))
 
 proc ellipse_dialog_begin*(app: pointer; title: cstring): cint {.exportc, dynlib.} =
   guarded(app):
@@ -178,7 +178,7 @@ proc ellipse_dialog_end*(app: pointer): pointer {.exportc, dynlib.} =
   guarded(app):
     let h = hostOf(app)
     let f = h.popFrame()
-    result = h.addNode(Dialog(h.ui, f.title, h.childSeq(f.nodes),
+    result = h.addNode(Dialog( f.title, h.childSeq(f.nodes),
       h.childSeq(f.footer)))
 
 proc ellipse_modal_begin*(app: pointer; key: cstring; title: cstring;
@@ -219,7 +219,7 @@ proc ellipse_modal_end*(app: pointer): cint {.exportc, dynlib.} =
     handleEvents:
       event DialogDismissed(e):
         s.dismissReason[f.key] = e.reason
-      node = Modal(h.ui, f.key, f.title, h.childSeq(f.nodes),
+      node = Modal( f.key, f.title, h.childSeq(f.nodes),
         h.childSeq(f.footer), header = header,
         width = f.modalWidth, dismissable = f.dismissable, presentation = f.presentation)
     discard node # floating layer; not part of the parent layout
@@ -332,7 +332,7 @@ proc ellipse_dock_pane_end*(app: pointer): cint {.exportc, dynlib.} =
     let captured = h.singleOrColumn(f.nodes)
     h.topFrame.decls.add DockPaneDecl(id: f.key, title: f.title, zone: f.zone,
       size: f.width, radius: f.radiusF,
-      body: proc(u: var WidgetUi): WidgetNode = captured)
+      body: proc(): WidgetNode = captured)
     result = 1
 
 proc ellipse_dock_end*(app: pointer): pointer {.exportc, dynlib.} =

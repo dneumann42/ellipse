@@ -68,7 +68,7 @@ proc ellipse_tooltip_rows*(app: pointer; key: cstring; title: cstring;
     let captured = bodyNode
     let anchor = widgetId(cs(key))
     discard title
-    h.ui.tooltipBody(anchor, proc(u: var WidgetUi): WidgetNode =
+    h.ui.tooltipBody(anchor, proc(): WidgetNode =
       captured)
     result = 1
 
@@ -93,7 +93,7 @@ proc ellipse_tip_end*(app: pointer): cint {.exportc, dynlib.} =
       h.ui.gui.abortRegion(f.entry)
     let bodyNode = h.ui.gui.placeholder(f.entry)
     let captured = bodyNode
-    h.ui.tooltipBody(widgetId(f.key), proc(u: var WidgetUi): WidgetNode =
+    h.ui.tooltipBody(widgetId(f.key), proc(): WidgetNode =
       captured)
     result = 1
 
@@ -285,7 +285,7 @@ proc ellipse_tree_editor*(app: pointer; key: cstring; handle: pointer;
     handleEvents:
       event EditRejected(e):
         s.editRejected[k] = e.message
-      node = TreeEditor(widgetId(k), h.ui, st, width = float32(width),
+      node = TreeEditor(widgetId(k), st, width = float32(width),
         height = float32(height), minRows = int(minRows),
         grow = float32(grow))
     result = h.addNode(node)

@@ -10,7 +10,7 @@ proc ellipse_label*(app: pointer; key: cstring; text: cstring;
     discard key
     let h = hostOf(app)
     checkBuild(h)
-    result = h.addNode(Label(h.ui, cs(text), size = float32(size),
+    result = h.addNode(Label( cs(text), size = float32(size),
       height = float32(height), muted = muted != 0))
 
 proc ellipse_badge*(app: pointer; key: cstring; text: cstring): pointer {.exportc, dynlib.} =
@@ -18,7 +18,7 @@ proc ellipse_badge*(app: pointer; key: cstring; text: cstring): pointer {.export
     discard key
     let h = hostOf(app)
     checkBuild(h)
-    result = h.addNode(Badge(h.ui, cs(text)))
+    result = h.addNode(Badge( cs(text)))
 
 proc ellipse_stat_card*(app: pointer; key: cstring; label: cstring;
                         value: cstring; hint: cstring): pointer {.exportc, dynlib.} =
@@ -26,7 +26,7 @@ proc ellipse_stat_card*(app: pointer; key: cstring; label: cstring;
     discard key
     let h = hostOf(app)
     checkBuild(h)
-    result = h.addNode(StatCard(h.ui, cs(label), cs(value), cs(hint)))
+    result = h.addNode(StatCard( cs(label), cs(value), cs(hint)))
 
 proc ellipse_button*(app: pointer; key: cstring; label: cstring;
                      selected: cint; enabled: cint;
@@ -37,7 +37,7 @@ proc ellipse_button*(app: pointer; key: cstring; label: cstring;
     checkBuild(h)
     let wLen = if widthU == 0 and widthA == 0: Length() else: abiLen(widthU, widthA)
     let hLen = if heightU == 0 and heightA == 0: px(36'f32) else: abiLen(heightU, heightA)
-    result = h.addNode(Button(widgetId(cs(key)), h.ui, cs(label),
+    result = h.addNode(Button(widgetId(cs(key)), cs(label),
       selected = selected != 0, width = wLen, height = hLen,
       enabled = enabled != 0))
 
@@ -47,7 +47,7 @@ proc ellipse_icon_button*(app: pointer; key: cstring; codepoint: cint;
   guarded(app):
     let h = hostOf(app)
     checkBuild(h)
-    result = h.addNode(IconButton(widgetId(cs(key)), h.ui,
+    result = h.addNode(IconButton(widgetId(cs(key)),
       IconGlyph(Rune(uint32(codepoint))), selected = selected != 0,
       enabled = enabled != 0, padding = float32(padding)))
 
@@ -57,14 +57,14 @@ proc ellipse_icon*(app: pointer; key: cstring; codepoint: cint;
     discard key
     let h = hostOf(app)
     checkBuild(h)
-    result = h.addNode(Icon(h.ui, IconGlyph(Rune(uint32(codepoint))),
+    result = h.addNode(Icon( IconGlyph(Rune(uint32(codepoint))),
       size = float32(size), muted = muted != 0))
 
 proc ellipse_text_link*(app: pointer; key: cstring; label: cstring): pointer {.exportc, dynlib.} =
   guarded(app):
     let h = hostOf(app)
     checkBuild(h)
-    result = h.addNode(TextLink(widgetId(cs(key)), h.ui, cs(label)))
+    result = h.addNode(TextLink(widgetId(cs(key)), cs(label)))
 
 proc ellipse_checkbox*(app: pointer; key: cstring; label: cstring;
                        value: cint): pointer {.exportc, dynlib.} =
@@ -75,7 +75,7 @@ proc ellipse_checkbox*(app: pointer; key: cstring; label: cstring;
     let k = cs(key)
     var v = value != 0
     let before = v
-    let node = Checkbox(widgetId(k), h.ui, cs(label), v)
+    let node = Checkbox(widgetId(k), cs(label), v)
     s.bools[k] = v
     s.boolChanged[k] = v != before
     result = h.addNode(node)
@@ -89,7 +89,7 @@ proc ellipse_switch*(app: pointer; key: cstring; label: cstring;
     let k = cs(key)
     var v = value != 0
     let before = v
-    let node = Switch(widgetId(k), h.ui, cs(label), v)
+    let node = Switch(widgetId(k), cs(label), v)
     s.bools[k] = v
     s.boolChanged[k] = v != before
     result = h.addNode(node)
@@ -108,7 +108,7 @@ proc ellipse_text_field*(app: pointer; key: cstring; value: cstring;
     handleEvents:
       event TextCommitted:
         s.textCommitted[k] = true
-      node = TextField(widgetId(k), h.ui, v, cs(placeholder),
+      node = TextField(widgetId(k), v, cs(placeholder),
         width = float32(width))
     s.texts[k] = v
     s.textChanged[k] = v != before
@@ -130,7 +130,7 @@ proc ellipse_multiline_field*(app: pointer; key: cstring; value: cstring;
     handleEvents:
       event TextCommitted:
         s.textCommitted[k] = true
-      node = MultilineField(widgetId(k), h.ui, v, cs(placeholder),
+      node = MultilineField(widgetId(k), v, cs(placeholder),
         width = float32(width), rows = int(rows),
         maxLines = int(maxLines), grow = float32(grow))
     s.texts[k] = v
@@ -148,7 +148,7 @@ proc ellipse_number_field*(app: pointer; key: cstring; value: cdouble;
     let k = cs(key)
     var v = float64(value)
     let before = v
-    let node = NumberField(widgetId(k), h.ui, k, v, float64(step),
+    let node = NumberField(widgetId(k), k, v, float64(step),
       float64(minimum), float64(maximum), decimals = int(decimals),
       width = float32(width), stepper = stepper != 0)
     s.floats[k] = v
@@ -165,7 +165,7 @@ proc ellipse_int_number_field*(app: pointer; key: cstring; value: int64;
     let k = cs(key)
     var v = int(value)
     let before = v
-    let node = IntNumberField(h.ui, k, v, int(step), int(minimum), int(maximum))
+    let node = IntNumberField( k, v, int(step), int(minimum), int(maximum))
     s.ints[k] = int64(v)
     s.intChanged[k] = v != before
     result = h.addNode(node)
@@ -182,7 +182,7 @@ proc ellipse_slider*(app: pointer; key: cstring; value: cdouble;
     var v = float64(value)
     let before = v
     let wLen = if width == 0: Length() else: px(float32(width))
-    let node = Slider(widgetId(k), h.ui, k, v, float64(minimum),
+    let node = Slider(widgetId(k), k, v, float64(minimum),
       float64(maximum), float64(step), width = wLen,
       enabled = enabled != 0, stops = h.colorsOf(stops))
     s.floats[k] = v
@@ -278,7 +278,7 @@ proc ellipse_scroll_end*(app: pointer): pointer {.exportc, dynlib.} =
       h.ui.gui.abortRegion(f.entry)
     let view = h.ui.gui.placeholder(f.entry)
     var pos = s.scrolls.getOrDefault(f.key)
-    let track = ScrollTrack(h.ui, f.key, pos, f.scrollH)
+    let track = ScrollTrack( f.key, pos, f.scrollH)
     s.scrolls[f.key] = pos
     result = h.addNode(row([view, track], gap = 4'px))
 
@@ -345,7 +345,7 @@ proc ellipse_combo_box*(app: pointer; key: cstring; labelsB: pointer;
       event Picked(e):
         s.pickFlag[k] = true
         s.pickIndex[k] = int64(e.index)
-      node = ComboBox(widgetId(k), h.ui, k, h.listOf(labelsB), v,
+      node = ComboBox(widgetId(k), k, h.listOf(labelsB), v,
         cs(placeholder), width = float32(width), height = hLen)
     s.ints[k] = int64(v)
     s.intChanged[k] = v != before
@@ -370,7 +370,7 @@ proc ellipse_multi_select*(app: pointer; key: cstring; labelsB: pointer;
       event Picked(e):
         s.pickFlag[k] = true
         s.pickIndex[k] = int64(e.index)
-      node = MultiSelect(widgetId(k), h.ui, k, h.listOf(labelsB), sel,
+      node = MultiSelect(widgetId(k), k, h.listOf(labelsB), sel,
         cs(placeholder), width = float32(width))
     var mask: uint64 = 0
     for i in sel:
@@ -486,7 +486,7 @@ proc ellipse_color_picker*(app: pointer; key: cstring; colorPacked: uint32;
         s.palettes[s.nextPalette]
       else:
         s.palettes.getOrDefault(pid, pico8Palette())
-    let node = ColorPicker(h.ui, k, col, pal,
+    let node = ColorPicker( k, col, pal,
       pickerWidth = float32(pickerWidth), showAlpha = showAlpha != 0,
       showNumbers = showNumbers != 0)
     if palette.isNil:
@@ -525,7 +525,7 @@ proc ellipse_tab_strip*(app: pointer; key: cstring; tabsB: pointer;
       event Picked(e):
         s.pickFlag[k] = true
         s.pickIndex[k] = int64(e.index)
-      node = TabStrip(h.ui, k, h.listOf(tabsB), v)
+      node = TabStrip( k, h.listOf(tabsB), v)
     s.ints[k] = int64(v)
     s.intChanged[k] = v != before
     result = h.addNode(node)
@@ -554,7 +554,7 @@ proc ellipse_tabbed_end*(app: pointer): pointer {.exportc, dynlib.} =
       event Picked(e):
         s.pickFlag[f.key] = true
         s.pickIndex[f.key] = int64(e.index)
-      node = TabbedView(h.ui, f.key, f.tabs, v, h.singleOrColumn(f.nodes))
+      node = TabbedView( f.key, f.tabs, v, h.singleOrColumn(f.nodes))
     s.ints[f.key] = int64(v)
     s.intChanged[f.key] = v != before
     result = h.addNode(node)
@@ -585,7 +585,7 @@ proc ellipse_tree*(app: pointer; key: cstring; itemsB: pointer;
         s.reorderId[k] = e.nodeId
         s.reorderFrom[k] = int64(e.fromIndex)
         s.reorderTo[k] = int64(e.toIndex)
-      node = Tree(widgetId(k), h.ui, k, h.treeItemsOf(itemsB), ts.expanded, ts.selected,
+      node = Tree(widgetId(k), k, h.treeItemsOf(itemsB), ts.expanded, ts.selected,
         ts.scroll, TreeDragPredicate(nil), ts.drag,
         visibleRows = int(visibleRows), width = float32(width))
     result = h.addNode(node)
@@ -680,7 +680,7 @@ proc ellipse_data_table*(app: pointer; key: cstring; tableB: pointer;
     for pos, idx in order:
       if idx == ts.selected: selectedPos = pos
     let headBody: TableHeaderBody =
-      proc(u: var WidgetUi; col: int;
+      proc( col: int;
            shift, width: float32): WidgetNode {.closure.} =
         var w = width
         let headerId = childId(k, "header" & $col)
@@ -690,7 +690,7 @@ proc ellipse_data_table*(app: pointer; key: cstring; tableB: pointer;
           handleEvents:
             event Pressed:
               pressed = true
-            cell = TableHeaderCell(headerId, u, tb.cols[col].title, w,
+            cell = TableHeaderCell(headerId, tb.cols[col].title, w,
               active = ts.sort.active and ts.sort.column == col,
               descending = ts.sort.descending, shift = shift,
               leading = TableAdornerBody(nil),
@@ -700,23 +700,23 @@ proc ellipse_data_table*(app: pointer; key: cstring; tableB: pointer;
             ts.scroll.offset = 0
           result = cell
         else:
-          result = TableHeaderCell(headerId, u, tb.cols[col].title, w,
+          result = TableHeaderCell(headerId, tb.cols[col].title, w,
             sortable = false, shift = shift,
             leading = TableAdornerBody(nil),
             trailing = TableAdornerBody(nil))
     let cellBody: TableCellBody =
-      proc(u: var WidgetUi; row, col: int;
+      proc( row, col: int;
            shift, width: float32): WidgetNode {.closure.} =
         let idx = order[row]
         let text = if col < tb.rows[idx].len: tb.rows[idx][col] else: ""
-        TableCell(u, width, text, selected = idx == ts.selected,
+        TableCell(width, text, selected = idx == ts.selected,
                   shift = shift)
     var pickedPos = -1
     var node: WidgetNode
     handleEvents:
       event Picked(e):
         pickedPos = e.index
-      node = Table(h.ui, k, ws, tb.rows.len, ts.scrollX, ts.scroll,
+      node = Table( k, ws, tb.rows.len, ts.scrollX, ts.scroll,
         selected = selectedPos, visibleRows = int(visibleRows),
         headerCell = headBody, cell = cellBody)
     if pickedPos in 0 ..< order.len and ts.selected != order[pickedPos]:
@@ -760,7 +760,7 @@ proc ellipse_scroll_panel*(app: pointer; key: cstring; itemsB: pointer;
     checkBuild(h)
     let k = cs(key)
     var pos = s.scrolls.getOrDefault(k)
-    let node = ScrollPanel(h.ui, k, h.listOf(itemsB), pos,
+    let node = ScrollPanel( k, h.listOf(itemsB), pos,
       visible = int(visible), horizontal = horizontal != 0)
     s.scrolls[k] = pos
     result = h.addNode(node)
@@ -774,7 +774,7 @@ proc ellipse_scroll_track*(app: pointer; key: cstring; height: cfloat;
     let k = cs(key)
     var pos = s.scrolls.getOrDefault(k)
     let stepF = if step == 0: 48'f32 else: float32(step)
-    let node = ScrollTrack(h.ui, k, pos, float32(height), stepF)
+    let node = ScrollTrack( k, pos, float32(height), stepF)
     s.scrolls[k] = pos
     result = h.addNode(node)
 
@@ -784,7 +784,7 @@ proc ellipse_labeled*(app: pointer; label: cstring;
     let h = hostOf(app)
     checkBuild(h)
     defer: h.detachNode(control)
-    result = h.addNode(Labeled(h.ui, cs(label), h.nodeOf(control)))
+    result = h.addNode(Labeled( cs(label), h.nodeOf(control)))
 
 proc ellipse_menu*(app: pointer; key: cstring; title: cstring;
                    labelsB: pointer; heightU: cint;
@@ -800,7 +800,7 @@ proc ellipse_menu*(app: pointer; key: cstring; title: cstring;
     handleEvents:
       event MenuPicked(e):
         s.menuPick[k] = e.label
-      node = Menu(h.ui, k, cs(title), h.listOf(labelsB), height = hLen)
+      node = Menu( k, cs(title), h.listOf(labelsB), height = hLen)
     result = h.addNode(node)
 
 proc ellipse_menu_tree*(app: pointer; key: cstring; title: cstring;
@@ -817,7 +817,7 @@ proc ellipse_menu_tree*(app: pointer; key: cstring; title: cstring;
     handleEvents:
       event MenuPicked(e):
         s.menuPick[k] = e.label
-      node = MenuTree(h.ui, k, cs(title), h.menuBuilderOf(menuB).items,
+      node = MenuTree( k, cs(title), h.menuBuilderOf(menuB).items,
         height = hLen)
     result = h.addNode(node)
 

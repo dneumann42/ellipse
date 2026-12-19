@@ -40,6 +40,9 @@ task externalExample, "Build the external-dialog example (docs/examples/external
 task gallery, "Build and run the widget gallery (apps/gallery)":
   exec "sh -c 'cd apps/gallery && nimble run'"
 
+task uisnap, "Build and run uisnap (apps/uisnap; builds ellipse-overlay helper beside it)":
+  exec "sh -c 'cd apps/uisnap && nimble run'"
+
 task tool, "Build and run the ellipse project tool":
   ensureWaylandRuntime()
   exec "nim c -r -d:release -o:bin/ellipse-tool src/ellipse/tool.nim"
@@ -69,6 +72,15 @@ task treeEditorTest, "Check input simulation and the tree editor, incl. Nim edit
   exec "nim c -r -o:bin/testSimulate tests/testSimulate.nim"
   exec "nim c -r -o:bin/testTreeEditor tests/testTreeEditor.nim"
   exec "nim c -r -o:bin/testTreeEditorNim tests/testTreeEditorNim.nim"
+
+task widgetCatalogTest, "Check widget macro catalog registration and categories (headless)":
+  exec "nim c -r -o:bin/testWidgetCatalog tests/testWidgetCatalog.nim"
+
+task nimnifTest, "Check nimnif parse-only Nim<->NIF roundtrip over corpus (headless)":
+  exec "nim c -r --hints:off --path:src --path:$HOME/.choosenim/toolchains/nim-#devel -o:bin/testNimNif tests/testNimNif.nim"
+
+task uisnapDocTest, "Check uisnap doc classify/edit/span-preserved save (headless)":
+  exec "nim c -r --hints:off --path:src --path:$HOME/.choosenim/toolchains/nim-#devel -o:bin/testUisnapDoc tests/testUisnapDoc.nim"
 
 task lifecycleTest, "Run multi-process unload/reload lifecycle phases":
   when defined(linux): exec "sh tests/withWayland.sh bash tests/runLifecycle.sh"

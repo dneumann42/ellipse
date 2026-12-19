@@ -47,9 +47,9 @@ proc startNim(source: string): CHarness =
   doAssert r.ok, r.message
   result.state = r.state
   let holder = StateHolder(state: r.state)
-  result.sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-    result = ui.gui.build:
-      TreeEditor(widgetId("tree"), ui, holder.state, width = 640'f32,
+  result.sim = newUiSim(proc(): WidgetNode =
+    result = currentUi().gui.build:
+      TreeEditor(widgetId("tree"), holder.state, width = 640'f32,
         height = 260'f32))
   discard result.sim.idle()
   discard result.sim.settle()
@@ -483,9 +483,9 @@ suite "generic drivers":
     check r.ok
     var h = CHarness(state: r.state)
     let holder = StateHolder(state: r.state)
-    h.sim = newUiSim(proc(ui: var WidgetUi): WidgetNode =
-      result = ui.gui.build:
-        TreeEditor(widgetId("tree"), ui, holder.state, width = 640'f32,
+    h.sim = newUiSim(proc(): WidgetNode =
+      result = currentUi().gui.build:
+        TreeEditor(widgetId("tree"), holder.state, width = 640'f32,
           height = 260'f32))
     discard h.sim.idle()
     discard h.sim.settle()

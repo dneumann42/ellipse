@@ -363,7 +363,7 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
       artist.fillRect(rect(bounds.x + snapCaretPos.x - (caretW - 1) / 2,
         bounds.y + snapCaretPos.y + 2 + ((lineHeight - 4) - caretH) / 2,
         caretW, caretH), theme.accent))
-  let node = ui.gui.build:
+  let node = ui.build:
     box(id, id = id, width = px(width), height = px(height)):
       fill(if vst == wsDisabled: withAlpha(theme.field, 0.5'f32)
            elif vst == wsDepressed: shade(theme.field, 0.82'f32)
@@ -374,3 +374,12 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     node.withSizing(grow = grow, limits = SizeLimits(min: 34'px))
   else:
     node
+
+# ambient forwards
+proc editField*(id: WidgetId; value: var string; multiline: bool):
+    tuple[changed, committed: bool] =
+  currentUi().editField(id, value, multiline)
+
+proc fieldNode*(id: WidgetId; value, placeholder: string;
+                width: float32; rows, maxLines: int; grow = 0'f32): WidgetNode =
+  currentUi().fieldNode(id, value, placeholder, width, rows, maxLines, grow)

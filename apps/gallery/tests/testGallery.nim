@@ -19,8 +19,8 @@ proc frame(h: var Harness; input: WidgetInput): HashSet[string] =
   galleryNowNs += 16_666_667
   h.ui.gui.runtime.flashes.setLen(0)
   h.ui.beginWidgets(view, view, input)
-  let tree = h.ui.gui.build:
-    GalleryApp(h.ui, h.g)
+  let tree = h.ui.build:
+    GalleryApp( h.g)
   if h.artist != nil:
     h.artist.beginFrame()
     discard h.ui.gui.renderDamage(h.artist, h.canvas, tree, some(h.ui.theme.background))
@@ -79,7 +79,7 @@ proc scrollTo(h: var Harness; key: string) =
 proc start(withGpu = false): Harness =
   galleryNowNs = 0
   result.g = initGallery()
-  result.ui = WidgetUi()
+  result.ui = newWidgetUi()
   result.ui.gui.runtime.clock.source = proc(): int64 = galleryNowNs
   result.ui.gui.debug = true
   result.pointer = vec2(-1, -1)
@@ -713,7 +713,7 @@ suite "gallery state":
                 "tables/wide/scrollbar-x"]:
       doAssert h.ui.gui.widgetBounds(widgetId(key)).isSome, key
     check h.ui.gui.widgetBounds(widgetId("tables/empty/row0")).isNone
-    # preset before first build: Units descending (column 2)
+    # preset before first currentUi().gui.build: Units descending (column 2)
     check h.g.tablesSort.value.active
     check h.g.tablesSort.value.column == 2
     check h.g.tablesSort.value.descending

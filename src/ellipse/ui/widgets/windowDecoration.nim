@@ -29,7 +29,7 @@ proc windowButton(ui: var WidgetUi; id: WidgetId; glyph: int): WidgetNode =
                  elif glyph == 1: "Expand to full window"
                  elif glyph == 2: "Restore window size"
                  else: "Minimize")
-  ui.gui.build:
+  ui.build:
     box(id, id = id, width = 32'px, height = px(windowBarHeight), shrink = 0):
       fill(theme.field, 0)
       if vst == wsDepressed:
@@ -77,7 +77,7 @@ proc WindowDecoration*(ui: var WidgetUi; key: string; title: string;
   let handleId = childId(key, "header")
   if draggable:
     ui.noteCursor(handleId, ckMove)
-  let titleNode = ui.gui.build:
+  let titleNode = ui.build:
     box(handleId, id = handleId, height = px(windowBarHeight), grow = 1):
       fill(ui.theme.field, 0)
       ui.textPaint(title, 17, ui.theme.text, insetArea(16, 0, 8, 0))
@@ -97,3 +97,7 @@ proc WindowDecoration*(ui: var WidgetUi; key: string; title: string;
     if ui.clicked(closeId) and actions.onClose != nil: actions.onClose()
     bar.add ui.windowButton(closeId, 0)
   row(bar, gap = 2'px)
+
+# ambient forward
+proc windowDragStep*(place: var DialogPlacement; handle: WidgetId) =
+  currentUi().windowDragStep(place, handle)

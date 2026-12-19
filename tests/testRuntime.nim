@@ -9,7 +9,7 @@ const second = 1_000_000_000'i64
 var clockNs: int64
 
 proc fresh(): WidgetUi =
-  result = WidgetUi()
+  result = newWidgetUi()
   result.gui.runtime.clock.source = proc(): int64 = clockNs
 
 proc idle(): WidgetInput = WidgetInput(pointer: vec2(-1, -1))
@@ -17,20 +17,20 @@ proc idle(): WidgetInput = WidgetInput(pointer: vec2(-1, -1))
 proc at(x, y: float32): WidgetInput = WidgetInput(pointer: vec2(x, y))
 
 proc frame(ui: var WidgetUi; input: WidgetInput;
-           body: proc(ui: var WidgetUi): WidgetNode): WidgetNode =
+           body: proc(): WidgetNode): WidgetNode =
   ui.beginWidgets(view, view, input)
-  result = ui.gui.build:
-    body(ui)
+  result = ui.build:
+    body()
   ui.gui.resolveOnly(result)
 
-proc frame(ui: var WidgetUi; body: proc(ui: var WidgetUi): WidgetNode): WidgetNode =
+proc frame(ui: var WidgetUi; body: proc(): WidgetNode): WidgetNode =
   ui.frame(idle(), body)
 
 proc frame(ui: var WidgetUi; viewport: bumpy.Rect;
-           body: proc(ui: var WidgetUi): WidgetNode): WidgetNode =
+           body: proc(): WidgetNode): WidgetNode =
   ui.beginWidgets(viewport, viewport, idle())
-  result = ui.gui.build:
-    body(ui)
+  result = ui.build:
+    body()
   ui.gui.resolveOnly(result)
 
 proc fixed(name: string; w, h: float32): WidgetNode =
@@ -44,27 +44,25 @@ type Shop = object
 
 var statusRuns, otherRuns: int
 
-widget StatusView(ui: var WidgetUi, shop: Shop) -> WidgetNode:
+widget StatusView(shop: Shop) -> WidgetNode {.Region.}:
   watches shop.status
   inc statusRuns
-  ui.gui.build:
-    box(widgetId("status/view"), width = px(10 + shop.status.len.float32), height = 20'px,
-        id = widgetId("status/view"))
+  box(widgetId("status/view"), width = px(10 + shop.status.len.float32), height = 20'px,
+      id = widgetId("status/view"))
 
-widget OtherView(ui: var WidgetUi, shop: Shop) -> WidgetNode:
+widget OtherView(shop: Shop) -> WidgetNode {.Region.}:
   inc otherRuns
-  ui.gui.build:
-    box(widgetId("other/view"), width = 30'px, height = 20'px, id = widgetId("other/view"))
+  box(widgetId("other/view"), width = 30'px, height = 20'px, id = widgetId("other/view"))
 
-widget Counter(ui: var WidgetUi, count: var int) -> WidgetNode:
+widget Counter(count: var int) -> WidgetNode {.Region.}:
   var pressed = false
   var button: WidgetNode
   handleEvents:
     event Pressed:
       pressed = true
-    button = Button(widgetId("counter/add"), ui, "Add")
+    button = Button(widgetId("counter/add"), "Add")
   if pressed: inc count
-  row([button, Label(ui, $count)])
+  row([button, Label( $count)])
 var islandWidth = 40'f32
 var tint = color(1, 0, 0)
 
@@ -80,25 +78,25 @@ suite "incremental runtime":
   test "a region with unchanged deps keeps its result without running":
     var ui = fresh()
     var deps = 1
-    proc page(ui: var WidgetUi): WidgetNode =
-      let stats = ui.region(widgetId("stats"), onChange(), deps = deps):
+    proc page(): WidgetNode =
+      let stats = region(widgetId("stats"), onChange(), deps = deps):
         inc childRuns
         fixed("stats/body", 50, 20)
       column([stats, fixed("after", 10, 10)])
     discard ui.frame(page)
     discard ui.frame(page)
     check childRuns == 1
-    check ui.gui.widgetBounds(widgetId("stats/body")).get == rect(0, 0, 400, 20)
+    check widgetBounds(widgetId("stats/body")).get == rect(0, 0, 400, 20)
     deps = 2
     discard ui.frame(page)
     check childRuns == 2
 
   test "an island runs alone on its time grid and never drifts":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("panel"), onChange(), deps = 0):
+    proc page(): WidgetNode =
+      region(widgetId("panel"), onChange(), deps = 0):
         inc parentRuns
-        let clock = ui.island(widgetId("clock"), every(initDuration(seconds = 1))):
+        let clock = island(widgetId("clock"), every(initDuration(seconds = 1))):
           inc childRuns
           fixed("clock/face", 30, 10)
         row([clock, fixed("panel/rest", 20, 10)])
@@ -115,12 +113,12 @@ suite "incremental runtime":
     discard ui.frame(page)
     check childRuns == 3
     check ui.gui.nextWake().get == 3 * second
-    check ui.gui.widgetBounds(widgetId("clock/face")).get == rect(0, 0, 30, 300)
+    check widgetBounds(widgetId("clock/face")).get == rect(0, 0, 30, 300)
 
   test "everyFrames counts display ticks":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.island(widgetId("ticker"), everyFrames(20)):
+    proc page(): WidgetNode =
+      island(widgetId("ticker"), everyFrames(20)):
         inc childRuns
         fixed("ticker/face", 10, 10)
     discard ui.frame(page)
@@ -128,12 +126,12 @@ suite "incremental runtime":
 
   test "a region that checks hover runs on enter and leave only":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("page"), onChange(), deps = 0):
-        let card = ui.island(widgetId("card")):
+    proc page(): WidgetNode =
+      region(widgetId("page"), onChange(), deps = 0):
+        let card = island(widgetId("card")):
           inc childRuns
           let face = fixed("card/face", 100, 50)
-          discard ui.over(face.id, vec2(-1, -1))
+          discard over(face.id, vec2(-1, -1))
           face
         column([card, fixed("page/rest", 100, 50)])
     discard ui.frame(page)
@@ -151,13 +149,13 @@ suite "incremental runtime":
     var ui = fresh()
     var seenPressed = pbNone
     var seenReleased = pbNone
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("page"), onChange(), deps = 0):
-        let card = ui.island(widgetId("card")):
+    proc page(): WidgetNode =
+      region(widgetId("page"), onChange(), deps = 0):
+        let card = island(widgetId("card")):
           inc childRuns
-          seenPressed = ui.input.pressedButton
-          seenReleased = ui.input.releasedButton
-          discard ui.input.middleHeld
+          seenPressed = input.pressedButton
+          seenReleased = input.releasedButton
+          discard input.middleHeld
           fixed("card/face", 100, 50)
         column([card, fixed("page/rest", 100, 50)])
     discard ui.frame(at(10, 10), page)
@@ -175,12 +173,12 @@ suite "incremental runtime":
 
   test "invalidate reruns one region":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("page"), onChange(), deps = 0):
-        let a = ui.island(widgetId("a")):
+    proc page(): WidgetNode =
+      region(widgetId("page"), onChange(), deps = 0):
+        let a = island(widgetId("a")):
           inc childRuns
           fixed("a/face", 10, 10)
-        let b = ui.island(widgetId("b")):
+        let b = island(widgetId("b")):
           inc siblingRuns
           fixed("b/face", 10, 10)
         row([a, b])
@@ -194,70 +192,70 @@ suite "incremental runtime":
 
   test "a size change inside an island moves its siblings":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("bar"), onChange(), deps = 0):
+    proc page(): WidgetNode =
+      region(widgetId("bar"), onChange(), deps = 0):
         inc parentRuns
-        let grows = ui.island(widgetId("grows"), every(initDuration(seconds = 1))):
+        let grows = island(widgetId("grows"), every(initDuration(seconds = 1))):
           box(widgetId("grows/face"), width = px(islandWidth), height = 10'px,
               id = widgetId("grows/face"))
         row([grows, fixed("bar/next", 20, 10)], align = AlignStart)
     discard ui.frame(page)
-    check ui.gui.widgetBounds(widgetId("bar/next")).get.x == 40
+    check widgetBounds(widgetId("bar/next")).get.x == 40
     islandWidth = 90
     clockNs = second
     discard ui.frame(page)
     check parentRuns == 1
-    check ui.gui.widgetBounds(widgetId("grows/face")).get == rect(0, 0, 90, 10)
-    check ui.gui.widgetBounds(widgetId("bar/next")).get.x == 90
+    check widgetBounds(widgetId("grows/face")).get == rect(0, 0, 90, 10)
+    check widgetBounds(widgetId("bar/next")).get.x == 90
 
   test "regions that are no longer declared are collected":
     var ui = fresh()
     var show = true
-    proc page(ui: var WidgetUi): WidgetNode =
+    proc page(): WidgetNode =
       var nodes = @[fixed("keep", 10, 10)]
       if show:
-        let gone = ui.region(widgetId("gone"), onChange(), deps = 0):
+        let gone = region(widgetId("gone"), onChange(), deps = 0):
           fixed("gone/face", 10, 10)
         nodes.add gone
       column(nodes)
     discard ui.frame(page)
-    check ui.gui.runtime.regionCount == 2
-    check ui.gui.widgetBounds(widgetId("gone/face")).isSome
+    check rt.regionCount == 2
+    check widgetBounds(widgetId("gone/face")).isSome
     show = false
     discard ui.frame(page)
-    check ui.gui.runtime.regionCount == 1
-    check ui.gui.widgetBounds(widgetId("gone/face")).isNone
-    check ui.gui.widgetBounds(widgetId("gone")).isNone
+    check rt.regionCount == 1
+    check widgetBounds(widgetId("gone/face")).isNone
+    check widgetBounds(widgetId("gone")).isNone
 
   test "automatic IDs are scoped to their island":
     var ui = fresh()
-    proc face(ui: var WidgetUi): WidgetNode =
-      ui.gui.build:
+    proc face(): WidgetNode =
+      currentUi().gui.build:
         box(WidgetId(), width = 10'px, height = 10'px)
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("pair"), onChange(), deps = 0):
-        let a = ui.island(widgetId("left"), every(initDuration(seconds = 1))):
+    proc page(): WidgetNode =
+      region(widgetId("pair"), onChange(), deps = 0):
+        let a = island(widgetId("left"), every(initDuration(seconds = 1))):
           inc childRuns
-          row([face(ui)])
-        let b = ui.island(widgetId("right")):
-          row([face(ui)])
+          row([face()])
+        let b = island(widgetId("right")):
+          row([face()])
         row([a, b], align = AlignStart)
     discard ui.frame(page)
     clockNs = second
     discard ui.frame(page)
     check childRuns == 2
-    check ui.gui.widgetBounds(widgetId("left")).get.x == 0
-    check ui.gui.widgetBounds(widgetId("right")).get.x == 10
+    check widgetBounds(widgetId("left")).get.x == 0
+    check widgetBounds(widgetId("right")).get.x == 10
 
   test "focus and tab order survive skipped regions":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      let first = Button(widgetId("first"), ui, "First")
-      let form = ui.region(widgetId("form"), onChange(), deps = 0):
+    proc page(): WidgetNode =
+      let first = Button(widgetId("first"), "First")
+      let form = region(widgetId("form"), onChange(), deps = 0):
         inc childRuns
-        column([Button(widgetId("second"), ui, "Second"),
-                Button(widgetId("third"), ui, "Third")])
-      column([first, form, Button(widgetId("fourth"), ui, "Fourth")])
+        column([Button(widgetId("second"), "Second"),
+                Button(widgetId("third"), "Third")])
+      column([first, form, Button(widgetId("fourth"), "Fourth")])
     proc tab(): WidgetInput =
       WidgetInput(pointer: vec2(-1, -1), keys: @[KeyEvent(kind: Tab)])
     discard ui.frame(page)
@@ -273,38 +271,38 @@ suite "incremental runtime":
   test "hovering one button runs only that button":
     var ui = fresh()
     var fieldText = "hello"
-    proc page(ui: var WidgetUi): WidgetNode =
-      row([Button(widgetId("one"), ui, "One"), Button(widgetId("two"), ui, "Two"),
-           TextField(widgetId("field"), ui, fieldText, "Type")], gap = 10'px,
+    proc page(): WidgetNode =
+      row([Button(widgetId("one"), "One"), Button(widgetId("two"), "Two"),
+           TextField(widgetId("field"), fieldText, "Type")], gap = 10'px,
           align = AlignStart)
     discard ui.frame(page)
     discard ui.frame(page)
     check not ui.gui.frameWanted()
-    let one = ui.gui.widgetBounds(widgetId("one")).get
-    let two = ui.gui.widgetBounds(widgetId("two")).get
+    let one = widgetBounds(widgetId("one")).get
+    let two = widgetBounds(widgetId("two")).get
     discard ui.frame(at(one.x + 2, one.y + 2), page)
-    check ui.gui.runtime.stats.runs == 2
+    check rt.stats.runs == 2
     discard ui.frame(at(one.x + 5, one.y + 3), page)
-    check ui.gui.runtime.stats.runs == 1
+    check rt.stats.runs == 1
     discard ui.frame(at(two.x + 2, two.y + 2), page)
-    check ui.gui.runtime.stats.runs == 3
+    check rt.stats.runs == 3
     discard ui.frame(at(390, 290), page)
-    check ui.gui.runtime.stats.runs == 2
+    check rt.stats.runs == 2
 
   test "a handled event refreshes the parent's later children in the same frame":
     var ui = fresh()
     var count = 0
     var shown: seq[int]
-    proc page(ui: var WidgetUi): WidgetNode = Counter(ui, count)
+    proc page(): WidgetNode = Counter( count)
     discard ui.frame(page)
     discard ui.frame(page)
-    let add = ui.gui.widgetBounds(widgetId("counter/add")).get
-    let label = ui.gui.widgetBounds(widgetId("counter/add")).get
+    let add = widgetBounds(widgetId("counter/add")).get
+    let label = widgetBounds(widgetId("counter/add")).get
     discard label
     let press = vec2(add.x + 3, add.y + 3)
     discard ui.frame(WidgetInput(pointer: press, pressed: some(press), held: true), page)
     check count == 1
-    check ui.gui.runtime.stats.runs >= 3
+    check rt.stats.runs >= 3
     discard ui.frame(at(press.x, press.y), page)
     discard ui.frame(at(press.x, press.y), page)
     check not ui.gui.frameWanted()
@@ -315,8 +313,8 @@ suite "incremental runtime":
     var shop = Shop(status: watched("ready"), items: 3)
     statusRuns = 0
     otherRuns = 0
-    proc page(ui: var WidgetUi): WidgetNode =
-      row([StatusView(ui, shop), OtherView(ui, shop)], align = AlignStart)
+    proc page(): WidgetNode =
+      row([StatusView( shop), OtherView( shop)], align = AlignStart)
     discard ui.frame(page)
     discard ui.frame(page)
     check statusRuns == 1 and otherRuns == 1
@@ -329,103 +327,103 @@ suite "incremental runtime":
     check ui.gui.frameWanted()
     discard ui.frame(page)
     check statusRuns == 2 and otherRuns == 1
-    check ui.gui.widgetBounds(widgetId("status/view")).get.w == 18
+    check widgetBounds(widgetId("status/view")).get.w == 18
     check not ui.gui.frameWanted()
 
   test "idle frames are not wanted and produce no damage":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("page"), onChange(), deps = 0):
+    proc page(): WidgetNode =
+      region(widgetId("page"), onChange(), deps = 0):
         let node = fixed("page/face", 40, 40)
-        ui.gui.paint(node, PaintRect(fill: color(0, 0, 1)))
+        paint(node, PaintRect(fill: color(0, 0, 1)))
         node
     discard ui.frame(page)
-    discard ui.gui.runtime.takeDamage(view)
+    discard rt.takeDamage(view)
     check not ui.gui.frameWanted()
     discard ui.frame(page)
-    check ui.gui.runtime.takeDamage(view).rects.len == 0
+    check rt.takeDamage(view).rects.len == 0
 
   test "damage covers only the command that changed":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("page"), onChange(), deps = 0):
-        let still = ui.island(widgetId("still")):
+    proc page(): WidgetNode =
+      region(widgetId("page"), onChange(), deps = 0):
+        let still = island(widgetId("still")):
           let node = fixed("still/face", 40, 40)
-          ui.gui.paint(node, PaintRect(fill: color(0, 1, 0)))
+          paint(node, PaintRect(fill: color(0, 1, 0)))
           node
-        let blink = ui.island(widgetId("blink"), every(initDuration(seconds = 1))):
+        let blink = island(widgetId("blink"), every(initDuration(seconds = 1))):
           let node = fixed("blink/face", 40, 40)
-          ui.gui.paint(node, PaintRect(fill: tint))
+          paint(node, PaintRect(fill: tint))
           node
         row([still, fixed("gap", 100, 40), blink], align = AlignStart)
     discard ui.frame(page)
-    discard ui.gui.runtime.takeDamage(view)
+    discard rt.takeDamage(view)
     tint = color(0, 0, 1)
     clockNs = second
     discard ui.frame(page)
-    let damage = ui.gui.runtime.takeDamage(view)
+    let damage = rt.takeDamage(view)
     check not damage.full
     check damage.rects == @[rect(138, 0, 44, 42)]
     clockNs = 2 * second
     discard ui.frame(page)
-    check ui.gui.runtime.takeDamage(view).rects.len == 0
+    check rt.takeDamage(view).rects.len == 0
 
   test "resizing the viewport relayouts kept regions without rerunning them":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("page"), onChange(), deps = 0):
+    proc page(): WidgetNode =
+      region(widgetId("page"), onChange(), deps = 0):
         inc childRuns
         let half = box(widgetId("page/half"), width = fraction(1, 2),
                      height = 20'px, id = widgetId("page/half"))
         column([half, fixed("page/fixed", 40, 20)], align = AlignStart)
     discard ui.frame(page)
     check childRuns == 1
-    check ui.gui.widgetBounds(widgetId("page/half")).get.w == 200
-    discard ui.gui.runtime.takeDamage(view)
+    check widgetBounds(widgetId("page/half")).get.w == 200
+    discard rt.takeDamage(view)
     let grownViewport = rect(0, 0, 460, 330)
     discard ui.frame(grownViewport, page)
     check childRuns == 1
-    check ui.gui.widgetBounds(widgetId("page/half")).get.w == 230
-    let grown = ui.gui.runtime.takeDamage(grownViewport)
+    check widgetBounds(widgetId("page/half")).get.w == 230
+    let grown = rt.takeDamage(grownViewport)
     check not grown.full
     check grown.rects.len > 0
     let shrunkViewport = rect(0, 0, 200, 150)
     discard ui.frame(shrunkViewport, page)
     check childRuns == 1
-    check ui.gui.widgetBounds(widgetId("page/half")).get.w == 100
-    let shrunk = ui.gui.runtime.takeDamage(shrunkViewport)
+    check widgetBounds(widgetId("page/half")).get.w == 100
+    let shrunk = rt.takeDamage(shrunkViewport)
     check not shrunk.full
 
   test "a region that reads the viewport reruns when it changes":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("reader"), onChange(), deps = 0):
+    proc page(): WidgetNode =
+      region(widgetId("reader"), onChange(), deps = 0):
         inc childRuns
-        let view = ui.viewport()
+        let view = viewport()
         column([fixed("reader/face", view.w / 2, 20)], align = AlignStart)
     discard ui.frame(page)
     check childRuns == 1
-    check ui.gui.widgetBounds(widgetId("reader/face")).get.w == 200
+    check widgetBounds(widgetId("reader/face")).get.w == 200
     discard ui.frame(page)
     check childRuns == 1
     let grownViewport = rect(0, 0, 800, 600)
     discard ui.frame(grownViewport, page)
     check childRuns == 2
-    check ui.gui.widgetBounds(widgetId("reader/face")).get.w == 400
+    check widgetBounds(widgetId("reader/face")).get.w == 400
     discard ui.frame(grownViewport, page)
     check childRuns == 2
 
   test "changing the font size still reruns regions":
     var ui = fresh()
-    proc page(ui: var WidgetUi): WidgetNode =
-      ui.region(widgetId("page"), onChange(), deps = 0):
+    proc page(): WidgetNode =
+      region(widgetId("page"), onChange(), deps = 0):
         inc childRuns
         column([box(widgetId("page/face"), width = 40'px, height = 1'pt,
             id = widgetId("page/face"))], align = AlignStart)
     proc fontFrame(ui: var WidgetUi; fontSize: float32): WidgetNode =
       ui.gui.beginFrame(view, fontSize)
-      result = ui.gui.build:
-        page(ui)
+      result = ui.build:
+        page()
       ui.gui.resolveOnly(result)
     discard ui.fontFrame(16)
     check childRuns == 1
@@ -440,35 +438,35 @@ suite "scene canvas":
   test "hosted scene sees the canvas rect as its window":
     var ui = fresh()
     var seenViewport = rect(0, 0, 0, 0)
-    proc embedded(ui: var WidgetUi): WidgetNode =
-      seenViewport = ui.viewport()
+    proc embedded(): WidgetNode =
+      seenViewport = viewport()
       column([box(widgetId("canvas/face"), width = 0.5'vw, height = 0.5'vh,
                   id = widgetId("canvas/face"))],
              width = 1.0'vw, height = 1.0'vh, align = AlignStart)
-    proc page(ui: var WidgetUi): WidgetNode =
+    proc page(): WidgetNode =
       let side = box(widgetId("canvas/side"), width = 100'px, height = 1.0'vh,
                      id = widgetId("canvas/side"))
-      let canvas = SceneCanvas(ui, "canvas/host"):
-        embedded(ui)
+      let canvas = SceneCanvas(currentUi(),  "canvas/host"):
+        embedded()
       row([side, canvas], gap = 0'px)
     discard ui.frame(page)
     discard ui.frame(page)
-    check ui.gui.widgetBounds(widgetId("canvas/host")).get == rect(100, 0, 300, 300)
+    check widgetBounds(widgetId("canvas/host")).get == rect(100, 0, 300, 300)
     check seenViewport == rect(100, 0, 300, 300)
-    check ui.gui.widgetBounds(widgetId("canvas/face")).get == rect(100, 0, 150, 150)
+    check widgetBounds(widgetId("canvas/face")).get == rect(100, 0, 150, 150)
     discard ui.frame(rect(0, 0, 300, 200), page)
     discard ui.frame(rect(0, 0, 300, 200), page)
-    check ui.gui.widgetBounds(widgetId("canvas/host")).get == rect(100, 0, 200, 200)
+    check widgetBounds(widgetId("canvas/host")).get == rect(100, 0, 200, 200)
     check seenViewport == rect(100, 0, 200, 200)
-    check ui.gui.widgetBounds(widgetId("canvas/face")).get == rect(100, 0, 100, 100)
+    check widgetBounds(widgetId("canvas/face")).get == rect(100, 0, 100, 100)
 
 var scrollPageRuns: int
 var scrollMode = OvAuto
 
-proc scrollerPage(ui: var WidgetUi): WidgetNode =
-  ui.region(widgetId("page")):
+proc scrollerPage(): WidgetNode =
+  region(widgetId("page")):
     inc scrollPageRuns
-    ui.gui.build:
+    currentUi().gui.build:
       column(grow = 1, overflowY = scrollMode):
         fixed("page/a", 100, 100)
         fixed("page/b", 100, 100)
@@ -476,15 +474,15 @@ proc scrollerPage(ui: var WidgetUi): WidgetNode =
         fixed("page/d", 100, 100)
         fixed("page/e", 100, 100)
 
-proc scrollerRoot(ui: var WidgetUi): WidgetNode =
-  ui.gui.build:
+proc scrollerRoot(): WidgetNode =
+  currentUi().gui.build:
     column(grow = 1):
-      scrollerPage(ui)
+      scrollerPage()
 
 proc settlePageScroll(ui: var WidgetUi; target: float32; cap = 120): int =
   ## advance the fake clock until the page spring lands exactly on target
   for i in 0 ..< cap:
-    if ui.gui.runtime.scrollMetrics(widgetId("page")).offset == target:
+    if rt.scrollMetrics(widgetId("page")).offset == target:
       return i
     clockNs += 16_666_667
     discard ui.frame(scrollerRoot)
@@ -498,26 +496,26 @@ suite "overflow scrollers":
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
-    let metrics = ui.gui.runtime.scrollMetrics(widgetId("page"))
+    let metrics = rt.scrollMetrics(widgetId("page"))
     check metrics.content == 500
     check metrics.page == 300
     check metrics.offset == 0
-    check ui.gui.widgetBounds(widgetId("page/e")).get == rect(0, 400, 387, 100)
+    check widgetBounds(widgetId("page/e")).get == rect(0, 400, 387, 100)
     let runsBefore = scrollPageRuns
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
       scrollerRoot)
     discard ui.frame(WidgetInput(pointer: vec2(50, 150)), scrollerRoot)
     # smooth: not teleported - the spring is still gliding (clock frozen)
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset < 96
-    check ui.gui.runtime.scrollTargetOf(widgetId("page")) == 96
+    check rt.scrollMetrics(widgetId("page")).offset < 96
+    check rt.scrollTargetOf(widgetId("page")) == 96
     discard ui.settlePageScroll(96)
     check scrollPageRuns == runsBefore
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 96
-    check ui.gui.widgetBounds(widgetId("page/e")).get == rect(0, 304, 387, 100)
-    check ui.gui.occluded(widgetId("page/e"), vec2(50, 350))
+    check rt.scrollMetrics(widgetId("page")).offset == 96
+    check widgetBounds(widgetId("page/e")).get == rect(0, 304, 387, 100)
+    check occluded(widgetId("page/e"), vec2(50, 350))
     discard ui.frame(rect(0, 0, 400, 200), scrollerRoot)
     discard ui.frame(rect(0, 0, 400, 200), scrollerRoot)
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).page == 200
+    check rt.scrollMetrics(widgetId("page")).page == 200
 
   test "overflow-y hidden scrolls without a bar":
     var ui = fresh()
@@ -526,12 +524,12 @@ suite "overflow scrollers":
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).content == 500
+    check rt.scrollMetrics(widgetId("page")).content == 500
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
       scrollerRoot)
     discard ui.frame(WidgetInput(pointer: vec2(50, 150)), scrollerRoot)
     discard ui.settlePageScroll(96)
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 96
+    check rt.scrollMetrics(widgetId("page")).offset == 96
 
   test "overflow-y clip neither scrolls nor shows a bar":
     var ui = fresh()
@@ -542,11 +540,11 @@ suite "overflow scrollers":
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
       scrollerRoot)
     discard ui.frame(WidgetInput(pointer: vec2(50, 150)), scrollerRoot)
-    let metrics = ui.gui.runtime.scrollMetrics(widgetId("page"))
+    let metrics = rt.scrollMetrics(widgetId("page"))
     check metrics.content == 0
     check metrics.page == 0
-    check ui.gui.widgetBounds(widgetId("page/e")).get == rect(0, 400, 400, 100)
-    check ui.gui.occluded(widgetId("page/e"), vec2(50, 350))
+    check widgetBounds(widgetId("page/e")).get == rect(0, 400, 400, 100)
+    check occluded(widgetId("page/e"), vec2(50, 350))
 
   test "wheel past the top tugs out and springs back to exactly 0":
     var ui = fresh()
@@ -555,14 +553,14 @@ suite "overflow scrollers":
     discard ui.frame(scrollerRoot)
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, 3)),
       scrollerRoot)
-    check ui.gui.runtime.scrollTargetOf(widgetId("page")) == 0
+    check rt.scrollTargetOf(widgetId("page")) == 0
     var deepest = 0'f32
     for _ in 0 ..< 180:
       clockNs += 16_666_667
       discard ui.frame(scrollerRoot)
-      deepest = min(deepest, ui.gui.runtime.scrollMetrics(widgetId("page")).offset)
+      deepest = min(deepest, rt.scrollMetrics(widgetId("page")).offset)
     check deepest < -8'f32 and deepest > -160'f32 # a tug, not a fling
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 0
+    check rt.scrollMetrics(widgetId("page")).offset == 0
 
   test "wheel past the bottom tugs out and springs back to the limit":
     var ui = fresh()
@@ -571,14 +569,14 @@ suite "overflow scrollers":
     discard ui.frame(scrollerRoot)
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -10)),
       scrollerRoot)
-    check ui.gui.runtime.scrollTargetOf(widgetId("page")) == 200
+    check rt.scrollTargetOf(widgetId("page")) == 200
     var furthest = 0'f32
     for _ in 0 ..< 180:
       clockNs += 16_666_667
       discard ui.frame(scrollerRoot)
-      furthest = max(furthest, ui.gui.runtime.scrollMetrics(widgetId("page")).offset)
+      furthest = max(furthest, rt.scrollMetrics(widgetId("page")).offset)
     check furthest > 208'f32 and furthest < 400'f32
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 200
+    check rt.scrollMetrics(widgetId("page")).offset == 200
 
   test "the fill bar drag tracks the pointer instantly (no glide)":
     var ui = fresh()
@@ -590,17 +588,17 @@ suite "overflow scrollers":
       scrollerRoot)
     let mid = vec2(395, 150)
     discard ui.frame(WidgetInput(pointer: mid, held: true), scrollerRoot)
-    check abs(ui.gui.runtime.scrollMetrics(widgetId("page")).offset - 100) < 0.01
+    check abs(rt.scrollMetrics(widgetId("page")).offset - 100) < 0.01
     discard ui.frame(WidgetInput(pointer: mid), scrollerRoot)
-    check abs(ui.gui.runtime.scrollMetrics(widgetId("page")).offset - 100) < 0.01
+    check abs(rt.scrollMetrics(widgetId("page")).offset - 100) < 0.01
 
 var modalShown = false
 
-proc scrollerWithModal(ui: var WidgetUi): WidgetNode =
-  result = scrollerRoot(ui)
+proc scrollerWithModal(): WidgetNode =
+  result = scrollerRoot()
   if modalShown:
-    discard Modal(ui, "page/modal", "Title", [Label(ui, "Body")],
-                  [Button(widgetId("page/modal/ok"), ui, "OK")])
+    discard Modal( "page/modal", "Title", [Label(  "Body")],
+                  [Button(widgetId("page/modal/ok"), "OK")])
 
 suite "modal wheel masking":
   setup:
@@ -618,14 +616,14 @@ suite "modal wheel masking":
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
       scrollerWithModal)
     discard ui.frame(scrollerWithModal)
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 0
+    check rt.scrollMetrics(widgetId("page")).offset == 0
     modalShown = false
     discard ui.frame(scrollerWithModal)
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -2)),
       scrollerWithModal)
     discard ui.frame(scrollerWithModal)
     discard ui.settlePageScroll(96)
-    check ui.gui.runtime.scrollMetrics(widgetId("page")).offset == 96
+    check rt.scrollMetrics(widgetId("page")).offset == 96
 
 type
   Spec = ref object
@@ -691,7 +689,7 @@ proc plain(spec: Spec): WidgetNode =
 proc wrapped(ui: var WidgetUi; spec: Spec): WidgetNode =
   if spec.isBox and not spec.wrap: return plain(spec)
   if spec.wrap:
-    return ui.region(widgetId("r" & $spec.id), onChange(), deps = spec.id):
+    return region(widgetId("r" & $spec.id), onChange(), deps = spec.id):
       var inner = Spec()
       inner[] = spec[]
       inner.wrap = false
@@ -718,11 +716,11 @@ suite "layout boundaries":
       let expected = layout(plain(spec), view)
       var ui = fresh()
       var active = spec
-      proc page(ui: var WidgetUi): WidgetNode = ui.wrapped(active)
+      proc page(): WidgetNode = ui.wrapped(active)
       for pass in 0 ..< 2:
         discard ui.frame(page)
         for placed in expected:
-          let actual = ui.gui.widgetBounds(placed.id)
+          let actual = widgetBounds(placed.id)
           check actual.isSome
           if actual.isSome:
             let a = actual.get
@@ -737,31 +735,31 @@ suite "layout boundaries":
 
 var showPopover = false
 
-proc gpuScene(ui: var WidgetUi): WidgetNode =
-  ui.region(widgetId("scene"), onChange(), deps = 0):
-    let still = ui.island(widgetId("scene/still")):
+proc gpuScene(): WidgetNode =
+  region(widgetId("scene"), onChange(), deps = 0):
+    let still = island(widgetId("scene/still")):
       let node = fixed("scene/still/face", 120, 80)
-      ui.gui.paint(node, PaintRoundedRect(roundedFill: color(0.2, 0.7, 0.3), radius: 9))
-      ui.gui.paint(node, OutlineCircle(stroke: color(1, 1, 1), thickness: 3,
+      paint(node, PaintRoundedRect(roundedFill: color(0.2, 0.7, 0.3), radius: 9))
+      paint(node, OutlineCircle(stroke: color(1, 1, 1), thickness: 3,
         area: insetArea(10, 10, 10, 10)))
       node
-    let blink = ui.island(widgetId("scene/blink"), every(initDuration(seconds = 1))):
+    let blink = island(widgetId("scene/blink"), every(initDuration(seconds = 1))):
       let node = fixed("scene/blink/face", 90, 60)
-      ui.gui.paint(node, PaintEllipse(fill: tint, area: insetArea(4, 4, 4, 4)))
+      paint(node, PaintEllipse(fill: tint, area: insetArea(4, 4, 4, 4)))
       node
-    let hover = ui.island(widgetId("scene/hover")):
+    let hover = island(widgetId("scene/hover")):
       let node = fixed("scene/hover/face", 140, 50)
-      let over = ui.over(node.id, ui.input.pointer)
-      ui.gui.paint(node, PaintRoundedRect(roundedFill:
+      let over = over(node.id, input.pointer)
+      paint(node, PaintRoundedRect(roundedFill:
         if over: color(0.9, 0.5, 0.1) else: color(0.1, 0.3, 0.8), radius: 12))
       node
-    let menu = ui.island(widgetId("scene/menu"), every(initDuration(seconds = 1))):
+    let menu = island(widgetId("scene/menu"), every(initDuration(seconds = 1))):
       let anchor = fixed("scene/menu/anchor", 60, 30)
-      ui.gui.paint(anchor, PaintRect(fill: color(0.5, 0.5, 0.5)))
+      paint(anchor, PaintRect(fill: color(0.5, 0.5, 0.5)))
       if showPopover:
         let item = fixed("scene/menu/item", 100, 40)
-        ui.gui.paint(item, PaintRect(fill: color(0.9, 0.9, 0.2)))
-        ui.popover(widgetId("scene/menu/layer"), anchor.id, item)
+        paint(item, PaintRect(fill: color(0.9, 0.9, 0.2)))
+        popover(widgetId("scene/menu/layer"), anchor.id, item)
       anchor
     column([row([still, blink], gap = 12'px, align = AlignStart), hover, menu],
            gap = 10'px, padding = 8'px, align = AlignStart, justify = SpaceBetween)
@@ -775,27 +773,27 @@ proc testDamageMatchesFullRepaint() =
   let full = artist.createCanvas(800, 600)
   let background = color(0.05, 0.06, 0.08)
   var ui = fresh()
-  ui.theme = darkWidgets()
-  ui.gui.runtime.canvasScale = 1
+  theme = darkWidgets()
+  rt.canvasScale = 1
   clockNs = 0
   tint = color(1, 0, 0)
   proc stepAt(ui: var WidgetUi; viewport: bumpy.Rect;
               input: WidgetInput): tuple[painted: bool, same: bool] =
     ui.beginWidgets(viewport, viewport, input)
-    let tree = ui.gui.build:
-      gpuScene(ui)
+    let tree = currentUi().gui.build:
+      gpuScene()
     artist.beginFrame()
     let painted = ui.gui.renderDamage(artist, damaged, tree, some(background))
-    let logical = vec2(damaged.size.x / ui.gui.runtime.canvasScale,
-                       damaged.size.y / ui.gui.runtime.canvasScale)
+    let logical = vec2(damaged.size.x / rt.canvasScale,
+                       damaged.size.y / rt.canvasScale)
     artist.setTarget(full, some(background), some(logical))
-    ui.gui.runtime.replayAll(artist)
+    rt.replayAll(artist)
     artist.endFrame()
     let a = artist.readPixels(damaged)
     let b = artist.readPixels(full)
     var same = true
-    let w = int(viewport.w * ui.gui.runtime.canvasScale)
-    let h = int(viewport.h * ui.gui.runtime.canvasScale)
+    let w = int(viewport.w * rt.canvasScale)
+    let h = int(viewport.h * rt.canvasScale)
     for y in 0 ..< h:
       for x in 0 ..< w:
         if a[y * 800 + x] != b[y * 800 + x]: same = false
@@ -810,7 +808,7 @@ proc testDamageMatchesFullRepaint() =
   tint = color(0, 0.4, 1)
   result = ui.step(idle())
   doAssert result.painted and result.same
-  let hoverFace = ui.gui.widgetBounds(widgetId("scene/hover/face")).get
+  let hoverFace = widgetBounds(widgetId("scene/hover/face")).get
   result = ui.step(at(hoverFace.x + 5, hoverFace.y + 5))
   doAssert result.painted and result.same, "hover"
   result = ui.step(at(390, 290))
