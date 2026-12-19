@@ -1,0 +1,686 @@
+## Docking layout: five zones (left/top/right/bottom/center), draggable
+## splitters, tabbed panes, per-pane corner radius, and undocking a pane
+## into its own native external window (ellipse-overlay helper).
+##
+## DSL (macro, one pane per line, body = one widget expression):
+##
+##   Dock(ui, "main", gap = 8'px, radius = 12'f32):
+##     left   "explorer", "Explorer", 280'px:         treeBody
+##     right  "inspector", "Inspector", 320'px, radius = 0:
+##       inspectorBody
+##     bottom "log", "Log", 170'px:                   logBody
+##     center "canvas", "Canvas":                     canvasBody
+##     center "preview", "Preview":                   previewBody
+##
+## A second pane in the same zone becomes a tab. Declarations seed the
+## dock state once; runtime placement (undock/redock/close/splitter
+## sizes) lives in DockState and survives re-declaration.
+
+import std/[macros, tables]
+import ./[context, button, icon, icons, label, popover, tooltip, windowDecoration]
+
+defineEvent DockPaneClosed(id: string)
+defineEvent DockPaneUndocked(id: string)
+defineEvent DockPaneDocked(id: string, zone: DockZone)
+
+type
+  DockEventKind = enum dekClosed, dekUndocked, dekDocked
+  DockEvent = object
+    kind: DockEventKind
+    pane: string
+    zone: DockZone
+
+const allZones = [dzLeft, dzTop, dzRight, dzBottom, dzCenter]
+const minZoneSize = 110'f32
+const splitterSize = 8'f32
+const defaultZoneSizes: array[DockZone, float32] = [280, 180, 300, 180, 0]
+
+proc zoneName(zone: DockZone): string =
+  case zone
+  of dzLeft: "left"
+  of dzTop: "top"
+  of dzRight: "right"
+  of dzBottom: "bottom"
+  of dzCenter: "center"
+
+proc paneWidgetId(key, paneId: string): WidgetId =
+  widgetId(key & "/pane/" & paneId)
+
+proc tabWidgetId(key, paneId: string): WidgetId =
+  widgetId(key & "/tab/" & paneId)
+
+proc splitWidgetId(key: string; zone: DockZone): WidgetId =
+  widgetId(key & "/split/" & zoneName(zone))
+
+proc floatWidgetId(key, paneId: string): WidgetId =
+  widgetId(key & "/float/" & paneId)
+
+proc zoneSize(st: DockState; zone: DockZone): float32 =
+  case zone
+  of dzLeft: st.leftW
+  of dzTop: st.topH
+  of dzRight: st.rightW
+  of dzBottom: st.bottomH
+  of dzCenter: 0
+
+proc setZoneSize(st: var DockState; zone: DockZone; value: float32) =
+  case zone
+  of dzLeft: st.leftW = value
+  of dzTop: st.topH = value
+  of dzRight: st.rightW = value
+  of dzBottom: st.bottomH = value
+  of dzCenter: discard
+
+proc ensureSizes(st: var DockState) =
+  for zone in allZones:
+    if zone != dzCenter and st.zoneSize(zone) <= 0:
+      st.setZoneSize(zone, defaultZoneSizes[zone])
+
+proc ensureActive(st: var DockState) =
+  for zone in allZones:
+    let ids = st.order.getOrDefault(zone, @[])
+    if ids.len == 0:
+      st.active[zone] = ""
+    elif st.active.getOrDefault(zone, "") notin ids:
+      st.active[zone] = ids[0]
+
+proc removeFromOrder(st: var DockState; paneId: string) =
+  let zone = st.panes[paneId].decl.zone
+  if zone in st.order:
+    let ids = st.order[zone]
+    for i, pid in ids:
+      if pid == paneId:
+        st.order[zone].delete(i)
+        break
+
+proc appendToOrder(st: var DockState; paneId: string; zone: DockZone) =
+  if zone notin st.order: st.order[zone] = @[]
+  if paneId notin st.order[zone]:
+    st.order[zone].add paneId
+
+proc closePane(st: var DockState; events: var seq[DockEvent]; paneId: string) =
+  if paneId notin st.panes: return
+  var p = st.panes[paneId]
+  p.float = false
+  st.panes[paneId] = p
+  if paneId notin st.closed:
+    st.closed.add paneId
+  st.removeFromOrder(paneId)
+  if st.menuFor == paneId: st.menuFor = ""
+  events.add DockEvent(kind: dekClosed, pane: paneId)
+
+proc undockPane(ui: var WidgetUi; st: var DockState;
+                events: var seq[DockEvent]; key, paneId: string) =
+  if paneId notin st.panes: return
+  var p = st.panes[paneId]
+  let bounds = ui.gui.widgetBounds(paneWidgetId(key, paneId))
+  if bounds.isSome:
+    p.floatW = max(bounds.get.w, 340'f32)
+    p.floatH = max(bounds.get.h, 240'f32)
+  else:
+    p.floatW = 480'f32
+    p.floatH = 320'f32
+  p.prevZone = p.decl.zone
+  let ids = st.order.getOrDefault(p.decl.zone, @[])
+  p.prevIndex = 0
+  for i, pid in ids:
+    if pid == paneId: p.prevIndex = i
+  p.float = true
+  st.panes[paneId] = p
+  st.removeFromOrder(paneId)
+  if st.menuFor == paneId: st.menuFor = ""
+  events.add DockEvent(kind: dekUndocked, pane: paneId)
+
+proc redockPane(st: var DockState; events: var seq[DockEvent];
+                paneId: string; zone: DockZone; replace: bool) =
+  if paneId notin st.panes: return
+  if replace:
+    let ids = st.order.getOrDefault(zone, @[])
+    if ids.len > 0:
+      let displaced = st.active.getOrDefault(zone, ids[0])
+      if displaced != paneId:
+        st.closePane(events, displaced)
+  var p = st.panes[paneId]
+  p.float = false
+  p.decl.zone = zone
+  st.panes[paneId] = p
+  for i, cid in st.closed:
+    if cid == paneId: st.closed.delete(i)
+  st.appendToOrder(paneId, zone)
+  st.active[zone] = paneId
+  st.menuFor = ""
+  events.add DockEvent(kind: dekDocked, pane: paneId, zone: zone)
+
+proc seedDock(ui: var WidgetUi; st: var DockState;
+              panes: openArray[DockPaneDecl]) =
+  ## first frame: decls are placement; later frames: decls refresh
+  ## bodies/titles only (state owns placement, sizes, closed set)
+  if not st.seeded:
+    st.seeded = true
+    for decl in panes:
+      st.panes[decl.id] = DockPaneState(decl: decl)
+      st.declOrder.add decl.id
+      st.appendToOrder(decl.id, decl.zone)
+      if decl.zone != dzCenter and st.zoneSize(decl.zone) <= 0:
+        let probe = box(widgetId("dock/probe"), id = widgetId("dock/probe"),
+          width = if decl.zone in {dzLeft, dzRight}: decl.size else: px(0),
+          height = if decl.zone in {dzTop, dzBottom}: decl.size else: px(0))
+        let sized = preferredSize(probe, ui.viewport())
+        let pxSize = if decl.zone in {dzLeft, dzRight}: sized.width else: sized.height
+        if pxSize > 0:
+          st.setZoneSize(decl.zone, pxSize)
+  else:
+    for decl in panes:
+      if decl.id in st.panes:
+        var p = st.panes[decl.id]
+        p.decl.body = decl.body
+        p.decl.title = decl.title
+        p.decl.closable = decl.closable
+        if decl.radius >= 0: p.decl.radius = decl.radius
+        st.panes[decl.id] = p
+      else:
+        st.panes[decl.id] = DockPaneState(decl: decl)
+        st.declOrder.add decl.id
+        st.appendToOrder(decl.id, decl.zone)
+  st.ensureSizes()
+  st.ensureActive()
+
+proc splitterDrag(ui: var WidgetUi; st: var DockState; key: string;
+                  zone: DockZone; horizontal: bool; dir: float32) =
+  ## dir: +1 grows the zone when dragging toward +axis (left/top),
+  ## -1 the other way (right/bottom splitters move the zone's inner edge)
+  let id = splitWidgetId(key, zone)
+  ui.noteCursor(id, if horizontal: ckEwResize else: ckNsResize)
+  let press = ui.pressIn(id)
+  if press.isSome and not ui.pointerUsed:
+    ui.pointerUsed = true
+    ui.capture(id, if horizontal: ckEwResize else: ckNsResize)
+    st.dragActive = true
+    st.dragZone = zone
+    st.dragStartPos = if horizontal: press.get.x else: press.get.y
+    st.dragStartSize = st.zoneSize(zone)
+  elif st.dragActive and st.dragZone == zone:
+    let cap = ui.capturing(id)
+    if cap.isSome:
+      let delta = ((if horizontal: cap.get.x else: cap.get.y) -
+        st.dragStartPos) * dir
+      st.setZoneSize(zone, clamp(st.dragStartSize + delta, minZoneSize, 4096'f32))
+    else:
+      st.dragActive = false
+
+proc splitterNode(ui: var WidgetUi; key: string; zone: DockZone;
+                  horizontal: bool; dragging: bool): WidgetNode =
+  let id = splitWidgetId(key, zone)
+  let ink = if dragging: ui.theme.accent else: withAlpha(ui.theme.border, 0.55'f32)
+  if horizontal:
+    ui.gui.build:
+      box(id, id = id, width = px(splitterSize), shrink = 0):
+        fill(ink, 4)
+  else:
+    ui.gui.build:
+      box(id, id = id, height = px(splitterSize), shrink = 0):
+        fill(ink, 4)
+
+proc paneInteractions(ui: var WidgetUi; st: var DockState;
+                      events: var seq[DockEvent]; key: string) =
+  ## click handling against last frame's bounds, before any node builds
+  for zone in allZones:
+    let ids = st.order.getOrDefault(zone, @[])
+    if ids.len == 0: continue
+    for pid in ids:
+      if ui.clicked(tabWidgetId(key, pid)):
+        st.active[zone] = pid
+    let activeId = st.active.getOrDefault(zone, ids[0])
+    if activeId == "" or activeId notin st.panes: continue
+    let undockId = widgetId(key & "/undock/" & activeId)
+    if ui.clicked(undockId):
+      undockPane(ui, st, events, key, activeId)
+      continue
+    if st.panes[activeId].decl.closable:
+      let closeId = widgetId(key & "/close/" & activeId)
+      if ui.clicked(closeId):
+        closePane(st, events, activeId)
+        continue
+    ## drag the docked bar spacer: popping the pane out of its zone
+    let spacerId = paneWidgetId(key, activeId)
+    let barPress = ui.pressIn(spacerId)
+    if barPress.isSome and not ui.pointerUsed and st.barDragPane.len == 0:
+      ui.pointerUsed = true
+      ui.capture(spacerId, ckMove)
+      st.barDragPane = activeId
+      st.barDragX = barPress.get.x
+      st.barDragY = barPress.get.y
+      st.barDragArmed = true
+    elif st.barDragArmed and st.barDragPane == activeId:
+      let cap = ui.capturing(spacerId)
+      if cap.isSome:
+        if abs(cap.get.x - st.barDragX) + abs(cap.get.y - st.barDragY) > 8:
+          st.barDragArmed = false
+          st.barDragPane = ""
+          undockPane(ui, st, events, key, activeId)
+      else:
+        st.barDragArmed = false
+        st.barDragPane = ""
+
+proc dockedBar(ui: var WidgetUi; key: string; st: DockState;
+               zone: DockZone): WidgetNode =
+  var bar: seq[WidgetNode] = @[]
+  let ids = st.order.getOrDefault(zone, @[])
+  let activeId = st.active.getOrDefault(zone, "")
+  for pid in ids:
+    bar.add Button(tabWidgetId(key, pid), ui, st.panes[pid].decl.title,
+      selected = pid == activeId, height = px(30))
+  let spacerId = if activeId != "": paneWidgetId(key, activeId)
+                 else: widgetId(key & "/barspacer/" & zoneName(zone))
+  if activeId != "": ui.noteCursor(spacerId, ckMove)
+  let spacer = ui.gui.build:
+    box(spacerId, id = spacerId, height = px(30), grow = 1):
+      fill(ui.theme.field, 0)
+  bar.add spacer
+  if activeId != "":
+    let undockId = widgetId(key & "/undock/" & activeId)
+    ui.tooltip(undockId, "Undock pane into its own window")
+    bar.add IconButton(undockId, ui, iconSquareArrowOutUpRight,
+      width = px(32), height = px(30))
+    if st.panes[activeId].decl.closable:
+      let closeId = widgetId(key & "/close/" & activeId)
+      ui.tooltip(closeId, "Close pane")
+      bar.add IconButton(closeId, ui, iconX, width = px(32), height = px(30))
+  row(bar, gap = 4'px)
+
+proc paneRadius(decl: DockPaneDecl; dockRadius: float32): float32 =
+  if decl.radius >= 0: decl.radius else: dockRadius
+
+proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
+              zone: DockZone; radius: float32): WidgetNode =
+  let ids = st.order.getOrDefault(zone, @[])
+  if ids.len == 0: return WidgetNode()
+  let activeId = st.active.getOrDefault(zone, ids[0])
+  let pane = st.panes[activeId]
+  let rad = paneRadius(pane.decl, radius)
+  let paneId = paneWidgetId(key, activeId)
+  let footId = widgetId(key & "/foot/" & activeId)
+  ## pane fill/outline painted BEFORE bar/body (scrollArea order), anchored
+  ## on the bar spacer box (id above): area extends last frame's spacer
+  ## bounds to the foot spacer so the fill covers the stretched pane
+  ## exactly once settled (one frame of lag while a splitter is dragged)
+  let headB = ui.gui.widgetBounds(paneId)
+  let footB = ui.gui.widgetBounds(footId)
+  var area: DrawArea
+  var totalH = 0'f32
+  if headB.isSome and footB.isSome:
+    let paneX = footB.get.x - 6'f32
+    let paneW = footB.get.w + 12'f32
+    let paneH = footB.get.y + 1'f32 + 6'f32 - (headB.get.y - 6'f32)
+    area = DrawArea(offsetX: paneX - headB.get.x, offsetY: -6'f32,
+      offsetWidth: paneW - headB.get.w, offsetHeight: paneH - headB.get.h)
+    ui.gui.paint(paneId, fill(ui.theme.panel, rad, area))
+    var outlineArea = area
+    outlineArea.offsetX += 0.5'f32
+    outlineArea.offsetY += 0.5'f32
+    outlineArea.offsetWidth -= 1'f32
+    outlineArea.offsetHeight -= 1'f32
+    ui.gui.paint(paneId, OutlineRoundedRect(roundedStroke: ui.theme.border,
+      cornerRadius: rad, area: outlineArea))
+  let bar = dockedBar(ui, key, st, zone)
+  var body = if pane.decl.body != nil: pane.decl.body(ui) else: WidgetNode()
+  if not body.isEmpty:
+    body = body.withSizing(grow = 1, limits = SizeLimits(min: px(0)))
+  let foot = ui.gui.build:
+    box(footId, id = footId, height = px(1), shrink = 0):
+      fill(ui.theme.field, 0)
+  var node = column([bar, body, foot], gap = 4'px, padding = 6'px)
+  if not (headB.isSome and footB.isSome):
+    st.needsRepaint = true
+    ## first frame: paint under the just-built children via insert
+    let total = contentSize(node, ui.viewport(),
+      ui.gui.runtime.layout.fontSize).height
+    let firstArea = DrawArea(offsetY: -6'f32, offsetHeight: total - 18'f32)
+    ui.gui.paintAt(0, paneId, fill(ui.theme.panel, rad, firstArea))
+  case zone
+  of dzLeft, dzRight:
+    node.setNodeSize(px(st.zoneSize(zone)), px(0))
+    node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
+  of dzTop, dzBottom:
+    node.setNodeSize(px(0), px(st.zoneSize(zone)))
+    node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
+  of dzCenter:
+    node = node.withSizing(grow = 1, shrink = 1,
+      limits = SizeLimits(min: px(0)))
+  node
+
+proc centerPlaceholder(ui: var WidgetUi; key: string;
+                       radius: float32): WidgetNode =
+  let id = widgetId(key & "/pane/center-empty")
+  ui.gui.build:
+    box(id, id = id, grow = 1):
+      fill(ui.theme.panel, radius)
+      OutlineRoundedRect(roundedStroke: ui.theme.border, cornerRadius: radius,
+        area: insetArea(0.5, 0.5, 0.5, 0.5))
+      ui.textPaint("No center pane - reset the dock to restore panes.",
+        15, ui.theme.muted, insetArea(16, 12, 16, 0))
+
+proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
+               events: var seq[DockEvent]; paneId: string; radius: float32) =
+  var p = st.panes[paneId]
+  let floatKey = floatWidgetId(key, paneId)
+  let dismiss = ui.externalOverlays.takeOverlayDismissal(floatKey)
+  if dismiss == "close":
+    st.closePane(events, paneId)
+    return
+  if dismiss == "external-error" or
+      ui.overlayStatus(floatKey).placement == overlayFailed:
+    st.redockPane(events, paneId, p.prevZone, replace = false)
+    return
+  let handleId = childId(key & "/float/" & paneId, "header")
+  var place = ui.dialogs.getOrDefault(floatKey, DialogPlacement())
+  if ui.externalOverlays.enabled:
+    if ui.pressIn(handleId).isSome:
+      ui.requestOverlayWindowAction(floatKey, "dragstart")
+  else:
+    ui.windowDragStep(place, handleId)
+  let tabBtnId = widgetId(key & "/docktab/" & paneId)
+  if ui.clicked(tabBtnId):
+    st.menuFor = if st.menuFor == paneId: "" else: paneId
+  ui.tooltip(tabBtnId, "Dock into a zone...")
+  let trailing = @[
+    IconButton(tabBtnId, ui, iconDock, width = px(32), height = px(windowBarHeight))]
+  var minHit, fsHit, closeHit = false
+  var actions = WindowActions(fullscreenOn: p.full)
+  actions.onMinimize = proc() {.closure.} = minHit = true
+  actions.onFullscreen = proc() {.closure.} = fsHit = true
+  actions.onClose = proc() {.closure.} = closeHit = true
+  let bar = WindowDecoration(ui, key & "/float/" & paneId, p.decl.title,
+    actions, trailing, draggable = true)
+  if closeHit:
+    st.closePane(events, paneId)
+    return
+  if minHit:
+    ui.requestOverlayWindowAction(floatKey, "minimize")
+  if fsHit:
+    p.full = not p.full
+    st.panes[paneId] = p
+  if st.menuFor == paneId:
+    let menuKey = widgetId(key & "/zonemenu/" & paneId)
+    var closeMenu = false
+    if st.menuFresh:
+      st.menuFresh = false
+    elif ui.pressedOutside(menuKey, tabBtnId):
+      closeMenu = true
+    if closeMenu:
+      st.menuFor = ""
+    else:
+      var rows: seq[WidgetNode] = @[Label(ui, "Dock as tab", size = 13, muted = true, height = 20)]
+      for zone in allZones:
+        let rowId = widgetId(key & "/menurow/" & paneId & "/" & zoneName(zone))
+        if ui.clicked(rowId):
+          st.redockPane(events, paneId, zone, replace = false)
+          return
+        rows.add Button(rowId, ui, zoneName(zone), height = px(32))
+      rows.add Label(ui, "Replace pane", size = 13, muted = true, height = 20)
+      for zone in allZones:
+        let rowId = widgetId(key & "/menurow-replace/" & paneId & "/" & zoneName(zone))
+        if ui.clicked(rowId):
+          st.redockPane(events, paneId, zone, replace = true)
+          return
+        rows.add Button(rowId, ui, zoneName(zone), height = px(32))
+      ui.popover(menuKey, tabBtnId, column(rows, gap = 2'px),
+        point = AttachTopLeft, anchorPoint = AttachBottomLeft, offsetY = 4)
+  var body = if p.decl.body != nil: p.decl.body(ui) else: WidgetNode()
+  if not body.isEmpty:
+    body = body.withSizing(grow = 1, limits = SizeLimits(min: px(0)))
+  let rad = paneRadius(p.decl, radius)
+  let panelId = floatKey.panelIdOf
+  let node = column([bar, body], gap = 4'px, padding = 6'px,
+    width = px(if p.full: 0'f32 else: p.floatW),
+    height = px(if p.full: 0'f32 else: p.floatH))
+  ui.panelPaint(panelId, rad)
+  var presentation = OverlayPresentation()
+  if ui.externalOverlays.enabled:
+    presentation = externalOverlay()
+    presentation.windowed = true
+    if p.full:
+      presentation.fullscreen = true
+      let mon = ui.overlayMonitorFor(floatKey, presentation)
+      if mon.id.len > 0:
+        let sz = mon.logicalSize()
+        presentation.fullW = sz.w
+        presentation.fullH = sz.h
+  ui.dialogs[floatKey] = place
+  ui.gui.floatLayer(LayerSpec[WidgetId](key: floatKey, panelId: panelId,
+    node: node, point: AttachCenter, anchorPoint: AttachCenter,
+    offsetX: place.dx, offsetY: place.dy,
+    z: DialogZ, modal: false, presentation: presentation,
+    nativeTitle: p.decl.title))
+
+proc renderDock(ui: var WidgetUi; key: string;
+                panes: openArray[DockPaneDecl]; gap: Length;
+                radius: float32): tuple[node: WidgetNode, events: seq[DockEvent]] =
+  let dockId = widgetId(key)
+  if dockId notin ui.docks:
+    ui.docks[dockId] = DockState()
+  var st = ui.docks[dockId]
+  var events: seq[DockEvent] = @[]
+  seedDock(ui, st, panes)
+  paneInteractions(ui, st, events, key)
+  let hasLeft = st.order.getOrDefault(dzLeft, @[]).len > 0
+  let hasRight = st.order.getOrDefault(dzRight, @[]).len > 0
+  let hasTop = st.order.getOrDefault(dzTop, @[]).len > 0
+  let hasBottom = st.order.getOrDefault(dzBottom, @[]).len > 0
+  let hasCenter = st.order.getOrDefault(dzCenter, @[]).len > 0
+  if hasLeft: ui.splitterDrag(st, key, dzLeft, horizontal = true, dir = 1)
+  if hasRight: ui.splitterDrag(st, key, dzRight, horizontal = true, dir = -1)
+  if hasTop: ui.splitterDrag(st, key, dzTop, horizontal = false, dir = 1)
+  if hasBottom: ui.splitterDrag(st, key, dzBottom, horizontal = false, dir = -1)
+  st.ensureActive()
+  var cols: seq[WidgetNode] = @[]
+  if hasTop:
+    cols.add st.zoneNode(ui, key, dzTop, radius)
+    cols.add ui.splitterNode(key, dzTop, horizontal = false,
+      dragging = st.dragActive and st.dragZone == dzTop)
+  var mid: seq[WidgetNode] = @[]
+  if hasLeft:
+    mid.add st.zoneNode(ui, key, dzLeft, radius)
+    mid.add ui.splitterNode(key, dzLeft, horizontal = true,
+      dragging = st.dragActive and st.dragZone == dzLeft)
+  if hasCenter:
+    mid.add st.zoneNode(ui, key, dzCenter, radius)
+  else:
+    mid.add ui.centerPlaceholder(key, radius)
+  if hasRight:
+    mid.add ui.splitterNode(key, dzRight, horizontal = true,
+      dragging = st.dragActive and st.dragZone == dzRight)
+    mid.add st.zoneNode(ui, key, dzRight, radius)
+  cols.add row(mid, gap = 0'px).withSizing(grow = 1,
+    limits = SizeLimits(min: px(0)))
+  if hasBottom:
+    cols.add ui.splitterNode(key, dzBottom, horizontal = false,
+      dragging = st.dragActive and st.dragZone == dzBottom)
+    cols.add st.zoneNode(ui, key, dzBottom, radius)
+  let root = column(cols, gap = gap).withSizing(grow = 1,
+    limits = SizeLimits(min: px(0)))
+  var floating: seq[string] = @[]
+  for paneId, p in st.panes:
+    if p.float and paneId notin st.closed:
+      floating.add paneId
+  for paneId in floating:
+    st.floatPane(ui, key, events, paneId, radius)
+  if events.len > 0: ui.dockChanged()
+  if st.needsRepaint:
+    st.needsRepaint = false
+    ui.docks[dockId] = st
+    ui.gui.invalidateAll()
+    return (node: root, events: events)
+  ui.docks[dockId] = st
+  (node: root, events: events)
+
+proc DockView*(ui: var WidgetUi; key: string; panes: openArray[DockPaneDecl];
+                gap = 8'px; radius = 12'f32): WidgetNode =
+  ## dock layout from pane declarations; see module doc. Panes are
+  ## usually declared with the Dock macro. Emits DockPaneClosed /
+  ## DockPaneUndocked / DockPaneDocked as the user rearranges panes.
+  ## Plain proc (not a widget): runs every frame so pane paints always
+  ## resolve against last frame's bounds instead of a cached region.
+  let rendered = renderDock(ui, key, panes, gap, radius)
+  for ev in rendered.events:
+    case ev.kind
+    of dekClosed: emit DockPaneClosed(id: ev.pane)
+    of dekUndocked: emit DockPaneUndocked(id: ev.pane)
+    of dekDocked: emit DockPaneDocked(id: ev.pane, zone: ev.zone)
+  rendered.node
+
+proc dockSnapshot*(ui: var WidgetUi; key: string): DockState =
+  ## current dock state (placement, sizes, closed set) for hosts/tests
+  ui.docks.getOrDefault(widgetId(key), DockState())
+
+proc resetDock*(ui: var WidgetUi; key: string) =
+  ## restore every declared pane to its declared zone, reopening closed
+  ## panes and re-docking floated ones
+  let dockId = widgetId(key)
+  if dockId notin ui.docks: return
+  var st = ui.docks[dockId]
+  st.closed.setLen(0)
+  st.order = initTable[DockZone, seq[string]]()
+  st.active = initTable[DockZone, string]()
+  st.menuFor = ""
+  for paneId in st.declOrder:
+    if paneId in st.panes:
+      var p = st.panes[paneId]
+      p.float = false
+      st.panes[paneId] = p
+      st.appendToOrder(paneId, p.decl.zone)
+  st.ensureActive()
+  ui.docks[dockId] = st
+  ui.dockChanged()
+
+proc openDockPane*(ui: var WidgetUi; key, paneId: string) =
+  ## reopen one closed pane into its declared zone (as active tab)
+  let dockId = widgetId(key)
+  if dockId notin ui.docks: return
+  var st = ui.docks[dockId]
+  if paneId notin st.panes: return
+  for i, cid in st.closed:
+    if cid == paneId: st.closed.delete(i)
+  var p = st.panes[paneId]
+  p.float = false
+  st.panes[paneId] = p
+  st.appendToOrder(paneId, p.decl.zone)
+  st.active[p.decl.zone] = paneId
+  ui.docks[dockId] = st
+  ui.dockChanged()
+
+proc undockDockPane*(ui: var WidgetUi; key, paneId: string) =
+  ## pop a docked pane into its own floating (windowed) window
+  let dockId = widgetId(key)
+  if dockId notin ui.docks: return
+  var st = ui.docks[dockId]
+  var events: seq[DockEvent] = @[]
+  undockPane(ui, st, events, key, paneId)
+  ui.docks[dockId] = st
+  ui.dockChanged()
+
+proc openDockMenu*(ui: var WidgetUi; key, paneId: string) =
+  ## open a floated pane's dock-zone menu
+  let dockId = widgetId(key)
+  if dockId notin ui.docks: return
+  var st = ui.docks[dockId]
+  st.menuFor = paneId
+  st.menuFresh = true
+  ui.docks[dockId] = st
+  ui.dockChanged()
+
+macro Dock*(args: varargs[untyped]): untyped =
+  ## Dock(ui, "main", gap = 8'px, radius = 12'f32): with pane lines
+  ##   left "id", "Title", 280'px:
+  ##     bodyWidget
+  ## Zones: left right top bottom center. Second pane in a zone = tab.
+  if args.len < 3:
+    error("Dock needs a ui, a key and a pane block: Dock(ui, \"main\"):", args)
+  let uiArg = args[0]
+  let keyArg = args[1]
+  let blockArg = args[^1]
+  if blockArg.kind != nnkStmtList:
+    error("Dock takes a trailing pane block", blockArg)
+  var gapArg: NimNode = nil
+  var radiusArg: NimNode = nil
+  for i in 2 ..< args.len - 1:
+    let arg = args[i]
+    if arg.kind in {nnkExprColonExpr, nnkExprEqExpr} and arg[0].kind == nnkIdent:
+      case $arg[0]
+      of "gap": gapArg = arg[1]
+      of "radius": radiusArg = arg[1]
+      else: error("Dock: unknown option " & $arg[0] & " (gap, radius)", arg)
+    else:
+      error("Dock options are named: gap = ..., radius = ...", arg)
+  let param = if uiArg.kind == nnkIdent: uiArg else: ident("ui")
+  let declsVar = genSym(nskVar, "dockDecls")
+  result = newStmtList()
+  var build = newStmtList()
+  build.add quote do:
+    var `declsVar`: seq[DockPaneDecl] = @[]
+  const zoneIdents = ["left", "right", "top", "bottom", "center"]
+  let zoneKinds = [ident("dzLeft"), ident("dzRight"), ident("dzTop"),
+    ident("dzBottom"), ident("dzCenter")]
+  for stmt in blockArg:
+    if stmt.kind == nnkCommentStmt:
+      continue
+    if stmt.kind notin {nnkCall, nnkCommand} or stmt[0].kind != nnkIdent or
+        $stmt[0] notin zoneIdents:
+      error("Dock block holds pane lines: left/right/top/bottom/center " &
+        "\"id\", \"Title\"[, size][, radius = ...]: body", stmt)
+    var zoneNode = ident("dzCenter")
+    for i, name in zoneIdents:
+      if $stmt[0] == name: zoneNode = zoneKinds[i]
+    if stmt.len < 4:
+      error("Dock pane needs an id, a title and a body block", stmt)
+    let bodyBlock = stmt[^1]
+    if bodyBlock.kind != nnkStmtList:
+      error("Dock pane body must be a block", bodyBlock)
+    let idArg = stmt[1]
+    let titleArg = stmt[2]
+    var sizeArg = newCall(ident("px"), newLit(0))
+    var radiusValue: NimNode = nil
+    var closableValue: NimNode = nil
+    for i in 3 ..< stmt.len - 1:
+      let arg = stmt[i]
+      if arg.kind in {nnkExprColonExpr, nnkExprEqExpr} and arg[0].kind == nnkIdent:
+        case $arg[0]
+        of "radius": radiusValue = arg[1]
+        of "closable": closableValue = arg[1]
+        else: error("Dock pane: unknown option " & $arg[0], arg)
+      elif i == 3:
+        sizeArg = arg
+      else:
+        error("Dock pane: unexpected argument (named options: radius, closable)", arg)
+    let bodyNodes = genSym(nskVar, "paneNodes")
+    var closureBody = newStmtList()
+    closureBody.add quote do:
+      var `bodyNodes`: seq[WidgetNode] = @[]
+    for bodyStmt in bodyBlock:
+      if bodyStmt.kind == nnkCommentStmt:
+        continue
+      case bodyStmt.kind
+      of nnkLetSection, nnkVarSection, nnkConstSection, nnkForStmt,
+         nnkWhileStmt, nnkIfStmt, nnkWhenStmt, nnkDiscardStmt:
+        error("Dock pane body holds one widget expression per line", bodyStmt)
+      else:
+        closureBody.add quote do:
+          `bodyNodes`.add `bodyStmt`
+    closureBody.add quote do:
+      if `bodyNodes`.len == 1: `bodyNodes`[0]
+      else: column(`bodyNodes`, gap = 4'px)
+    let procBody = closureBody
+    let radiusPart = if radiusValue != nil: radiusValue else: newLit(-1.0'f32)
+    let closablePart = if closableValue != nil: closableValue else: newLit(true)
+    build.add quote do:
+      `declsVar`.add DockPaneDecl(id: `idArg`, title: `titleArg`,
+        zone: `zoneNode`, size: `sizeArg`, radius: `radiusPart`,
+        closable: `closablePart`,
+        body: proc(`param`: var WidgetUi): WidgetNode =
+          `procBody`)
+  let gapPart = if gapArg != nil: gapArg else: newCall(ident("px"), newLit(8))
+  let radiusPart = if radiusArg != nil: radiusArg else: newLit(12.0)
+  build.add quote do:
+    DockView(`uiArg`, `keyArg`, `declsVar`, gap = `gapPart`,
+      radius = `radiusPart`)
+  result.add newTree(nnkBlockStmt, newEmptyNode(), build)

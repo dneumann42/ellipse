@@ -4,7 +4,8 @@ import ./[context, label, button, textField, modal, popover, tooltip]
 proc messageBox*(ui: var WidgetUi; message: string; buttons: openArray[string];
                  title = ""; detail = ""; default = 0; cancelIndex = -1;
                  input = false; text = ""; placeholder = "";
-                 onDone: proc (index: int; text: string) {.closure.} = nil) =
+                 onDone: proc (index: int; text: string) {.closure.} = nil;
+                 presentation = OverlayPresentation()) =
   ## Enter = button `default`; Escape/backdrop = cancelIndex (-1 if none)
   inc ui.messageSerial
   var labels = @buttons
@@ -12,37 +13,38 @@ proc messageBox*(ui: var WidgetUi; message: string; buttons: openArray[string];
   ui.messages.add MessageRequest(serial: ui.messageSerial, title: title,
     message: message, detail: detail, buttons: labels, default: default,
     cancelIndex: cancelIndex, input: input, text: text,
-    placeholder: placeholder, onDone: onDone, fresh: true)
+    placeholder: placeholder, onDone: onDone, fresh: true, presentation: presentation)
 
 proc alert*(ui: var WidgetUi; message: string; title = ""; detail = "";
-            onDone: proc () {.closure.} = nil) =
+            onDone: proc () {.closure.} = nil; presentation = OverlayPresentation()) =
   let done = onDone
-  ui.messageBox(message, ["OK"], title, detail, cancelIndex = 0,
+  ui.messageBox(message, ["OK"], title, detail, cancelIndex = 0, presentation = presentation,
     onDone = proc (index: int; text: string) =
       if done != nil: done())
 
 proc confirm*(ui: var WidgetUi; message: string; onAnswer: proc (yes: bool) {.closure.};
-              title = ""; yes = "OK"; no = "Cancel"; detail = "") =
+              title = ""; yes = "OK"; no = "Cancel"; detail = "";
+              presentation = OverlayPresentation()) =
   ## Escape/backdrop answer no
   let answer = onAnswer
-  ui.messageBox(message, [no, yes], title, detail, default = 1, cancelIndex = 0,
+  ui.messageBox(message, [no, yes], title, detail, default = 1, cancelIndex = 0, presentation = presentation,
     onDone = proc (index: int; text: string) = answer(index == 1))
 
 proc ask*(ui: var WidgetUi; message: string; buttons: openArray[string];
           onAnswer: proc (index: int) {.closure.}; title = ""; detail = "";
-          default = 0; cancelIndex = -1) =
+          default = 0; cancelIndex = -1; presentation = OverlayPresentation()) =
   ## dismissed without a pick -> cancelIndex (-1 by default)
   let answer = onAnswer
-  ui.messageBox(message, buttons, title, detail, default, cancelIndex,
+  ui.messageBox(message, buttons, title, detail, default, cancelIndex, presentation = presentation,
     onDone = proc (index: int; text: string) = answer(index))
 
 proc prompt*(ui: var WidgetUi; message: string; onText: proc (text: string) {.closure.};
              title = ""; text = ""; placeholder = ""; ok = "OK";
-             cancelLabel = "Cancel") =
+             cancelLabel = "Cancel"; presentation = OverlayPresentation()) =
   ## onText fires only on OK/Enter
   let answer = onText
   ui.messageBox(message, [cancelLabel, ok], title, default = 1, cancelIndex = 0,
-    input = true, text = text, placeholder = placeholder,
+    input = true, text = text, placeholder = placeholder, presentation = presentation,
     onDone = proc (index: int; text: string) =
       if index == 1: answer(text))
 
@@ -62,7 +64,8 @@ proc messageDialog(ui: var WidgetUi; index: int) =
   var body = @[Label(ui, req.message)]
   if req.detail.len > 0:
     body.add Label(ui, req.detail, size = 14, muted = true)
-  let enter = ui.input.hasKey(Enter)
+  let enter = ui.externalOverlays.keyboardSurface ==
+    (if req.presentation.external: widgetId(key) else: WidgetId()) and ui.input.hasKey(Enter)
   if req.input:
     handleEvents:
       event TextCommitted:
@@ -87,7 +90,7 @@ proc messageDialog(ui: var WidgetUi; index: int) =
     event DialogDismissed:
       req.answered = true
       req.answer = req.cancelIndex
-    discard Modal(ui, key, req.title, body, footer, width = 460)
+    discard Modal(ui, key, req.title, body, footer, width = 460, presentation = req.presentation)
   ui.messages[index] = req
 
 proc toastLayer(ui: var WidgetUi) =

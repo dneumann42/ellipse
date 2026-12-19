@@ -43,6 +43,7 @@ type
     clear: Option[chroma.Color]
     logical: Option[Vec2]
     scaling: Option[ScalingMode]
+    origin: Vec2
   FrameStats* = object
     draws*, uploads*, passes*: int
     acquireNs*, endFrameNs*, uploadNs*, submitNs*: int64

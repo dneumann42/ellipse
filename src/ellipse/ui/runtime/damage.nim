@@ -19,6 +19,11 @@ func area(r: Rect): float32 = max(r.w, 0) * max(r.h, 0)
 
 func pending*(damage: Damage): bool = damage.full or damage.rects.len > 0
 
+func covers*(damage: Damage; bounds: Rect): bool =
+  if damage.full: return true
+  for area in damage.rects:
+    if area.intersects(bounds): return true
+
 proc add*(damage: var Damage; area: Rect) =
   if damage.full or area.empty: return
   damage.rects.add area

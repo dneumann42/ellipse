@@ -7,7 +7,7 @@ import sdl3
 type
   FdCallback* = proc () {.closure.}
 
-  PollFd {.pure, importc: "struct pollfd".} = object
+  PollFd {.pure.} = object
     fd: cint
     events: int16
     revents: int16
@@ -16,8 +16,11 @@ type
     fd: cint
     cb: FdCallback
 
-proc cPoll(fds: ptr PollFd; nfds: culong; timeout: cint): cint {.
-  importc: "poll", header: "<poll.h>".}
+when defined(posix):
+  proc cPoll(fds: pointer; nfds: culong; timeout: cint): cint {.
+    importc: "poll", header: "<poll.h>".}
+else:
+  proc cPoll(fds: pointer; nfds: culong; timeout: cint): cint = 0
 
 const
   fdWakeCode* = 0x46445757 ## "FDWW" user-event code for fdwatch wakes
@@ -83,15 +86,16 @@ proc ensureWatchThread() =
   createThread(watchThread, pollThread)
 
 proc watchFd*(fd: cint; cb: FdCallback): bool =
-  if fd < 0 or cb == nil: return false
-  ensureWatchThread()
-  withLock watchLock:
-    if watchers.len >= maxWatchers: return false
-    for w in watchers:
-      if w.fd == fd: return false
-    watchers.add Watcher(fd: fd, cb: cb)
-    syncShared()
-  true
+  when defined(posix):
+    if fd < 0 or cb == nil: return false
+    ensureWatchThread()
+    withLock watchLock:
+      if watchers.len >= maxWatchers: return false
+      for w in watchers:
+        if w.fd == fd: return false
+      watchers.add Watcher(fd: fd, cb: cb)
+      syncShared()
+    result = true
 
 proc unwatchFd*(fd: cint) =
   if not watchStarted: return

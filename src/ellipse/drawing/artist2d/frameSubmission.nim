@@ -64,7 +64,8 @@ proc setDrawClip*(artist: Artist2D; bounds: Option[bumpy.Rect]) =
   artist.clip = bounds
 
 proc setTarget*(artist: Artist2D; canvas: Canvas; clear = none(chroma.Color);
-                logicalSize = none(Vec2); scaling = none(ScalingMode)) =
+                logicalSize = none(Vec2); scaling = none(ScalingMode);
+                origin = vec2(0, 0)) =
   ## per-pass logical size/scaling, overriding the artist's (HUD over a
   ## letterboxed game pass, e.g.). canvas passes default to Stretch.
   artist.requireFrame()
@@ -74,9 +75,20 @@ proc setTarget*(artist: Artist2D; canvas: Canvas; clear = none(chroma.Color);
     raise newException(SDLError, "Artist has no window")
   if clear.isNone and artist.passes[^1].target == canvas and
       artist.passes[^1].logical == logicalSize and
-      artist.passes[^1].scaling == scaling: return
+      artist.passes[^1].scaling == scaling and artist.passes[^1].origin == origin: return
   artist.passes.add TargetPass(target: canvas, first: artist.batches.len, clear: clear,
-    logical: logicalSize, scaling: scaling)
+    logical: logicalSize, scaling: scaling, origin: origin)
+
+proc beginCanvasFrame*(artist: Artist2D; canvas: Canvas; clear: chroma.Color;
+                       logicalSize, origin: Vec2) =
+  artist.beginFrame(clear)
+  try:
+    artist.setTarget(canvas, some(clear), some(logicalSize), origin = origin)
+    artist.passes.delete(0)
+  except CatchableError:
+    artist.passes.setLen(0)
+    artist.recording = false
+    raise
 
 proc pixelScale*(artist: Artist2D): float32 =
   artist.requireFrame()
@@ -222,7 +234,8 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
   inc artist.frameStats.passes
   if last == recorded.first: return
   let size = if canvas == nil: windowSize else: canvas.size
-  let transform = artist.passTransform(recorded, size)
+  var transform = artist.passTransform(recorded, size)
+  transform.offset -= recorded.origin * transform.scale
   let visible = transform.viewport
   proc scissor(logical: Option[bumpy.Rect]): sdl3.Rect =
     var left = visible.x
@@ -296,7 +309,12 @@ proc endFrame*(artist: Artist2D): bool {.discardable.} =
       else: discard submitGPUCommandBuffer(command)
   let acquireStart = getMonoTime().ticks
   var acquired = true
-  if artist.window != nil and
+  var drawsWindow = false
+  for pass in artist.passes:
+    if pass.target == nil:
+      drawsWindow = true
+      break
+  if drawsWindow and artist.window != nil and
       (getWindowFlags(artist.window) and (WINDOW_HIDDEN or WINDOW_MINIMIZED)) == 0:
     acquired = acquireSwapchainTexture(command, artist.window, windowTexture,
       width, height)

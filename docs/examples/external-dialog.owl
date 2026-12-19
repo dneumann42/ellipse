@@ -1,0 +1,67 @@
+; External dialog windows from Owl. See docs/external-windows.md.
+;
+; From the ellipse/ root, with the Owl modules installed
+; (nimble owlInstall) and the host library built (nimble owlLib):
+;   nimble overlayHelper
+;   ../owl/bin/owl -r docs/examples/external-dialog.owl
+; or build a standalone binary:
+;   ../owl/bin/owl --build --no-eval docs/examples/external-dialog.owl -o external-dialog-owl
+;
+; The host looks for ellipse-overlay beside the application executable.
+; Under the owl JIT that directory is owl's bin/, so point ELLIPSE_OVERLAY_HELPER
+; (absolute path) at the helper instead, e.g.:
+;   ELLIPSE_OVERLAY_HELPER=$PWD/bin/ellipse-overlay ../owl/bin/owl -r docs/examples/external-dialog.owl
+
+require ellipse
+use ellipse.Ellipse import [
+    ellipse-run activated button column dismiss-reason dismissed footer
+    label message-box-external message-poll modal-external
+    overlay-detail overlay-status px row
+]
+
+dialog-open := &+ false
+note        := &+ ""
+ask-serial  := &+ -1
+
+fun screen {
+    (column {
+        gap     : px 8
+        padding : px 12
+        label "External windows from Owl" (size : 24)
+        (row {
+            gap : px 8
+            button "ext-dialog-btn" "External dialog"
+            button "ext-ask-btn" "External question"
+        })
+        label (interpolate "dialog status: " (overlay-status "ext-dialog")             " " (overlay-detail "ext-dialog"))
+        label (@ note)
+        when (activated "ext-ask-btn") {
+            ask-serial = message-box-external "Proceed?" ["No" "Yes"] "" 300 200 \
+                (title : "Question") (default : 1) (cancel : 0)
+        }
+        when (not (== (@ ask-serial) -1)) {
+            answer := message-poll (@ ask-serial)
+            when (not (== answer nothing)) {
+                note = interpolate "answer: " answer
+                ask-serial = -1
+            }
+        }
+        when (activated "ext-dialog-btn") { dialog-open = true }
+        when (@ dialog-open) {
+            (modal-external "ext-dialog" "External dialog" "" 100 90 {
+                label "This modal runs in the ellipse-overlay helper process."
+                footer { button "ext-ok" "OK" }
+            })
+            when (activated "ext-ok") {
+                note = "dialog confirmed"
+                dialog-open = false
+            }
+            when (dismissed "ext-dialog") {
+                note = dismiss-reason "ext-dialog"
+                dialog-open = false
+            }
+        }
+    })
+}
+
+ellipse-run "External Dialog (Owl)" 640 420 screen (app-id : "owl-external-dialog")

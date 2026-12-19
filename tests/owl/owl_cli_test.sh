@@ -37,13 +37,13 @@ fi
 # timeout kill, exit 124, means the window loop ran without crashing).
 run_expect_loop() {
     desc=$1; shift
-    if command -v xvfb-run >/dev/null 2>&1; then
+    if command -v weston >/dev/null 2>&1; then
         set +e
-        timeout 12 xvfb-run -a "$@" >/dev/null 2>&1
+        timeout 12 sh "$root/tests/withWayland.sh" "$@" >/dev/null 2>&1
         rc=$?
         set -e
     else
-        echo "owl_cli_test: no xvfb-run, skipping $desc run"
+        echo "owl_cli_test: no Weston, skipping $desc run"
         return 0
     fi
     if [ "$rc" -ne 124 ]; then

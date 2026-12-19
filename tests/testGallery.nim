@@ -1,7 +1,8 @@
-import std/[options, os, sets, strutils, unittest]
+import std/[options, os, sets, strutils, tables, unittest]
 import sdl3
 import ellipse/ui/widgets
 import ellipse/gallery/views
+import ellipse/platform/video
 
 const view = rect(0, 0, 1280, 720)
 
@@ -392,11 +393,42 @@ suite "gallery state":
     discard h.click("gallery/nav/9")
     h.settle()
     check h.g.page.value == DialogsPage
-    for key in ["team/add", "team/alert", "team/confirm", "team/prompt",
+    for key in ["dialogs/external", "team/add", "team/alert", "team/confirm", "team/prompt",
                 "team/copy", "dialogs/tail"]:
       doAssert h.ui.gui.widgetBounds(widgetId(key)).isSome, key
     let tail = h.ui.gui.widgetBounds(widgetId("dialogs/tail")).get
     check tail.y + tail.h > 720
+
+  test "the dialogs checkbox switches the existing launchers to external windows":
+    var h = start()
+    h.g.page := DialogsPage
+    h.g.overlayMonitors = @[OverlayMonitor(id: "DP-1", width: 1920, height: 1080)]
+    h.g.overlayX = 90
+    h.g.overlayY = 120
+    h.settle()
+    check not h.g.externalDialogs.value
+    discard h.click("dialogs/external")
+    h.settle()
+    check h.g.externalDialogs.value
+    for (launcher, button) in [("team/add", "dialog/cancel"), ("team/alert", "dialog/accept"),
+                               ("team/confirm", "dialog/cancel"), ("team/prompt", "dialog/cancel")]:
+      discard h.click(launcher)
+      h.settle()
+      let layers = h.ui.gui.runtime.layout.externalLayers
+      require layers.len == 1
+      check layers[0].key == widgetId("gallery/dialog")
+      check layers[0].presentation.relative
+      check layers[0].presentation.monitor == ""
+      check layers[0].parentPosition + layers[0].panel.wh * 0.5'f32 == view.wh * 0.5'f32
+      discard h.click(button)
+      h.settle()
+      h.pumpClosed()
+    discard h.click("dialogs/external")
+    h.settle()
+    discard h.click("team/alert")
+    h.settle()
+    check h.ui.gui.modalOpen()
+    check h.ui.gui.runtime.layout.externalLayers.len == 0
 
   test "wheel over an open dialog does not scroll the page behind it":
     var h = start()
@@ -418,6 +450,188 @@ suite "gallery state":
     h.settle()
     check h.ui.gui.widgetBounds(widgetId("dialogs/tail")).get.y < before.y
 
+  test "decorated dialog minimizes to a restore pill and back":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/9")
+    h.settle()
+    discard h.click("team/decorated")
+    h.settle()
+    check h.g.dialog.value == DecoratedDialog
+    check h.ui.gui.widgetBounds(widgetId("gallery/dialog/minimize")).isSome
+    discard h.click("gallery/dialog/minimize")
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("gallery/dialog/restore-pill")).isSome
+    discard h.click("gallery/dialog/restore-pill")
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("dialog/accept")).isSome
+    discard h.click("gallery/dialog/fullscreen")
+    h.settle()
+    let fullPanel = h.ui.gui.layerPanel(widgetId("gallery/dialog")).get
+    check abs(fullPanel.w - 1280'f32) < 1.0
+    check abs(fullPanel.h - 720'f32) < 1.0
+    discard h.click("gallery/dialog/fullscreen")
+    h.settle()
+    check h.ui.gui.layerPanel(widgetId("gallery/dialog")).get.w < 1280'f32
+    let headerB = h.ui.gui.widgetBounds(widgetId("gallery/dialog/header")).get
+    let hp = headerB.xy + vec2(30, headerB.h * 0.5'f32)
+    h.pointer = hp
+    discard h.frame(WidgetInput(pointer: hp, pressed: some(hp), held: true))
+    for i in 0 ..< 4:
+      discard h.frame(WidgetInput(pointer: hp + vec2(40, 0), held: true))
+    discard h.frame(WidgetInput(pointer: hp + vec2(40, 0)))
+    h.settle()
+    check h.ui.dialogs[widgetId("gallery/dialog")].dx > 30
+    discard h.click("dialog/cancel")
+    h.settle()
+    h.pumpClosed()
+    check h.g.dialog.value == NoDialog
+
+  test "gallery dock tab opens docked; undock and redock are user-driven":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/11")
+    h.settle()
+    let initial = h.ui.dockSnapshot("gallery-dock")
+    check initial.seeded
+    check not initial.panes["canvas"].float
+    check initial.menuFor == ""
+    check initial.active[dzCenter] == "canvas"
+    discard h.click("gallery-dock/undock/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("gallery-dock").panes["canvas"].float
+    check h.g.activity.value[0].endsWith("Undocked pane into its own window: canvas")
+    discard h.click("gallery-dock/docktab/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("gallery-dock").menuFor == "canvas"
+    discard h.click("gallery-dock/menurow/canvas/bottom")
+    h.settle()
+    var st = h.ui.dockSnapshot("gallery-dock")
+    check not st.panes["canvas"].float
+    check st.panes["canvas"].decl.zone == dzBottom
+    check st.active[dzBottom] == "canvas"
+    check h.g.activity.value[0].endsWith("Redocked canvas to dzBottom")
+    discard h.click("gallery-dock/undock/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("gallery-dock").panes["canvas"].float
+    discard h.click("gallery-dock/docktab/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("gallery-dock").menuFor == "canvas"
+    discard h.click("gallery-dock/menurow/canvas/center")
+    h.settle()
+    st = h.ui.dockSnapshot("gallery-dock")
+    check not st.panes["canvas"].float
+    check st.panes["canvas"].decl.zone == dzCenter
+  test "dock position menu docks flush below the docktab button":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/11")
+    h.settle()
+    discard h.click("gallery-dock/undock/explorer")
+    h.settle()
+    check h.ui.dockSnapshot("gallery-dock").panes["explorer"].float
+    let btnB = h.ui.gui.widgetBounds(widgetId("gallery-dock/docktab/explorer")).get
+    discard h.click("gallery-dock/docktab/explorer")
+    h.settle()
+    let panel = h.ui.gui.layerPanel(widgetId("gallery-dock/zonemenu/explorer"))
+    check panel.isSome
+    check abs(panel.get.x - btnB.x) < 1.0
+    check abs(panel.get.y - (btnB.y + btnB.h + 4.0)) < 1.0
+  test "popping out several panes does not crash":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/11")
+    h.settle()
+    discard h.click("gallery-dock/undock/canvas")
+    h.settle()
+    discard h.click("gallery-dock/undock/explorer")
+    h.settle()
+    discard h.click("gallery-dock/undock/inspector")
+    h.settle()
+    discard h.click("gallery-dock/undock/log")
+    h.settle()
+    let st = h.ui.dockSnapshot("gallery-dock")
+    check st.panes["canvas"].float
+    check st.panes["explorer"].float
+    check st.panes["inspector"].float
+    check st.panes["log"].float
+    discard h.click("dockdemo/reset")
+    h.settle()
+    let restored = h.ui.dockSnapshot("gallery-dock")
+    check not restored.panes["canvas"].float
+    check not restored.panes["explorer"].float
+    check not restored.panes["inspector"].float
+    check not restored.panes["log"].float
+  test "combo popover docks flush to the combo inside a dialog":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/9")
+    h.settle()
+    discard h.click("team/add")
+    h.settle()
+    check h.g.dialog.value == MemberDialog
+    let comboB = h.ui.gui.widgetBounds(widgetId("form/role")).get
+    discard h.click("form/role")
+    h.settle()
+    let panel = h.ui.gui.layerPanel(widgetId("form/role/pop"))
+    check panel.isSome
+    check abs(panel.get.x - comboB.x) < 1.0
+    check abs(panel.get.y - (comboB.y + comboB.h + 4.0)) < 1.0
+    check abs(panel.get.w - comboB.w) < 1.0
+    let multiB = h.ui.gui.widgetBounds(widgetId("form/access")).get
+    discard h.click("form/access")
+    h.settle()
+    let multiPanel = h.ui.gui.layerPanel(widgetId("form/access/pop"))
+    check multiPanel.isSome
+    check abs(multiPanel.get.x - multiB.x) < 1.0
+    check abs(multiPanel.get.y - (multiB.y + multiB.h + 4.0)) < 1.0
+    check abs(multiPanel.get.w - multiB.w) < 1.0
+    discard h.click("dialog/cancel")
+    h.settle()
+    h.pumpClosed()
+  test "combo popover docks flush to the combo inside an external dialog":
+    var h = start()
+    h.ui.externalOverlays.enabled = true
+    discard h.idle()
+    h.settle()
+    discard h.click("gallery/nav/9")
+    h.settle()
+    discard h.click("dialogs/external")
+    h.settle()
+    check h.g.externalDialogs.value
+    discard h.click("team/add")
+    h.settle()
+    check h.g.dialog.value == MemberDialog
+    let dialogPanel = h.ui.gui.layerPanel(widgetId("gallery/dialog")).get
+    let comboB = h.ui.gui.widgetBounds(widgetId("form/role")).get
+    discard h.click("form/role")
+    h.settle()
+    var found = false
+    for layer in h.ui.gui.runtime.layout.externalLayers:
+      if layer.key == widgetId("form/role/pop"):
+        found = true
+        check layer.surface == widgetId("gallery/dialog")
+        check abs(layer.parentPosition.x - (comboB.x - dialogPanel.x)) < 1.0
+        check abs(layer.parentPosition.y - (comboB.y - dialogPanel.y + comboB.h + 4.0)) < 1.0
+        check abs(layer.panel.w - comboB.w) < 1.0
+    check found
+    let multiB = h.ui.gui.widgetBounds(widgetId("form/access")).get
+    discard h.click("form/access")
+    h.settle()
+    var foundMulti = false
+    for layer in h.ui.gui.runtime.layout.externalLayers:
+      if layer.key == widgetId("form/access/pop"):
+        foundMulti = true
+        check layer.surface == widgetId("gallery/dialog")
+        check abs(layer.parentPosition.x - (multiB.x - dialogPanel.x)) < 1.0
+        check abs(layer.parentPosition.y - (multiB.y - dialogPanel.y + multiB.h + 4.0)) < 1.0
+        check abs(layer.panel.w - multiB.w) < 1.0
+    check foundMulti
   test "the controls state combobox forces the whole section":
     var h = start()
     h.g.page := Controls
@@ -583,7 +797,7 @@ suite "gallery state":
     check h.g.wideScrollX.offset == 0'f32
 
   test "the color picker paints on the color tab":
-    doAssert initSubSystem(INIT_VIDEO), $getError()
+    doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()
     var h = start()
     h.artist = createArtist2D(nil, vec2(1280, 720))
@@ -593,7 +807,7 @@ suite "gallery state":
       readFile(currentSourcePath.parentDir / ".." /
         "assets/fonts/inter/Inter-Regular.ttf"),
       [readFile(currentSourcePath.parentDir / ".." /
-        "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")])
+        "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")], icons = [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/lucide/lucide.ttf")])
     h.ui.gui.debug = false
     h.g.page := ColorPage
     h.ui.gui.damageAll()
@@ -642,7 +856,7 @@ proc consistent(h: var Harness; what: string) =
     $differing & " pixels within " & $(x0, y0, x1, y1)
 
 proc screenshots(directory: string) =
-  doAssert initSubSystem(INIT_VIDEO), $getError()
+  doAssert initEllipseVideo(offscreen = true), $getError()
   defer: sdl3.quit()
   var h = start()
   h.artist = createArtist2D(nil, vec2(1280, 720))
@@ -650,7 +864,7 @@ proc screenshots(directory: string) =
   h.canvas = h.artist.createCanvas(1280, 720)
   h.ui.font = h.artist.loadWidgetFontData(
     readFile(currentSourcePath.parentDir / ".." / "assets/fonts/inter/Inter-Regular.ttf"),
-    [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")])
+    [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")], icons = [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/lucide/lucide.ttf")])
   h.ui.gui.debug = false
   discard h.idle()
   h.settle()
@@ -736,6 +950,9 @@ proc screenshots(directory: string) =
   discard h.click("controls/backend")
   h.settle()
   h.shoot(directory / "scroll3.rgba")
+  discard h.click("gallery/nav/11")
+  h.settle()
+  h.shoot(directory / "dock.rgba")
   echo "screenshots written to ", directory
 
 let index = commandLineParams().find("--shots")

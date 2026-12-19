@@ -1,5 +1,6 @@
 import std/[os, unittest]
 import ellipse/ui/gui
+import ellipse/platform/video
 from sdl3 import initSubSystem, INIT_VIDEO, getError, quit
 
 func destinations(queue: DrawQueue; state: LayoutState): seq[tuple[index: int, bounds: Rect]] =
@@ -178,7 +179,7 @@ suite "GUI frames":
 
 
 proc testRenderer() =
-  doAssert initSubSystem(INIT_VIDEO), $getError()
+  doAssert initEllipseVideo(offscreen = true), $getError()
   defer: sdl3.quit()
   let artist = createArtist2D(nil)
   defer: artist.close()

@@ -34,37 +34,54 @@ proc gainedFocus*(id: WidgetId): bool =
 proc keyActivated*(id: WidgetId): bool =
   focused(id) and activeLayout[].focus.activated == id
 
-proc moveFocus(state: var FocusState; direction: int) =
+proc moveFocus(state: var LayoutState; direction: int) =
   var ranked: seq[FocusEntry]
-  for entry in state.completed:
+  for entry in state.focus.completed:
+    if state.surfaceOf(entry.id) != state.keyboardSurface: continue
     if entry.tabIndex > 0:
       var at = ranked.len
       while at > 0 and ranked[at - 1].tabIndex > entry.tabIndex:
         dec at
       ranked.insert(entry, at)
-  for entry in state.completed:
-    if entry.tabIndex == 0:
+  for entry in state.focus.completed:
+    if entry.tabIndex == 0 and state.surfaceOf(entry.id) == state.keyboardSurface:
       ranked.add entry
   if ranked.len == 0: return
   for i, entry in ranked:
-    if entry.id == state.id:
-      state.setFocus(ranked[(i + direction + ranked.len) mod ranked.len].id)
+    if entry.id == state.focus.id:
+      state.focus.setFocus(ranked[(i + direction + ranked.len) mod ranked.len].id)
       return
-  state.setFocus(if direction > 0: ranked[0].id else: ranked[^1].id)
+  state.focus.setFocus(if direction > 0: ranked[0].id else: ranked[^1].id)
+
+proc selectFocusSurface*(state: var LayoutState; surface: WidgetId) =
+  if state.keyboardSurface == surface: return
+  if state.focus.id != WidgetId() and state.surfaceOf(state.focus.id) == state.keyboardSurface:
+    state.surfaceFocus[state.keyboardSurface] = state.focus.id
+  state.keyboardSurface = surface
+  if state.focus.id != WidgetId() and state.surfaceOf(state.focus.id) == surface: return
+  let remembered = state.surfaceFocus.getOrDefault(surface)
+  state.focus.setFocus(WidgetId())
+  if remembered != WidgetId() and state.resolved.hasKey(remembered) and
+      state.surfaceOf(remembered) == surface:
+    state.focus.setFocus(remembered)
+  else:
+    state.moveFocus(1)
 
 proc focusNext*() =
-  if activeLayout != nil: activeLayout[].focus.moveFocus(1)
+  if activeLayout != nil: activeLayout[].moveFocus(1)
 
 proc focusPrev*() =
-  if activeLayout != nil: activeLayout[].focus.moveFocus(-1)
+  if activeLayout != nil: activeLayout[].moveFocus(-1)
 
 proc applyFocusInput*(state: var LayoutState; inputs: openArray[FocusInput]) =
   ## must run after beginFrame, before widgets are declared
   for input in inputs:
     case input
-    of FocusNext: state.focus.moveFocus(1)
-    of FocusPrevious: state.focus.moveFocus(-1)
-    of FocusActivate: state.focus.activated = state.focus.id
+    of FocusNext: state.moveFocus(1)
+    of FocusPrevious: state.moveFocus(-1)
+    of FocusActivate:
+      if state.surfaceOf(state.focus.id) == state.keyboardSurface:
+        state.focus.activated = state.focus.id
 
 proc focusPress*(state: var LayoutState; x, y: float32) =
   ## after beginFrame; coords are layout coords

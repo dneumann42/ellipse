@@ -1,4 +1,4 @@
-import std/[monotimes, options, tables, times]
+import std/[json, jsonutils, monotimes, options, tables, times]
 import ./state
 import ./builders
 import ../../ui/widgets
@@ -18,6 +18,32 @@ proc ellipse_popover*(app: pointer; key: cstring; anchor: cstring;
       offsetY = float32(offsetY), z = int(z), padding = float32(padding),
       passThrough = passThrough != 0)
     result = 1
+
+proc ellipse_popover_external*(app: pointer; key: cstring; anchor: cstring;
+                               content: pointer; title: cstring; padding: cfloat;
+                               passThrough: cint; monitor: cstring; x: cint; y: cint;
+                               requireExact: cint): cint {.exportc, dynlib.} =
+  guarded(app):
+    let h = hostOf(app)
+    checkBuild(h)
+    defer: h.detachNode(content)
+    h.ui.popover(widgetId(cs(key)), widgetId(cs(anchor)), h.nodeOf(content),
+      padding = float32(padding), passThrough = passThrough != 0, title = cs(title),
+      presentation = externalOverlay(cs(monitor), x, y, requireExact != 0))
+    result = 1
+
+proc ellipse_overlay_monitors_json*(app: pointer): cstring {.exportc, dynlib.} =
+  guarded(app):
+    let h = hostOf(app)
+    result = retText(if h.headless: "[]" else: $jsonutils.toJson(overlayMonitors()))
+
+proc ellipse_overlay_status*(app: pointer; key: cstring): cint {.exportc, dynlib.} =
+  guarded(app):
+    result = cint(ord(hostOf(app).ui.overlayStatus(cs(key)).placement))
+
+proc ellipse_overlay_detail*(app: pointer; key: cstring): cstring {.exportc, dynlib.} =
+  guarded(app):
+    result = retText(hostOf(app).ui.overlayStatus(cs(key)).detail)
 
 proc ellipse_tooltip*(app: pointer; key: cstring; text: cstring;
                       shortcut: cstring): cint {.exportc, dynlib.} =
@@ -80,23 +106,40 @@ proc ellipse_toast*(app: pointer; message: cstring; seconds: cfloat): cint {.exp
     h.ui.gui.wakeAt(until)
     result = 1
 
+proc queueMessage(h: OwlHost; message: cstring; buttonsB: pointer;
+                  title, detail: cstring; defaultIdx, cancelIdx: int64;
+                  input: cint; text, placeholder: cstring;
+                  presentation = OverlayPresentation()): int64 =
+  let s = stateOf(h)
+  checkBuild(h)
+  let serial = h.ui.messageSerial + 1
+  let done = proc(index: int; text: string) {.closure.} =
+    s.msgAnswers[serial] = (int64(index), text)
+  h.ui.messageBox(cs(message), h.listOf(buttonsB), title = cs(title),
+    detail = cs(detail), default = int(defaultIdx),
+    cancelIndex = int(cancelIdx), input = input != 0, text = cs(text),
+    placeholder = cs(placeholder), onDone = done, presentation = presentation)
+  serial
+
 proc ellipse_message_box*(app: pointer; message: cstring; buttonsB: pointer;
                           title: cstring; detail: cstring;
                           defaultIdx: int64; cancelIdx: int64;
                           input: cint; text: cstring;
                           placeholder: cstring): int64 {.exportc, dynlib.} =
   guarded(app):
-    let h = hostOf(app)
-    let s = stateOf(h)
-    checkBuild(h)
-    let serial = h.ui.messageSerial + 1
-    let done = proc(index: int; text: string) {.closure.} =
-      s.msgAnswers[serial] = (int64(index), text)
-    h.ui.messageBox(cs(message), h.listOf(buttonsB), title = cs(title),
-      detail = cs(detail), default = int(defaultIdx),
-      cancelIndex = int(cancelIdx), input = input != 0, text = cs(text),
-      placeholder = cs(placeholder), onDone = done)
-    result = serial
+    result = queueMessage(hostOf(app), message, buttonsB, title, detail,
+      defaultIdx, cancelIdx, input, text, placeholder)
+
+proc ellipse_message_box_external*(app: pointer; message: cstring; buttonsB: pointer;
+                                   title: cstring; detail: cstring;
+                                   defaultIdx: int64; cancelIdx: int64;
+                                   input: cint; text: cstring; placeholder: cstring;
+                                   monitor: cstring; x: cint; y: cint;
+                                   requireExact: cint): int64 {.exportc, dynlib.} =
+  guarded(app):
+    result = queueMessage(hostOf(app), message, buttonsB, title, detail,
+      defaultIdx, cancelIdx, input, text, placeholder,
+      externalOverlay(cs(monitor), x, y, requireExact != 0))
 
 proc ellipse_message_poll*(app: pointer; serial: int64): cint {.exportc, dynlib.} =
   guarded(app):

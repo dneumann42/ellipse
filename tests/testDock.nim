@@ -1,0 +1,318 @@
+import std/[options, os, sets, tables, unittest]
+import sdl3
+import ellipse/ui/widgets
+import ellipse/overlays/native
+import ellipse/platform/video
+
+const view = rect(0, 0, 1280, 720)
+
+type Harness = object
+  ui: WidgetUi
+  pointer: Vec2
+  artist: Artist2D
+  canvas: Canvas
+
+var nowNs: int64
+var dockComboSel = 0
+
+proc bodyWidget(ui: var WidgetUi; id: string; label: string): WidgetNode =
+  let wid = widgetId(id)
+  ui.gui.build:
+    box(wid, id = wid, width = 200'px, height = 80'px):
+      fill(ui.theme.field, 6)
+      ui.textPaint(label, 15, ui.theme.text)
+
+proc frame(h: var Harness; input: WidgetInput): HashSet[string] =
+  nowNs += 16_666_667
+  h.ui.gui.runtime.flashes.setLen(0)
+  h.ui.beginWidgets(view, view, input)
+  let tree = h.ui.gui.build:
+    column(gap = 0'px, grow = 1):
+      Dock(h.ui, "main", gap = 8'px, radius = 12'f32):
+        left "explorer", "Explorer", 280'px:
+          bodyWidget(ui, "dock-body/explorer", "Explorer body")
+        right "inspector", "Inspector", 300'px, radius = 0:
+          bodyWidget(ui, "dock-body/inspector", "Inspector body")
+        bottom "log", "Log", 170'px:
+          bodyWidget(ui, "dock-body/log", "Log body")
+        center "canvas", "Canvas":
+          ComboBox(widgetId("dock-combo"), ui, "dock-combo", ["Alpha", "Beta"], dockComboSel)
+        center "preview", "Preview":
+          bodyWidget(ui, "dock-body/preview", "Preview body")
+  if h.artist != nil:
+    h.artist.beginFrame()
+    discard h.ui.gui.renderDamage(h.artist, h.canvas, tree, some(h.ui.theme.background))
+    h.artist.endFrame()
+  else:
+    h.ui.gui.resolveOnly(tree)
+  for flash in h.ui.gui.runtime.flashes:
+    if flash.reason != Descendant: result.incl flash.name
+
+proc idle(h: var Harness): HashSet[string] =
+  h.frame(WidgetInput(pointer: h.pointer))
+
+proc center(h: Harness; key: string): Vec2 =
+  let bounds = h.ui.gui.widgetBounds(widgetId(key))
+  doAssert bounds.isSome, "no bounds for " & key
+  bounds.get.xy + bounds.get.wh * 0.5'f32
+
+proc click(h: var Harness; key: string): HashSet[string] =
+  let point = h.center(key)
+  h.pointer = point
+  result = h.frame(WidgetInput(pointer: point, pressed: some(point), held: true))
+  for name in h.frame(WidgetInput(pointer: point)): result.incl name
+
+proc settle(h: var Harness) =
+  for i in 0 ..< 240:
+    discard h.idle()
+    if h.ui.gui.nextWake().isNone and not h.ui.gui.frameWanted(): break
+
+proc start(): Harness =
+  nowNs = 0
+  result.ui = WidgetUi()
+  result.ui.theme = darkWidgets()
+  result.ui.gui.runtime.clock.source = proc(): int64 = nowNs
+  result.ui.gui.debug = true
+  result.ui.externalOverlays.enabled = true
+  result.ui.externalOverlays.monitors = overlayMonitors()
+  result.pointer = vec2(-1, -1)
+
+suite "dock":
+  test "zones lay out left center right bottom with declared sizes":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let explorer = h.ui.gui.widgetBounds(widgetId("dock-body/explorer")).get
+    let canvas = h.ui.gui.widgetBounds(widgetId("dock-combo")).get
+    let inspector = h.ui.gui.widgetBounds(widgetId("dock-body/inspector")).get
+    let log = h.ui.gui.widgetBounds(widgetId("dock-body/log")).get
+    check explorer.x < canvas.x
+    check canvas.x < inspector.x
+    check log.y > canvas.y
+    let st = h.ui.dockSnapshot("main")
+    check st.leftW == 280'f32
+    check st.rightW == 300'f32
+    check st.bottomH == 170'f32
+    check st.active[dzCenter] == "canvas"
+    check h.ui.gui.widgetBounds(widgetId("main/split/left")).isSome
+    check h.ui.gui.widgetBounds(widgetId("main/split/bottom")).isSome
+
+  test "dragging a splitter resizes the zone":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let split = h.ui.gui.widgetBounds(widgetId("main/split/left")).get
+    let c = split.xy + split.wh * 0.5'f32
+    h.pointer = c
+    discard h.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
+    for i in 0 ..< 6:
+      discard h.frame(WidgetInput(pointer: c + vec2(60, 0), held: true))
+    discard h.frame(WidgetInput(pointer: c + vec2(60, 0)))
+    h.settle()
+    check h.ui.dockSnapshot("main").leftW > 335'f32
+
+  test "center tabs switch the active pane":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/tab/preview")
+    h.settle()
+    check h.ui.dockSnapshot("main").active[dzCenter] == "preview"
+    check h.ui.gui.widgetBounds(widgetId("dock-body/preview")).isSome
+    check h.ui.gui.widgetBounds(widgetId("dock-combo")).isNone
+
+  test "undock floats the pane as a windowed external layer, redock-as-tab returns it":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/undock/canvas")
+    h.settle()
+    var st = h.ui.dockSnapshot("main")
+    check st.panes["canvas"].float
+    var found = false
+    for layer in h.ui.gui.runtime.layout.externalLayers:
+      if layer.key == widgetId("main/float/canvas"):
+        found = true
+        check layer.presentation.external
+        check layer.presentation.windowed
+    check found
+    discard h.click("main/docktab/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("main").menuFor == "canvas"
+    discard h.click("main/menurow/canvas/right")
+    h.settle()
+    st = h.ui.dockSnapshot("main")
+    check not st.panes["canvas"].float
+    check st.panes["canvas"].decl.zone == dzRight
+    check st.active[dzRight] == "canvas"
+    check "inspector" in st.order[dzRight]
+
+  test "redock-replace closes the displaced pane":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/undock/canvas")
+    h.settle()
+    discard h.click("main/docktab/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("main").menuFor == "canvas"
+    discard h.click("main/menurow-replace/canvas/right")
+    h.settle()
+    let st = h.ui.dockSnapshot("main")
+    check "inspector" in st.closed
+    check st.active[dzRight] == "canvas"
+    check not st.panes["canvas"].float
+
+  test "close removes a pane and resetDock restores declarations":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/close/log")
+    h.settle()
+    check "log" in h.ui.dockSnapshot("main").closed
+    check h.ui.gui.widgetBounds(widgetId("dock-body/log")).isNone
+    h.ui.resetDock("main")
+    h.settle()
+    check h.ui.dockSnapshot("main").closed.len == 0
+    check h.ui.gui.widgetBounds(widgetId("dock-body/log")).isSome
+
+  test "window decoration buttons fire their actions":
+    var h = start()
+    var minHit, fsHit, closeHit = false
+    proc decoFrame(h: var Harness; input: WidgetInput) =
+      nowNs += 16_666_667
+      h.ui.gui.runtime.flashes.setLen(0)
+      h.ui.beginWidgets(view, view, input)
+      let tree = h.ui.gui.build:
+        column(gap = 0'px):
+          WindowDecoration(h.ui, "deco", "Decorated",
+            WindowActions(
+              onMinimize: proc() {.closure.} = minHit = true,
+              onFullscreen: proc() {.closure.} = fsHit = true,
+              onClose: proc() {.closure.} = closeHit = true))
+      h.ui.gui.resolveOnly(tree)
+    for i in 0 ..< 3:
+      decoFrame(h, WidgetInput(pointer: vec2(-1, -1)))
+    proc pressAt(h: var Harness; key: string) =
+      let point = h.center(key)
+      h.pointer = point
+      decoFrame(h, WidgetInput(pointer: point, pressed: some(point), held: true))
+      decoFrame(h, WidgetInput(pointer: point))
+    pressAt(h, "deco/minimize")
+    check minHit
+    pressAt(h, "deco/fullscreen")
+    check fsHit
+    pressAt(h, "deco/close")
+    check closeHit
+
+  test "combo popover docks flush inside an undocked pane":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/undock/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("main").panes["canvas"].float
+    let floatPanel = h.ui.gui.layerPanel(widgetId("main/float/canvas")).get
+    let comboB = h.ui.gui.widgetBounds(widgetId("dock-combo")).get
+    discard h.click("dock-combo")
+    h.settle()
+    var found = false
+    for layer in h.ui.gui.runtime.layout.externalLayers:
+      if layer.key == widgetId("dock-combo/pop"):
+        found = true
+        check layer.surface == widgetId("main/float/canvas")
+        check abs(layer.parentPosition.x - (comboB.x - floatPanel.x)) < 1.0
+        check abs(layer.parentPosition.y -
+          (comboB.y - floatPanel.y + comboB.h + 4.0)) < 1.0
+        check abs(layer.panel.w - comboB.w) < 1.0
+    check found
+  test "undocked pane fullscreen resizes its panel to the full monitor":
+    let monitors = overlayMonitors()
+    block skipNoMonitors:
+      if monitors.len == 0: break skipNoMonitors
+      var h = start()
+      discard h.idle()
+      h.settle()
+      discard h.click("main/undock/canvas")
+      h.settle()
+      check h.ui.dockSnapshot("main").panes["canvas"].float
+      discard h.click("main/float/canvas/fullscreen")
+      h.settle()
+      check h.ui.dockSnapshot("main").panes["canvas"].full
+      let panel = h.ui.gui.layerPanel(widgetId("main/float/canvas")).get
+      let mon = monitors[0]
+      let expW = if mon.units == overlayPhysicalPixels: mon.width.float32 / mon.scale
+                 else: mon.width.float32
+      let expH = if mon.units == overlayPhysicalPixels: mon.height.float32 / mon.scale
+                 else: mon.height.float32
+      check abs(panel.w - expW) < 1.0
+      check abs(panel.h - expH) < 1.0
+      discard h.click("main/float/canvas/fullscreen")
+      h.settle()
+      check not h.ui.dockSnapshot("main").panes["canvas"].full
+      let restored = h.ui.gui.layerPanel(widgetId("main/float/canvas")).get
+      check abs(restored.w - (h.ui.dockSnapshot("main").panes["canvas"].floatW + 12'f32)) < 1.0
+  test "dragging a docked pane bar pops it out":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let spacer = h.ui.gui.widgetBounds(widgetId("main/pane/explorer")).get
+    let c = spacer.xy + spacer.wh * 0.5'f32
+    h.pointer = c
+    discard h.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
+    for i in 0 ..< 4:
+      discard h.frame(WidgetInput(pointer: c + vec2(24, 0), held: true))
+    discard h.frame(WidgetInput(pointer: c + vec2(24, 0)))
+    h.settle()
+    check h.ui.dockSnapshot("main").panes["explorer"].float
+
+  test "undocked pane toolbar drags the floating pane in-app":
+    var h = start()
+    h.ui.externalOverlays.enabled = false
+    discard h.idle()
+    h.settle()
+    discard h.click("main/undock/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("main").panes["canvas"].float
+    let headerB = h.ui.gui.widgetBounds(widgetId("main/float/canvas/header")).get
+    let c = headerB.xy + vec2(30, headerB.h * 0.5'f32)
+    h.pointer = c
+    discard h.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
+    for i in 0 ..< 4:
+      discard h.frame(WidgetInput(pointer: c + vec2(40, 0), held: true))
+    discard h.frame(WidgetInput(pointer: c + vec2(40, 0)))
+    h.settle()
+    check h.ui.dialogs[widgetId("main/float/canvas")].dx > 30
+  test "rounded pane corners are cut, square pane corners are filled":
+    doAssert initEllipseVideo(offscreen = true), $getError()
+    defer: sdl3.quit()
+    var h = start()
+    h.artist = createArtist2D(nil, vec2(1280, 720))
+    defer: h.artist.close()
+    h.canvas = h.artist.createCanvas(1280, 720)
+    h.ui.font = h.artist.loadWidgetFontData(
+      readFile(currentSourcePath.parentDir / ".." /
+        "assets/fonts/inter/Inter-Regular.ttf"),
+      [readFile(currentSourcePath.parentDir / ".." /
+        "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")], icons = [readFile(currentSourcePath.parentDir / ".." / "assets/fonts/lucide/lucide.ttf")])
+    h.ui.gui.debug = false
+    discard h.idle()
+    h.settle()
+    h.ui.gui.damageAll()
+    discard h.idle()
+    h.settle()
+    let pixels = h.artist.readPixels(h.canvas)
+    proc far(c: ColorRGBX; ink: chroma.Color): bool =
+      let d = proc(v: float32; b: uint8): float32 =
+        abs(v * 255'f32 - b.float32)
+      d(ink.r, c.r) > 14 or d(ink.g, c.g) > 14 or d(ink.b, c.b) > 14
+    # pane corner (pad 6 + bar 30 + gap 4 above body) from body bounds
+    proc corner(bodyKey: string): tuple[x, y: int] =
+      let b = h.ui.gui.widgetBounds(widgetId(bodyKey)).get
+      (int(b.x - 5), int(b.y - 39))
+    let (rx, ry) = corner("dock-body/explorer")   # radius 12
+    let (sx, sy) = corner("dock-body/inspector")  # radius 0
+    let roundedCorner = pixels[ry * 1280 + rx]
+    let squareCorner = pixels[sy * 1280 + sx]
+    check far(roundedCorner, h.ui.theme.panel)
+    check not far(squareCorner, h.ui.theme.panel)

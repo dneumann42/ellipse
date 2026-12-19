@@ -1,7 +1,7 @@
 ## SDL3 system-cursor host side: maps the runtime's platform-neutral
 ## CursorKind (declared by widgets, resolved by hit-testing) onto
 ## SDL_CreateSystemCursor shapes, so the same declarations get native
-## cursors on every platform SDL3 supports (Win32, macOS, X11, Wayland
+## cursors on every platform SDL3 supports (Win32, macOS, Wayland
 ## cursor themes, ...). Shapes a driver can't provide fall back to the
 ## default cursor. SDL3 has one global cursor, which matches ellipse's
 ## one window per application.
@@ -73,6 +73,7 @@ proc activateCursors*() =
 proc syncCursor*(ui: var WidgetUi) =
   ## drag-capture cursor wins, else the hit-tested declaration
   if not cursorsActive: return
+  if ui.externalOverlays.inputSurface != WidgetId(): return
   if pointerOutside:
     applyKind(ckDefault)
     return
@@ -101,3 +102,6 @@ proc destroyCursors*() =
       cache[kind] = nil
     tried[kind] = false
   appliedKind = ckDefault
+
+proc setNativeCursor*(kind: CursorKind) =
+  applyKind(kind)

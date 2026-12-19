@@ -11,10 +11,10 @@ export memberform
 type
   Page* = enum
     Overview, Controls, TextPage, DataPage, LivePage, TeamPage, ScrollPage,
-    ColorPage, Cards, DialogsPage, TablesPage
+    ColorPage, Cards, DialogsPage, TablesPage, DockPage
 
   GalleryDialog* = enum
-    NoDialog, MemberDialog, AlertDialog, ConfirmDialog, PromptDialog
+    NoDialog, MemberDialog, AlertDialog, ConfirmDialog, PromptDialog, DecoratedDialog
 
   Item* = object
     name*, category*: string
@@ -47,9 +47,14 @@ type
     members*: Watched[seq[Member]]
     form*: Watched[MemberForm]
     dialog*: Watched[GalleryDialog]
+    externalDialogs*: Watched[bool]
     shownDialog*: GalleryDialog ## last-shown kind, kept while its exit fade runs
     folder*: Watched[string]
     answer*: Watched[string]
+    overlayMonitor*, overlayX*, overlayY*: int
+    overlayPopover*, overlayPopoverAtAnchor*: bool
+    overlayMonitors*: seq[OverlayMonitor]
+    overlayFeedback*: ref OverlayStatus
     activity*: Watched[seq[string]]
     tree*: TreeEditorState
     treeInfo*: Watched[string]
@@ -99,7 +104,7 @@ type
     stars*: seq[Watched[bool]]
 
 const
-  pageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling", "Color", "Cards", "Dialogs", "Tables"]
+  pageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling", "Color", "Cards", "Dialogs", "Tables", "Docking"]
   backendNames* = ["OpenGL", "Vulkan", "Software"]
   controlStateNames* = ["Normal", "Hovered", "Depressed", "Focused", "Disabled"]
   moduleNames* = ["Render", "Audio", "Input", "Networking", "Logging"]
@@ -120,7 +125,8 @@ proc initGallery*(): Gallery =
     filter: watched(""), category: watched(0), sort: watched(TableSort()),
     selected: watched(-1), order: watched(newSeq[OrderLine]()),
     members: watched(newSeq[Member]()), form: watched(form), dialog: watched(NoDialog),
-    folder: watched("Untitled"), answer: watched(""),
+    externalDialogs: watched(false),
+    folder: watched("Untitled"), answer: watched(""), overlayX: 40, overlayY: 100,
     controlText: watched(""), controlNotes: watched(""),
     controlNumber: watched(2.5), controlTab: watched(0),
     tableSort: watched(TableSort()), tableRow: watched(-1),

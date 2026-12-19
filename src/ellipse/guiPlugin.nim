@@ -5,9 +5,12 @@ import ./applications
 import ./ui/widgets/[context, popups, tooltip, debugOverlay]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
-import ./input/sdlKeyEvents
+import ./input/sdlWidgetInput
+export sdlWidgetInput
 import ./platform/cursors
 import ./platform/fdwatch
+import ./ui/externalOverlays
+export externalOverlays
 
 proc popPumpEvents(): seq[Event]
 
@@ -123,80 +126,6 @@ proc presentGuiCanvas(artist: Artist2D; ui: var WidgetUi) =
     artist.draw(guiCanvas, guiViewport())
   ui.drawDebugOverlay(artist, guiViewport())
 
-proc clearGuiEdges*(input: var WidgetInput) =
-  input.pressed = none(Vec2)
-  input.pointerReleased = none(Vec2)
-  input.pressedButton = pbNone
-  input.releasedButton = pbNone
-  input.wheel = vec2(0, 0)
-  input.keys.setLen(0)
-  input.released.setLen(0)
-
-proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): bool =
-  ## translate one SDL event into WidgetInput, exactly as the windowed
-  ## pump path does; events for other windows are ignored. shared with
-  ## the headless SDL simulator (ui/simSdl) so tests exercise this code
-  template point(x, y: float32): Vec2 = vec2(x, y)
-  case event.type
-  of EVENT_MOUSE_MOTION:
-    if event.motion.windowID == target:
-      input.pointer = point(event.motion.x, event.motion.y)
-      return true
-  of EVENT_MOUSE_BUTTON_DOWN, EVENT_MOUSE_BUTTON_UP:
-    if event.button.windowID == target:
-      let location = point(event.button.x, event.button.y)
-      let button =
-        if event.button.button == BUTTON_LEFT: pbLeft
-        elif event.button.button == BUTTON_MIDDLE: pbMiddle
-        elif event.button.button == BUTTON_RIGHT: pbRight
-        else: pbOther
-      input.pointer = location
-      if event.type == EVENT_MOUSE_BUTTON_DOWN:
-        input.pressedButton = button
-        if button == pbLeft:
-          input.held = true
-          input.pressed = some(location)
-        elif button == pbMiddle:
-          input.middleHeld = true
-      else:
-        input.releasedButton = button
-        if button == pbLeft:
-          input.held = false
-          input.pointerReleased = some(location)
-        elif button == pbMiddle:
-          input.middleHeld = false
-      return true
-  of EVENT_MOUSE_WHEEL:
-    if event.wheel.windowID == target:
-      let direction = if event.wheel.direction == MOUSEWHEEL_FLIPPED: -1'f32 else: 1'f32
-      input.pointer = point(event.wheel.mouse_x, event.wheel.mouse_y)
-      input.wheel += vec2(event.wheel.x, event.wheel.y) * direction
-      return true
-  of EVENT_WINDOW_FOCUS_LOST:
-    if event.window.windowID == target:
-      input.held = false
-      input.middleHeld = false
-      return true
-  of EVENT_TEXT_INPUT:
-    if event.text.windowID == target and not event.text.text.isNil:
-      let text = $event.text.text
-      if text.len > 0:
-        input.keys.add KeyEvent(kind: Text, text: text)
-      return true
-  of EVENT_KEY_DOWN:
-    if event.key.windowID == target:
-      let ev = keyEventFor(event.key.scancode, event.key.mod)
-      if ev.kind != None:
-        input.keys.add ev
-      return true
-  of EVENT_KEY_UP:
-    if event.key.windowID == target:
-      let ev = keyEventFor(event.key.scancode, event.key.mod)
-      if ev.kind != None:
-        input.released.add ev
-      return true
-  else: discard
-
 proc roundUpCanvas(v: int): int = ((max(1, v) + 255) div 256) * 256
 
 proc canvasTarget(needed: int): int =
@@ -293,6 +222,8 @@ proc waitTimeout(ui: var WidgetUi): int32 =
   if guiResizeInFlight:
     let cap = int32(max(1'i64, guiPresentIntervalNs div 1_000_000))
     if wait < 0 or wait > cap: wait = cap
+  if ui.externalOverlays.overlayActive:
+    if wait < 0 or wait > 8: wait = 8
   wait
 
 proc printGuiTiming(artist: Artist2D; ui: var WidgetUi) =
@@ -386,8 +317,10 @@ proc stopEventPump*() =
 plugin GUI:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
     if app.headless: return
+    ui.externalOverlays.enabled = true
+    ui.externalOverlays.parentWindow = app.window
     activateCursors()
-    startEventPump()
+    when not defined(windows): startEventPump()
     if ui.font == nil:
       ui.font = artist.loadWidgetFontData(GuiDefaultFont,
         fallbacks = [GuiSymbolFont], icons = [GuiIconFont])
@@ -415,7 +348,8 @@ plugin GUI:
       ## scene's segment (menu title in editor toolbar). invalidate all once.
       ui.gui.invalidateAll()
       ui.gui.requestFrame()
-    if not guiPumpStarted: startEventPump()
+    when not defined(windows):
+      if not guiPumpStarted: startEventPump()
     clearGuiEdges(uiInput)
     guiResizeEvents = 0
     var changed = false
@@ -424,32 +358,51 @@ plugin GUI:
     guiDiagnostics.beginUpdate(timeout)
     let waitStart = getMonoTime().ticks
     var pendingEvents: seq[Event]
-    lockMutex(guiPumpMutex)
-    while guiPumpLen == 0 and timeout != 0:
-      let beforeWait = getMonoTime().ticks
-      if timeout < 0:
-        waitCondition(guiPumpCond, guiPumpMutex)
-      else:
-        let leftMs = timeout - int32((beforeWait - waitStart) div 1_000_000)
-        if leftMs <= 0: break
-        discard waitConditionTimeout(guiPumpCond, guiPumpMutex, leftMs)
-      let waitedUs = (getMonoTime().ticks - beforeWait) div 1000
-      if waitedUs > guiDiagnostics.maxPollUs: guiDiagnostics.maxPollUs = waitedUs
-      if waitedUs > 16_000: inc guiDiagnostics.slowPolls
-      inc guiDiagnostics.polls
-    pendingEvents = newSeq[Event](guiPumpLen)
-    for i in 0 ..< guiPumpLen:
-      pendingEvents[i] = guiPumpBuf[(guiPumpHead + i) mod guiPumpCapacity]
-      if pendingEvents[i].type == EVENT_TEXT_INPUT:
-        pendingEvents[i].text.text = takePumpTextLocked()
-    guiPumpHead = 0
-    guiPumpTail = 0
-    guiPumpLen = 0
-    unlockMutex(guiPumpMutex)
+    when defined(windows):
+      # Win32 messages must be pumped by the thread that owns the HWND.
+      let ready = if timeout == 0: pollEvent(event) else: waitEventTimeout(event, timeout)
+      if ready:
+        while true:
+          if event.type == EVENT_TEXT_INPUT:
+            event.text.text = dupSharedText(event.text.text)
+          pendingEvents.add event
+          if not pollEvent(event): break
+    else:
+      lockMutex(guiPumpMutex)
+      while guiPumpLen == 0 and timeout != 0:
+        let beforeWait = getMonoTime().ticks
+        if timeout < 0:
+          waitCondition(guiPumpCond, guiPumpMutex)
+        else:
+          let leftMs = timeout - int32((beforeWait - waitStart) div 1_000_000)
+          if leftMs <= 0: break
+          discard waitConditionTimeout(guiPumpCond, guiPumpMutex, leftMs)
+        let waitedUs = (getMonoTime().ticks - beforeWait) div 1000
+        if waitedUs > guiDiagnostics.maxPollUs: guiDiagnostics.maxPollUs = waitedUs
+        if waitedUs > 16_000: inc guiDiagnostics.slowPolls
+        inc guiDiagnostics.polls
+      pendingEvents = newSeq[Event](guiPumpLen)
+      for i in 0 ..< guiPumpLen:
+        pendingEvents[i] = guiPumpBuf[(guiPumpHead + i) mod guiPumpCapacity]
+        if pendingEvents[i].type == EVENT_TEXT_INPUT:
+          pendingEvents[i].text.text = takePumpTextLocked()
+      guiPumpHead = 0
+      guiPumpTail = 0
+      guiPumpLen = 0
+      unlockMutex(guiPumpMutex)
     guiDiagnostics.waitNs = if timeout != 0: getMonoTime().ticks - waitStart else: 0
     let drainStart = getMonoTime().ticks
+    var parentPointerChanged = false
     for queuedEvent in pendingEvents:
       event = queuedEvent
+      if event.isPointerEvent: parentPointerChanged = true
+      if event.isDisplayChange and ui.externalOverlays.overlayActive:
+        ui.externalOverlays.displaysChanged = true
+        changed = true
+      if event.type in [EVENT_WINDOW_MOVED, EVENT_WINDOW_DISPLAY_CHANGED] and
+          ui.externalOverlays.overlayActive:
+        ui.externalOverlays.displaysChanged = true
+        changed = true
       if guiDiagnostics.enabled():
         guiDiagnostics.noteEvent(event)
       case event.type
@@ -508,7 +461,9 @@ plugin GUI:
       ui.ensureGuiCanvas(artist, app)
     let ensureDone = getMonoTime().ticks
     guiDiagnostics.ensureNs = ensureDone - stageStart
-    ui.routeInput(uiInput)
+    var effectiveInput = uiInput
+    let overlayChanged = ui.pollExternalOverlays(effectiveInput, parentPointerChanged)
+    ui.routeInput(effectiveInput)
     syncCursor(ui)
     if guiDiagnostics.enabled():
       guiDiagnostics.stageEventNs = getMonoTime().ticks - stageStart
@@ -516,11 +471,11 @@ plugin GUI:
     if guiResizeInFlight and
         getMonoTime().ticks - guiLastLogicalChangeTicks > 120_000_000:
       guiResizeInFlight = false
-    guiActive = changed or ui.gui.frameWanted() or guiPresentBlocked or
+    guiActive = changed or overlayChanged or ui.gui.frameWanted() or guiPresentBlocked or
       (guiResizeInFlight and guiLastPresentTicks > 0 and
         getMonoTime().ticks - guiLastPresentTicks > 250_000_000) or
       (guiDirectWindow and ui.debugOverlayLive)
-    if guiActive and (guiResizeEvents > 0 or guiResizedThisFrame) and
+    if guiActive and not overlayChanged and (guiResizeEvents > 0 or guiResizedThisFrame) and
         guiLastPresentTicks > 0:
       let now = getMonoTime().ticks
       let settled = now - guiLastLogicalChangeTicks > 120_000_000
@@ -541,7 +496,7 @@ plugin GUI:
     if guiActive:
       root = WidgetNode()
       let beginStart = getMonoTime().ticks
-      ui.beginWidgets(guiViewport(), guiViewport(), uiInput)
+      ui.beginWidgets(guiViewport(), guiViewport(), effectiveInput)
       if guiDiagnostics.enabled():
         guiDiagnostics.afterBeginTicks = getMonoTime().ticks
         guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
@@ -571,3 +526,9 @@ plugin GUI:
       printGuiTiming(artist, ui)
     else:
       guiActive = false
+
+  proc afterPresent*(app: Application, ui: var WidgetUi, artist: Artist2D) =
+    ui.renderExternalOverlays(artist, app.window)
+
+  proc unload*(ui: var WidgetUi, artist: Artist2D) {.order: 100.} =
+    ui.externalOverlays.closeOverlays(artist)

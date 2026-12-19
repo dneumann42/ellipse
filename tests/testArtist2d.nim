@@ -3,6 +3,7 @@ import ellipse/drawing/artist2d/drawing
 import ellipse/ui/widgets/font
 import ellipse/ui/widgets/icons
 import sdl3
+import ellipse/platform/video
 
 proc testScaling() =
   let logical = vec2(1280, 720)
@@ -336,7 +337,7 @@ proc testWindowVisibility() =
 
 proc main() =
   testScaling()
-  doAssert initSubSystem(INIT_VIDEO), $getError()
+  doAssert initEllipseVideo(), $getError()
   defer: sdl3.quit()
   let artist = createArtist2D(nil, debug = existsEnv("ELLIPSE_GPU_DEBUG"))
   defer: artist.close()

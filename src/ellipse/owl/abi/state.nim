@@ -47,7 +47,7 @@ proc abiAlign*(v: cint): Align =
 type
   FrameKind* {.pure.} = enum
     Root, Row, Column, Box, Section, Toolbar, CardRow,
-    Card, Dialog, Modal, Tabbed, ScrollArea, SceneCanvas, Capture
+    Card, Dialog, Modal, Tabbed, ScrollArea, SceneCanvas, Capture, Dock, DockPane
 
   Frame* = object
     kind*: FrameKind
@@ -66,7 +66,11 @@ type
     modalWidth*: float32
     dismissable*: bool
     headerFlags*: cint
+    presentation*: OverlayPresentation
     tabs*: seq[string]
+    zone*: DockZone
+    radiusF*: float32
+    decls*: seq[DockPaneDecl]
     scrollW*, scrollH*: float32
     entry*: RegionEntry
     entryRun*: bool
@@ -145,6 +149,7 @@ type
     pickIndex*: Table[string, int64]
     menuPick*: Table[string, string]
     dismissReason*: Table[string, string]
+    dockEvents*: Table[string, string] ## last dock event per dock key
     treePickId*: Table[string, string]
     treePickLabel*: Table[string, string]
     reorderId*: Table[string, string]

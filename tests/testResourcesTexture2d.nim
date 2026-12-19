@@ -2,13 +2,14 @@ import std/[os, unittest]
 import sdl3
 import ellipse/drawing/artist2d
 import ellipse/resources
+import ellipse/platform/video
 
 func pixel(pixels: seq[ColorRGBX]; width, x, y: int): ColorRGBX =
   pixels[y * width + x]
 
 suite "Texture2D and sprites through ResourceManager":
   test "load sync and async, draw sprites, read back, unload":
-    doAssert initSubSystem(INIT_VIDEO), $getError()
+    doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()

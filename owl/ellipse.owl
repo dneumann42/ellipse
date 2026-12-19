@@ -32,19 +32,22 @@ export [
     align-stretch align-start align-center align-end
     with-size with-grow with-limits with-gap with-padding
     with-justify with-align container-padding
-    row column box section toolbar card-row card dialog modal footer
-    actions tabbed scroll-area canvas tip
+    row column box section toolbar card-row card dialog modal modal-external footer
+    actions tabbed scroll-area canvas tip dock
+    pane-left pane-right pane-top pane-bottom pane-center
     row-begin row-end column-begin column-end section-begin section-end
     toolbar-begin toolbar-end card-row-begin card-row-end
     card-begin card-actions-begin card-end dialog-begin dialog-end
-    modal-begin modal-end tabbed-begin tabbed-end scroll-begin scroll-end
+    modal-begin modal-external-begin modal-end tabbed-begin tabbed-end scroll-begin scroll-end
+    dock-begin dock-end dock-pane-begin dock-pane-end dock-reset dock-event
     canvas-begin canvas-end tip-begin tip-end footer-begin footer-end
     box-begin box-end spacer labeled
     label badge stat-card button icon-button icon text-link
     checkbox switch text-field multiline-field number-field
     int-number-field slider combo-box multi-select color-picker
     tab-strip tree data-table scroll-panel scroll-track menu menu-tree
-    popover tooltip tooltip-rows toast message-box
+    popover popover-external overlay-monitors-json overlay-status overlay-detail
+    tooltip tooltip-rows toast message-box message-box-external
     tree-editor tree-editor-new tree-editor-text tree-editor-set-text
     tree-editor-free tree-editor-rejected
     hovered activated focused clicked press-in press-x press-y
@@ -358,11 +361,34 @@ fun modal-begin key String title String (width Number : 420) \
     }
 fun modal-end { check-result (raw.ellipse-modal-end app-handle) }
 
+fun modal-external-begin key String title String monitor String x Number y Number \
+    (width Number : 420) (dismissable Boolean : true) (header-flags Number : 0) \
+    (require-exact Boolean : false) {
+        check-result (raw.ellipse-modal-external-begin app-handle key title width
+            (b2i dismissable) header-flags monitor x y (b2i require-exact))
+    }
+
 fun tabbed-begin key String tabs (selected Number : 0) {
     check-result (raw.ellipse-tabbed-begin app-handle key (string-builder tabs)
         selected)
 }
 fun tabbed-end -> Number { check-node (raw.ellipse-tabbed-end app-handle) }
+
+fun dock-begin key String (gap EllipseLength : (px 8)) \
+    (radius Number : 12) {
+        check-result (raw.ellipse-dock-begin app-handle key gap.unit gap.amount radius)
+    }
+fun dock-end -> Number { check-node (raw.ellipse-dock-end app-handle) }
+fun dock-pane-begin zone Number pane-id String title String \
+    (size EllipseLength : (px 0)) (radius Number : -1) {
+        check-result (raw.ellipse-dock-pane-begin app-handle zone pane-id title
+            size.unit size.amount radius)
+    }
+fun dock-pane-end { check-result (raw.ellipse-dock-pane-end app-handle) }
+fun dock-reset key String { raw.ellipse-dock-reset app-handle key }
+; last dock event for key: "closed:<id>" | "undocked:<id>" | "docked:<id>:<zone>";
+; reading clears it. "" when none.
+fun dock-event key String -> String { as-text (raw.ellipse-dock-event app-handle key) }
 
 fun scroll-begin key String width-ft Number height-ft Number {
     check-result (raw.ellipse-scroll-begin app-handle key width-ft height-ft)
@@ -572,6 +598,16 @@ command modal key title block {
     }
 }
 
+command modal-external key title monitor x y block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.modal-external-begin ~key ~title ~monitor ~x ~y)
+        ~@body-forms, (ellipse.Ellipse.modal-end)
+    }
+}
+
 command tabbed key tabs selected block {
     parts      := container-parts block
     body-forms := parts.statements
@@ -586,6 +622,70 @@ command tabbed key tabs selected block {
     }
 }
 
+command dock key gap radius block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.dock-begin ~key (ellipse.Ellipse.as-length ~gap) ~radius)
+        ~@body-forms, (ellipse.Ellipse.dock-end)
+    }
+}
+
+command pane-left id title size radius block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.dock-pane-begin 0 ~id ~title
+            (ellipse.Ellipse.as-length ~size) ~radius)
+        ~@body-forms, (ellipse.Ellipse.dock-pane-end)
+    }
+}
+
+command pane-top id title size radius block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.dock-pane-begin 1 ~id ~title
+            (ellipse.Ellipse.as-length ~size) ~radius)
+        ~@body-forms, (ellipse.Ellipse.dock-pane-end)
+    }
+}
+
+command pane-right id title size radius block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.dock-pane-begin 2 ~id ~title
+            (ellipse.Ellipse.as-length ~size) ~radius)
+        ~@body-forms, (ellipse.Ellipse.dock-pane-end)
+    }
+}
+
+command pane-bottom id title size radius block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.dock-pane-begin 3 ~id ~title
+            (ellipse.Ellipse.as-length ~size) ~radius)
+        ~@body-forms, (ellipse.Ellipse.dock-pane-end)
+    }
+}
+
+command pane-center id title size radius block {
+    parts      := container-parts block
+    body-forms := parts.statements
+    check-props parts.props []
+    `{
+        (ellipse.Ellipse.dock-pane-begin 4 ~id ~title
+            (ellipse.Ellipse.as-length ~size) ~radius)
+        ~@body-forms, (ellipse.Ellipse.dock-pane-end)
+    }
+}
 command scroll-area key width height block {
     parts      := container-parts block
     body-forms := parts.statements
@@ -890,6 +990,17 @@ fun popover key String anchor String content Number (offset-y Number : 6) \
             padding (b2i pass-through))
     }
 
+fun popover-external key String anchor String content Number monitor String x Number y Number \
+    (title String : "") (padding Number : 6) (pass-through Boolean : false) \
+    (require-exact Boolean : false) -> Boolean {
+        i2b (raw.ellipse-popover-external app-handle key anchor content title padding
+            (b2i pass-through) monitor x y (b2i require-exact))
+    }
+
+fun overlay-monitors-json -> String { as-text (raw.ellipse-overlay-monitors-json app-handle) }
+fun overlay-status key String -> Number { raw.ellipse-overlay-status app-handle key }
+fun overlay-detail key String -> String { as-text (raw.ellipse-overlay-detail app-handle key) }
+
 fun tooltip key String text String (shortcut String : "") \
     -> Boolean { i2b (raw.ellipse-tooltip app-handle key text shortcut) }
 
@@ -914,6 +1025,17 @@ fun message-box message String buttons (title String : "") \
         builder := string-builder buttons
         serial  := raw.ellipse-message-box app-handle message builder title \
             detail default cancel (b2i input) text placeholder
+        free-string-builder builder
+        serial
+    }
+
+fun message-box-external message String buttons monitor String x Number y Number \
+    (title String : "") (detail String : "") (default Number : 0) (cancel Number : -1) \
+    (input Boolean : false) (text String : "") (placeholder String : "") \
+    (require-exact Boolean : false) -> Number {
+        builder := string-builder buttons
+        serial := raw.ellipse-message-box-external app-handle message builder title \
+            detail default cancel (b2i input) text placeholder monitor x y (b2i require-exact)
         free-string-builder builder
         serial
     }

@@ -28,12 +28,17 @@ widget ComboBox(ui: var WidgetUi, key: string, labels: openArray[string],
                     area: DrawArea(x: 1, y: 0.5, width: 0, height: 0, offsetX: -24,
                                    offsetY: -3, offsetWidth: 10, offsetHeight: 6))
   if open:
+    ## dock flush to the trigger's actual bounds: layouts may stretch
+    ## the trigger past the declared width (e.g. Labeled grow in a row)
+    let actualW = block:
+      let bounds = ui.gui.widgetBounds(id)
+      if bounds.isSome: bounds.get.w else: width
     var options: seq[WidgetNode]
     var picked = -1
     for index, option in labels:
       let choice = index
       let optionButton = Button(childId(key, $index), ui, option,
-          width = width - 12, selected = selected == index):
+          width = actualW - 12, selected = selected == index):
         event Pressed:
           picked = choice
       options.add optionButton

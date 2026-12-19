@@ -2,7 +2,7 @@ import std/[math, options]
 import chroma
 import vmath
 import ./codec
-import ./protocol
+import ./[protocol, inputWire]
 import ./transport
 import ../drawing/artist2d
 import ../platform/fdwatch
@@ -10,7 +10,7 @@ import ../ui/watched
 import ../ui/runtime/interest
 import ../ui/widgets/context
 
-export artist2d, watched
+export artist2d, watched, inputWire
 
 type
   RemoteSession* = ref object
@@ -40,26 +40,6 @@ type
     frameCounter: uint32
     watchCb: FdCallback
     wakeProc*: proc() {.closure.}
-
-proc keyToWire*(key: KeyEvent): KeyMsg =
-  KeyMsg(kind: uint8(ord(key.kind)), shift: key.shift, ctrl: key.ctrl, alt: key.alt,
-    ch: int32(key.ch), text: key.text)
-
-proc inputToWire*(input: WidgetInput): InputMsg =
-  result = InputMsg(
-    pointerX: input.pointer.x, pointerY: input.pointer.y,
-    pressedX: input.pressed.get(vec2(0, 0)).x,
-    pressedY: input.pressed.get(vec2(0, 0)).y,
-    hasPressed: input.pressed.isSome,
-    releasedX: input.pointerReleased.get(vec2(0, 0)).x,
-    releasedY: input.pointerReleased.get(vec2(0, 0)).y,
-    hasReleased: input.pointerReleased.isSome,
-    pressedButton: uint8(ord(input.pressedButton)),
-    releasedButton: uint8(ord(input.releasedButton)),
-    held: input.held, middleHeld: input.middleHeld,
-    wheelX: input.wheel.x, wheelY: input.wheel.y)
-  for key in input.keys: result.keys.add keyToWire(key)
-  for key in input.released: result.released.add keyToWire(key)
 
 proc cursor*(s: RemoteSession): CursorKind =
   if s.cursorKindInt >= 0 and s.cursorKindInt <= ord(ckWResize):

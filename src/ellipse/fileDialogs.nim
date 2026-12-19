@@ -107,6 +107,8 @@ proc showDialog(window: Window; kind: FileDialogKind;
                 allowMany: bool; operation: string): bool {.raises: [SDLError].} =
   if window.isNil:
     raise newException(SDLError, operation & " requires a window")
+  when defined(linux):
+    discard setHintWithPriority(HINT_FILE_DIALOG_DRIVER, "portal", HINT_OVERRIDE)
   ensureDialogMutex()
   let request = DialogRequest(kind: kind, filters: @filters,
                               location: defaultLocation)

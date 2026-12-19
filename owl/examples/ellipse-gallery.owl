@@ -7,6 +7,7 @@ require ellipse
 use ellipse.Ellipse import [
     ellipse-run activated area-inset badge box button canvas card-row
     checkbox color-picker column combo-box data-table dialog dismiss-reason
+    dock dock-event pane-bottom pane-center pane-left
     dismissed draw-arc draw-fill draw-text footer icon icon-codepoint
     icon-button int-number-field label labeled menu menu-item menu-pick
     menu-picked menu-separator menu-tree message-box message-poll modal
@@ -201,7 +202,22 @@ fun screen {
                 modal-open = false
             }
         }
-    })
+        (dock "owl-dock" 8 12 {
+            (pane-left "explorer" "Explorer" 220 -1 {
+                label "Explorer pane"
+                label "Drag the splitter to resize"
+            })
+            (pane-center "canvas" "Canvas" 0 -1 {
+                label "Canvas pane"
+                label "Undock pops this into its own window"
+            })
+            (pane-center "preview" "Preview" 0 -1 {
+                label "Preview tab"
+            })
+            (pane-bottom "log" "Log" 140 -1 {
+                label "Log pane - last dock event: \(dock-event "owl-dock")"
+            })
+        })    })
     when (activated "dialog-btn") { dialog-open = true }
     when (activated "modal-btn") { modal-open = true }
 }

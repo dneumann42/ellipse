@@ -116,6 +116,72 @@ doAssert ellipse_dismissed(app, "confirm") == 1
 doAssert $ellipse_dismiss_reason(app, "confirm") == "escape"
 doAssert ellipse_app_present(app) == 1, $ellipse_last_error(app)
 
+
+# Dock: zones, tabs, undock/redock-as-tab through the C ABI.
+var dockEventsSeen: seq[string] = @[]
+proc buildDock() =
+  discard ellipse_column_begin(app, 0, 0, 0, 0, 0, 0, 0, 0)
+  discard ellipse_dock_begin(app, "main", 0, 8, 12)
+  discard ellipse_dock_pane_begin(app, 0, "explorer", "Explorer", 0, 240, -1)
+  discard ellipse_label(app, "", "Explorer body", 16, 28, 0)
+  discard ellipse_dock_pane_end(app)
+  discard ellipse_dock_pane_begin(app, 4, "canvas", "Canvas", 0, 0, -1)
+  discard ellipse_label(app, "", "Canvas body", 16, 28, 0)
+  discard ellipse_dock_pane_end(app)
+  discard ellipse_dock_pane_begin(app, 4, "preview", "Preview", 0, 0, -1)
+  discard ellipse_label(app, "", "Preview body", 16, 28, 0)
+  discard ellipse_dock_pane_end(app)
+  discard ellipse_dock_end(app)
+  let ev = $ellipse_dock_event(app, "main")
+  if ev.len > 0: dockEventsSeen.add ev
+  discard ellipse_column_end(app)
+
+proc pressKey(key: string) =
+  doAssert ellipse_widget_has_bounds(app, key) == 1, key
+  let cx = ellipse_widget_x(app, key) + ellipse_widget_w(app, key) / 2
+  let cy = ellipse_widget_y(app, key) + ellipse_widget_h(app, key) / 2
+  ellipse_sim_press(app, cx, cy)
+  frame(buildDock)
+  ellipse_sim_release(app, cx, cy)
+  frame(buildDock)
+
+frame(buildDock)
+frame(buildDock)
+doAssert ellipse_widget_has_bounds(app, "main/tab/preview") == 1
+doAssert ellipse_widget_has_bounds(app, "main/undock/canvas") == 1
+pressKey("main/undock/canvas")
+doAssert "undocked:canvas" in dockEventsSeen
+frame(buildDock)
+doAssert $ellipse_dock_event(app, "main") == ""
+pressKey("main/docktab/canvas")
+pressKey("main/menurow/canvas/right")
+doAssert dockEventsSeen[^1] == "docked:canvas:dzRight"
+
+# ComboBox popover docks flush to a stretched trigger (Owl ABI).
+let comboLabels = ellipse_string_list_new(app)
+ellipse_string_list_add(app, comboLabels, "Alpha")
+ellipse_string_list_add(app, comboLabels, "Beta")
+var comboSel = 0
+proc buildCombo() =
+  discard ellipse_column_begin(app, 0, 0, 0, 0, 0, 0, 0, 0)
+  discard ellipse_combo_box(app, "cb", comboLabels, int64(comboSel), "Pick", 250, 0, 0)
+  discard ellipse_column_end(app)
+frame(buildCombo)
+frame(buildCombo)
+doAssert ellipse_widget_has_bounds(app, "cb") == 1
+let trigX = ellipse_widget_x(app, "cb")
+let trigW = ellipse_widget_w(app, "cb")
+let trigY = ellipse_widget_y(app, "cb")
+let trigH = ellipse_widget_h(app, "cb")
+ellipse_sim_press(app, trigX + 3, trigY + 3)
+frame(buildCombo)
+ellipse_sim_release(app, trigX + 3, trigY + 3)
+frame(buildCombo)
+frame(buildCombo)
+doAssert ellipse_widget_has_bounds(app, "cb/0") == 1
+doAssert abs((ellipse_widget_x(app, "cb/0") + ellipse_widget_w(app, "cb/0")) - (trigX + trigW - 6)) < 1.0
+doAssert abs(ellipse_widget_x(app, "cb/0") - (trigX + 6)) < 1.0
+
 # Unbalanced containers fail present with a clear error, then recover.
 doAssert ellipse_app_poll(app, 0) == 1
 discard ellipse_row_begin(app, 0, 8, 0, 0, 0, 0, 0, 0)

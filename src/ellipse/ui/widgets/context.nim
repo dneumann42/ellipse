@@ -2,6 +2,8 @@ import std/[algorithm, hashes, macros, monotimes, options, tables, times, unicod
 import bumpy, chroma
 import ../[gui, watched]
 import ./font
+import ../overlayState
+export overlayState
 import ../../input/[keyevents, keys, keyboard]
 export gui, font, options, keyevents, keys, keyboard
 
@@ -68,7 +70,7 @@ type
 
   DialogPlacement* = object
     dx*, dy*: float32
-    full*, dragging*: bool
+    full*, dragging*, minimized*: bool
     grabX*, grabY*, grabDx*, grabDy*: float32
 
   MessageRequest* = object
@@ -82,6 +84,7 @@ type
     answered*: bool
     answer*: int
     fresh*: bool
+    presentation*: OverlayPresentation
 
   ToastNote* = object
     message*: string
@@ -106,8 +109,47 @@ type
     parent: WidgetId    ## owning widget, for pruning; zero = keep
     anim: Animated[T]
 
+  DockZone* = enum dzLeft, dzTop, dzRight, dzBottom, dzCenter
+
+  DockPaneDecl* = object
+    ## static declaration of one dock pane (seed data; runtime placement
+    ## is owned by DockState, declarations only supply content/defaults)
+    id*, title*: string
+    zone*: DockZone
+    size*: Length
+    radius*: float32 = -1'f32 ## -1: dock default, 0: square corners
+    closable*: bool = true
+    body*: IslandBody
+
+  DockPaneState* = object
+    decl*: DockPaneDecl
+    float*: bool ## undocked: rendered as its own external window
+    prevZone*: DockZone
+    prevIndex*: int
+    floatW*, floatH*: float32
+    full*: bool ## external fullscreen requested (helper tracks the truth)
+
+  DockState* = object
+    panes*: Table[string, DockPaneState]
+    order*: Table[DockZone, seq[string]]
+    active*: Table[DockZone, string]
+    closed*: seq[string]
+    leftW*, rightW*, topH*, bottomH*: float32
+    declOrder*: seq[string] ## declaration order (reset rebuilds from this)
+    seeded*: bool
+    needsRepaint*: bool ## first-frame fallback paint used: invalidate once
+    dragZone*: DockZone
+    dragActive*: bool
+    dragStartPos*, dragStartSize*: float32
+    menuFor*: string ## pane id whose redock/replace zone menu is open
+    menuFresh*: bool ## menu just opened: skip outside-click close for one frame
+    barDragPane*: string ## pane whose docked bar is being dragged out
+    barDragX*, barDragY*: float32
+    barDragArmed*: bool
+
   WidgetUi* = object
     gui*: Gui
+    externalOverlays*: ExternalOverlayState
     font*: WidgetFont
     theme*: WidgetTheme
     visible*: bumpy.Rect
@@ -123,6 +165,7 @@ type
     menuCursorState, menuItemsState: int
     menuBarState: seq[WidgetId]
     dialogsState: Table[WidgetId, DialogPlacement]
+    docksState: Table[WidgetId, DockState]
     edits*: Table[WidgetId, EditState]
     colorAnims: Table[WidgetId, AnimEntry[chroma.Color]]
     floatAnims: Table[WidgetId, AnimEntry[float32]]
@@ -160,7 +203,7 @@ type
 
   ContextField = enum
     PopupField, DraggingField, SubMenuField, MenuCursorField, MenuItemsField,
-    DialogsField, MenuBarField
+    DialogsField, MenuBarField, DocksField
 
 proc pointer*(input: var TrackedInput): Vec2 =
   input.reads.incl PointerArea
@@ -237,6 +280,13 @@ field(menuItems, menuItemsState, int, MenuItemsField)
 proc dialogs*(ui: var WidgetUi): var Table[WidgetId, DialogPlacement] =
   ui.gui.runtime.note(ContextRead, WidgetId(), ord(DialogsField))
   ui.dialogsState
+
+proc docks*(ui: var WidgetUi): var Table[WidgetId, DockState] =
+  ui.gui.runtime.note(ContextRead, WidgetId(), ord(DocksField))
+  ui.docksState
+
+proc dockChanged*(ui: var WidgetUi) =
+  ui.gui.runtime.contextWrite(ord(DocksField))
 
 proc menuBar*(ui: var WidgetUi): var seq[WidgetId] =
   ui.gui.runtime.note(ContextRead, WidgetId(), ord(MenuBarField))
@@ -470,6 +520,9 @@ proc eatWheel(ui: var WidgetUi) =
     ui.gui.runtime.wheelEaten = false
 
 proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
+  let oldFocus = ui.gui.focusedId
+  ui.gui.runtime.layout.selectFocusSurface(ui.externalOverlays.keyboardSurface)
+  ui.gui.runtime.routeFocus(oldFocus, ui.gui.focusedId)
   ui.gui.runtime.route(routeInputOf(input, ui.gui.focusedId))
   eatWheel(ui)
   ui.routed = true
@@ -511,7 +564,9 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
     ui.draggingState = WidgetId()
     ui.dragCursor = ckDefault
   if input.pointerReleased.isSome: ui.clickCapture = WidgetId()
-  if input.pressed.isSome and visible.contains(input.pressed.get):
+  let inputBounds = if ui.externalOverlays.inputSurface == WidgetId(): visible
+                    else: ui.gui.runtime.layout.surfaceBounds(ui.externalOverlays.inputSurface)
+  if input.pressed.isSome and inputBounds.contains(input.pressed.get):
     let point = input.pressed.get
     ui.gui.focusPress(point.x, point.y)
   for key in input.keys:
@@ -538,15 +593,22 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   ui.lastVisible = ui.visible
   ui.runIslands()
 
+func hitsVisibleSurface(ui: WidgetUi; id: WidgetId; point: Vec2): bool =
+  let surface = ui.gui.runtime.layout.surfaceOf(id)
+  if surface == WidgetId(): return ui.visible.contains(point)
+  # A modal's backdrop is in the parent. Its contents are in the child.
+  if id == surface and id == ui.gui.topModalKey and ui.visible.contains(point): return true
+  ui.gui.runtime.layout.surfaceBounds(surface).contains(point)
+
 func covers(ui: WidgetUi; id: WidgetId; point: Vec2): bool =
   let bounds = ui.gui.widgetBounds(id)
-  bounds.isSome and ui.visible.contains(point) and bounds.get.contains(point) and
+  bounds.isSome and ui.hitsVisibleSurface(id, point) and bounds.get.contains(point) and
     not ui.gui.occluded(id, point)
 
 proc over*(ui: var WidgetUi; id: WidgetId; point: Vec2): bool =
   ui.gui.runtime.note(HoverBox, id)
   let bounds = ui.gui.widgetBounds(id)
-  bounds.isSome and ui.visible.contains(point) and bounds.get.contains(point) and
+  bounds.isSome and ui.hitsVisibleSurface(id, point) and bounds.get.contains(point) and
     not ui.gui.occluded(id, point)
 
 proc hovered*(ui: var WidgetUi; id: WidgetId): bool =
@@ -633,7 +695,8 @@ proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): Interaction
       result.hovered = overNow
       result.focused = focNow
       result.pressedNow = ui.clicked(id)
-      if result.pressedNow: ui.pressCapture = id
+      if result.pressedNow:
+        ui.pressCapture = id
       result.activated = result.pressedNow or keyActivated(id)
       if ui.input.state.pointerReleased.isSome:
         ui.gui.runtime.note(PressBox, id)
@@ -794,6 +857,24 @@ proc pressedAt*(ui: var WidgetUi): Option[Vec2] =
 func inLayer*(ui: WidgetUi; key: WidgetId; point: Vec2): bool =
   let panel = ui.gui.layerPanel(key)
   panel.isSome and panel.get.contains(point)
+
+func overlayMonitor*(ui: WidgetUi; key: WidgetId): OverlayMonitor =
+  ui.externalOverlays.overlayMonitor(key)
+
+proc overlayMonitorFor*(ui: var WidgetUi; key: WidgetId;
+                       presentation: OverlayPresentation): OverlayMonitor =
+  ui.externalOverlays.overlayMonitorFor(key, presentation)
+
+func overlayStatus*(ui: WidgetUi; key: WidgetId): OverlayStatus =
+  ui.externalOverlays.overlayStatus(key)
+
+func overlayStatus*(ui: WidgetUi; key: string): OverlayStatus =
+  ui.overlayStatus(widgetId(key))
+
+proc requestOverlayWindowAction*(ui: var WidgetUi; key: WidgetId; action: string) =
+  ## ask the external helper window for `key` to minimize/fullscreen itself
+  ## ("minimize" | "fullscreen"); queued if the entry does not exist yet
+  ui.externalOverlays.requestWindowAction(key, action)
 
 proc takeKey*(ui: var WidgetUi; kind: KeyEventKind): bool =
   ui.gui.runtime.note(KeysAny)

@@ -7,7 +7,6 @@ import vmath
 import bumpy
 import chroma
 import ../applications
-import ../input/sdlKeyEvents
 import ../platform/cursors
 import ../platform/fdwatch
 import ../ui/widgets/[context, popups, tooltip, debugOverlay]
@@ -72,6 +71,8 @@ proc newOwlHost*(appId, title: string; width, height: float32;
   if getEnv("ELLIPSE_OWL_TRACE").len > 0:
     stderr.writeLine("owl-host font loaded, width A=",
       result.ui.font.textWidth("A", 16))
+  result.ui.externalOverlays.enabled = true
+  result.ui.externalOverlays.parentWindow = result.app.window
   result.ui.theme = darkWidgets()
   result.ui.tipDelay = defaultTipDelay
   discard startTextInput(result.app.window)
@@ -85,75 +86,13 @@ proc newOwlHostHeadless*(width, height: float32): OwlHost =
   result.ui.theme = darkWidgets()
   result.ui.tipDelay = defaultTipDelay
 
-proc readInputEvent(h: OwlHost; ev: Event; input: var WidgetInput): bool =
-  let target = getWindowID(h.app.window)
-  template point(x, y: float32): Vec2 = vec2(x, y)
-  case ev.type
-  of EVENT_MOUSE_MOTION:
-    if ev.motion.windowID == target:
-      input.pointer = point(ev.motion.x, ev.motion.y)
-      return true
-  of EVENT_MOUSE_BUTTON_DOWN, EVENT_MOUSE_BUTTON_UP:
-    if ev.button.windowID == target:
-      let location = point(ev.button.x, ev.button.y)
-      let button =
-        if ev.button.button == BUTTON_LEFT: pbLeft
-        elif ev.button.button == BUTTON_MIDDLE: pbMiddle
-        elif ev.button.button == BUTTON_RIGHT: pbRight
-        else: pbOther
-      input.pointer = location
-      if ev.type == EVENT_MOUSE_BUTTON_DOWN:
-        input.pressedButton = button
-        if button == pbLeft:
-          input.held = true
-          input.pressed = some(location)
-        elif button == pbMiddle:
-          input.middleHeld = true
-      else:
-        input.releasedButton = button
-        if button == pbLeft:
-          input.held = false
-          input.pointerReleased = some(location)
-        elif button == pbMiddle:
-          input.middleHeld = false
-      return true
-  of EVENT_MOUSE_WHEEL:
-    if ev.wheel.windowID == target:
-      let direction = if ev.wheel.direction == MOUSEWHEEL_FLIPPED: -1'f32 else: 1'f32
-      input.pointer = point(ev.wheel.mouse_x, ev.wheel.mouse_y)
-      input.wheel += vec2(ev.wheel.x, ev.wheel.y) * direction
-      return true
-  of EVENT_WINDOW_FOCUS_LOST:
-    if ev.window.windowID == target:
-      input.held = false
-      input.middleHeld = false
-      return true
-  of EVENT_TEXT_INPUT:
-    if ev.text.windowID == target and not ev.text.text.isNil:
-      let text = $ev.text.text
-      if text.len > 0:
-        input.keys.add KeyEvent(kind: Text, text: text)
-      return true
-  of EVENT_KEY_DOWN:
-    if ev.key.windowID == target:
-      let evKey = keyEventFor(ev.key.scancode, ev.key.mod)
-      if evKey.kind != None:
-        input.keys.add evKey
-      return true
-  of EVENT_KEY_UP:
-    if ev.key.windowID == target:
-      let evKey = keyEventFor(ev.key.scancode, ev.key.mod)
-      if evKey.kind != None:
-        input.released.add evKey
-      return true
-  else: discard
-  false
-
 proc eventWait(h: OwlHost; capMs: cint): cint =
   ## Poll block = caller's cap, cut short by wake deadlines / frame requests.
   result = capMs
   if h.ui.gui.frameWanted():
     return 0
+  if h.ui.externalOverlays.overlayActive:
+    result = if result < 0: 8'i32 else: min(result, 8'i32)
   if h.ui.debugOverlayLive:
     result = if result < 0: 16'i32 else: min(result, 16'i32)
   let wake = h.ui.gui.nextWake()
@@ -252,11 +191,16 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
     return true
   var input = WidgetInput(pointer: h.curInput.pointer)
   var ev: Event
+  var parentPointerChanged = false
   var firstWait = true
   while not h.quit:
     let wait = h.eventWait(timeoutMs)
     if waitEventTimeout(ev, wait):
       while true:
+        if ev.isPointerEvent: parentPointerChanged = true
+        if (ev.isDisplayChange or ev.type in [EVENT_WINDOW_MOVED, EVENT_WINDOW_DISPLAY_CHANGED]) and
+            h.ui.externalOverlays.overlayActive:
+          h.ui.externalOverlays.displaysChanged = true
         case ev.type
         of EVENT_QUIT:
           h.quit = true
@@ -268,7 +212,7 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
               ev.key.windowID == getWindowID(h.app.window):
             h.ui.gui.debug = not h.ui.gui.debug
           else:
-            discard h.readInputEvent(ev, input)
+            discard applySdlEvent(input, ev, getWindowID(h.app.window))
         of EVENT_WINDOW_MOUSE_ENTER:
           if ev.window.windowID == getWindowID(h.app.window):
             cursorPointerEntered()
@@ -286,7 +230,7 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
             runReadyFds()
           h.ui.gui.requestFrame()
         else:
-          discard h.readInputEvent(ev, input)
+          discard applySdlEvent(input, ev, getWindowID(h.app.window))
         if not pollEvent(ev): break
       break
     if wait >= 0: break
@@ -306,6 +250,7 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
     h.ui.gui.damageAll()
     h.needsDamage = false
   h.ensureCanvas()
+  discard h.ui.pollExternalOverlays(input, parentPointerChanged)
   h.ui.routeInput(input)
   syncCursor(h.ui)
   h.ui.beginWidgets(h.viewportRect, h.viewportRect, input)
@@ -341,6 +286,7 @@ proc presentFrame*(h: OwlHost; root: WidgetNode) =
     artist.cancelFrame()
     raise
   let presented = artist.endFrame()
+  h.ui.renderExternalOverlays(artist, h.app.window)
   if getEnv("ELLIPSE_OWL_TRACE").len > 0:
     stderr.writeLine("owl-host present frame=", h.ui.gui.frameIndex,
       " presented=", presented, " events=", h.ui.gui.eventLog().len)
@@ -356,5 +302,6 @@ proc abortFrame*(h: OwlHost) =
   h.needsDamage = true
 
 proc destroyHost*(h: OwlHost) =
+  h.ui.externalOverlays.closeOverlays(h.app.artist2D)
   destroyCursors()
   h.app = Application()

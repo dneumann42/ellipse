@@ -20,10 +20,29 @@ requires "https://github.com/puffball1567/nifkit"
 # niftree is a local workspace checkout (../niftree, see config.nims);
 # it is not published, so it is wired by path rather than requires.
 
+proc ensureWaylandRuntime() =
+  when defined(linux):
+    if not fileExists("bin/.ellipse-wayland-runtime"):
+      exec "sh tools/build-wayland-runtime.sh"
+
+task waylandRuntime, "Build the Wayland-only Linux SDL runtime":
+  exec "sh tools/build-wayland-runtime.sh"
+
+task overlayHelper, "Build the native dialog and popover helper":
+  ensureWaylandRuntime()
+  exec "nim c -d:release -o:bin/ellipse-overlay" & (when defined(windows): ".exe" else: "") &
+    " src/ellipse/overlays/helper.nim"
+
+task externalExample, "Build the external-dialog example (docs/examples/externalDialog.nim)":
+  exec "nimble overlayHelper"
+  exec "nim c -d:release -o:bin/external-dialog docs/examples/externalDialog.nim"
+
 task gallery, "Build and run the widget gallery":
+  exec "nimble overlayHelper"
   exec "nim c -r -d:release -o:bin/gallery src/ellipse/gallery.nim"
 
 task tool, "Build and run the ellipse project tool":
+  ensureWaylandRuntime()
   exec "nim c -r -d:release -o:bin/ellipse-tool src/ellipse/tool.nim"
 
 task toolTest, "Check the ellipse tool store, forging and wizard headlessly":
@@ -31,6 +50,9 @@ task toolTest, "Check the ellipse tool store, forging and wizard headlessly":
 
 task galleryTest, "Check the gallery's state handling headlessly":
   exec "nim c -r -o:bin/testGallery tests/testGallery.nim"
+
+task dockTest, "Check dock zones, splitters, tabs, undock/redock and corner painting":
+  exec "nim c -r -o:bin/testDock tests/testDock.nim"
 
 task animationTest, "Check curves, tweens/springs, speed scaling and animated carets":
   exec "nim c -r -o:bin/testAnimation tests/testAnimation.nim"
@@ -50,7 +72,8 @@ task treeEditorTest, "Check input simulation and the tree editor, incl. Nim edit
   exec "nim c -r -o:bin/testTreeEditorNim tests/testTreeEditorNim.nim"
 
 task lifecycleTest, "Run multi-process unload/reload lifecycle phases":
-  exec "bash tests/runLifecycle.sh"
+  when defined(linux): exec "sh tests/withWayland.sh bash tests/runLifecycle.sh"
+  else: exec "bash tests/runLifecycle.sh"
 
 task resourcesTest, "Check the resource manager, packs, async loading and fonts":
   exec "nim c -r -o:bin/testResources tests/testResources.nim"
@@ -73,7 +96,11 @@ task asepriteTest, "Check the Aseprite loader and Texture2D loading (needs a GPU
 task layerConfigTest, "Check layer-shell config geometry headlessly":
   exec "nim c -r -o:bin/testLayerConfig tests/testLayerConfig.nim"
 
+task overlayTest, "Check external overlay geometry, layout, and messages":
+  exec "nim c -r -o:bin/testExternalOverlays tests/testExternalOverlays.nim"
+
 task owlLib, "Build libellipse_owl.so (the Owl C ABI)":
+  ensureWaylandRuntime()
   exec "nim c -d:release --threads:on --app:lib -o:bin/libellipse_owl.so src/ellipse/owl/abi.nim"
 
 task owlGen, "Regenerate include/ellipse_owl.h and owl/ellipseRaw.owl from src/ellipse/owl/abi/*.nim":
@@ -93,15 +120,17 @@ task owlContract, "Compile and run the C ABI contract test with clang":
 task owlAbiTest, "Run the headless Owl ABI tests":
   exec "nim c -r -o:bin/testOwlAbi tests/owl/testOwlAbi.nim"
 task streamTest, "Check stream protocol/codec/transport and the headless loopback (pixel-identical)":
-  exec "nim c -r -o:bin/testStreamProtocol tests/streaming/testStreamProtocol.nim"
-  exec "nim c -r -o:bin/testStreamLoopback tests/streaming/testStreamLoopback.nim"
-  exec "nim c -r -o:bin/testStreamHotload tests/streaming/testStreamHotload.nim"
-  exec "nim c -r -o:bin/testStreamSdlSim tests/streaming/testStreamSdlSim.nim"
+  exec "nim c -r --path:src -o:bin/testStreamProtocol tests/streaming/testStreamProtocol.nim"
+  exec "nim c -r --path:src -o:bin/testStreamLoopback tests/streaming/testStreamLoopback.nim"
+  exec "nim c -r --path:src -o:bin/testStreamHotload tests/streaming/testStreamHotload.nim"
+  exec "nim c -r --path:src -o:bin/testStreamSdlSim tests/streaming/testStreamSdlSim.nim"
 
 task streamClient, "Build the dumb stream client (bin/streamClient)":
+  ensureWaylandRuntime()
   exec "nim c -d:release -o:bin/streamClient src/ellipse/streaming/dumbClient.nim"
 
 task streamFixture, "Build the streaming fixture server app (bin/streamServerApp)":
+  ensureWaylandRuntime()
   exec "nim c -d:release -o:bin/streamServerApp tests/streaming/streamServerApp.nim"
 
 task genRiver, "Regenerate river protocol Nim modules from vendored XML":

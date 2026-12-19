@@ -4,8 +4,10 @@ import ./gallery/views
 plugin Gallery:
   var gallery = initGallery()
 
-  proc load(app: var Application) =
+  proc load(app: var Application; gallery: var Gallery) =
     discard app.setWindowTitle("Widget Gallery")
+    gallery.overlayMonitors = overlayMonitors()
+    new(gallery.overlayFeedback)
 
   proc draw(ui: var WidgetUi, root: var WidgetNode, gallery: var Gallery) =
     root = ui.gui.build:

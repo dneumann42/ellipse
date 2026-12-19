@@ -2,6 +2,7 @@ import std/[os, strutils, unittest]
 import sdl3
 import ellipse/drawing/artist2d
 import ellipse/[aseprite, asepriteConform, asepriteTexture, inflate, resources]
+import ellipse/platform/video
 
 # Aseprite files read straight into RGBA, and loaded as Texture2D resources
 # through the resource manager. Ported from the old ellipse atlas test,
@@ -185,7 +186,7 @@ func pixel(pixels: seq[ColorRGBX]; width, x, y: int): ColorRGBX =
 
 suite "aseprite textures through ResourceManager":
   test "load, draw, read back, unload (needs a GPU)":
-    doAssert initSubSystem(INIT_VIDEO), $getError()
+    doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()

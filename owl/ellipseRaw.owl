@@ -38,10 +38,13 @@ export [
     ellipse-card-actions-begin
     ellipse-card-end, ellipse-dialog-begin, ellipse-footer-begin
     ellipse-footer-end, ellipse-dialog-end, ellipse-modal-begin
+    ellipse-modal-external-begin
     ellipse-modal-end, ellipse-node-set-size, ellipse-node-set-grow
     ellipse-node-set-limits, ellipse-node-set-gap, ellipse-node-set-padding
     ellipse-node-set-justify, ellipse-node-set-align, ellipse-dismissed
-    ellipse-dismiss-reason, ellipse-string-list-new, ellipse-string-list-add
+    ellipse-dismiss-reason, ellipse-dock-begin, ellipse-dock-pane-begin
+    ellipse-dock-pane-end, ellipse-dock-end, ellipse-dock-reset
+    ellipse-dock-event, ellipse-string-list-new, ellipse-string-list-add
     ellipse-string-list-count
     ellipse-string-list-get, ellipse-string-list-free, ellipse-color-list-new
     ellipse-color-list-add, ellipse-color-list-free, ellipse-points-new
@@ -104,8 +107,12 @@ export [
     ellipse-table-sort-descending
     ellipse-table-set-sort, ellipse-scroll-panel, ellipse-scroll-track
     ellipse-labeled, ellipse-menu, ellipse-menu-tree, ellipse-menu-picked
-    ellipse-menu-pick, ellipse-popover, ellipse-tooltip, ellipse-tooltip-rows
-    ellipse-tip-begin, ellipse-tip-end, ellipse-toast, ellipse-message-box
+    ellipse-menu-pick, ellipse-popover, ellipse-popover-external
+    ellipse-overlay-monitors-json
+    ellipse-overlay-status, ellipse-overlay-detail, ellipse-tooltip
+    ellipse-tooltip-rows, ellipse-tip-begin, ellipse-tip-end, ellipse-toast
+    ellipse-message-box
+    ellipse-message-box-external
     ellipse-message-poll, ellipse-message-answer, ellipse-message-text
     ellipse-open-file, ellipse-save-file, ellipse-open-folder
     ellipse-file-dialog-poll
@@ -266,6 +273,10 @@ bind ellipse-dialog-end ["libellipse_owl.so" "ellipse_dialog_end"] (app ptr) \
     -> ptr
 bind ellipse-modal-begin ["libellipse_owl.so" "ellipse_modal_begin"] (app ptr
     key cstr title cstr width float dismissable int header-flags int) -> int
+bind ellipse-modal-external-begin \
+    ["libellipse_owl.so" "ellipse_modal_external_begin"] (app ptr key cstr
+        title cstr width float dismissable int header-flags int monitor cstr x
+        int y int require-exact int) -> int
 bind ellipse-modal-end ["libellipse_owl.so" "ellipse_modal_end"] (app ptr) -> \
     int
 bind ellipse-node-set-size ["libellipse_owl.so" "ellipse_node_set_size"] \
@@ -289,6 +300,19 @@ bind ellipse-node-set-align ["libellipse_owl.so" "ellipse_node_set_align"] \
 bind ellipse-dismissed ["libellipse_owl.so" "ellipse_dismissed"] \
     (app ptr key cstr) -> int
 bind ellipse-dismiss-reason ["libellipse_owl.so" "ellipse_dismiss_reason"] \
+    (app ptr key cstr) -> text
+bind ellipse-dock-begin ["libellipse_owl.so" "ellipse_dock_begin"] \
+    (app ptr key cstr gap-u int gap-a float radius float) -> int
+bind ellipse-dock-pane-begin ["libellipse_owl.so" "ellipse_dock_pane_begin"] (
+    app ptr zone int pane-id cstr title cstr size-u int size-a float radius
+    float
+) -> int
+bind ellipse-dock-pane-end ["libellipse_owl.so" "ellipse_dock_pane_end"] \
+    (app ptr) -> int
+bind ellipse-dock-end ["libellipse_owl.so" "ellipse_dock_end"] (app ptr) -> ptr
+bind ellipse-dock-reset ["libellipse_owl.so" "ellipse_dock_reset"] \
+    (app ptr key cstr) -> none
+bind ellipse-dock-event ["libellipse_owl.so" "ellipse_dock_event"] \
     (app ptr key cstr) -> text
 bind ellipse-string-list-new ["libellipse_owl.so" "ellipse_string_list_new"] \
     (app ptr) -> ptr
@@ -609,6 +633,16 @@ bind ellipse-menu-pick ["libellipse_owl.so" "ellipse_menu_pick"] \
 bind ellipse-popover ["libellipse_owl.so" "ellipse_popover"] (app ptr key cstr
     anchor cstr content ptr offset-y float z int padding float pass-through
     int) -> int
+bind ellipse-popover-external \
+    ["libellipse_owl.so" "ellipse_popover_external"] (app ptr key cstr anchor
+        cstr content ptr title cstr padding float pass-through int monitor cstr
+        x int y int require-exact int) -> int
+bind ellipse-overlay-monitors-json \
+    ["libellipse_owl.so" "ellipse_overlay_monitors_json"] (app ptr) -> text
+bind ellipse-overlay-status ["libellipse_owl.so" "ellipse_overlay_status"] \
+    (app ptr key cstr) -> int
+bind ellipse-overlay-detail ["libellipse_owl.so" "ellipse_overlay_detail"] \
+    (app ptr key cstr) -> text
 bind ellipse-tooltip ["libellipse_owl.so" "ellipse_tooltip"] \
     (app ptr key cstr text cstr shortcut cstr) -> int
 bind ellipse-tooltip-rows ["libellipse_owl.so" "ellipse_tooltip_rows"] \
@@ -621,6 +655,11 @@ bind ellipse-toast ["libellipse_owl.so" "ellipse_toast"] \
 bind ellipse-message-box ["libellipse_owl.so" "ellipse_message_box"] (app ptr
     message cstr buttons-b ptr title cstr detail cstr default-idx long
     cancel-idx long input int text cstr placeholder cstr) -> long
+bind ellipse-message-box-external \
+    ["libellipse_owl.so" "ellipse_message_box_external"] (app ptr message cstr
+        buttons-b ptr title cstr detail cstr default-idx long cancel-idx long
+        input int text cstr placeholder cstr monitor cstr x int y int
+        require-exact int) -> long
 bind ellipse-message-poll ["libellipse_owl.so" "ellipse_message_poll"] \
     (app ptr serial long) -> int
 bind ellipse-message-answer ["libellipse_owl.so" "ellipse_message_answer"] \

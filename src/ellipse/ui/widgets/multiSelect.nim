@@ -36,6 +36,10 @@ widget MultiSelect(ui: var WidgetUi, key: string, labels: openArray[string],
                     area: DrawArea(x: 1, y: 0.5, width: 0, height: 0, offsetX: -24,
                                    offsetY: -3, offsetWidth: 10, offsetHeight: 6))
   if open:
+    ## dock flush to the trigger's actual bounds (see ComboBox)
+    let actualW = block:
+      let bounds = ui.gui.widgetBounds(id)
+      if bounds.isSome: bounds.get.w else: width
     var items: seq[WidgetNode]
     var flips: seq[tuple[index: int, on: bool]]
     for index in 0 ..< min(64, labels.len):
@@ -49,6 +53,7 @@ widget MultiSelect(ui: var WidgetUi, key: string, labels: openArray[string],
       if flip.on: selection.incl flip.index
       else: selection.excl flip.index
       emit Picked(id: id, index: flip.index)
-    ui.popover(popKey, id, column(items, gap = 3'px, align = AlignStart),
+    ui.popover(popKey, id, column(items, gap = 3'px, align = AlignStart,
+               width = px(actualW - 12)),
                offsetY = 4)
   trigger

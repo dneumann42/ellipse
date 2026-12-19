@@ -4,6 +4,7 @@ import nifkit
 import niftree
 import ellipse/ui/widgets
 import ellipse/drivers
+import ellipse/platform/video
 
 registerVendoredDrivers()
 
@@ -425,7 +426,7 @@ suite "tree editor widget":
 proc pillSmoke() =
   ## Manual GPU check (run with --gpu-smoke): renders the editor with a
   ## real font and asserts the accent pill border reached the canvas.
-  doAssert initSubSystem(INIT_VIDEO), $getError()
+  doAssert initEllipseVideo(offscreen = true), $getError()
   defer: sdl3.quit()
   var h: Harness
   h.artist = createArtist2D(nil, vec2(1280, 720))

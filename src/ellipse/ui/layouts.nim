@@ -1,9 +1,11 @@
 import std/[hashes, macros, options, strutils, tables]
 import bumpy
+import vmath
 import kiwiberry
 import ./[events, widgetIds]
+import ../overlays/types
 
-export widgetIds
+export widgetIds, types
 
 export bumpy.Rect, bumpy.rect
 
@@ -501,11 +503,23 @@ type
     modal*: bool  ## hit = whole viewport; focus/pointer stay out of layers below
     fitViewport*: bool = true  ## flip, then shift, to stay in viewport
     passThrough*: bool  ## pointer falls through (toast)
+    presentation*: OverlayPresentation
+    nativeTitle*: string
 
   LayerInfo = object
     key, panelId: WidgetId
     panel, hit: Rect
     modal: bool
+    surface: WidgetId
+
+  ExternalLayer* = object
+    key*: WidgetId
+    panel*: Rect
+    presentation*: OverlayPresentation
+    nativeTitle*: string
+    modal*, passThrough*: bool
+    parentPosition*: Vec2
+    surface*: WidgetId  ## external surface this layer is anchored in; empty = main window
 
   MeasuredLayout = ref object
     width, height: float32
@@ -527,10 +541,13 @@ type
     preferred: Table[WidgetId, tuple[width, height: Length]]
     resolved: Table[WidgetId, Rect]
     layers: seq[LayerInfo]
+    externalLayers*: seq[ExternalLayer]
     layerOf: Table[WidgetId, int]
     clips: Table[WidgetId, Rect]
     idScope: string
     layerBoxes: seq[WidgetId]
+    keyboardSurface: WidgetId
+    surfaceFocus: Table[WidgetId, WidgetId]
 
 var activeLayout {.threadvar.}: ptr LayoutState
 
@@ -547,6 +564,7 @@ proc deactivateLayout*(
   popActiveEventState(previous.events)
 
 func occluded*(state: LayoutState; id: WidgetId; x, y: float32): bool
+func surfaceOf*(state: LayoutState; id: WidgetId): WidgetId
 
 include ./deps/focus
 
@@ -1058,7 +1076,12 @@ func layerRect(spec: LayerSpec; anchor, viewport: Rect;
 proc placeLayers[Widget](state: var LayoutState; specs: openArray[LayerSpec[Widget]];
                          viewport: Rect; metrics: LayoutMetrics;
                          placed: var OrderedTable[WidgetId, PlacedBox[Widget]]) =
+  var prevSurface = newSeq[WidgetId](specs.len)
+  for i, spec in specs:
+    if spec.anchor != WidgetId():
+      prevSurface[i] = state.surfaceOf(spec.anchor)
   state.layers.setLen(0)
+  state.externalLayers.setLen(0)
   state.layerOf.clear()
   var order = newSeq[int](specs.len)
   for i in 0 ..< specs.len: order[i] = i
@@ -1067,16 +1090,101 @@ proc placeLayers[Widget](state: var LayoutState; specs: openArray[LayerSpec[Widg
     while j > 0 and specs[order[j - 1]].z > specs[order[j]].z:
       swap(order[j - 1], order[j])
       dec j
+  # A layer anchored in an external surface must be placed after that
+  # surface's layer, whatever the z values: its panel-local anchor offset
+  # (and the renderer's surface-origin lookup) depend on the surface
+  # being placed first. prevSurface is last frame's surfaceOf(anchor).
+  for _ in 0 ..< order.len:
+    var moved = false
+    for pos in 0 ..< order.len:
+      let idx = order[pos]
+      let surf = prevSurface[idx]
+      if surf == WidgetId(): continue
+      var surfPos = -1
+      for j, other in order:
+        if specs[other].key == surf:
+          surfPos = j
+          break
+      if surfPos > pos:
+        order.delete(pos)
+        order.insert(idx, surfPos)
+        moved = true
+        break
+    if not moved: break
   for index in order:
     let spec = specs[index]
-    var anchor = viewport
-    if spec.anchor != WidgetId():
+    var area = viewport
+    var anchor = area
+    var surface = WidgetId()
+    var measureMetrics = metrics
+    if spec.presentation.external:
+      # Disjoint layout spaces keep parent input and paint from reaching
+      # child widgets. The native position is tracked separately.
+      area = rect(-8192'f32 * float32(state.externalLayers.len + 1), 0, 8192, 8192)
+      anchor = rect(area.x, area.y, 0, 0)
+      surface = spec.key
+      if spec.presentation.fullscreen and spec.presentation.fullW > 0:
+        measureMetrics.viewport = rect(0, 0, spec.presentation.fullW,
+          spec.presentation.fullH)
+    elif spec.anchor != WidgetId():
       if not state.resolved.hasKey(spec.anchor):
         continue
       anchor = state.resolved[spec.anchor]
-    let measured = measure(spec.node, nil, metrics)
-    let panel = if spec.fill: viewport
-                else: spec.layerRect(anchor, viewport, measured.width, measured.height)
+      surface = state.surfaceOf(spec.anchor)
+      if surface == WidgetId():
+        # Anchors built in child regions are not in this resolve's layer
+        # boxes yet (the runtime assigns their layer afterwards); last
+        # frame's surface is authoritative here.
+        surface = prevSurface[index]
+      if surface != WidgetId():
+        for entry in state.externalLayers:
+          if entry.key == surface:
+            area = entry.panel
+            measureMetrics.viewport = area
+            break
+    let measured = measure(spec.node, nil, measureMetrics)
+    let panel = if spec.presentation.external:
+                  if spec.presentation.fullscreen and spec.presentation.fullW > 0:
+                    rect(area.x, area.y, spec.presentation.fullW,
+                      spec.presentation.fullH)
+                  else:
+                    rect(area.x, area.y, measured.width, measured.height)
+                elif spec.fill: area
+                else: spec.layerRect(anchor, area, measured.width, measured.height)
+    if spec.presentation.external:
+      var parentPanel: Rect
+      var anchorSurface = WidgetId()
+      if spec.presentation.relative:
+        if spec.modal:
+          parentPanel = rect(viewport.x + (viewport.w - panel.w) / 2,
+            viewport.y + (viewport.h - panel.h) / 2, panel.w, panel.h)
+        elif state.resolved.hasKey(spec.anchor):
+          anchorSurface = state.surfaceOf(spec.anchor)
+          if anchorSurface == WidgetId():
+            anchorSurface = prevSurface[index]
+          if anchorSurface != WidgetId():
+            # Anchored inside another external surface: express the anchor
+            # relative to that surface's panel, so the renderer can place
+            # this layer's own window from the surface window's origin.
+            for entry in state.externalLayers:
+              if entry.key == anchorSurface:
+                let anchorBounds = state.resolved[spec.anchor]
+                let localAnchor = rect(anchorBounds.x - entry.panel.x,
+                  anchorBounds.y - entry.panel.y, anchorBounds.w, anchorBounds.h)
+                # No flip/clamp against the surface panel: this layer gets
+                # its own window and may overflow the surface; the renderer
+                # clamps it to the monitor instead.
+                var localSpec = spec
+                localSpec.fitViewport = false
+                parentPanel = localSpec.layerRect(localAnchor,
+                  rect(0, 0, entry.panel.w, entry.panel.h), panel.w, panel.h)
+                break
+          else:
+            parentPanel = spec.layerRect(state.resolved[spec.anchor], viewport, panel.w, panel.h)
+      state.externalLayers.add ExternalLayer(key: spec.key, panel: panel,
+        presentation: spec.presentation, nativeTitle: spec.nativeTitle,
+        modal: spec.modal, passThrough: spec.passThrough,
+        parentPosition: vec2(parentPanel.x, parentPanel.y), surface: anchorSurface)
     var boxes: seq[PlacedBox[Widget]]
     if not spec.node.isEmpty:
       place(spec.node, measured, panel, boxes)
@@ -1097,11 +1205,20 @@ proc placeLayers[Widget](state: var LayoutState; specs: openArray[LayerSpec[Widg
         state.resolved[id] = area
         state.layerOf[id] = layer
     state.layers.add LayerInfo(key: spec.key, panelId: spec.panelId,
-                               panel: panel, hit: hit, modal: spec.modal)
+                               panel: panel, hit: hit, modal: spec.modal, surface: surface)
 
 func layerOf*(state: LayoutState; id: WidgetId): int =
   ## layer that placed it; 0 = main tree
   state.layerOf.getOrDefault(id, 0)
+
+func surfaceOf*(state: LayoutState; id: WidgetId): WidgetId =
+  let layer = state.layerOf(id)
+  if layer > 0: state.layers[layer - 1].surface else: WidgetId()
+
+func surfaceBounds*(state: LayoutState; surface: WidgetId): Rect =
+  if surface == WidgetId(): return state.metrics.viewport
+  for entry in state.externalLayers:
+    if entry.key == surface: return entry.panel
 
 func topModalLayer*(state: LayoutState): int =
   ## highest modal from last resolve; 0 = none

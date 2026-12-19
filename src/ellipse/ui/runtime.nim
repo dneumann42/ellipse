@@ -49,7 +49,7 @@ type
     clock*: FrameClock
     schedule: Schedule
     grid: SpatialGrid
-    damage: Damage
+    damage, externalDamage: Damage
     owners: Table[WidgetId, int]
     focusOwner: Table[WidgetId, int]
     pendingIslands: seq[int]
@@ -1403,6 +1403,8 @@ proc update*(rt: var Runtime) =
       if slot notin touched: touched.add slot
   for slot in rt.byDepth(touched, deepest = true):
     if rt.regions[slot].live: rt.placeDrawing(slot)
+  if rt.layout.externalLayers.len > 0: rt.externalDamage = rt.damage
+  else: rt.externalDamage.clear()
   let focus = rt.layout.focusedId
   if focus != rt.focusAtStart:
     for id in [rt.focusAtStart, focus]:
@@ -1480,6 +1482,19 @@ proc replayAll*(rt: var Runtime; artist: Artist2D; clip = none(Rect)) =
   if rt.regions.len == 0: return
   for rank in rt.passes:
     rt.replay(RootSlot, rank, clip, artist)
+
+proc externalNeedsPaint*(rt: Runtime; bounds: Rect): bool =
+  rt.externalDamage.covers(bounds)
+
+proc replayExternal*(rt: var Runtime; artist: Artist2D; layer: ExternalLayer) =
+  let bounds = some(layer.panel)
+  artist.setDrawClip(bounds)
+  try:
+    for rank in rt.passes:
+      if rank.layer > 0 and rt.layout.surfaceOf(rt.layout.layerKey(rank.layer)) == layer.key:
+        rt.replay(RootSlot, rank, bounds, artist)
+  finally:
+    artist.setDrawClip(none(Rect))
 
 proc hasDamage*(rt: Runtime): bool = rt.damage.pending
 

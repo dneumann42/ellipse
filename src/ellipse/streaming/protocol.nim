@@ -12,7 +12,7 @@ type
 
   MessageKind* = enum
     mkHello = 0, mkConfigure, mkFrame, mkCursor, mkBye,
-    mkViewport, mkInput, mkFocus, mkQuit, mkAck
+    mkViewport, mkInput, mkFocus, mkQuit, mkAck, mkWindowAction
 
   DeviceRect* = object
     x*, y*, w*, h*: uint32
@@ -184,7 +184,7 @@ proc tryTake*(d: var FrameDecoder): Option[WireMessage] =
   if payloadLen > uint32(maxPayload):
     fail("stream payload too large: " & $payloadLen)
   if avail < headerSize + int(payloadLen): return none(WireMessage)
-  if kindRaw > uint16(mkAck):
+  if kindRaw > uint16(mkWindowAction):
     fail("stream unknown message kind: " & $kindRaw)
   var payload: seq[byte]
   payload = getBytes(r, int(payloadLen))

@@ -1,4 +1,4 @@
-import std/[math, strformat, strutils, times]
+import std/[math, strformat, strutils, tables, times]
 import ../ui/widgets
 import ../applications
 import ./state
@@ -256,8 +256,13 @@ widget MixSummary(ui: var WidgetUi, g: Gallery) -> WidgetNode:
   watches g.quantity, g.volume
   ui.hint(&"{g.quantity.value} × {g.volume.value:.2f} = {float(g.quantity.value) * g.volume.value:.2f}")
 
+widget ExternalDialogToggle(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  watches g.externalDialogs
+  g.externalDialogs.bound(enabled):
+    Checkbox(widgetId("dialogs/external"), ui, "Open dialogs in a separate process", enabled)
+
 widget DialogLaunchers(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
-  var member, alert, confirm, prompt, copy = false
+  var member, alert, confirm, prompt, copy, decorated = false
   let buttons = ui.gui.build:
     row(gap = 8'px):
       ui.action(widgetId("team/add"), "Add team member...", member, selected = true)
@@ -265,6 +270,7 @@ widget DialogLaunchers(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
       ui.action(widgetId("team/confirm"), "Confirm", confirm)
       ui.action(widgetId("team/prompt"), "Prompt", prompt)
       ui.action(widgetId("team/copy"), "Copy & toast", copy)
+      ui.action(widgetId("team/decorated"), "Decorated...", decorated)
   if member:
     g.form.change(form): form.reset()
     g.dialog := MemberDialog
@@ -273,6 +279,7 @@ widget DialogLaunchers(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   if prompt:
     g.folder := "Untitled"
     g.dialog := PromptDialog
+  if decorated: g.dialog := DecoratedDialog
   if copy:
     discard setClipboardText("Copied from the gallery")
     ui.toast("Copied to clipboard")
@@ -833,6 +840,124 @@ widget TeamPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
         MembersTable(ui, g)
         ui.hint("Members are added through the Add team member dialog on the Dialogs page.")
 
+func placementText(status: OverlayStatus): string =
+  case status.placement
+  of overlayInactive: ""
+  of overlayPending: "Opening window…"
+  of overlayPositioned: "Positioned on the requested monitor"
+  of overlayLayerAnchored: "Anchored with Wayland layer-shell"
+  of overlayCompositorPlaced, overlayFailed: status.detail
+  of overlayClosed: "Window closed"
+
+widget ExternalOverlaysDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  let monitors = g.overlayMonitors
+  if monitors.len == 0: return ui.hint("No native overlay monitors are available.")
+  g.overlayMonitor = clamp(g.overlayMonitor, 0, monitors.high)
+  var labels: seq[string]
+  for monitor in monitors: labels.add monitor.id
+  let display = ComboBox(widgetId("overlays/monitor"), ui, "overlays/monitor", labels, g.overlayMonitor)
+  let monitor = monitors[g.overlayMonitor]
+  let status = ui.overlayStatus("overlays/popover")
+  var dialog, anchorPressed, popoverPressed, popoverDone: bool
+  let x = IntNumberField(ui, "overlays/x", g.overlayX, minimum = 0, maximum = monitor.width - 1)
+  let y = IntNumberField(ui, "overlays/y", g.overlayY, minimum = 0, maximum = monitor.height - 1)
+  let dialogButton = ui.action(widgetId("overlays/open-dialog"), "Open dialog", dialog)
+  let anchorButton = ui.action(widgetId("overlays/open-anchor"), "Open anchored popover", anchorPressed)
+  let popoverButton = ui.action(widgetId("overlays/open-popover"), "Open popover at X/Y", popoverPressed)
+  if dialog:
+    # The message box has its own key, so report placement via its callback.
+    let feedback = g.overlayFeedback
+    let onStatus = proc(status: OverlayStatus) =
+      if feedback != nil: feedback[] = status
+    ui.alert("This dialog is running in a separate process.",
+      title = "External dialog", presentation = externalOverlay(onStatus))
+  if anchorPressed or popoverPressed:
+    g.overlayPopover = not g.overlayPopover or g.overlayPopoverAtAnchor != anchorPressed
+    g.overlayPopoverAtAnchor = anchorPressed
+  elif g.overlayPopover and ui.pressedOutside(widgetId("overlays/popover"),
+      widgetId("overlays/open-popover"), widgetId("overlays/open-anchor")) and
+      status.placement != overlayFailed:
+    g.overlayPopover = false
+  if g.overlayPopover:
+    let close = ui.action(widgetId("overlays/close-popover"), "Close popover", popoverDone)
+    if popoverDone: g.overlayPopover = false
+    else:
+      let anchor = if g.overlayPopoverAtAnchor: "overlays/open-anchor" else: "overlays/open-popover"
+      let presentation = if g.overlayPopoverAtAnchor: externalOverlay()
+                         else: externalOverlay(monitor.id, int32(g.overlayX), int32(g.overlayY))
+      ui.popover(widgetId("overlays/popover"), widgetId(anchor), close,
+        title = "External popover", presentation = presentation)
+  let units = if monitor.units == overlayLogicalCoordinates: "logical coordinates" else: "physical pixels"
+  var controls = @[display, row([Labeled(ui, "X", x), Labeled(ui, "Y", y)], gap = 8'px),
+    row([dialogButton, anchorButton, popoverButton], gap = 8'px), ui.hint(units)]
+  if status.placement != overlayInactive: controls.add ui.hint(placementText(status))
+  if g.overlayFeedback != nil and g.overlayFeedback[].placement != overlayInactive:
+    controls.add ui.hint(placementText(g.overlayFeedback[]))
+  column(controls, gap = 6'px)
+
+proc dockLines(ui: var WidgetUi; lines: openArray[string]): WidgetNode =
+  var nodes: seq[WidgetNode] = @[]
+  for line in lines:
+    nodes.add Label(ui, line, size = 15, height = 24)
+  column(nodes, gap = 2'px, padding = 4'px)
+
+widget DockLogLines(ui: var WidgetUi, g: Gallery) -> WidgetNode:
+  watches g.activity
+  dockLines(ui, g.activity.value)
+
+proc dockBodyBox(ui: var WidgetUi; label: string): WidgetNode =
+  let wid = widgetId("dockdemo/body/" & label)
+  ui.gui.build:
+    box(wid, id = wid, width = 200'px, height = 80'px):
+      fill(ui.theme.field, 6)
+      ui.textPaint(label, 15, ui.theme.text)
+
+widget DockDemo(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  var galleryCopy = g
+  var resetHit = false
+  let resetBtn = ui.action(widgetId("dockdemo/reset"), "Reset dock", resetHit)
+  if resetHit:
+    resetDock(ui, "gallery-dock")
+    g.note("Dock reset")
+  var dockNode: WidgetNode
+  var closedId, undockedId, dockedId: string
+  var dockedZone = dzCenter
+  handleEvents:
+    event DockPaneClosed(e):
+      closedId = e.id
+    event DockPaneUndocked(e):
+      undockedId = e.id
+    event DockPaneDocked(e):
+      dockedId = e.id
+      dockedZone = e.zone
+    dockNode = Dock(ui, "gallery-dock", gap = 8'px, radius = 12'f32):
+      left "explorer", "Explorer", 240'px:
+        dockBodyBox(ui, "Explorer body")
+      right "inspector", "Inspector", 260'px, radius = 0:
+        dockBodyBox(ui, "Inspector body")
+      bottom "log", "Log", 150'px:
+        DockLogLines(ui, galleryCopy)
+      center "canvas", "Canvas":
+        dockBodyBox(ui, "Canvas body")
+      center "preview", "Preview":
+        dockBodyBox(ui, "Preview body")
+  if closedId.len > 0:
+    g.note("Dock pane closed: " & closedId)
+  if undockedId.len > 0:
+    g.note("Undocked pane into its own window: " & undockedId)
+  if dockedId.len > 0:
+    g.note("Redocked " & dockedId & " to " & $dockedZone)
+  ui.gui.build:
+    column(gap = 8'px):
+      resetBtn
+      column([dockNode], height = 470'px)
+widget DockPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
+  ui.gui.build:
+    column(gap = 10'px):
+      ui.hint("Five zones, draggable splitters, tabbed center panes.")
+      ui.hint("Undock a pane into its own window, then redock it as a tab or by replacing a pane.")
+      DockDemo(ui, g)
+      ui.hint("Replace closes the displaced pane. External minimize: Sway scratchpad. In-app: restore pill.")
 widget DialogsPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   let tail = ui.gui.build:
     box(widgetId("dialogs/tail"), id = widgetId("dialogs/tail"),
@@ -843,17 +968,24 @@ widget DialogsPageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   ui.gui.build:
     column(gap = 10'px):
       Section(ui, "Dialogs are state"):
+        ExternalDialogToggle(ui, g)
         DialogLaunchers(ui, g)
         AnswerLine(ui, g)
         ui.hint("Each dialog is a watched value; the modal appears because a widget watches it.")
-        ui.hint("Open one, close it, open it again: the fade and slide replay every time.")
+        ui.hint("In-app dialogs replay the fade and slide each time they open.")
+      Section(ui, "Window decoration"):
+        ui.hint("The Decorated... launcher opens a dialog with generic minimize/fullscreen/close decoration.")
+        ui.hint("External windows: minimize moves the helper window to the Sway scratchpad (restore with $mod+minus); fullscreen toggles the native window.")
+        ui.hint("In-app: minimize collapses the dialog to a restore pill at the bottom-left.")
+      Section(ui, "External windows"):
+        ExternalOverlaysDemo(ui, g)
       Section(ui, "The four kinds"):
         ui.hint("Add team member: a form body with validation - Accept stays open until the draft is valid.")
         ui.hint("Alert: a single OK, dismissable by Escape or by clicking the backdrop.")
         ui.hint("Confirm: a destructive action - Cancel and dismissal both keep the files.")
         ui.hint("Prompt: a text field, Enter accepts while it is focused.")
         ui.hint("Copy & toast: no dialog - copies to the clipboard and floats a toast instead.")
-      Section(ui, "Closing animates too"):
+      Section(ui, "In-app closing animation"):
         ui.hint("Accept, Cancel, Escape and backdrop click all run the same exit fade.")
         ui.hint("While the exit runs, the app behind stays blocked - clicks and wheel alike - until DialogClosed.")
       Section(ui, "Wheel over a modal"):
@@ -1495,6 +1627,7 @@ widget PageView(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     of Cards: CardsPage(ui, g)
     of DialogsPage: DialogsPageView(ui, g)
     of TablesPage: TablesPageView(ui, g)
+    of DockPage: DockPageView(ui, g)
   ui.gui.build:
     column(grow = 1, overflowY = OvAuto):
       page
@@ -1509,7 +1642,7 @@ widget MemberEditor(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   g.form.bound(form): MemberFields(ui, form)
 
 widget ActiveDialog(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
-  watches g.dialog, g.folder
+  watches g.dialog, g.folder, g.externalDialogs
   let kind = g.dialog.value
   if kind != NoDialog: g.shownDialog = kind
   let shown = g.shownDialog
@@ -1519,7 +1652,8 @@ widget ActiveDialog(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
   let closing = kind == NoDialog
   var body, footer: seq[WidgetNode]
   var title = ""
-  var accept, cancel, dismissed, gone = false
+  var accept, cancel, gone = false
+  var dismissReason = ""
   let enter = ui.input.hasKey(Enter)
   case shown
   of MemberDialog:
@@ -1541,17 +1675,27 @@ widget ActiveDialog(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     body.add Labeled(ui, "Name the new folder:", field)
     footer.add ui.action(widgetId("dialog/accept"), "Create", accept, selected = true)
     if enter and focused(widgetId("dialog/folder")): accept = true
+  of DecoratedDialog:
+    title = "Decorated dialog"
+    body.add Label(ui, "This dialog carries generic window decoration: minimize, fullscreen and close.")
+    body.add ui.hint("External: minimize sends the helper window to the Sway scratchpad; fullscreen toggles the native window. In-app: minimize collapses to a restore pill.")
+    footer.add ui.action(widgetId("dialog/accept"), "OK", accept, selected = true)
   of NoDialog: discard
   if shown != AlertDialog:
     footer.insert(ui.action(widgetId("dialog/cancel"), "Cancel", cancel), 0)
+  let presentation = if g.externalDialogs.value: externalOverlay() else: OverlayPresentation()
   handleEvents:
-    event DialogDismissed:
-      dismissed = true
+    event DialogDismissed(e):
+      dismissReason = e.reason
     event DialogClosed:
       gone = true
     discard Modal(ui, "gallery/dialog", title, body, footer,
                   width = if shown == MemberDialog: 760'f32 else: 460'f32,
-                  closing = closing)
+                  header = (if shown == DecoratedDialog:
+                    DialogHeader(enabled: true, draggable: true, fullscreen: true,
+                      minimize: true, closeButton: true)
+                  else: DialogHeader()),
+                  closing = closing, presentation = presentation)
   if gone:
     g.shownDialog = NoDialog
   elif closing:
@@ -1570,8 +1714,11 @@ widget ActiveDialog(ui: var WidgetUi, g: var Gallery) -> WidgetNode:
     of AlertDialog: g.closeDialog("Alert acknowledged")
     of ConfirmDialog: g.closeDialog("Deleted 3 files")
     of PromptDialog: g.closeDialog("Created folder " & g.folder.value)
+    of DecoratedDialog: g.closeDialog("Decorated dialog confirmed")
     of NoDialog: discard
-  elif cancel or dismissed:
+  elif dismissReason == "external-error":
+    g.closeDialog(ui.overlayStatus("gallery/dialog").detail)
+  elif cancel or dismissReason.len > 0:
     g.closeDialog(if shown == ConfirmDialog: "Kept the files" else: "Cancelled")
   WidgetNode()
 

@@ -4,6 +4,7 @@ import ellipse/streaming/[client, protocol, remoteView, serverHost, transport]
 import ellipse/ui/widgets
 import ellipse/ui/watched
 import std/sets
+import ellipse/platform/video
 
 var pgCount = watched(0)
 var pgWord = watched("hotload me")
@@ -44,9 +45,6 @@ widget PgLoopBody(ui: var WidgetUi) -> WidgetNode:
 
 const interFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
 
-proc cSetenv(name, value: cstring; overwrite: cint): cint {.
-  importc: "setenv", header: "<stdlib.h>".}
-
 var clockNs: int64
 
 type SceneState = object
@@ -73,9 +71,7 @@ proc toBytes(pixels: seq[ColorRGBX]): seq[byte] =
 
 suite "stream loopback":
   test "server presenter pixels arrive bit-identical at the client":
-    if getEnv("SDL_VIDEODRIVER").len == 0:
-      discard cSetenv("SDL_VIDEODRIVER", "offscreen", 1)
-    doAssert initSubSystem(INIT_VIDEO), $getError()
+    doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()
@@ -136,9 +132,7 @@ suite "stream loopback":
     doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))
 
   test "slider hover does not move, wheel moves once, button activates":
-    if getEnv("SDL_VIDEODRIVER").len == 0:
-      discard cSetenv("SDL_VIDEODRIVER", "offscreen", 1)
-    doAssert initSubSystem(INIT_VIDEO), $getError()
+    doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()
@@ -199,9 +193,7 @@ suite "stream loopback":
     doAssert clicks == 1
 
   test "dumbclient widget forwards clicks and keys to the child app":
-    if getEnv("SDL_VIDEODRIVER").len == 0:
-      discard cSetenv("SDL_VIDEODRIVER", "offscreen", 1)
-    doAssert initSubSystem(INIT_VIDEO), $getError()
+    doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()
@@ -302,9 +294,7 @@ suite "stream loopback":
     doAssert fieldText == "hix", fieldText
 
   test "playground layout buttons activate":
-    if getEnv("SDL_VIDEODRIVER").len == 0:
-      discard cSetenv("SDL_VIDEODRIVER", "offscreen", 1)
-    doAssert initSubSystem(INIT_VIDEO), $getError()
+    doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()

@@ -1,6 +1,7 @@
 import std/[options, os, random, sequtils, times, unittest]
 import bumpy, sdl3
 import ellipse/ui/widgets
+import ellipse/platform/video
 
 const view = rect(0, 0, 400, 300)
 const second = 1_000_000_000'i64
@@ -766,7 +767,7 @@ proc gpuScene(ui: var WidgetUi): WidgetNode =
            gap = 10'px, padding = 8'px, align = AlignStart, justify = SpaceBetween)
 
 proc testDamageMatchesFullRepaint() =
-  doAssert initSubSystem(INIT_VIDEO), $getError()
+  doAssert initEllipseVideo(offscreen = true), $getError()
   defer: sdl3.quit()
   let artist = createArtist2D(nil)
   defer: artist.close()

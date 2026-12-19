@@ -4,7 +4,7 @@ import chroma
 import vmath
 import bumpy
 import ./codec
-import ./protocol
+import ./[protocol, inputWire]
 import ./transport
 import ../drawing/artist2d
 import ../ui/gui
@@ -325,16 +325,6 @@ proc takeViewport*(h: StreamServerHost): Option[tuple[w, h, scale: float32]] =
   h.viewportReq = none(tuple[w, h, scale: float32])
   unlockHost(h)
 
-proc keyFromWire(wire: KeyMsg): KeyEvent =
-  result = KeyEvent(
-    kind: (if wire.kind <= uint8(ord(KeyEventKind.Insert)): KeyEventKind(wire.kind) else: None),
-    shift: wire.shift, ctrl: wire.ctrl, alt: wire.alt,
-    ch: (if wire.ch >= 0 and wire.ch <= 255: char(wire.ch) else: '\0'),
-    text: wire.text)
-
-proc buttonFromWire(wire: uint8): PointerButton {.inline.} =
-  if wire <= uint8(ord(pbOther)): PointerButton(wire) else: pbNone
-
 proc takeInput*(h: StreamServerHost; into: var WidgetInput): bool =
   var drained: seq[InputMsg]
   lockHost(h)
@@ -343,23 +333,7 @@ proc takeInput*(h: StreamServerHost; into: var WidgetInput): bool =
   unlockHost(h)
   if drained.len == 0: return false
   result = true
-  for batch in drained:
-    into.pointer = vec2(batch.pointerX, batch.pointerY)
-    if batch.hasPressed:
-      into.pressed = some(vec2(batch.pressedX, batch.pressedY))
-      into.pressedButton = buttonFromWire(batch.pressedButton)
-    elif batch.pressedButton != 0 and into.pressedButton == pbNone:
-      into.pressedButton = buttonFromWire(batch.pressedButton)
-    if batch.hasReleased:
-      into.pointerReleased = some(vec2(batch.releasedX, batch.releasedY))
-      into.releasedButton = buttonFromWire(batch.releasedButton)
-    elif batch.releasedButton != 0 and into.releasedButton == pbNone:
-      into.releasedButton = buttonFromWire(batch.releasedButton)
-    into.held = batch.held
-    into.middleHeld = batch.middleHeld
-    into.wheel += vec2(batch.wheelX, batch.wheelY)
-    for wire in batch.keys: into.keys.add keyFromWire(wire)
-    for wire in batch.released: into.released.add keyFromWire(wire)
+  for batch in drained: into.mergeInput(batch)
 
 proc takeFocus*(h: StreamServerHost): tuple[msg: FocusMsg, dirty: bool] =
   lockHost(h)

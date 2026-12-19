@@ -5,9 +5,7 @@ import ellipse/ui/simSdl
 import ellipse/ui/widgets
 import ellipse/ui/watched
 import std/sets
-
-proc cSetenv(name, value: cstring; overwrite: cint): cint {.
-  importc: "setenv", header: "<stdlib.h>".}
+import ellipse/platform/video
 
 const interFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
 
@@ -46,9 +44,7 @@ proc playgroundScene(ui: var WidgetUi): WidgetNode =
   PgBody(ui)
 
 proc setupEnv(): Artist2D =
-  if getEnv("SDL_VIDEODRIVER").len == 0:
-    discard cSetenv("SDL_VIDEODRIVER", "offscreen", 1)
-  doAssert initSubSystem(INIT_VIDEO), $getError()
+  doAssert initEllipseVideo(offscreen = true), $getError()
   result = createArtist2D(nil)
 
 suite "sdl-simulated playground (direct)":

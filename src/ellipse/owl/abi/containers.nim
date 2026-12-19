@@ -192,6 +192,18 @@ proc ellipse_modal_begin*(app: pointer; key: cstring; title: cstring;
       headerFlags: headerFlags))
     result = 1
 
+proc ellipse_modal_external_begin*(app: pointer; key: cstring; title: cstring;
+                                   width: cfloat; dismissable: cint;
+                                   headerFlags: cint; monitor: cstring;
+                                   x: cint; y: cint; requireExact: cint): cint {.exportc, dynlib.} =
+  guarded(app):
+    let h = hostOf(app)
+    checkBuild(h)
+    h.pushFrame(Frame(kind: FrameKind.Modal, key: cs(key), title: cs(title),
+      modalWidth: float32(width), dismissable: dismissable != 0,
+      headerFlags: headerFlags, presentation: externalOverlay(cs(monitor), x, y, requireExact != 0)))
+    result = 1
+
 proc ellipse_modal_end*(app: pointer): cint {.exportc, dynlib.} =
   guarded(app):
     let h = hostOf(app)
@@ -209,7 +221,7 @@ proc ellipse_modal_end*(app: pointer): cint {.exportc, dynlib.} =
         s.dismissReason[f.key] = e.reason
       node = Modal(h.ui, f.key, f.title, h.childSeq(f.nodes),
         h.childSeq(f.footer), header = header,
-        width = f.modalWidth, dismissable = f.dismissable)
+        width = f.modalWidth, dismissable = f.dismissable, presentation = f.presentation)
     discard node # floating layer; not part of the parent layout
     result = 1
 
@@ -292,3 +304,64 @@ proc ellipse_dismissed*(app: pointer; key: cstring): cint {.exportc, dynlib.} =
 proc ellipse_dismiss_reason*(app: pointer; key: cstring): cstring {.exportc, dynlib.} =
   guarded(app):
     result = retText(stateOf(hostOf(app)).dismissReason.getOrDefault(cs(key), ""))
+proc ellipse_dock_begin*(app: pointer; key: cstring; gapU: cint; gapA: cfloat;
+                         radius: cfloat): cint {.exportc, dynlib.} =
+  guarded(app):
+    let h = hostOf(app)
+    checkBuild(h)
+    h.pushFrame(Frame(kind: FrameKind.Dock, key: cs(key),
+      gap: abiLen(gapU, gapA), radiusF: float32(radius)))
+    result = 1
+
+proc ellipse_dock_pane_begin*(app: pointer; zone: cint; paneId: cstring;
+                              title: cstring; sizeU: cint; sizeA: cfloat;
+                              radius: cfloat): cint {.exportc, dynlib.} =
+  guarded(app):
+    let h = hostOf(app)
+    checkBuild(h)
+    h.pushFrame(Frame(kind: FrameKind.DockPane, key: cs(paneId),
+      title: cs(title), width: abiLen(sizeU, sizeA),
+      zone: if zone in 0 .. 4: cast[DockZone](zone) else: dzCenter,
+      radiusF: float32(radius)))
+    result = 1
+
+proc ellipse_dock_pane_end*(app: pointer): cint {.exportc, dynlib.} =
+  guarded(app):
+    let h = hostOf(app)
+    let f = h.popFrame()
+    let captured = h.singleOrColumn(f.nodes)
+    h.topFrame.decls.add DockPaneDecl(id: f.key, title: f.title, zone: f.zone,
+      size: f.width, radius: f.radiusF,
+      body: proc(u: var WidgetUi): WidgetNode = captured)
+    result = 1
+
+proc ellipse_dock_end*(app: pointer): pointer {.exportc, dynlib.} =
+  guarded(app):
+    let h = hostOf(app)
+    let s = stateOf(h)
+    let f = h.popFrame()
+    s.dockEvents[f.key] = ""
+    var node: WidgetNode
+    handleEvents:
+      event DockPaneClosed(e):
+        s.dockEvents[f.key] = "closed:" & e.id
+      event DockPaneUndocked(e):
+        s.dockEvents[f.key] = "undocked:" & e.id
+      event DockPaneDocked(e):
+        s.dockEvents[f.key] = "docked:" & e.id & ":" & $e.zone
+      node = DockView(h.ui, f.key, f.decls, gap = f.gap, radius = f.radiusF)
+    result = h.addNode(node)
+
+proc ellipse_dock_reset*(app: pointer; key: cstring) {.exportc, dynlib.} =
+  guarded(app):
+    let h = hostOf(app)
+    h.ui.resetDock(cs(key))
+
+proc ellipse_dock_event*(app: pointer; key: cstring): cstring {.exportc, dynlib.} =
+  ## last dock event for key ("closed:id" / "undocked:id" /
+  ## "docked:id:zone"), cleared by reading; "" when none
+  guarded(app):
+    let s = stateOf(hostOf(app))
+    let k = cs(key)
+    result = retText(s.dockEvents.getOrDefault(k, ""))
+    s.dockEvents[k] = ""

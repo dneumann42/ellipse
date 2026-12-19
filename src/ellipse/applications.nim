@@ -12,7 +12,7 @@ import ./scenes as ellipseScenes
 import ./asepriteConform
 import ./serialization/files
 import ./fileDialogs
-import ./platform/layershell
+import ./platform/[layershell, video]
 
 export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, layershell
 
@@ -221,9 +221,12 @@ proc tryLayerWindow(app: var Application; config: ApplicationConfig): bool =
     if displayPtr == nil: return false
     let ls = newLayerShell()
     if not layerShellAvailable(ls, cast[ptr WlDisplay](displayPtr)):
+      destroyLayer(ls)
       return false
     let props = createProperties()
-    if props == 0: return false
+    if props == 0:
+      destroyLayer(ls)
+      return false
     var title = config.title
     discard setStringProperty(props, PROP_WINDOW_CREATE_TITLE_STRING, title.cstring)
     discard setBooleanProperty(props,
@@ -238,13 +241,16 @@ proc tryLayerWindow(app: var Application; config: ApplicationConfig): bool =
       int64(WINDOW_RESIZABLE or WINDOW_HIGH_PIXEL_DENSITY))
     let win = createWindowWithProperties(props)
     destroyProperties(props)
-    if win == nil: return false
+    if win == nil:
+      destroyLayer(ls)
+      return false
     let winProps = getWindowProperties(win)
     let wlSurface = getPointerProperty(winProps,
       PROP_WINDOW_WAYLAND_SURFACE_POINTER, nil)
     let wlDisplay = getPointerProperty(winProps,
       PROP_WINDOW_WAYLAND_DISPLAY_POINTER, displayPtr)
     if wlSurface == nil:
+      destroyLayer(ls)
       destroyWindow(win)
       return false
     app.sdlApplication.window = win
@@ -258,6 +264,7 @@ proc tryLayerWindow(app: var Application; config: ApplicationConfig): bool =
     if not attachLayer(ls,
         cast[ptr WlDisplay](wlDisplay), cast[ptr WlProxy](wlSurface),
         config.layer):
+      destroyLayer(ls)
       destroyWindow(win)
       app.sdlApplication.window = nil
       app.sdlApplication.layerShell = nil
@@ -270,9 +277,6 @@ proc tryLayerWindow(app: var Application; config: ApplicationConfig): bool =
     false
 
 var streamMode* = false
-
-proc cSetenvMain(name, value: cstring; overwrite: cint): cint {.
-  importc: "setenv", header: "<stdlib.h>".}
 
 proc streamSocketPath(config: ApplicationConfig): string =
   if config.streamSocket.len > 0: result = config.streamSocket
@@ -309,15 +313,7 @@ proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLEr
     raise newSerializationError(seInvalidName, "ApplicationConfig.applicationId must not be empty")
   var app: Application
   let streamPath = streamSocketPath(config)
-  when defined(linux):
-    if streamPath.len == 0 and config.layer.enabled and getEnv("WAYLAND_DISPLAY").len > 0 and
-        getEnv("SDL_VIDEODRIVER").len == 0 and
-        getEnv("SDL_VIDEO_DRIVER").len == 0:
-      discard cSetenvMain("SDL_VIDEODRIVER", "wayland", 1)
-  if streamPath.len > 0 and getEnv("SDL_VIDEODRIVER").len == 0 and
-      getEnv("SDL_VIDEO_DRIVER").len == 0:
-    discard cSetenvMain("SDL_VIDEODRIVER", "offscreen", 1)
-  if not initSubSystem(INIT_VIDEO):
+  if not initEllipseVideo(offscreen = streamPath.len > 0):
     raise SDLError.newException("Could not initialize SDL: " & $getError())
   app.sdlApplication.videoInitialized = true
   if streamPath.len > 0:
@@ -492,6 +488,7 @@ template startApplication*(applicationConfig: ApplicationConfig) =
           if guiDiagnostics.enabled():
             guiDiagnostics.endDrawNs = getMonoTime().ticks - guiDiagnostics.stampAfterDraw
             guiDiagnostics.iterNs = getMonoTime().ticks - guiDiagnostics.stampIterStart
+          dispatchPluginHook("afterPresent")
         else: app.artist2D.cancelFrame()
       guiDiagnostics.traceIteration(artist, guiActive, guiPresentBlocked,
         guiWindowSize, vec2(guiLastPresentWinW, guiLastPresentWinH))

@@ -3,6 +3,10 @@ when withDir(thisDir(), system.fileExists("nimble.paths")):
   include "nimble.paths"
 # end Nimble config
 
+when defined(linux):
+  # Resolve SDL and its add-ons beside packaged executables and shared libraries.
+  switch("passL", "-Wl,--disable-new-dtags,-rpath,'$ORIGIN'")
+
 for dep in ["../nifkit/src", "../niftree/src"]:
   let dir = thisDir() & "/" & dep
   if dirExists(dir):
