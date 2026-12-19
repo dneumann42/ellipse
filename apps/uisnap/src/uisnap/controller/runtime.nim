@@ -16,6 +16,7 @@ import ellipse/uisnap/uisnap
 import ../model/[types, lookup, catalog, selection]
 
 import ./inspectorEdits
+import ../views/widgetTree
 
 export hotload, protocol
 
@@ -137,8 +138,9 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
     let moved = abs(ui.drag.x - ui.drag.fromX) +
       abs(ui.drag.y - ui.drag.fromY)
     let b = widgetUi.gui.widgetBounds(widgetId(canvasKey))
-    ui.dragDropKind = if moved < 6.0'f32: dragPicked
-      elif b.isSome and b.get.contains(vec2(ui.drag.x, ui.drag.y)):
+    ui.dragDropKind = if moved < 6.0'f32: dragNone ## a click: never inserts
+      elif (b.isSome and b.get.contains(vec2(ui.drag.x, ui.drag.y))) or
+          treeRowPathAt(m, widgetUi, vec2(ui.drag.x, ui.drag.y)).len > 0:
         dragDropped
       else:
         dragCancelled

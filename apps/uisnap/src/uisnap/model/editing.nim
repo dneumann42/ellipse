@@ -233,27 +233,30 @@ proc effectiveParentPath(m: EditorModel; w: UiWidget): seq[int] =
     return @[0]
   @[]
 
-proc insertChild*(m: var EditorModel; ui: var EditorUiState; widgetName: string) =
-  let idx = m.selectedTop.value
-  if idx < 0 or idx >= m.doc.tops.len or not m.doc.tops[idx].isWidget:
+proc insertWidgetAtPath*(m: var EditorModel; ui: var EditorUiState;
+                             widgetName: string; parentPath: seq[int];
+                             index: int) =
+  ## insert into the children of parentPath (empty = widget body) at
+  ## index (clamped), select the new call
+  let (okw, w0) = selectedWidget(m)
+  if not okw:
     m.status = "select a widget first, then insert from the gallery"
     bump(m)
     return
-  var w = widgetView(m.doc, idx, m.knownWidgets)
-  let parentPath = effectiveParentPath(m, w)
+  var w = w0
   let newElem = makeInsertElem(m, widgetName)
   var childIndex = 0
   var parentName = w.name
   if parentPath.len == 0:
-    childIndex = w.body.len
-    w.body.add newElem
+    childIndex = clamp(index, 0, w.body.len)
+    w.body.insert(newElem, childIndex)
   else:
     let parent = elemAt(w.body[parentPath[0]], parentPath[1 .. ^1])
     doAssert parent[].kind == ueCall
     ensureChildSlot(parent[])
     parentName = parent[].callName
-    childIndex = parent[].children.len
-    parent[].children.add newElem
+    childIndex = clamp(index, 0, parent[].children.len)
+    parent[].children.insert(newElem, childIndex)
   commitWidget(m.doc, w)
   discard commitDoc(m)
   m.selectedPath := parentPath & childIndex
@@ -263,8 +266,78 @@ proc insertChild*(m: var EditorModel; ui: var EditorUiState; widgetName: string)
   m.status = "inserted " & widgetName & " into " & parentName
   bump(m)
 
-proc insertFromPalette*(m: var EditorModel; ui: var EditorUiState; widgetName: string) =
-  insertChild(m, ui, widgetName)
+proc insertChild*(m: var EditorModel; ui: var EditorUiState; widgetName: string) =
+  let idx = m.selectedTop.value
+  if idx < 0 or idx >= m.doc.tops.len or not m.doc.tops[idx].isWidget:
+    m.status = "select a widget first, then insert from the gallery"
+    bump(m)
+    return
+  var w = widgetView(m.doc, idx, m.knownWidgets)
+  let parentPath = effectiveParentPath(m, w)
+  let index = if parentPath.len == 0: w.body.len
+              else: elemAt(w.body[parentPath[0]],
+                parentPath[1 .. ^1])[].children.len
+  insertWidgetAtPath(m, ui, widgetName, parentPath, index)
+
+proc insertOntoTreeRow*(m: var EditorModel; ui: var EditorUiState;
+                        widgetName: string; targetPath: seq[int]) =
+  ## drop target: a container row adopts the widget as its last
+  ## child; any other row gains it as the next sibling
+  let (okw, w0) = selectedWidget(m)
+  if not okw or targetPath.len == 0:
+    return
+  var w = w0
+  let (exists, elem) = elemAtSafe(w, targetPath)
+  if not exists:
+    return
+  if elem.kind == ueCall and isContainerName(m, elem.callName):
+    insertWidgetAtPath(m, ui, widgetName, targetPath, elem.children.len)
+  else:
+    insertWidgetAtPath(m, ui, widgetName,
+      targetPath[0 ..< targetPath.len - 1], targetPath[^1] + 1)
+
+proc moveChildTo*(m: var EditorModel; ui: var EditorUiState;
+                  parentPath: seq[int]; fromIndex, toIndex: int) =
+  ## reorder one child of parentPath (empty = widget body) to its
+  ## final index toIndex; selection inside the moved subtree follows
+  let (okw, w0) = selectedWidget(m)
+  if not okw:
+    return
+  var w = w0
+  let siblings: ptr seq[UiElem] =
+    if parentPath.len == 0: addr w.body
+    else:
+      let parent = elemAt(w.body[parentPath[0]], parentPath[1 .. ^1])
+      if parent[].kind != ueCall:
+        return
+      addr parent[].children
+  if fromIndex notin 0 ..< siblings[].len or
+      toIndex notin 0 ..< siblings[].len or fromIndex == toIndex:
+    return
+  let item = siblings[][fromIndex]
+  siblings[].delete(fromIndex)
+  siblings[].insert(item, toIndex)
+  commitWidget(m.doc, w)
+  discard commitDoc(m)
+  let sel = m.selectedPath.value
+  if sel.len > parentPath.len and
+      sel[0 ..< parentPath.len] == parentPath:
+    let idx = sel[parentPath.len]
+    var adjusted = idx
+    if idx == fromIndex:
+      adjusted = toIndex
+    elif fromIndex < idx and idx <= toIndex:
+      adjusted = idx - 1
+    elif toIndex <= idx and idx < fromIndex:
+      adjusted = idx + 1
+    if adjusted != idx:
+      m.selectedPath := parentPath & adjusted &
+        sel[parentPath.len + 1 .. ^1]
+  ui.defName = ""
+  refreshFlat(m)
+  loadCallFields(m, ui)
+  m.status = "moved " & (if item.kind == ueCall: item.callName else: "widget")
+  bump(m)
 
 proc isProtectedBase(m: EditorModel; path: seq[int]): bool =
   if path != @[0]:

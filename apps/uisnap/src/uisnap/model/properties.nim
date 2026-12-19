@@ -1,5 +1,5 @@
 ## Translate between inspector field values and typed call arguments.
-import std/[math, strutils]
+import std/[math, sequtils, strutils]
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
 import ./[types, lookup]
@@ -11,14 +11,245 @@ type Property* = object
   value*: NifNode
 
 const
-  lengthUnits = ["px", "pt", "vw", "vh", "cw", "ch"]
+  lengthUnits* = ["px", "pt", "vw", "vh", "cw", "ch"]
   lengthConstructors = ["px", "pt", "viewportFraction", "viewportFraction",
                         "containerFraction", "containerFraction"]
+  lengthUnitAuto* = 6 ## index of "auto" in lengthUnitLabels
+  lengthUnitLabels* = ["px", "pt", "vw", "vh", "cw", "ch", "auto"]
+  commonFractions*: array[6, tuple[num, den: int]] =
+    [(1, 4), (1, 3), (1, 2), (2, 3), (3, 4), (1, 1)]
+  justifyNames* = ["JustifyStart", "JustifyCenter", "JustifyEnd",
+                   "SpaceBetween", "SpaceAround", "SpaceEvenly"]
+  justifyLabels* = ["Start", "Center", "End",
+                    "Space between", "Space around", "Space evenly"]
+  alignNames* = ["AlignStretch", "AlignStart", "AlignCenter", "AlignEnd"]
+  alignLabels* = ["Stretch", "Start", "Center", "End"]
+  overflowNames* = ["OvVisible", "OvHidden", "OvClip", "OvScroll",
+                    "OvAuto", "OvInherit"]
+  overflowLabels* = ["Visible", "Hidden", "Clip", "Scroll", "Auto",
+                     "Inherit"]
+
+proc isDigit(c: char): bool = c in '0' .. '9'
+
+proc validDecimal(text: string; prefix: bool): bool =
+  ## strict nonnegative decimal: [+][digits][.digits][(e|E)[+-]digits].
+  ## prefix=true also accepts any string that more input could complete
+  ## ("", ".", "1.", "1e"); complete requires a parseable mantissa
+  var i = 0
+  if i < text.len and text[i] == '+': inc i
+  var mantissa = 0
+  while i < text.len and text[i].isDigit:
+    inc i; inc mantissa
+  if i < text.len and text[i] == '.':
+    inc i
+    while i < text.len and text[i].isDigit:
+      inc i; inc mantissa
+  if i < text.len and text[i] in {'e', 'E'}:
+    if mantissa == 0: return false
+    inc i
+    if i < text.len and text[i] in {'+', '-'}: inc i
+    var exponent = 0
+    while i < text.len and text[i].isDigit:
+      inc i; inc exponent
+    if i != text.len: return false
+    return prefix or exponent > 0
+  if i != text.len: return false
+  if prefix: true else: mantissa > 0
+
+proc parseLengthAmount*(text: string): tuple[ok: bool, value: float, num, den: int, isFrac: bool] =
+  ## one amount without a unit: a strict nonnegative decimal or an
+  ## integer fraction "n/d" (denominator > 0). "inf"/"nan"/hex/negative
+  ## spellings never parse
+  let s = text.strip()
+  if s.len == 0: return
+  let slash = s.find('/')
+  if slash >= 0:
+    if s.find('/', slash + 1) >= 0: return
+    let a = s[0 ..< slash]
+    let b = s[slash + 1 ..< s.len]
+    if a.len == 0 or b.len == 0: return
+    for c in a:
+      if not c.isDigit: return
+    for c in b:
+      if not c.isDigit: return
+    try:
+      result.num = parseInt(a)
+      result.den = parseInt(b)
+    except ValueError:
+      return
+    if result.den <= 0: return
+    result.value = result.num.float / result.den.float
+    result.isFrac = true
+    result.ok = true
+    return
+  if not validDecimal(s, prefix = false): return
+  try:
+    let value = parseFloat(s)
+    if classify(value) in {fcNan, fcInf, fcNegInf}: return
+    result.value = value
+  except ValueError:
+    return
+  result.ok = true
+
+proc isLengthAmountPrefix*(text: string): bool =
+  ## true when more typing could still turn this draft into a valid
+  ## amount: "", "1.", ".5", "1/", "1/2", "1e-" pass; "-1", "1a",
+  ## "1.2.3", "/2", "1/2/3" never can
+  let s = text.strip()
+  let slash = s.find('/')
+  if slash >= 0:
+    if s.find('/', slash + 1) >= 0: return false
+    let a = s[0 ..< slash]
+    let b = s[slash + 1 ..< s.len]
+    if a.len == 0: return false
+    for c in a:
+      if not c.isDigit: return false
+    for c in b:
+      if not c.isDigit: return false
+    return true
+  validDecimal(s, prefix = true)
+
+proc parseLengthText*(text: string): tuple[ok: bool, unit: int, amountText: string, value: float, num, den: int, isFrac: bool] =
+  ## a full inspector length: "120", "12 pt", "0.5vw", "1/2 vh", "auto".
+  ## unit indexes lengthUnitLabels (6 = auto, amount ignored). Bare
+  ## amounts are px, matching how the source writes them
+  let s = text.strip()
+  if s == "auto":
+    return (ok: true, unit: lengthUnitAuto, amountText: "",
+            value: 0.0, num: 0, den: 1, isFrac: false)
+  if s.len == 0: return
+  var amount = s
+  for i, suffix in lengthUnits:
+    if s.endsWith(suffix):
+      result.unit = i
+      amount = s[0 ..< s.len - suffix.len].strip()
+      break
+  let parsed = parseLengthAmount(amount)
+  if not parsed.ok: return
+  result.ok = true
+  result.amountText = amount
+  result.value = parsed.value
+  result.num = parsed.num
+  result.den = parsed.den
+  result.isFrac = parsed.isFrac
+
+proc formatLengthText*(amountText: string; unit: int): string =
+  ## inverse of parseLengthText's split: px stays bare, auto drops the
+  ## amount, every other unit gets "amount suffix"
+  if unit == lengthUnitAuto: return "auto"
+  let amount = amountText.strip()
+  if unit == 0: amount
+  elif unit in 1 ..< lengthUnitLabels.len:
+    amount & " " & lengthUnitLabels[unit]
+  else: amount
+
+proc fractionHint*(num, den: int): string =
+  ## decimal shown beside a fraction menu item: 1/3 -> "0.333"
+  if den == 0: return "0"
+  result = formatFloat(num.float / den.float, ffDecimal, 3)
+  while result.endsWith('0'):
+    result.setLen(result.len - 1)
+  if result.endsWith('.'):
+    result.setLen(result.len - 1)
 
 proc lengthUnit(node: NifNode): int =
   if node.tag == "callstrlit" and node.children.len == 2:
     return lengthUnits.find(node.children[0].atom.strip(chars = {'\''}))
+  if node.tag == "dot" and node.children.len == 2:
+    ## a suffix literal (12'pt) parses as dot(amount, 'pt)
+    let found = lengthUnits.find(node.children[1].atom.strip(chars = {'\''}))
+    if found >= 0:
+      return found
   lengthConstructors.find(isCallShaped(node))
+
+proc isLengthNode(node: NifNode): bool =
+  lengthUnit(node) >= 0 or
+    isCallShaped(node) in ["Length", "autoLength", "fraction"] or
+    headIdent(node) == "Length" or
+    node.tag in ["intlit", "floatlit", "float64lit", "float32lit"]
+
+proc lengthFieldText(node: NifNode): string =
+  ## one length node as inspector text (see parseLengthText); a node in
+  ## no recognised length form keeps its source text
+  let unit = lengthUnit(node)
+  if unit >= 0 and node.children.len == 2:
+    let amount = if node.tag == "callstrlit": node.children[1].atom
+                 elif node.tag == "dot": node.children[0].atom
+                 else: nifToNim(node.children[1])
+    return formatLengthText(amount.strip(), unit)
+  if isCallShaped(node) == "fraction" and node.children.len == 3 and
+      node.children[1].tag == "intlit" and node.children[2].tag == "intlit":
+    try:
+      let n = parseInt(node.children[1].atom)
+      let d = parseInt(node.children[2].atom)
+      if n >= 0 and d > 0:
+        ## fraction() is of the viewport; vw is the width-axis spelling
+        return formatLengthText($n & "/" & $d, 2)
+    except ValueError: discard
+  if isCallShaped(node) == "autoLength":
+    return "auto"
+  if headIdent(node) == "Length": ## object constr, so not call-shaped
+    var unitName = "Pixels"
+    var amount = "0"
+    for c in node.children[1 ..< node.children.len]:
+      if c.tag in ["vv", "kv"] and c.children.len == 2:
+        if c.children[0].atom == "unit":
+          unitName = c.children[1].atom
+        elif c.children[0].atom == "amount":
+          amount = nifToNim(c.children[1])
+    let mapped = case unitName
+      of "FontPoints": 1
+      of "ViewportFraction": 2
+      of "ContainerFraction": 4
+      of "Automatic": lengthUnitAuto
+      else: 0
+    return formatLengthText(amount.strip(), mapped)
+  nifToNim(node)
+
+proc formatPaddingText*(sides: array[4, string]): string =
+  ## inspector encoding for padding: "top, right, bottom, left", each
+  ## side a full length text (the tuple converter order)
+  sides.join(", ")
+
+proc parsePaddingText*(text: string): tuple[ok: bool, sides: array[4, string]] =
+  ## any bad side rejects the whole padding
+  let parts = text.split(',')
+  if parts.len != 4:
+    return
+  for i, part in parts:
+    let side = part.strip()
+    if not parseLengthText(side).ok:
+      return
+    result.sides[i] = side
+  result.ok = true
+
+proc paddingFieldText(node: NifNode): string =
+  var sides = ["0", "0", "0", "0"]
+  if headIdent(node) == "Insets":
+    for c in node.children[1 ..< node.children.len]:
+      if c.tag in ["vv", "kv"] and c.children.len == 2:
+        let side = case c.children[0].atom
+          of "top": 0
+          of "right": 1
+          of "bottom": 2
+          of "left": 3
+          else: -1
+        if side >= 0:
+          sides[side] = lengthFieldText(c.children[1])
+    return formatPaddingText(sides)
+  if node.tag == "tup": ## tuple converters: (vertical, horizontal) or (top, right, bottom, left)
+    if node.children.len == 2:
+      let v = lengthFieldText(node.children[0])
+      let h = lengthFieldText(node.children[1])
+      return formatPaddingText([v, h, v, h])
+    if node.children.len == 4:
+      var four: array[4, string]
+      for i, c in node.children:
+        four[i] = lengthFieldText(c)
+      return formatPaddingText(four)
+  ## a single length converts to all four sides (Insets converter)
+  let all = lengthFieldText(node)
+  formatPaddingText([all, all, all, all])
 
 proc propKind(typ: string; default: NifNode): PropKind =
   case typ
@@ -28,6 +259,10 @@ proc propKind(typ: string; default: NifNode): PropKind =
   of "float", "float64": pkFloat
   of "float32": pkFloat32
   of "Length": pkLength
+  of "Justify": pkJustify
+  of "Align": pkAlign
+  of "OverflowMode": pkOverflow
+  of "Insets": pkPadding
   else:
     case default.tag
     of "strlit", "rstrlit", "tristrlit": pkText
@@ -35,14 +270,22 @@ proc propKind(typ: string; default: NifNode): PropKind =
     of "float32lit": pkFloat32
     of "floatlit", "float64lit": pkFloat
     of "ident":
-      if default.atom in ["true", "false"]: pkBool else: pkSource
+      if default.atom in ["true", "false"]: pkBool
+      elif default.atom in justifyNames: pkJustify
+      elif default.atom in alignNames: pkAlign
+      elif default.atom in overflowNames: pkOverflow
+      else: pkSource
     of "prefix":
       if default.children.len == 2 and default.children[0].atom in ["-", "+"]:
         propKind("", default.children[1])
       else:
         pkSource
     else:
-      if lengthUnit(default) >= 0 or isCallShaped(default) in ["Length", "autoLength"]:
+      if headIdent(default) == "Insets" or
+          (default.tag == "tup" and default.children.len in {2, 4} and
+            default.children.allIt(isLengthNode(it))):
+        pkPadding
+      elif lengthUnit(default) >= 0 or isCallShaped(default) in ["Length", "autoLength", "fraction"] or headIdent(default) == "Length":
         pkLength
       else:
         pkSource
@@ -107,14 +350,34 @@ proc fieldText*(prop: Property): string =
         return source[0 ..< source.len - suffix.len]
     return source
   if prop.kind == pkLength:
-    let unit = lengthUnit(node)
-    if unit >= 0 and node.children.len == 2:
-      let amount = if node.tag == "callstrlit": node.children[1].atom
-                   else: nifToNim(node.children[1])
-      return amount & (if unit == 0: "" else: " " & lengthUnits[unit])
-    if isCallShaped(node) in ["Length", "autoLength"] and node.children.len == 1:
-      return "0"
+    return lengthFieldText(node)
+  if prop.kind == pkPadding:
+    return paddingFieldText(node)
+  if prop.kind in {pkJustify, pkAlign, pkOverflow} and node.tag == "ident":
+    return node.atom
   nifToNim(node)
+
+proc lengthValueNode(text: string): NifNode =
+  ## strict text grammar (see parseLengthText): anything else produces
+  ## no node, so a bad edit can never reach the document. Fraction
+  ## amounts of the viewport keep the fraction(n, d) source form
+  let parsed = parseLengthText(text)
+  if not parsed.ok:
+    return emptyNode()
+  if parsed.unit == lengthUnitAuto:
+    return callNode("autoLength")
+  if classify(parsed.value) in {fcNan, fcInf, fcNegInf}:
+    return emptyNode()
+  if classify(parsed.value.float32) in {fcInf, fcNegInf}:
+    return emptyNode()
+  if parsed.isFrac and parsed.unit in {2, 3}:
+    return callNode("fraction", intLitNode(parsed.num), intLitNode(parsed.den))
+  callNode(lengthConstructors[parsed.unit], floatLitNode(parsed.value))
+
+proc enumValueNode(text: string; names: openArray[string]): NifNode =
+  ## only an exact enum member name is a valid edit
+  let name = text.strip()
+  if name in names: identNode(name) else: emptyNode()
 
 proc propertyValue*(kind: PropKind; text: string): NifNode =
   ## Invalid or unsupported inputs produce no source node.
@@ -128,17 +391,36 @@ proc propertyValue*(kind: PropKind; text: string): NifNode =
   of pkInt:
     try: intLitNode(parseInt(text.strip()))
     except ValueError: emptyNode()
-  of pkFloat, pkFloat32, pkLength:
-    var number = text.strip()
-    var unit = 0
-    if kind == pkLength:
-      for i, suffix in lengthUnits:
-        if number.endsWith(suffix):
-          unit = i
-          number = number[0 ..< number.len - suffix.len].strip()
-          break
+  of pkLength:
+    lengthValueNode(text)
+  of pkJustify:
+    enumValueNode(text, justifyNames)
+  of pkAlign:
+    enumValueNode(text, alignNames)
+  of pkOverflow:
+    enumValueNode(text, overflowNames)
+  of pkPadding:
+    let parsed = parsePaddingText(text)
+    if not parsed.ok:
+      return emptyNode()
+    var nodes: array[4, NifNode]
+    for i, side in parsed.sides:
+      nodes[i] = lengthValueNode(side)
+      if nodes[i].tag == "empty":
+        return emptyNode()
+    if parsed.sides[0] == parsed.sides[1] and
+        parsed.sides[0] == parsed.sides[2] and
+        parsed.sides[0] == parsed.sides[3]:
+      ## all sides equal: keep the single-length source form
+      return nodes[0]
+    var insets = treeNode("oconst", identNode("Insets"))
+    for (name, child) in [("top", nodes[0]), ("right", nodes[1]),
+                          ("bottom", nodes[2]), ("left", nodes[3])]:
+      insets.children.add treeNode("kv", identNode(name), child)
+    insets
+  of pkFloat, pkFloat32:
     try:
-      let value = parseFloat(number)
+      let value = parseFloat(text.strip())
       if classify(value) in {fcNan, fcInf, fcNegInf}:
         return emptyNode()
       if kind != pkFloat and classify(value.float32) in {fcInf, fcNegInf}:
@@ -147,10 +429,6 @@ proc propertyValue*(kind: PropKind; text: string): NifNode =
       if kind == pkFloat32:
         node = floatLitNode(value.float32.float)
         node.tag = "float32lit"
-      if kind == pkLength:
-        if value < 0:
-          return emptyNode()
-        node = callNode(lengthConstructors[unit], node)
       node
     except ValueError:
       emptyNode()

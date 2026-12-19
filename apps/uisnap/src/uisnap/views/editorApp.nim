@@ -19,7 +19,7 @@ import ../model/inspector
 import ../controller/runtime
 import ../controller/[projectSession, inspectorEdits]
 import ./[toolbar, finder, canvasPane, inspectorPane, problems,
-  projectDialog]
+  projectDialog, widgetTree]
 
 widget EditorApp(m: var EditorModel, st: var EditorUiState,
                  rt: var HotloadRuntime, artist: Artist2D) -> WidgetNode {.Region.}:
@@ -37,7 +37,12 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   var saveHit, saveProjectHit, newHit, resetHit, createHit, openHit: bool
   var finderDropCancelled, childSelected: bool
   var browseNewHit, browseOpenHit, browseSaveHit: bool
-  var finderPicked, finderDroppedName, finderEditName: string
+  var finderDroppedName, finderEditName: string
+  var treeSelectPath: seq[int]
+  var treeSelectHit: bool
+  var reorderParent: seq[int]
+  var reorderFrom, reorderTo: int
+  var reorderHit: bool
   var finderDropX, finderDropY: float32
   var canvasClick: bool
   var canvasClickX, canvasClickY: float32
@@ -54,8 +59,6 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       newHit = true
     event DockResetRequested:
       resetHit = true
-    event FinderPicked(e):
-      finderPicked = e.name
     event FinderDropped(e):
       finderDroppedName = e.name
       finderDropX = e.x
@@ -64,6 +67,14 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       finderDropCancelled = true
     event FinderEditRequested(e):
       finderEditName = e.name
+    event WidgetTreeSelectRequested(e):
+      treeSelectPath = e.path
+      treeSelectHit = true
+    event WidgetTreeReorderRequested(e):
+      reorderParent = e.parentPath
+      reorderFrom = e.fromIndex
+      reorderTo = e.toIndex
+      reorderHit = true
     event CanvasClickedAt(e):
       canvasClick = true
       canvasClickX = e.x
@@ -102,6 +113,8 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
         WidgetFinder(mp[], sp[])
       right "inspector", "Inspector", 320'px:
         Inspector(mp[], sp[])
+      right "tree", "Tree", 280'px:
+        WidgetTree(mp[], sp[])
       bottom "problems", "Problems", 146'px:
         ProblemsPane(mp[], rp[])
       center "canvas", "Canvas":
@@ -113,8 +126,6 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   if st.dragDropKind != dragNone:
     ## drop finalized by runtime poll (FinderItem missed the release)
     case st.dragDropKind
-    of dragPicked:
-      finderPicked = st.dragDropName
     of dragDropped:
       finderDroppedName = st.dragDropName
       finderDropX = st.dragDropX
@@ -126,8 +137,8 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   # or saves the project.
   if newHit or saveHit or saveProjectHit or createHit or openHit or
       (st.pickedPath.len > 0 and st.pickFor == fptOpenProject) or
-      finderPicked.len > 0 or finderDroppedName.len > 0 or
-      finderEditName.len > 0 or rootSelection.len > 0 or childSelected or
+      finderDroppedName.len > 0 or
+      finderEditName.len > 0 or rootSelection.len > 0 or childSelected or treeSelectHit or reorderHit or
       childMovePath.len > 0 or childDelPath.len > 0:
     flushInspectorEdits(m, st)
   if saveHit:
@@ -142,11 +153,14 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     st.savingProject := false
   if resetHit:
     resetDock(currentUi(), "uisnap-dock")
-  if finderPicked.len > 0:
-    insertChild(m, st, finderPicked)
   if finderDroppedName.len > 0:
+    ## a tree row drop wins over the canvas (the panes never overlap)
+    let treeTarget = treeRowPathAt(m, currentUi(),
+      vec2(finderDropX, finderDropY))
     let b = widgetBounds(widgetId(canvasKey))
-    if b.isSome and b.get.contains(vec2(finderDropX, finderDropY)):
+    if treeTarget.len > 0:
+      insertOntoTreeRow(m, st, finderDroppedName, treeTarget)
+    elif b.isSome and b.get.contains(vec2(finderDropX, finderDropY)):
       insertChild(m, st, finderDroppedName)
     else:
       m.status = "drop cancelled (outside canvas)"
@@ -164,6 +178,10 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
         x: canvasClickX, y: canvasClickY))
   if rootSelection.len > 0:
     selectRoot(m, st, rootSelection)
+  if treeSelectHit:
+    selectPath(m, st, treeSelectPath)
+  if reorderHit:
+    moveChildTo(m, st, reorderParent, reorderFrom, reorderTo)
   if childSelected:
     selectPath(m, st, childSelPath)
   if childMovePath.len > 0:

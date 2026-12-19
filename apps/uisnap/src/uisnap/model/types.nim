@@ -20,7 +20,8 @@ type
     doc*: Doc
 
   PropKind* = enum
-    pkSource, pkText, pkBool, pkInt, pkFloat, pkFloat32, pkLength
+    pkSource, pkText, pkBool, pkInt, pkFloat, pkFloat32, pkLength,
+    pkJustify, pkAlign, pkOverflow, pkPadding
 
   InspectorFieldKind* = enum
     ifProp, ifEvent, ifCall, ifDefinition
@@ -79,7 +80,7 @@ type
     fptNone, fptNewParent, fptOpenProject, fptSaveParent
 
   DragOutcome* = enum
-    dragNone, dragPicked, dragDropped, dragCancelled
+    dragNone, dragDropped, dragCancelled
 
   EditorUiState* = object
     ## transient view state owned by the widget controllers: form
@@ -94,6 +95,10 @@ type
     editWakeAt*: int64
     rejectedEdits*: Table[InspectorField, string]
     finderExpanded*: seq[string]
+    widgetTreeExpanded*: seq[string] ## tree-pane expansion (path keys)
+    widgetTreeSelected*: string
+    widgetTreeScroll*: ScrollPosition
+    widgetTreeDrag*: TreeDragState
     finderSearchExpanded*: seq[string]
     finderSelected*: string
     finderRootChoice*: int

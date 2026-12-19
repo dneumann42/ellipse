@@ -1,10 +1,12 @@
 ## The finder keeps one project root selected and uses library rows as
-## insertion and drag targets.
+## drag targets: clicking a row only selects it, insertion happens
+## exclusively on drop over the canvas.
 
 import std/strutils
 import ellipse/ui/widgets
 import ../model/[types, catalog]
 import ../controller/runtime
+import ./widgetTree
 
 const
   finderKey = "uisnap/finder-tree"
@@ -22,7 +24,6 @@ widget FinderFilters(st: var EditorUiState) -> WidgetNode {.Region.}:
 widget FinderList(m: var EditorModel, st: var EditorUiState,
                   available: Rect) -> WidgetNode {.Region.}:
   emits RootSelectRequested(name: string)
-  emits FinderPicked(name: string)
   emits FinderDropped(name: string, x: float32, y: float32)
   emits FinderDropCancelled(name: string)
   emits FinderEditRequested(name: string)
@@ -38,13 +39,15 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
   var components: seq[TreeNode]
   for name in m.projectWidgets:
     if name != rootName and (not searching or query.toLowerAscii() in name.toLowerAscii()):
-      components.add treeLeaf(name, id = palettePrefix & name)
+      components.add treeLeaf(name, id = palettePrefix & name,
+        tip = "Drag onto the canvas to insert")
   if components.len > 0:
     items.add treeNode("Project components", components, id = componentsNode)
   for group in finderGroups(m, query):
     var widgets: seq[TreeNode]
     for item in group.items:
-      widgets.add treeLeaf(item.name & item.badge, id = palettePrefix & item.name)
+      widgets.add treeLeaf(item.name & item.badge, id = palettePrefix & item.name,
+        tip = "Drag onto the canvas to insert")
     items.add treeNode(group.heading, widgets, id = "category/" & group.heading)
   if not st.finderBuilt:
     st.finderBuilt = true
@@ -76,7 +79,7 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
     nodes.add Row([picker, source], gap = 4'px)
 
   st.finderSelected = if rootName.len > 0: projectNode else: ""
-  var pressedName, activatedName: string
+  var pressedName: string
   var pressedId: WidgetId
   var position: Vec2
   var rootActivated = false
@@ -91,8 +94,6 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
     event TreeActivated(e):
       if e.nodeId == projectNode:
         rootActivated = true
-      elif not e.byPointer and e.nodeId.startsWith(palettePrefix):
-        activatedName = e.nodeId[palettePrefix.len .. ^1]
     Tree(widgetId(finderKey), finderKey, items,
       expanded[],
       st.finderSelected, st.finderScroll, nil, st.finderTreeDrag,
@@ -103,8 +104,6 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
 
   if rootActivated:
     emit RootSelectRequested(name: rootName)
-  if activatedName.len > 0:
-    emit FinderPicked(name: activatedName)
   if pressedName.len > 0 and not st.drag.active:
     capture(pressedId, ckMove)
     st.drag = DragState(active: true, name: pressedName, itemId: pressedId,
@@ -115,16 +114,18 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
     if held.isSome:
       st.drag.x = held.get.x
       st.drag.y = held.get.y
+      ## wake the tree pane so its drop-target outline tracks along
+      st.dragSeq := st.dragSeq.value + 1
     else:
       let dropped = input.pointer
       let moved = abs(dropped.x - st.drag.fromX) + abs(dropped.y - st.drag.fromY)
       let bounds = widgetBounds(widgetId(canvasKey))
-      if moved < 6:
-        emit FinderPicked(name: st.drag.name)
-      elif bounds.isSome and bounds.get.contains(dropped):
-        emit FinderDropped(name: st.drag.name, x: dropped.x, y: dropped.y)
-      else:
-        emit FinderDropCancelled(name: st.drag.name)
+      if moved >= 6:
+        if (bounds.isSome and bounds.get.contains(dropped)) or
+            treeRowPathAt(m, currentUi(), dropped).len > 0:
+          emit FinderDropped(name: st.drag.name, x: dropped.x, y: dropped.y)
+        else:
+          emit FinderDropCancelled(name: st.drag.name)
       st.drag = DragState()
       st.dragJustEnded = true
   Column(nodes, gap = 4'px).withSizing(grow = 1, limits = SizeLimits(min: px(0)))

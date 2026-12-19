@@ -96,6 +96,20 @@ proc click(h: var Harness; key: string) =
   h.frame(WidgetInput(pointer: point, pressed: some(point), held: true))
   h.frame(WidgetInput(pointer: point))
 
+proc dragToCanvas(h: var Harness; key: string) =
+  ## press on a finder row, travel in held steps, release over the
+  ## canvas: the only path that inserts from the palette
+  let fromP = h.center(key)
+  let toP = h.center(canvasKey)
+  h.pointer = fromP
+  h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
+  for i in 1 .. 6:
+    let p = fromP + (toP - fromP) * (i.float32 / 6'f32)
+    h.pointer = p
+    h.frame(WidgetInput(pointer: p, held: true))
+  h.frame(WidgetInput(pointer: toP))
+  h.settle()
+
 proc startHarness(): Harness =
   nowNs = 0
   result.view = rect(0, 0, 1280, 720)
@@ -158,7 +172,7 @@ suite "uisnap render":
     h.idleFrame()
     h.settle()
     let before = renderDoc(h.m.doc)
-    h.click("uisnap/finder-tree/pal/Label")
+    h.dragToCanvas("uisnap/finder-tree/pal/Label")
     h.settle()
     check "Label()" in renderDoc(h.m.doc)
     check renderDoc(h.m.doc) != before
@@ -214,7 +228,7 @@ suite "uisnap render":
       h.idleFrame()
       h.settle()
       let before = renderDoc(h.m.doc)
-      h.click("uisnap/finder-tree/pal/Label")
+      h.dragToCanvas("uisnap/finder-tree/pal/Label")
       h.settle()
       check renderDoc(h.m.doc) != before
 
@@ -252,6 +266,213 @@ suite "uisnap render":
     check h.m.doc.tops[h.m.selectedTop.value].widgetName == "BaseContainer"
     check h.st.finderSelected == "root"
 
+  test "widget tree tab expands nodes into inline props forms":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Row([Label("hi"), Button(widgetId("a/b"), "Go", width = 120)]),
+    Label("tail")], gap = 8'px)
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    selectPath(h.m, h.st, @[0])
+    h.idleFrame()
+    h.settle()
+    ## the tree is a tab next to the inspector in the right dock zone
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap-dock/tab/tree")).isSome
+    h.click("uisnap-dock/tab/tree")
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("uisnap/tree/0")).isSome
+    ## Column is selected but collapsed: Row below it is not
+    ## rendered; its props form already sits below the tree (gap)
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/tree/0/0")).isNone
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/treeprop/gap")).isSome
+    ## click Column: expands it (children appear below in the tree)
+    h.click("uisnap/tree/0")
+    h.settle()
+    check h.m.selectedPath.value == @[0]
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/treeprop/gap")).isSome
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/tree/0/0")).isSome
+    ## select the nested Row: its props form (justify combo) sits
+    ## below the tree and its children rows appear in the tree page
+    h.click("uisnap/tree/0/0")
+    h.settle()
+    check h.m.selectedPath.value == @[0, 0]
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/treeprop/justify")).isSome
+    ## select the deep Button and edit its width through the tree
+    ## props form; the shared pipeline applies and reloads
+    proc replaceField(h: var Harness; key, text: string) =
+      h.click(key)
+      h.frame(WidgetInput(pointer: h.pointer,
+        keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+                KeyEvent(kind: Text, text: text)]))
+    ## keyboard: Down twice from Row picks Label, then Button
+    ## (the Tree keeps the picked row inside its page)
+    h.frame(WidgetInput(pointer: h.pointer,
+      keys: @[KeyEvent(kind: Down)]))
+    h.settle()
+    h.frame(WidgetInput(pointer: h.pointer,
+      keys: @[KeyEvent(kind: Down)]))
+    h.settle()
+    check h.m.selectedPath.value == @[0, 0, 1]
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/treeprop/width")).isSome
+    h.replaceField("uisnap/treeprop/width", "222")
+    nowNs += 500_000_000
+    h.idleFrame()
+    h.settle()
+    check "222" in renderDoc(h.m.doc)
+    var widthText = ""
+    for row in h.st.propRows:
+      if row.name == "width":
+        widthText = row.value.value
+    check "222" in widthText
+
+  test "dragging from the finder onto a tree row inserts into it":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Row([Label("hi"), Button(widgetId("a/b"), "Go", width = 120)]),
+    Label("tail")], gap = 8'px)
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    selectPath(h.m, h.st, @[0])
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap-dock/tab/tree")
+    h.settle()
+    h.click("uisnap/tree/0")
+    h.settle()
+    h.st.gallerySearch := "label"
+    h.idleFrame()
+    h.settle()
+    let target = h.center("uisnap/tree/0/0")
+    let fromP = h.center("uisnap/finder-tree/pal/Label")
+    h.pointer = fromP
+    h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
+    check h.st.drag.active
+    for i in 1 .. 6:
+      let p = fromP + (target - fromP) * (i.float32 / 6'f32)
+      h.pointer = p
+      h.frame(WidgetInput(pointer: p, held: true))
+    h.frame(WidgetInput(pointer: target))
+    h.settle()
+    check not h.st.drag.active
+    check h.m.selectedPath.value == @[0, 0, 2]
+    var labels = 0
+    for fc in h.m.flatCalls:
+      if fc.name == "Label" and fc.path == @[0, 0, 2]:
+        inc labels
+    check labels == 1
+
+  test "dragging a tree row reorders siblings":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Row([Label("hi"), Button(widgetId("a/b"), "Go", width = 120)]),
+    Label("tail")], gap = 8'px)
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    selectPath(h.m, h.st, @[0])
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap-dock/tab/tree")
+    h.settle()
+    h.click("uisnap/tree/0")
+    h.settle()
+    let fromP = h.center("uisnap/tree/0/1")
+    let rowB = h.ui.gui.widgetBounds(widgetId("uisnap/tree/0/0")).get
+    let toP = vec2(rowB.x + rowB.w * 0.5'f32, rowB.y + 2'f32)
+    ## held throughout: press, travel, release edge (an idle
+    ## held=false frame would read as a missed release)
+    h.pointer = fromP
+    h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
+    h.pointer = toP
+    h.frame(WidgetInput(pointer: toP, held: true))
+    h.frame(WidgetInput(pointer: toP, held: true))
+    h.frame(WidgetInput(pointer: toP, pointerReleased: some(toP)))
+    h.settle()
+    check h.m.selectedPath.value == @[0, 0]
+    var at00, at01: string
+    for fc in h.m.flatCalls:
+      if fc.path == @[0, 0]:
+        at00 = fc.name
+      elif fc.path == @[0, 1]:
+        at01 = fc.name
+    check at00 == "Label"
+    check at01 == "Row"
+    let doc = renderDoc(h.m.doc)
+    check doc.find("Label(\"tail\")") < doc.find("Row(")
+
+  test "enum combos and padding fields edit container props":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Row([Label("hi")], padding = Insets(left: 10'px, top: 4'pt),
+    justify = SpaceBetween, align = AlignEnd, overflowX = OvClip)
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    selectPath(h.m, h.st, @[0])
+    h.idleFrame()
+    h.settle()
+    proc replaceField(h: var Harness; key, text: string) =
+      h.click(key)
+      h.frame(WidgetInput(pointer: h.pointer,
+        keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+                KeyEvent(kind: Text, text: text)]))
+    proc flushEdits(h: var Harness) =
+      nowNs += 500_000_000
+      h.idleFrame()
+      h.settle()
+    proc rowValue(h: var Harness; name: string): string =
+      for row in h.st.propRows:
+        if row.name == name:
+          return row.value.value
+      ""
+    check h.ui.gui.widgetBounds(widgetId("uisnap/prop/justify")).isSome
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/padding/top")).isSome
+    check h.ui.gui.widgetBounds(widgetId("uisnap/prop/overflowX")).isSome
+    check h.rowValue("padding") == "4 pt, 0, 0, 10"
+    ## justify combo: pick "Space around" (index 4)
+    h.click("uisnap/prop/justify")
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/prop/justify/4")
+    h.flushEdits()
+    check h.rowValue("justify") == "SpaceAround"
+    check "justify = SpaceAround" in renderDoc(h.m.doc)
+    ## overflowX combo: pick "Auto" (index 4)
+    h.click("uisnap/prop/overflowX")
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/prop/overflowX/4")
+    h.flushEdits()
+    check "overflowX = OvAuto" in renderDoc(h.m.doc)
+    ## padding: rewrite the top side (keeping its pt unit), other
+    ## sides survive
+    h.replaceField("uisnap/prop/padding/top", "20")
+    h.flushEdits()
+    check "top: pt(20.0)" in renderDoc(h.m.doc)
+    check h.rowValue("padding") == "20.0 pt, 0.0, 0.0, 10.0"
+
   test "inspector coalesces field input and applies after the last change":
     var h = startHarness()
     defer:
@@ -277,16 +498,76 @@ suite "uisnap render":
     check "Apply together" in renderDoc(h.m.doc)
     check "222" in renderDoc(h.m.doc)
     check h.ui.gui.widgetBounds(widgetId("uisnap/propapply/width")).isNone
+    ## the length field never submits incorrect input: "bad" is a
+    ## keystroke that cannot become an amount, so it is reverted in
+    ## the field and the bound value (and doc) keep the last good px
     h.replaceField("uisnap/prop/width", "bad")
     h.replaceField("uisnap/prop/label", "Valid sibling")
     nowNs += 500_000_000
     h.idleFrame()
     check "Valid sibling" in renderDoc(h.m.doc)
     check "222" in renderDoc(h.m.doc)
-    check "rejected" in h.m.status
+    check "rejected" notin h.m.status
     for row in h.st.propRows:
       if row.name == "width":
-        check row.value.value == "bad"
+        check row.value.value == "222.0"
+
+  test "length field unit menu picks a common fraction from its submenu":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    selectRoot(h.m, h.st, "Actions")
+    h.idleFrame()
+    h.settle()
+    proc widthRow(h: var Harness): string =
+      for row in h.st.propRows:
+        if row.name == "width":
+          return row.value.value
+      ""
+    proc clickOnce(h: var Harness; key: string) =
+      let point = h.center(key)
+      h.pointer = point
+      h.frame(WidgetInput(pointer: point, pressed: some(point),
+        pointerReleased: some(point), held: true))
+    check h.widthRow() == "120"
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/width/unit")).isSome
+    ## incorrect keystrokes are reverted in the field, never bound
+    h.click("uisnap/prop/width")
+    h.frame(WidgetInput(pointer: h.pointer,
+      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+              KeyEvent(kind: Text, text: "-9x")]))
+    h.idleFrame()
+    check h.widthRow() == "120"
+    ## open the unit menu, hover the vw submenu, pick 1/2 vw (item 2)
+    h.clickOnce("uisnap/prop/width/unit")
+    h.idleFrame()
+    h.settle()
+    h.pointer = h.center("uisnap/prop/width/unit/4")
+    h.idleFrame()
+    h.idleFrame()
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/width/unit/4/2")).isSome
+    h.clickOnce("uisnap/prop/width/unit/4/2")
+    h.idleFrame()
+    h.settle()
+    check h.widthRow() == "1/2 vw"
+    nowNs += 500_000_000
+    h.idleFrame()
+    h.settle()
+    check "fraction(1, 2)" in renderDoc(h.m.doc)
+    ## a plain unit pick keeps the amount: px -> "1/2" -> px(0.5);
+    ## settling runs past the debounce, so the reloaded field text
+    ## is the applied source amount
+    h.clickOnce("uisnap/prop/width/unit")
+    h.idleFrame()
+    h.settle()
+    h.clickOnce("uisnap/prop/width/unit/0")
+    h.idleFrame()
+    h.settle()
+    check h.widthRow() == "0.5"
+    check "px(0.5)" in renderDoc(h.m.doc)
 
   test "editing an event or source uses the same idle deadline":
     var h = startHarness()
@@ -408,6 +689,34 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
       searchY) < 1.0'f32
     typeText(h, "button")
     check h.st.gallerySearch.value.endsWith("button")
+
+  test "clicking a finder item does not insert, dragging does":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    h.st.gallerySearch := "label"
+    h.idleFrame()
+    h.settle()
+    let before = renderDoc(h.m.doc)
+    ## plain click: press and release on the row inserts nothing
+    h.click("uisnap/finder-tree/pal/Label")
+    h.settle()
+    check renderDoc(h.m.doc) == before
+    check not h.st.drag.active
+    ## a click the finder missed on release (poll-finalized) also
+    ## inserts nothing
+    h.st.drag = DragState(active: true, name: "Button",
+      itemId: widgetId("uisnap/finder-tree/pal/Button"), fromX: 10,
+      fromY: 10, x: 10, y: 10, wasHeld: true)
+    pollRuntime(h.rt, h.m, h.st, h.ui, nil)
+    check h.st.dragDropKind == dragNone
+    h.idleFrame()
+    h.settle()
+    check renderDoc(h.m.doc) == before
+    ## drag and drop onto the canvas inserts
+    h.dragToCanvas("uisnap/finder-tree/pal/Label")
+    check "Label()" in renderDoc(h.m.doc)
 
   test "dragging a finder item onto the canvas inserts it":
     var h = startHarness()
@@ -690,7 +999,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     h.st.gallerySearch := "row"
     h.idleFrame()
     h.settle()
-    h.click("uisnap/finder-tree/pal/Row")
+    h.dragToCanvas("uisnap/finder-tree/pal/Row")
     check h.m.selectedPath.value == @[0, 1]
     doAssert h.waitForPreview(firstPid, firstConnection, firstFrame), h.rt.supervisor.output
     check h.rt.session == session
@@ -705,7 +1014,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     h.st.gallerySearch := "column"
     h.idleFrame()
     h.settle()
-    h.click("uisnap/finder-tree/pal/Column")
+    h.dragToCanvas("uisnap/finder-tree/pal/Column")
     check h.m.selectedPath.value == @[0, 1, 0]
     check "uisnap/2-column" in readFile(viewsPath)
     doAssert h.waitForPreview(secondPid, secondConnection, secondFrame), h.rt.supervisor.output
@@ -739,7 +1048,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     h.st.gallerySearch := "button"
     h.idleFrame()
     h.settle()
-    h.click("uisnap/finder-tree/pal/Button")
+    h.dragToCanvas("uisnap/finder-tree/pal/Button")
     check h.m.selectedPath.value == @[0, 1, 0, 0]
     check "Button" in readFile(viewsPath)
     doAssert h.waitForPreview(thirdPid, thirdConnection, thirdFrame), h.rt.supervisor.output

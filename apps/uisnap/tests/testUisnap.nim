@@ -2,7 +2,8 @@ import std/[unittest, os, strutils]
 import ellipse/ui/widgets
 import ellipse/streaming/protocol
 import ellipse/uisnap/uisnap
-import uisnap/model/[types, editor, editing, selection, inspector]
+import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog]
+import uisnap/views/[lengthField, widgetTree]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession]
 
@@ -58,11 +59,11 @@ suite "uisnap editor glue":
       check m.errors.len == 0
       check st.propRows[0].value.value == label
 
-  test "palette insert + save roundtrip":
+  test "insert + save roundtrip":
     var m = initEditorModel()
     var st = initEditorUiState()
     openSource(m, st, sample, "sample.nim")
-    insertFromPalette(m, st, "Label")
+    insertChild(m, st, "Label")
     check "Label" in renderDoc(m.doc)
     let path = "/tmp/opencode/uisnap-test-out.nim"
     m.path := path
@@ -215,3 +216,280 @@ suite "stream editor protocol":
     check decodedState.hasSelection
     check decodedState.path == @[0]
     check decodedState.message == "selected"
+
+suite "uisnap length text":
+  test "every ui length unit parses and formats":
+    check parseLengthText("120").unit == 0
+    check parseLengthText("120").amountText == "120"
+    check parseLengthText("12 pt").unit == 1
+    check parseLengthText("12pt").amountText == "12"
+    check parseLengthText("0.5 vw").unit == 2
+    check parseLengthText("0.5 vh").unit == 3
+    check parseLengthText("0.5 cw").unit == 4
+    check parseLengthText("0.5 ch").unit == 5
+    let auto = parseLengthText("auto")
+    check auto.ok and auto.unit == lengthUnitAuto
+    let frac = parseLengthText("1/2 vh")
+    check frac.ok and frac.isFrac and frac.num == 1 and frac.den == 2
+    check frac.amountText == "1/2"
+    check abs(frac.value - 0.5) < 1e-9
+    check formatLengthText("12", 0) == "12"
+    check formatLengthText("12", 1) == "12 pt"
+    check formatLengthText("1/2", 3) == "1/2 vh"
+    check formatLengthText("99", lengthUnitAuto) == "auto"
+    check fractionHint(1, 3) == "0.333"
+    check fractionHint(1, 2) == "0.5"
+    check fractionHint(1, 1) == "1"
+
+  test "incorrect length inputs never parse":
+    for bad in ["-5", "abc", "1/0", "1.5/2", "12 zz", "", "inf", "nan",
+                "1e", "12 px px", "/2", "1/", "1.2.3", "px", "12ptx",
+                "1e9999", "--5"]:
+      check not parseLengthText(bad).ok
+    check propertyValue(pkLength, "garbage").tag == "empty"
+    check propertyValue(pkLength, "-5").tag == "empty"
+
+  test "amount prefixes the field may keep while typing":
+    for good in ["", "1", "1.", ".5", ".", "1/", "1/2", "1e", "1e-", "1e3", "+5"]:
+      check isLengthAmountPrefix(good)
+    for bad in ["-1", "a", "1a", "1.2.3", "/2", "1//2", "1/2/3", "1.5/2", ".e3"]:
+      check not isLengthAmountPrefix(bad)
+
+  test "property values render in the matching source form":
+    check nifToNim(propertyValue(pkLength, "120")) == "px(120.0)"
+    check nifToNim(propertyValue(pkLength, "12 pt")) == "pt(12.0)"
+    check nifToNim(propertyValue(pkLength, "0.5 vw")) ==
+      "viewportFraction(0.5)"
+    check nifToNim(propertyValue(pkLength, "1/2 vw")) == "fraction(1, 2)"
+    check nifToNim(propertyValue(pkLength, "1/3 vh")) == "fraction(1, 3)"
+    check nifToNim(propertyValue(pkLength, "3/4 cw")) ==
+      "containerFraction(0.75)"
+    check nifToNim(propertyValue(pkLength, "auto")) == "autoLength()"
+    check nifToNim(propertyValue(pkLength, "1/2")) == "px(0.5)"
+
+  test "source length forms load as editable field text":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    let src = """
+widget Actions(g: int) -> WidgetNode {.Region.}:
+  Button(widgetId("a/save"), "Save", width = fraction(1, 3),
+    height = autoLength())
+"""
+    openSource(m, st, src, "sample.nim")
+    check m.errors.len == 0
+    for row in st.propRows:
+      if row.name == "width":
+        check row.kind == pkLength
+        check row.value.value == "1/3 vw"
+      elif row.name == "height":
+        check row.kind == pkLength
+        check row.value.value == "auto"
+    ## suffix literals parse as dot(amount, 'unit) in NIF
+    var m2 = initEditorModel()
+    var st2 = initEditorUiState()
+    let src2 = """
+widget Actions(g: int) -> WidgetNode {.Region.}:
+  Button(widgetId("a/save"), "Save", width = 12'pt, height = 0.5'vh)
+"""
+    openSource(m2, st2, src2, "sample2.nim")
+    check m2.errors.len == 0
+    for row in st2.propRows:
+      if row.name == "width":
+        check row.value.value == "12 pt"
+      elif row.name == "height":
+        check row.value.value == "0.5 vh"
+    ## an explicit Length(...) object constr names its unit enum
+    var m3 = initEditorModel()
+    var st3 = initEditorUiState()
+    let src3 = """
+widget Actions(g: int) -> WidgetNode {.Region.}:
+  Button(widgetId("a/save"), "Save", width = Length(unit: FontPoints, amount: 2.0))
+"""
+    openSource(m3, st3, src3, "sample3.nim")
+    check m3.errors.len == 0
+    for row in st3.propRows:
+      if row.name == "width":
+        check row.value.value == "2.0 pt"
+
+  test "widget tree stays out of the widget finder":
+    for name in ["WidgetTree", "TreePaneBody", "PropsForm"]:
+      let (found, entry) = findWidget(name)
+      check found
+      check isEditorWidget(entry)
+
+  test "widget tree path keys and items":
+    check treePathKey(@[0, 2, 1]) == "0/2/1"
+    check treePathKey(@[3]) == "3"
+    check parseTreePathKey("0/2/1") == @[0, 2, 1]
+    check parseTreePathKey("").len == 0
+    check parseTreePathKey("a/b").len == 0
+    check parseTreePathKey("1//2").len == 0
+    let items = treeItems(@[UiElem(kind: ueCall, callName: "Column",
+      children: @[UiElem(kind: ueCall, callName: "Row",
+        children: @[UiElem(kind: ueCall, callName: "Label")])])], @[])
+    check items.len == 1
+    check items[0].id == "0"
+    check items[0].label == "Column"
+    check items[0].children.len == 1
+    check items[0].children[0].id == "0/0"
+    check items[0].children[0].children[0].id == "0/0/0"
+    check items[0].children[0].children[0].label == "Label"
+
+  test "length field stays out of the widget finder":
+    let (found, entry) = findWidget("LengthField")
+    check found
+    check isEditorWidget(entry)
+
+  test "unit menu picks keep or set the amount":
+    check applyLengthPick("px", "120") == "120"
+    check applyLengthPick("pt", "120") == "120 pt"
+    check applyLengthPick("auto", "120") == "auto"
+    check applyLengthPick("px", "") == "0"
+    check applyLengthPick("1/2 cw", "120") == "1/2 cw"
+    check applyLengthPick("3/4 vh", "") == "3/4 vh"
+    check applyLengthPick("More", "120") == ""
+
+suite "uisnap enum and padding props":
+  const rowSample = """
+widget RootView() -> WidgetNode {.Region.}:
+  Row([Label("hi")], padding = Insets(left: 10'px, top: 4'pt),
+    justify = SpaceBetween, align = AlignEnd, overflowX = OvClip)
+"""
+  test "container props load with their editor kinds":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, rowSample, "sample.nim")
+    check m.errors.len == 0
+    selectPath(m, st, @[0])
+    for row in st.propRows:
+      case row.name
+      of "padding":
+        check row.kind == pkPadding
+        check row.value.value == "4 pt, 0, 0, 10"
+      of "justify":
+        check row.kind == pkJustify
+        check row.value.value == "SpaceBetween"
+      of "align":
+        check row.kind == pkAlign
+        check row.value.value == "AlignEnd"
+      of "overflow":
+        check row.kind == pkOverflow
+        check row.value.value == "OvVisible"
+      of "overflowX":
+        check row.kind == pkOverflow
+        check row.value.value == "OvClip"
+      of "overflowY":
+        check row.value.value == "OvInherit"
+      else: discard
+
+  test "padding source forms load as four sides":
+    for (src, expected) in [
+        ("padding = (8'px, 4'pt)", "8, 4 pt, 8, 4 pt"),
+        ("padding = 8'px", "8, 8, 8, 8")]:
+      var m = initEditorModel()
+      var st = initEditorUiState()
+      openSource(m, st, "widget RootView() -> WidgetNode {.Region.}:\n" &
+        "  Row([Label(\"hi\")], " & src & ")\n", "sample.nim")
+      check m.errors.len == 0
+      selectPath(m, st, @[0])
+      var found = false
+      for row in st.propRows:
+        if row.name == "padding":
+          found = true
+          check row.kind == pkPadding
+          check row.value.value == expected
+      check found
+    ## omitted padding shows the Insets() default as four zeros
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, "widget RootView() -> WidgetNode {.Region.}:\n" &
+      "  Row([Label(\"hi\")])\n", "sample.nim")
+    selectPath(m, st, @[0])
+    for row in st.propRows:
+      if row.name == "padding":
+        check row.value.value == "0, 0, 0, 0"
+
+  test "enum and padding values validate strictly":
+    check nifToNim(propertyValue(pkJustify, "JustifyCenter")) ==
+      "JustifyCenter"
+    check propertyValue(pkJustify, "Center").tag == "empty"
+    check propertyValue(pkAlign, "AlignBogus").tag == "empty"
+    check propertyValue(pkOverflow, "OvAuto").atom == "OvAuto"
+    check propertyValue(pkOverflow, "auto").tag == "empty"
+    check nifToNim(propertyValue(pkPadding, "8, 8, 8, 8")) == "px(8.0)"
+    check nifToNim(propertyValue(pkPadding, "4 pt, 0, 0, 10")) ==
+      "Insets(top: pt(4.0), right: px(0.0), bottom: px(0.0), left: px(10.0))"
+    check propertyValue(pkPadding, "8, 8, 8").tag == "empty"
+    check propertyValue(pkPadding, "8, x, 8, 8").tag == "empty"
+    check propertyValue(pkPadding, "").tag == "empty"
+    let parsed = parsePaddingText("1/2 vw, 0, 3, 4 pt")
+    check parsed.ok and parsed.sides[0] == "1/2 vw" and
+      parsed.sides[3] == "4 pt"
+    check formatPaddingText(parsed.sides) == "1/2 vw, 0, 3, 4 pt"
+
+  test "applying enum and padding edits rewrites the call":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, rowSample, "sample.nim")
+    selectPath(m, st, @[0])
+    applyPropNamed(m, st, "justify", "JustifyCenter")
+    check "JustifyCenter" in renderDoc(m.doc)
+    applyPropNamed(m, st, "overflowX", "OvAuto")
+    check "overflowX = OvAuto" in renderDoc(m.doc)
+    applyPropNamed(m, st, "padding", "20, 20, 20, 20")
+    check "px(20.0)" in renderDoc(m.doc)
+    check "Insets(left:" notin renderDoc(m.doc)
+    let before = renderDoc(m.doc)
+    applyPropNamed(m, st, "justify", "JustifyBogus")
+    check renderDoc(m.doc) == before
+    check "rejected" in m.status
+
+suite "uisnap tree edits":
+  const nestedSample = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Row([Label("hi"), Button(widgetId("a/b"), "Go", width = 120)]),
+    Label("tail")], gap = 8'px)
+"""
+  proc pathsOf(m: EditorModel; name: string): seq[seq[int]] =
+    for fc in m.flatCalls:
+      if fc.name == name:
+        result.add fc.path
+  test "moveChildTo reorders siblings and selection follows":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, nestedSample, "sample.nim")
+    selectPath(m, st, @[0, 0, 1])
+    moveChildTo(m, st, @[0], 0, 1)
+    check pathsOf(m, "Label") == @[@[0, 0], @[0, 1, 0]]
+    check pathsOf(m, "Row") == @[@[0, 1]]
+    check pathsOf(m, "Button") == @[@[0, 1, 1]]
+    check m.selectedPath.value == @[0, 1, 1]
+    let doc = renderDoc(m.doc)
+    check doc.find("Label(\"tail\")") < doc.find("Row(")
+    check "moved" in m.status
+  test "insertOntoTreeRow adopts into containers, siblings after leaves":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, nestedSample, "sample.nim")
+    selectPath(m, st, @[0])
+    insertOntoTreeRow(m, st, "Badge", @[0, 0])
+    check pathsOf(m, "Badge") == @[@[0, 0, 2]]
+    check m.selectedPath.value == @[0, 0, 2]
+    insertOntoTreeRow(m, st, "Badge", @[0, 1])
+    check pathsOf(m, "Badge") == @[@[0, 0, 2], @[0, 2]]
+    check m.selectedPath.value == @[0, 2]
+
+suite "uisnap length text":
+  test "applying a fraction or auto length rewrites the call":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, sample, "sample.nim")
+    check m.errors.len == 0
+    applyPropNamed(m, st, "width", "1/2 vw")
+    check "fraction(1, 2)" in renderDoc(m.doc)
+    applyPropNamed(m, st, "width", "auto")
+    check "autoLength()" in renderDoc(m.doc)
+    let before = renderDoc(m.doc)
+    applyPropNamed(m, st, "width", "garbage!!")
+    check renderDoc(m.doc) == before
+    check "rejected" in m.status

@@ -19,9 +19,12 @@ const
   editorWidgetNames = ["EditorApp", "Toolbar", "WidgetFinder", "FinderItem",
     "FinderFilters", "FinderList", "CanvasPane", "Inspector",
     "InspectorHeader", "InspectorBody", "PropRowWidget", "EventRowWidget",
-    "ChildrenTab", "SourceTab", "ProblemsPane", "ProjectDialog"]
+    "ChildrenTab", "SourceTab", "ProblemsPane", "ProjectDialog",
+    "LengthField", "EnumField", "PaddingField", "WidgetTree",
+    "TreePaneBody", "PropsForm"]
   editorModules = ["editorapp", "toolbar", "finder", "canvaspane",
-    "inspectorPane", "problems", "projectdialog"]
+    "inspectorPane", "problems", "projectdialog", "lengthfield",
+    "enumfield", "paddingfield", "widgettree"]
 
 proc isEditorWidget*(entry: WidgetCatalogEntry): bool =
   ## uisnap's own pane widgets: never offered in the finder, never

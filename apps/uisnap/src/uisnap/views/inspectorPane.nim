@@ -2,11 +2,13 @@
 
 import std/[hashes, sequtils, strutils]
 import ellipse/ui/widgets
-import ../model/types
+import ./[lengthField, enumField, paddingField]
+import ../model/[types, properties]
 import ../model/selection
 import ../controller/inspectorEdits
 
-widget PropRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusable, Region.}:
+widget PropRowWidget(st: var EditorUiState, index: int,
+                         base: string) -> WidgetNode {.Focusable, Region.}:
   ## Focusable id (call site, by prop name) keys this region by name,
   ## not sibling index - stale regions can't own prop/<name> twice
   let rowName = st.propRows[index].name
@@ -20,15 +22,32 @@ widget PropRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusabl
   var field: WidgetNode
   if kind == pkBool:
     field = st.debouncedField(st.propRows[index].onVal, (ifProp, rowName), v):
-      Switch(widgetId("uisnap/propbool/" & rowName), rowName, v)
+      Switch(widgetId(base & "bool/" & rowName), rowName, v)
+  elif kind == pkLength:
+    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+      LengthField(widgetId(base & "/" & rowName), v, width = 170)
+  elif kind == pkJustify:
+    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+      EnumField(widgetId(base & "/" & rowName), v,
+        justifyLabels, justifyNames)
+  elif kind == pkAlign:
+    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+      EnumField(widgetId(base & "/" & rowName), v,
+        alignLabels, alignNames)
+  elif kind == pkOverflow:
+    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+      EnumField(widgetId(base & "/" & rowName), v,
+        overflowLabels, overflowNames)
+  elif kind == pkPadding:
+    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+      PaddingField(widgetId(base & "/" & rowName), v)
   else:
     let hint = case kind
       of pkInt: "Whole number"
       of pkFloat, pkFloat32: "Number"
-      of pkLength: "Pixels"
       else: "Text"
     field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
-      TextField(widgetId("uisnap/prop/" & rowName), v, hint, width = 170)
+      TextField(widgetId(base & "/" & rowName), v, hint, width = 170)
   Row([Label(rowName, size = 13, height = 24),
        field.withSizing(grow = 1, shrink = 1,
          limits = SizeLimits(min: px(0)))], gap = 6'px)
@@ -145,17 +164,29 @@ widget InspectorHeader(m: var EditorModel, st: var EditorUiState) -> WidgetNode 
   nodes.add tabs
   Column(nodes, gap = 3'px)
 
+widget PropsForm(st: var EditorUiState, base: string) -> WidgetNode:
+  ## the editable props of the currently selected call, one row per
+  ## prop. Shared by the inspector Props tab (base "uisnap/prop") and
+  ## the widget tree's inline expansion (base "uisnap/treeprop"): the
+  ## base prefixes every field id so both mounts can coexist. Not a
+  ## Region itself: it re-executes inside its parent's region, and
+  ## each PropRowWidget region subscribes to its own cell.
+  var nodes: seq[WidgetNode]
+  if st.propRows.len == 0:
+    nodes.add Label("No editable props.", size = 13, muted = true,
+      height = 20)
+  for i in 0 ..< st.propRows.len:
+    nodes.add PropRowWidget(widgetId(base & "row/" &
+      st.propRows[i].name), st, i, base)
+  Column(nodes, gap = 5'px)
+
 widget InspectorBody(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   ## the scroll area: root is the OvAuto column (filling scroller)
   watches m.selectedTop, m.selectedCall, m.selectedPath, m.version, st.inspTab
   var nodes: seq[WidgetNode]
   case st.inspTab.value
   of 0:
-    if st.propRows.len == 0:
-      nodes.add Label("No editable props.", size = 13, muted = true, height = 20)
-    for i in 0 ..< st.propRows.len:
-      nodes.add PropRowWidget(widgetId("uisnap/proprow/" &
-        st.propRows[i].name), st, i)
+    nodes.add PropsForm(st, "uisnap/prop")
   of 1:
     if st.eventRows.len == 0:
       nodes.add Label("No events.", size = 13, muted = true, height = 20)
