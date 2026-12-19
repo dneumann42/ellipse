@@ -351,4 +351,67 @@ suite "stream loopback":
           if streamedAfter[(y * 1280 + x) * 4] != pixelsBefore[(y * 1280 + x) * 4] or
               streamedAfter[(y * 1280 + x) * 4 + 1] != pixelsBefore[(y * 1280 + x) * 4 + 1]:
             labelChanged = true
-      doAssert labelChanged, "count label did not repaint after increment (stale region)" 
+      doAssert labelChanged, "count label did not repaint after increment (stale region)"
+
+  test "resize configure keeps the old mirror until the full frame lands":
+    doAssert initEllipseVideo(offscreen = true), $getError()
+    defer: sdl3.quit()
+    let artist = createArtist2D(nil)
+    defer: artist.close()
+    var ui = newWidgetUi()
+    ui.gui.runtime.clock.source = proc(): int64 = clockNs
+    ui.theme = darkWidgets()
+    ui.font = artist.loadWidgetFontData(interFont)
+    let path = getTempDir() / "ellipse-stream-resize.sock"
+    removeSocket(path)
+    let host = newStreamServerHost(path)
+    defer: host.close()
+    let presenter = newStreamPresenter(host, vec2(400, 300), 1'f32, "resize")
+    let session = newRemoteSession(path)
+    defer: session.close()
+    session.sendViewport(vec2(400, 300), 1'f32)
+    session.poll(artist)
+    var input = WidgetInput()
+    proc stepR(ui: var WidgetUi; artist: Artist2D; presenter: StreamPresenter;
+               input: var WidgetInput) =
+      clockNs += 16_666_667
+      doAssert presenter.pollFrame(ui, artist, input, 200)
+      let tree = currentUi().gui.build:
+        column([
+          Button(widgetId("rz/inc"), "Increment"),
+          Label("resize probe", size = 14, height = 20)
+        ], gap = 8'px, padding = 12'px)
+      presenter.presentFrame(ui, artist, tree)
+    proc settleR(session: RemoteSession; artist: Artist2D; presenter: StreamPresenter) =
+      for _ in 0 ..< 200:
+        session.poll(artist)
+        if session.hasFrame and session.appliedSeq + 1 >= presenter.frameSeq:
+          break
+        sleep(2)
+    for _ in 0 ..< 3:
+      stepR(ui, artist, presenter, input)
+    settleR(session, artist, presenter)
+    doAssert session.hasFrame and session.canvasW == 400 and session.canvasH == 300
+    let pixelsBefore = session.canvasPixels()
+    # a configure for a new size with NO frame behind it yet: the client
+    # must keep painting the old mirror, never a blank texture
+    host.queueControl(encodeMessage(mkConfigure, 0, encodeConfigure(ConfigureMsg(
+      logicalW: 320'f32, logicalH: 240'f32, pixelScale: 1'f32,
+      canvasW: 320'u32, canvasH: 240'u32, full: true))))
+    for _ in 0 ..< 200:
+      session.poll(artist)
+      if session.canvasW == 320: break
+      sleep(2)
+    doAssert session.canvasW == 320, "configure never arrived"
+    doAssert session.hasPendingConfigure
+    doAssert session.canvasPixels() == pixelsBefore,
+      "mirror wiped by configure before the full frame arrived"
+    doAssert session.mirrorTexture() != nil and
+      session.mirrorTexture().size == vec2(400'f32, 300'f32)
+    session.sendViewport(vec2(320, 240), 1'f32)
+    for _ in 0 ..< 3:
+      stepR(ui, artist, presenter, input)
+    settleR(session, artist, presenter)
+    doAssert not session.hasPendingConfigure
+    doAssert session.canvasW == 320 and session.canvasH == 240
+    doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))

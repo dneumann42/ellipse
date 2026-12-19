@@ -39,6 +39,21 @@ widget PgBody() -> WidgetNode {.Region.}:
     wordField
   ], gap = 12'px, padding = 20'px, align = AlignStart)
 
+var nbCount = watched(0)
+
+widget NbBody() -> WidgetNode {.Region.}:
+  watches nbCount
+  var plus = false
+  let incButton = Button(widgetId("nb/inc"), "Increase"):
+    event Pressed:
+      plus = true
+  if plus:
+    nbCount := nbCount.value + 1
+  column([
+    Label($nbCount.value, size = 40, height = 52),
+    incButton
+  ], gap = 12'px, padding = 20'px, align = AlignStart)
+
 proc playgroundScene(): WidgetNode =
   PgBody()
 
@@ -140,3 +155,73 @@ suite "sdl-simulated dumbclient (nested)":
     discard sdl.textInput("!")
     settleBoth()
     doAssert pgWord.value == "hi!", pgWord.value
+
+  test "parent mouse motion does not rerun the remote region":
+    let artist = setupEnv()
+    defer:
+      artist.close()
+      sdl3.quit()
+    nbCount := 0
+    let childPath = getTempDir() / "ellipse-stream-sdlsim-nb.sock"
+    removeSocket(childPath)
+    var childUi = newWidgetUi()
+    childUi.theme = darkWidgets()
+    childUi.font = artist.loadWidgetFontData(interFont)
+    let childHost = newStreamServerHost(childPath)
+    defer: childHost.close()
+    let childPresenter = newStreamPresenter(childHost, vec2(1280, 720), 1'f32, "nb")
+    let childSession = remoteSessionFor(widgetId("nb-remote"), childPath)
+    childSession.setArtist(artist)
+    var childInput = WidgetInput()
+    proc stepNbChild() =
+      let polled = childPresenter.pollFrame(childUi, artist, childInput, 100)
+      if polled:
+        let tree = childUi.gui.build:
+          NbBody()
+        childPresenter.presentFrame(childUi, artist, tree)
+    let parentSim = newUiSim(proc(): WidgetNode =
+      DumbClient(currentUi(),  "nb-remote", childPath, artist = artist),
+      rect(0'f32, 0'f32, 1280, 720))
+    parentSim.ui.theme = darkWidgets()
+    parentSim.ui.font = artist.loadWidgetFontData(interFont)
+    let sdl = newSdlSim(parentSim)
+    proc stepNbParent() =
+      sleep(20)
+      discard sdl.frame()
+      childSession.poll(artist)
+    proc settleNb() =
+      for _ in 0 ..< 4:
+        stepNbChild()
+        stepNbParent()
+        stepNbChild()
+    settleNb()
+    doAssert childSession.hasFrame
+    let incBounds = childUi.gui.widgetBounds(widgetId("nb/inc")).get
+    let incPt = incBounds.xy + incBounds.wh * 0.5'f32
+    let seqBefore = childPresenter.frameSeq
+    let ranEnter = sdl.mouseMove(incPt)
+    doAssert "nb-remote" notin ranEnter,
+      "remote region reran on hover enter: " & $ranEnter
+    settleNb()
+    doAssert childPresenter.frameSeq > seqBefore,
+      "hover never reached the child app"
+    # let the hover animation settle, then motion inside the same
+    # widget (and idle parent frames) must not rerun the remote
+    # region nor produce child frames
+    for _ in 0 ..< 30:
+      settleNb()
+    let seqSettled = childPresenter.frameSeq
+    let ranWithin = sdl.mouseMove(incPt + vec2(4, 1))
+    doAssert "nb-remote" notin ranWithin,
+      "remote region reran on move-within: " & $ranWithin
+    settleNb()
+    doAssert childPresenter.frameSeq == seqSettled,
+      "move-within produced child frames"
+    for _ in 0 ..< 5:
+      stepNbParent()
+      stepNbChild()
+    doAssert childPresenter.frameSeq == seqSettled,
+      "idle parent frames echoed input to the child"
+    discard sdl.clickAt(incPt)
+    settleNb()
+    doAssert nbCount.value == 1, "click did not reach the child: " & $nbCount.value

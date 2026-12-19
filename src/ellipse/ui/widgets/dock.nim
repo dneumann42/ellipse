@@ -75,10 +75,20 @@ proc setZoneSize(st: var DockState; zone: DockZone; value: float32) =
   of dzBottom: st.bottomH = value
   of dzCenter: discard
 
+proc saneZoneSize(v, fallback: float32): float32 =
+  ## stored/effective zone sizes are always in [minZoneSize, 1e6]:
+  ## NaN, negative, zero, or absurd values reset to the zone default,
+  ## anything below the minimum rises to it - a zone can never reach
+  ## layout with a negative or non-finite explicit size
+  if v != v or v <= 0 or v > 1_000_000'f32: fallback
+  elif v < minZoneSize: minZoneSize
+  else: v
+
 proc ensureSizes(st: var DockState) =
   for zone in allZones:
-    if zone != dzCenter and st.zoneSize(zone) <= 0:
-      st.setZoneSize(zone, defaultZoneSizes[zone])
+    if zone != dzCenter:
+      st.setZoneSize(zone, saneZoneSize(st.zoneSize(zone),
+        defaultZoneSizes[zone]))
 
 proc ensureActive(st: var DockState) =
   for zone in allZones:
@@ -208,7 +218,9 @@ proc splitterDrag(ui: var WidgetUi; st: var DockState; key: string;
     if cap.isSome:
       let delta = ((if horizontal: cap.get.x else: cap.get.y) -
         st.dragStartPos) * dir
-      st.setZoneSize(zone, clamp(st.dragStartSize + delta, minZoneSize, 4096'f32))
+      let nextSize = st.dragStartSize + delta
+      if nextSize == nextSize:
+        st.setZoneSize(zone, clamp(nextSize, minZoneSize, 4096'f32))
     else:
       st.dragActive = false
 
@@ -306,15 +318,20 @@ proc clampZonePair(a, b, avail: float32): tuple[a, b: float32] =
   ## shrink a+b toward minZoneSize each when they exceed avail;
   ## unchanged when they fit. Effective sizes only - the stored
   ## DockState sizes survive a temporarily small window.
-  if a + b <= avail:
+  let room = if avail != avail: 0'f32 else: avail
+  if a + b <= room:
     return (a, b)
   let slackA = max(0'f32, a - minZoneSize)
   let slackB = max(0'f32, b - minZoneSize)
   let slack = slackA + slackB
   if slack <= 0:
     return (a, b)
-  let excess = a + b - avail
-  (a - excess * slackA / slack, b - excess * slackB / slack)
+  let excess = a + b - room
+  ## floor at minZoneSize: when avail cannot fit both minimums the
+  ## zones keep their minimums (the window overflows) instead of
+  ## shrinking through zero into negative explicit sizes
+  ((if a > 0: max(minZoneSize, a - excess * slackA / slack) else: a),
+   (if b > 0: max(minZoneSize, b - excess * slackB / slack) else: b))
 
 proc effectiveZoneSizes(st: DockState; vp: Rect; hasLeft, hasRight,
                         hasTop, hasBottom: bool):
@@ -324,14 +341,14 @@ proc effectiveZoneSizes(st: DockState; vp: Rect; hasLeft, hasRight,
     let avail = vp.w - minCenterW - 24'f32
     let (l2, r2) = clampZonePair(if hasLeft: st.leftW else: 0'f32,
       if hasRight: st.rightW else: 0'f32, avail)
-    if hasLeft: result.left = l2
-    if hasRight: result.right = r2
+    if hasLeft: result.left = saneZoneSize(l2, defaultZoneSizes[dzLeft])
+    if hasRight: result.right = saneZoneSize(r2, defaultZoneSizes[dzRight])
   if hasTop or hasBottom:
     let avail = vp.h - minCenterH - 24'f32
     let (t2, b2) = clampZonePair(if hasTop: st.topH else: 0'f32,
       if hasBottom: st.bottomH else: 0'f32, avail)
-    if hasTop: result.top = t2
-    if hasBottom: result.bottom = b2
+    if hasTop: result.top = saneZoneSize(t2, defaultZoneSizes[dzTop])
+    if hasBottom: result.bottom = saneZoneSize(b2, defaultZoneSizes[dzBottom])
 
 proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
               zone: DockZone; radius: float32; effSize: float32): WidgetNode =
@@ -357,12 +374,13 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
     let content = column([body], padding = 5'px).withSizing(grow = 1,
       limits = SizeLimits(min: px(0)))
     var node = column([bar, content])
+    let safeSize = saneZoneSize(effSize, defaultZoneSizes[zone])
     case zone
     of dzLeft, dzRight:
-      node.setNodeSize(px(effSize), px(0))
+      node.setNodeSize(px(safeSize), px(0))
       node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
     of dzTop, dzBottom:
-      node.setNodeSize(px(0), px(effSize))
+      node.setNodeSize(px(0), px(safeSize))
       node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
     of dzCenter:
       node = node.withSizing(grow = 1, shrink = 1,

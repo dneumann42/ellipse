@@ -47,6 +47,12 @@ proc wakeSdl() =
   ev.user.code = fdWakeCode
   discard pushEvent(ev)
 
+proc wakeFdWatch*() =
+  ## push the fdwatch wake event from the main thread so a host blocked
+  ## in its event wait runs ready-fd callbacks (and repaints) promptly.
+  ## no-op until a watcher started the poll thread.
+  wakeSdl()
+
 proc pollThread() {.thread, gcsafe.} =
   var pollFds: array[maxWatchers, PollFd]
   while shStop == nil or shStop[] == 0:

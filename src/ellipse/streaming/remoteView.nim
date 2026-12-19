@@ -3,6 +3,7 @@ import bumpy
 import vmath
 import ./client
 import ./protocol
+import ../platform/fdwatch
 import ../ui/gui
 import ../ui/runtime/interest
 import ../ui/widgets/context
@@ -12,11 +13,23 @@ type RemoteViewState = object
   captured: bool
   lastFocus: FocusMsg
   focusSent: bool
+  lastSent: InputMsg
+  hasSent: bool
 
 var remoteViews: Table[WidgetId, RemoteViewState]
 
 proc registerRemoteSession*(key: WidgetId; session: RemoteSession) =
-  remoteViews[key] = RemoteViewState(session: session)
+  ## (re)bind a view key to a session, keeping the wake hook installed
+  ## by earlier expansions so first frames after a reconnect still wake
+  ## the host frame loop
+  var state = remoteViews.getOrDefault(key)
+  state.session = session
+  state.captured = false
+  state.focusSent = false
+  state.lastFocus = FocusMsg()
+  state.lastSent = InputMsg()
+  state.hasSent = false
+  remoteViews[key] = state
 
 proc remoteSessionFor*(key: WidgetId; socketPath: string): RemoteSession =
   if remoteViews.hasKey(key) and remoteViews[key].session != nil:
@@ -25,23 +38,38 @@ proc remoteSessionFor*(key: WidgetId; socketPath: string): RemoteSession =
     result = newRemoteSession(socketPath)
     remoteViews[key] = RemoteViewState(session: result)
 
-proc remoteContent(ui: var WidgetUi; id: WidgetId; bounds: bumpy.Rect;
-                   width, height: Length): WidgetNode =
+proc motionEcho(last: InputMsg; msg: InputMsg): bool =
+  ## true when msg carries no edges/wheel/keys and the motion state is
+  ## identical to the last sent message: forwarding it again would only
+  ## wake the server for an empty frame
+  msg.pointerX == last.pointerX and msg.pointerY == last.pointerY and
+    msg.held == last.held and msg.middleHeld == last.middleHeld and
+    not msg.hasPressed and not msg.hasReleased and
+    msg.pressedButton == 0 and msg.releasedButton == 0 and
+    msg.wheelX == 0 and msg.wheelY == 0
+
+proc forwardRemoteInput(ui: var WidgetUi; id: WidgetId; bounds: bumpy.Rect;
+                         canvasScale: float32) =
+  ## viewport/focus/pointer/key forwarding for one remote view. Runs in
+  ## the PARENT region (this template expands there, before the remote
+  ## region is entered): the input kinds are noted on the parent, so
+  ## pointer motion reruns only the parent build that forwards it -
+  ## never the remote content region, whose segment and damage stay
+  ## untouched until a new frame or a bounds change actually lands.
   var state = remoteViews[id]
   let session = state.session
-  ui.watchCell(session.frameWatched)
+  if session == nil: return
+  ui.gui.runtime.note(PointerArea)
+  ui.gui.runtime.note(PressAny)
+  ui.gui.runtime.note(HeldAny)
+  ui.gui.runtime.note(WheelArea)
+  ui.gui.runtime.note(KeysAny)
   registerFocus(id, 0)
   let inter = ui.interactionOf(id)
-  let input = WidgetInput(
-    pointer: ui.input.pointer(), pressed: ui.input.pressed(),
-    pointerReleased: ui.input.pointerReleased(),
-    pressedButton: ui.input.pressedButton(),
-    releasedButton: ui.input.releasedButton(),
-    held: ui.input.held(), middleHeld: ui.input.middleHeld(),
-    wheel: ui.input.wheel(), keys: ui.input.keys(), released: ui.input.released())
+  let raw = ui.inputSnapshot()
   if bounds.w > 0 and bounds.h > 0:
-    session.sendViewport(vec2(bounds.w, bounds.h), ui.gui.runtime.canvasScale)
-  let pointerLocal = vec2(input.pointer.x - bounds.x, input.pointer.y - bounds.y)
+    session.sendViewport(vec2(bounds.w, bounds.h), canvasScale)
+  let pointerLocal = vec2(raw.pointer.x - bounds.x, raw.pointer.y - bounds.y)
   let focusNow = FocusMsg(
     windowFocused: true,
     viewFocused: inter.focused,
@@ -52,7 +80,7 @@ proc remoteContent(ui: var WidgetUi; id: WidgetId; bounds: bumpy.Rect;
     session.sendFocus(focusNow)
   let pointerActive = inter.hovered or state.captured
   if pointerActive:
-    var msg = inputToWire(input)
+    var msg = inputToWire(raw)
     msg.pointerX = pointerLocal.x
     msg.pointerY = pointerLocal.y
     if msg.hasPressed:
@@ -63,23 +91,36 @@ proc remoteContent(ui: var WidgetUi; id: WidgetId; bounds: bumpy.Rect;
       msg.releasedY = pointerLocal.y
     msg.keys.setLen(0)
     msg.released.setLen(0)
-    session.sendInput(msg)
+    if not state.hasSent or not motionEcho(state.lastSent, msg):
+      session.sendInput(msg)
+      state.lastSent = msg
+      state.hasSent = true
     if inter.pressedNow:
       state.captured = true
     if inter.releasedNow:
       state.captured = false
   if inter.focused:
     var keyMsg = InputMsg(pointerX: pointerLocal.x, pointerY: pointerLocal.y)
-    for key in input.keys: keyMsg.keys.add keyToWire(key)
-    for key in input.released: keyMsg.released.add keyToWire(key)
+    for key in raw.keys: keyMsg.keys.add keyToWire(key)
+    for key in raw.released: keyMsg.released.add keyToWire(key)
     if keyMsg.keys.len > 0 or keyMsg.released.len > 0:
       session.sendInput(keyMsg)
   if inter.hovered or state.captured:
     if session.cursorVisible:
       ui.noteCursor(id, session.cursor())
   remoteViews[id] = state
+
+proc remoteContent(ui: var WidgetUi; id: WidgetId;
+                   width, height: Length): WidgetNode =
+  ## pure render half of the view: reruns only when the watched frame
+  ## counter or the entered deps (bounds + frameSeq) change
+  let session = remoteViews[id].session
+  ui.watchCell(session.frameWatched)
+  let mirror = session.mirrorTexture()
+  let dispW = if mirror != nil: int(mirror.size.x) else: 0
+  let dispH = if mirror != nil: int(mirror.size.y) else: 0
   let command = CustomDraw(
-    signature: hash((session.frameSeq, session.canvasW, session.canvasH)),
+    signature: hash((session.frameSeq, dispW, dispH)),
     paint: proc(artist: Artist2D; paintBounds: bumpy.Rect; options: DrawOptions) =
       let mirror = session.mirrorTexture()
       if mirror != nil:
@@ -106,11 +147,14 @@ template RemoteStreamView*(ui: var WidgetUi; key: string; socketPath: string;
       remoteViews[remoteId].session.setArtist(artist)
     block:
       let remoteRuntime = addr ui.gui.runtime
-      remoteViews[remoteId].session.wakeProc = proc() = remoteRuntime[].requestFrame()
+      remoteViews[remoteId].session.wakeProc = proc() =
+        remoteRuntime[].requestFrame()
+        wakeFdWatch()
     if backdrop:
       ui.gui.paint(remoteId, fill(ui.theme.panel, 0'f32))
       ui.gui.paint(remoteId, outline(ui.theme.border))
     let bounds = ui.gui.widgetBounds(remoteId).get(rect(0'f32, 0'f32, 0'f32, 0'f32))
+    forwardRemoteInput(ui, remoteId, bounds, ui.gui.runtime.canvasScale)
     ui.flushReads()
     let entry = ui.gui.enterRegion(remoteId, onChange(),
       hash((bounds.x, bounds.y, bounds.w, bounds.h,
@@ -121,7 +165,7 @@ template RemoteStreamView*(ui: var WidgetUi; key: string; socketPath: string;
       var content: WidgetNode
       var done = false
       try:
-        content = remoteContent(ui, remoteId, bounds, width, height)
+        content = remoteContent(ui, remoteId, width, height)
         done = true
       finally:
         ui.flushReads()

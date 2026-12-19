@@ -347,3 +347,27 @@ suite "dock":
     h.settle()
     let splitL2 = h.ui.gui.widgetBounds(widgetId("main/split/left")).get
     check splitL2.x > 270'f32 ## declared sizes restored at full width
+
+  test "tiny window keeps zone minimums instead of going negative":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    view = rect(0, 0, 150, 100)
+    defer: view = rect(0, 0, 1280, 720)
+    for _ in 0 ..< 6:
+      discard h.idle()
+    h.settle()
+    for _ in 0 ..< 3:
+      discard h.idle()
+    let panel = h.ui.gui.widgetBounds(widgetId("main/panel/explorer"))
+    doAssert panel.isSome, "left panel missing at tiny window"
+    check panel.get.w >= 110'f32
+    check panel.get.w == panel.get.w
+    check h.ui.dockSnapshot("main").leftW == 280'f32
+    check h.ui.dockSnapshot("main").rightW == 300'f32
+    check h.ui.dockSnapshot("main").bottomH == 170'f32
+    view = rect(0, 0, 1280, 720)
+    discard h.idle()
+    h.settle()
+    let splitL = h.ui.gui.widgetBounds(widgetId("main/split/left")).get
+    check splitL.x > 270'f32

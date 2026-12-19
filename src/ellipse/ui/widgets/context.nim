@@ -292,6 +292,13 @@ func pointerHeld*(ui: WidgetUi): bool =
   ## would rerun the region on every press (tooltip suppression)
   ui.input.state.held
 
+proc inputSnapshot*(ui: var WidgetUi): WidgetInput {.inline.} =
+  ## raw input state, noting no interest: bridge code (the streaming
+  ## remote view) reads this in the parent region and notes the kinds
+  ## it consumes there, so forwarding never invalidates the content
+  ## region it feeds
+  ui.input.state
+
 proc pointerReleased*(input: var TrackedInput): Option[Vec2] =
   input.reads.incl PressAny
   input.state.pointerReleased
