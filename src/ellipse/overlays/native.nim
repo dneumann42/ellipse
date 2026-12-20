@@ -1,10 +1,26 @@
-import std/[math, os]
+import std/[dynlib, math, os]
 import sdl3
 import ../platform/layershell
 import ./types
 
 when defined(linux):
   import ../platform/wayland/[foreignParent, swayGeometry]
+
+type DisplayListProc = proc(count: var cint): ptr UncheckedArray[DisplayID] {.cdecl, gcsafe, raises: [].}
+
+let getDisplayList = block:
+  # Resolve this import explicitly. Nim 2.4.4's incremental backend can
+  # emit the same C symbol for SDL_GetDisplays and SDL_IOFromConstMem.
+  # Keep the library reference alive for the lifetime of the function pointer.
+  let library = loadLib(sdl3.LibName)
+  if library == nil: nil
+  else: cast[DisplayListProc](library.symAddr("SDL_GetDisplays"))
+
+proc listDisplays(count: var cint): ptr UncheckedArray[DisplayID] =
+  if getDisplayList == nil:
+    discard setError("Could not resolve SDL_GetDisplays")
+    return nil
+  getDisplayList(count)
 
 proc overlayDebug*(msg: string) =
   ## env-gated overlay diagnostics (ELLIPSE_OVERLAY_DEBUG=1)
@@ -81,7 +97,7 @@ proc overlayMonitors*(): seq[OverlayMonitor] =
   when defined(windows):
     if getCurrentVideoDriver() == nil or $getCurrentVideoDriver() != "windows": return
     var count: cint
-    let displays = getDisplays(count)
+    let displays = listDisplays(count)
     if displays == nil: return
     defer: sdlFree(displays)
     for i in 0 ..< count:
@@ -102,7 +118,7 @@ proc overlayMonitors*(): seq[OverlayMonitor] =
       if ownDisplay != nil: displayDisconnect(ownDisplay)
     if not layer.discoverOutputs(display): return
     var count: cint
-    let displays = getDisplays(count)
+    let displays = listDisplays(count)
     defer:
       if displays != nil: sdlFree(displays)
     for output in layer.outputInfo():
@@ -167,7 +183,7 @@ proc workArea*(monitor: OverlayMonitor): tuple[x, y, w, h: int32] =
       if wa.monitor.len > 0 and wa.width > 0 and wa.height > 0:
         return (wa.x - monitor.x, wa.y - monitor.y, wa.width, wa.height)
   var count: cint
-  let displays = getDisplays(count)
+  let displays = listDisplays(count)
   if displays == nil: return
   defer: sdlFree(displays)
   for i in 0 ..< count:

@@ -139,7 +139,7 @@ bin           = @["__MODULE__"]
 
 # Dependencies
 
-requires "nim >= 2.4.3"
+requires "nim >= 2.4.4"
 # ellipse is wired in by config.nims from the sibling ../ellipse
 # checkout; there is no published ellipse release to require yet.
 

@@ -57,7 +57,7 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
         st.finderExpanded.add branch
   if st.finderQuery != query:
     st.finderQuery = query
-    st.finderScroll.offset = 0
+    st.finderScroll = ScrollPosition()
     st.finderSearchExpanded = expandedTreeNodes(items)
 
   var picker, source: WidgetNode

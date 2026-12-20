@@ -587,7 +587,7 @@ func hasText(input: WidgetInput): bool =
   for ev in input.keys:
     if ev.kind == Text and ev.text.len > 0: return true
 
-func routeInputOf(input: WidgetInput; focusBefore: WidgetId): RouteInput =
+proc routeInputOf(input: WidgetInput; focusBefore, surface: WidgetId): RouteInput =
   RouteInput(pointer: input.pointer, pressed: input.pressed,
     pointerReleased: input.pointerReleased,
     buttonPressed: if input.pressedButton != pbNone: some(input.pointer)
@@ -595,28 +595,32 @@ func routeInputOf(input: WidgetInput; focusBefore: WidgetId): RouteInput =
     buttonReleased: if input.releasedButton != pbNone: some(input.pointer)
                     else: input.pointerReleased,
     held: input.held or input.middleHeld, wheel: input.wheel != vec2(0, 0),
-    wheelDelta: input.wheel,
+    wheelDelta: input.wheel, shiftWheel: keyHeld(LShift) or keyHeld(RShift),
+    surface: surface,
     keys: input.keys.len + input.released.len,
     text: input.hasText, focusBefore: focusBefore)
 
-proc eatWheel(ui: var WidgetUi) =
+proc consumeScrollInput(ui: var WidgetUi) =
   if ui.gui.runtime.wheelEaten:
     ui.input.state.wheel = vec2(0, 0)
     ui.gui.runtime.wheelEaten = false
+  if ui.gui.runtime.scrollPressEaten:
+    ui.pointerUsed = true
+    ui.input.state.pressed = none(Vec2)
+    ui.gui.runtime.scrollPressEaten = false
 
 proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
   let oldFocus = ui.gui.focusedId
   ui.gui.runtime.layout.selectFocusSurface(ui.externalOverlays.keyboardSurface)
   ui.gui.runtime.routeFocus(oldFocus, ui.gui.focusedId)
-  ui.gui.runtime.route(routeInputOf(input, ui.gui.focusedId))
-  eatWheel(ui)
+  ui.gui.runtime.route(routeInputOf(input, ui.gui.focusedId, ui.externalOverlays.inputSurface))
   ui.routed = true
 
 proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: WidgetInput) =
   activeUi = ui  ## ambient for the frame; ui.build save/restores around builds
   ui.gui.beginFrame(viewport)
   ui.gui.runtime.barPanel = ui.theme.panel
-  ui.gui.runtime.barBorder = ui.theme.border
+  ui.gui.runtime.barBorder = ui.theme.muted
   ui.visible = visible
   ui.input.state = input
   ui.interactionCache.clear()
@@ -668,8 +672,9 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   if ui.routed:
     ui.gui.runtime.routeFocus(focusBefore, ui.gui.focusedId)
   else:
-    ui.gui.runtime.route(routeInputOf(input, focusBefore))
-    eatWheel(ui)
+    ui.gui.runtime.route(routeInputOf(input, focusBefore, ui.externalOverlays.inputSurface))
+  consumeScrollInput(ui)
+  ui.gui.runtime.stepScrolls()
   ui.routed = false
   if ui.seen and ui.theme != ui.lastTheme:
     ui.gui.invalidateAll()

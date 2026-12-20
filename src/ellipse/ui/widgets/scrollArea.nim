@@ -2,55 +2,14 @@ import std/hashes
 import ./[context, scrollbar]
 
 widget ScrollTrack(key: string, position: var ScrollPosition,
-                   height: float32, step = 48'f32) -> WidgetNode {.category = "scrolling", Region.}:
-  ## external bar for a scrollArea region. The runtime region owns the
-  ## scroll spring (wheel routing + stepping, same machine as filling
-  ## scrollers); this widget paints the bar from the live display
-  ## offset, handles bar drags with direct tracking, and mirrors the
-  ## logical offset/spring back into `position` for callers that read
-  ## it (position.offset is the target, position.shownOffset the display).
-  ## A non-zero position.offset before the first run is honored once as
-  ## the initial placement.
+                   height: float32) -> WidgetNode {.category = "scrolling", Region.}:
   let view = widgetId(key)
   let trackId = childId(key, "track")
   rt.note(ScrollRead, view)
-  rt.note(WheelBox, view) # wheel dirties this region same-frame
-  rt.setScrollStep(view, step)
+  rt.configureScrollTrack(view, trackId)
+  rt.syncScroll(view, position)
   let metrics = rt.scrollMetrics(view)
-  let content = metrics.content
-  let page = metrics.page
-  let limit = max(0'f32, content - page)
-  if not rt.hasScrollSpring(view):
-    rt.scrollTo(view, clamp(position.offset, 0'f32, limit))
-  let trackBounds = widgetBounds(trackId).get(rect(0, 0, 0, 0))
-  let geom = scrollbarGeom(trackBounds, content, page, metrics.offset)
-  if geom.slide > 0:
-    template dragOffset(point: Vec2): float32 =
-      let at = point.y - trackBounds.y
-      clamp((at - position.grab) / geom.slide, 0'f32, 1'f32) * limit
-    let press = pressIn(trackId, trackBounds)
-    if press.isSome:
-      let at = press.get.y - trackBounds.y
-      position.grab = if at >= geom.cur and at < geom.cur + geom.thumb:
-        at - geom.cur else: geom.thumb / 2
-      capture(trackId, ckNsResize)
-      pointerUsed = true
-      rt.scrollTo(view, dragOffset(press.get))
-    else:
-      let held = capturing(trackId)
-      if held.isSome:
-        rt.scrollTo(view, dragOffset(held.get))
-  if rt.hasScrollSpring(view):
-    position.offset = rt.scrollTargetOf(view)
-    position.spring = rt.scrollSpringOf(view)
-  position.smooth = true
-  let current = position
-  let theme = theme
-  let bar = CustomDraw(signature: hash((current.shownOffset, current.offset, content, page)),
-    paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
-      artist.scrollbarPaint(bounds, content, page, current, theme))
-  box(trackId, id = trackId, width = 9'px, height = px(height), shrink = 0):
-    bar
+  scrollBarNode(trackId, metrics.content, height, position)
 
 template scrollArea*(key: string; position: var ScrollPosition;
                      width, height: float32; body: untyped): WidgetNode =
@@ -75,4 +34,4 @@ template scrollArea*(key: string; position: var ScrollPosition;
       scrollUi.gui.leaveRegion(entry, content)
     let view = scrollUi.gui.placeholder(entry)
     let track = ScrollTrack( key, position, float32(height))
-    row([view, track], gap = 4'px)
+    row([view, track], gap = px(scrollbarGap))

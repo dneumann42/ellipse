@@ -1338,6 +1338,7 @@ proc placeLayers[Widget](state: var LayoutState; specs: openArray[LayerSpec[Widg
       state.resolved[box.id] = box.bounds
       state.layerOf[box.id] = layer
       placed[box.id] = box
+      state.clips.del(box.id)
     for (id, area) in [(spec.key, hit), (spec.panelId, panel)]:
       if id != WidgetId():
         state.resolved[id] = area
@@ -1374,7 +1375,7 @@ func layerPanel*(state: LayoutState; key: WidgetId): Option[Rect] =
 
 func occluded*(state: LayoutState; id: WidgetId; x, y: float32): bool =
   ## layer above covers point (or clipped out) - don't take pointer there
-  if state.layerOf(id) == 0 and state.clips.hasKey(id):
+  if state.clips.hasKey(id):
     let clip = state.clips[id]
     if not (x >= clip.x and x < clip.x + clip.w and y >= clip.y and y < clip.y + clip.h):
       return true
@@ -1590,7 +1591,7 @@ proc setClip*(state: var LayoutState; id: WidgetId; clip: Option[Rect]) =
   elif id in state.clips: state.clips.del(id)
 
 func clipOf*(state: LayoutState; id: WidgetId): Option[Rect] =
-  if state.layerOf(id) == 0 and state.clips.hasKey(id): some(state.clips[id])
+  if state.clips.hasKey(id): some(state.clips[id])
   else: none(Rect)
 
 func isResolved*(state: LayoutState; id: WidgetId): bool =

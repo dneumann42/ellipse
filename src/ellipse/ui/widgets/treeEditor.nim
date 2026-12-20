@@ -34,7 +34,7 @@ import bumpy
 import chroma
 import nifkit
 import niftree/[tree, driver, editor, queries, validate]
-import ./context
+import ./[context, scrollbar]
 
 defineEvent CursorMoved(id: WidgetId, path: string)
 defineEvent TreeChanged(id: WidgetId)
@@ -137,7 +137,7 @@ type
     broken: bool
     spliceMode: bool       ## nim: show original source, splice edits in
     displayText: string
-    scrollLine: int
+    scroll: ScrollPosition
     killText: string
     rejectFrame: int
     caretPosAnim*: Animated[Vec2]
@@ -3652,19 +3652,22 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
       (result.changed or afterKey != beforeKey):
     s.message = ""
 
-proc ensureVisible(s: TreeEditorState; shownRows: int) =
-  if shownRows <= 0 or s.lines.len == 0: return
+proc ensureVisible(s: TreeEditorState; page: float32) =
+  if page <= 0 or s.lines.len == 0: return
   var target = 0
   let segs = s.segments.getOrDefault(indicesKey(s.pillIndices()))
   if segs.len > 0:
     target = segs[0].line
   elif not s.selActive:
     target = s.caretRenderedPos().line
-  if target < s.scrollLine:
-    s.scrollLine = target
-  elif target >= s.scrollLine + shownRows:
-    s.scrollLine = target - shownRows + 1
-  s.scrollLine = clamp(s.scrollLine, 0, max(0, s.lines.len - shownRows))
+  let top = target.float32 * treeLineHeight
+  let bottom = top + treeLineHeight
+  if top < s.scroll.offset:
+    s.scroll.offset = top
+  elif bottom > s.scroll.offset + page:
+    s.scroll.offset = bottom - page
+  s.scroll.offset = clamp(s.scroll.offset, 0'f32,
+    max(0'f32, s.lines.len.float32 * treeLineHeight - page))
 
 proc findIndices(root, target: Node; cur: seq[int]; res: var seq[int]): bool =
   if sameNode(root, target):
@@ -3715,8 +3718,8 @@ proc caretFromPoint(ui: var WidgetUi; s: TreeEditorState; id: WidgetId;
                     point: Vec2): tuple[placed, moved: bool] =
   let area = ui.gui.widgetBounds(id)
   if area.isNone or s.lines.len == 0: return (false, false)
-  let line = clamp(s.scrollLine +
-    int((point.y - area.get.y - treePadTop) / treeLineHeight),
+  let line = clamp(int(floor(
+    (point.y - area.get.y - treePadTop + s.scroll.shownOffset) / treeLineHeight)),
     0, s.lines.len - 1)
   let runes = s.lineRunes[line]
   let targetX = max(0'f32, point.x - area.get.x - treePadX)
@@ -3869,15 +3872,18 @@ widget TreeEditor(state: var TreeEditorState,
   tabClaimed = isFocused and s.complActive
   let moved = indicesKey(s.caretIdx) & "|" & $s.caretInNode &
     "|" & (indicesKey(s.selIdx) & "|" & $s.selActive) != beforeKey
+  let boxHeight = if height > 0:
+    height
+  elif grow > 0:
+    max(36'f32, treeLineHeight * minRows.float32 + 12)
+  else:
+    max(36'f32, treeLineHeight * clamp(s.lines.len, minRows, 40).float32 + 12)
   let area = widgetBounds(id)
-  var shownRows = max(1, minRows)
-  if area.isSome:
-    shownRows = max(1, int((area.get.h - 12'f32) / treeLineHeight))
-  let wheel = takeWheelOver(id)
-  if wheel.y != 0:
-    s.scrollLine = clamp(s.scrollLine - int(round(wheel.y * 2)), 0,
-      max(0, s.lines.len - shownRows))
-  s.ensureVisible(shownRows)
+  let page = max(1'f32, area.get(rect(0, 0, width, boxHeight)).h - treePadTop * 2)
+  let content = s.lines.len.float32 * treeLineHeight
+  if s.scroll.requestedOffset or moved or changed:
+    s.ensureVisible(page)
+  let shown = scrollWindowOffset(id, WidgetId(), content, page, s.scroll)
   if changed: emit TreeChanged(id: id)
   if moved:
     emit CursorMoved(id: id,
@@ -3888,7 +3894,7 @@ widget TreeEditor(state: var TreeEditorState,
   let font = currentUi().font
   let snapRunes = s.lineRunes
   let snapRuns = s.runsByLine
-  let snapScroll = s.scrollLine
+  let window = visibleItems(shown, page, treeLineHeight, snapRunes.len)
   let snapLineStarts = s.lineStarts
   let (regA, regB, regActive) = s.regionRange()
   var snapSegs = s.segments.getOrDefault(indicesKey(s.pillIndices()))
@@ -3917,16 +3923,12 @@ widget TreeEditor(state: var TreeEditorState,
     frameNow - s.rejectFrame <= 24
   # pill rects morph old->new by line order; caret damps/grows in.
   # animStep keeps widget awake while either moves; snaps if anims off
-  let pillPaintRows = if area.isSome:
-    max(1, int((area.get.h - 12'f32) / treeLineHeight))
-  else:
-    shownRows
   var pillTargetRects: seq[Rect] = @[]
-  var pillFirstLine = snapScroll
+  var pillFirstLine = window.a
   block:
     var firstSeg = true
     for seg in snapSegsPx:
-      if seg.line < snapScroll or seg.line >= snapScroll + pillPaintRows:
+      if seg.line notin window:
         continue
       if firstSeg:
         pillFirstLine = seg.line
@@ -3972,13 +3974,12 @@ widget TreeEditor(state: var TreeEditorState,
       int(r.w * 4), int(r.h * 4)))
   var caretTargetPos = vec2(treePadX, treePadTop)
   var caretTargetValid = false
-  if caretLine >= snapScroll and caretLine < snapScroll + pillPaintRows and
-      caretLine >= 0 and caretLine < snapRunes.len and caretCol >= 0:
+  if caretLine in window and caretCol >= 0:
     let crunes = snapRunes[caretLine]
     let cc = clamp(caretCol, 0, crunes.len)
     caretTargetPos = vec2(
       treePadX + font.textWidthRunes(crunes[0 ..< cc], treeFontSize),
-      treePadTop + (caretLine - snapScroll).float32 * treeLineHeight)
+      treePadTop + caretLine.float32 * treeLineHeight)
     caretTargetValid = true
   var snapCaretPos = caretTargetPos
   var snapCaretGrow = 1'f32
@@ -4008,7 +4009,7 @@ widget TreeEditor(state: var TreeEditorState,
       (it.label & "  " & it.detail).toRunes(), treeFontSize))
   complSnapW += 20'f32
   complHash = hash((complHash, complSnapFilter))
-  let command = CustomDraw(signature: hash((s.version, snapScroll, regA, regB,
+  let command = CustomDraw(signature: hash((s.version, shown, page, regA, regB,
       regActive, isFocused,
       flashing, caretLine, caretCol, snapSegsPx.len,
       indicesKey(s.pillIndices()), s.caretInNode, theme.accent.r,
@@ -4024,7 +4025,14 @@ widget TreeEditor(state: var TreeEditorState,
       complHash, complSnapSel, complRows)),
     paint: proc(artist: Artist2D; bounds: Rect;
       options: DrawOptions) =
-    let paintRows = max(1, int((bounds.h - 12'f32) / treeLineHeight))
+    let track = scrollbarTrack(bounds, false)
+    let textBounds = rect(bounds.x, bounds.y,
+      if content > page: max(0'f32, bounds.w - scrollbarWidth - scrollbarGap)
+      else: bounds.w, bounds.h)
+    let clip = rect(textBounds.x, textBounds.y + treePadTop, textBounds.w,
+      max(0'f32, bounds.h - treePadTop * 2))
+    let previousClip = artist.drawClip
+    artist.setDrawClip(some(if previousClip.isSome: intersect(clip, previousClip.get) else: clip))
     if snapMorphRects.len > 0:
       var mrects: seq[RectF] = @[]
       for r in snapMorphRects:
@@ -4033,7 +4041,7 @@ widget TreeEditor(state: var TreeEditorState,
       let outline = outlineFromRects(mrects)
       if outline.len > 1:
         let lineOff = bounds.y + treePadTop +
-          (pillFirstLine - snapScroll).float32 * treeLineHeight
+          pillFirstLine.float32 * treeLineHeight - shown
         let ink = if flashing: theme.danger else: theme.accent
         # clamped+deduped: clamped long lines would stack zero-length edges
         proc absPts(dx, dy: float32): seq[Vec2] =
@@ -4069,11 +4077,9 @@ widget TreeEditor(state: var TreeEditorState,
           rect(bounds.x + treePadX + widths[c0], top,
             max(0'f32, widths[c1] - widths[c0]), treeLineHeight),
           treeFontSize, inkCol)
-    for row in 0 ..< paintRows:
-      let ln = snapScroll + row
-      if ln >= snapRunes.len: break
+    for ln in window:
       let runes = snapRunes[ln]
-      let top = bounds.y + treePadTop + row.float32 * treeLineHeight
+      let top = bounds.y + treePadTop + ln.float32 * treeLineHeight - shown
       var widths = newSeq[float32](runes.len + 1)
       for i in 0 ..< runes.len:
         widths[i + 1] = font.textWidthRunes(runes[0 ..< i + 1], treeFontSize)
@@ -4098,7 +4104,7 @@ widget TreeEditor(state: var TreeEditorState,
       if ln == caretLine and caretCol >= 0 and snapCaretGrow > 0.01'f32:
         let grow = clamp(snapCaretGrow, 0'f32, 1.25'f32)
         let cx = bounds.x + snapCaretPos.x + 0.9'f32
-        let midY = bounds.y + snapCaretPos.y + treeLineHeight / 2
+        let midY = bounds.y + snapCaretPos.y - shown + treeLineHeight / 2
         # caret bar grown around centre by spring
         artist.fillRect(rect(cx - 2.25'f32 * grow,
           midY - (treeLineHeight - 2) * grow / 2, 4.5'f32 * grow,
@@ -4110,13 +4116,10 @@ widget TreeEditor(state: var TreeEditorState,
         artist.fillRect(rect(cx - 1'f32 * grow,
           midY - (treeLineHeight - 4) * grow / 2, 2'f32 * grow,
           (treeLineHeight - 4) * grow), color(1, 1, 1, 0.95'f32))
-    paintCompletionPopup(artist, bounds, snapCaretPos, complSnapItems, complSnapSel, complRows, complSnapW, theme, font))
-  let boxHeight = if height > 0:
-    height
-  elif grow > 0:
-    max(36'f32, treeLineHeight * minRows.float32 + 12)
-  else:
-    max(36'f32, treeLineHeight * clamp(s.lines.len, minRows, 40).float32 + 12)
+    artist.setDrawClip(previousClip)
+    paintCompletionPopup(artist, textBounds, vec2(snapCaretPos.x, snapCaretPos.y - shown),
+      complSnapItems, complSnapSel, complRows, complSnapW, theme, font)
+    artist.paintScrollbar(track, content, page, shown, theme.panel, theme.muted))
   let node = currentUi().gui.build:
     box(id, id = id, width = px(width), height = px(boxHeight)):
       fill(theme.field)

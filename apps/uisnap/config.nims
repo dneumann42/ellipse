@@ -30,6 +30,9 @@ when dirExists(thisDir() & "/../../src/ellipse"):
 when dirExists(thisDir() & "/src"):
   switch("path", thisDir() & "/src")
 
-# nimnif bridge imports compiler/* from the pinned Nim toolchain.
-when dirExists(thisDir() & "/../../../../.choosenim/toolchains/nim-#devel/compiler"):
-  switch("path", thisDir() & "/../../../../.choosenim/toolchains/nim-#devel")
+# Use the compiler sources shipped with the selected Nim installation.
+import std/os
+
+let uisnapNimToolchainRoot = getCurrentCompilerExe().parentDir.parentDir
+if dirExists(uisnapNimToolchainRoot / "compiler"):
+  switch("path", uisnapNimToolchainRoot)

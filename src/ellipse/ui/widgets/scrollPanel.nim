@@ -3,45 +3,29 @@ import ./[context, scrollbar]
 widget ScrollPanel(key: string, items: openArray[string],
                    position: var ScrollPosition, visible = 5,
                    horizontal = false) -> WidgetNode {.category = "scrolling", Region.}:
-  let id = widgetId(key)
+  let viewId = childId(key, "viewport")
   let trackId = childId(key, "scrollbar")
   let itemSize = if horizontal: 142'f32 else: 30'f32
   let page = max(visible, 1).float32 * itemSize
   let content = items.len.float32 * itemSize
-  let previous = widgetBounds(id)
-  let previousTrack = widgetBounds(trackId)
-  let origin = previous.get(rect(0, 0, 0, 0))
-  let body = if horizontal: rect(origin.x, origin.y, page, origin.h)
-             else: rect(origin.x, origin.y, origin.w, page)
-  let wheel = takeWheel(id, body)
-  position.offset -= (if horizontal and wheel.x != 0: wheel.x else: wheel.y) * itemSize
-  let shown = stepScroll(id, trackId, rect(0, 0, 0, 0),
-    previousTrack.get(rect(0, 0, 0, 0)), content, page, 0'f32, position,
-    horizontal = horizontal, wheel = false)
-  let first = int(shown / itemSize)
-  let current = position
-  let theme = theme
-  let bar = CustomDraw(paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
-    artist.scrollbarPaint(bounds, content, page, current, theme, horizontal))
-  let track = currentUi().gui.build:
-    box(trackId, id = trackId, width = px(if horizontal: page else: 9'f32),
-        height = px(if horizontal: 9'f32 else: page), shrink = 0):
-      bar
-  var nodes: seq[WidgetNode]
-  for i in first ..< min(first + max(visible, 1), items.len):
-    let label = items[i]
-    let cellId = if i == first: id else: childId(key, $i)
-    let cell = currentUi().gui.build:
-      box(cellId, id = cellId, width = px(if horizontal: itemSize else: 280'f32),
-          height = px(if horizontal: 86'f32 else: itemSize)):
-        fill(theme.field, area = insetArea(2, 2, 2, 2))
-        textPaint(label, 15, theme.text)
-    nodes.add cell
-  if nodes.len == 0:
-    let empty = currentUi().gui.build:
-      box(id, id = id, width = px(if horizontal: page else: 280'f32),
-          height = px(if horizontal: 86'f32 else: page))
-    nodes.add empty
-  let data = if horizontal: row(nodes) else: column(nodes)
-  if horizontal: column([data, track], gap = 4'px, align = AlignStart)
-  else: row([data, track], gap = 4'px, align = AlignStart)
+  let shown = scrollWindowOffset(viewId, trackId, content, page, position, horizontal)
+  let window = visibleItems(shown, page, itemSize, items.len)
+  let shift = window.a.float32 * itemSize - shown
+  let width = if horizontal: page else: 280'f32
+  let height = if horizontal: 86'f32 else: page
+  let translation = if horizontal: vec2(shift, 0) else: vec2(0, shift)
+  let data = scrollWindow(viewId, width, height, translation):
+    var nodes: seq[WidgetNode]
+    for i in window:
+      let label = items[i]
+      let cellId = if i == window.a: widgetId(key) else: childId(key, $i)
+      let cell = currentUi().gui.build:
+        box(cellId, id = cellId, width = px(if horizontal: itemSize else: 280'f32),
+            height = px(if horizontal: 86'f32 else: itemSize), shrink = 0):
+          fill(theme.field, area = insetArea(2, 2, 2, 2))
+          textPaint(label, 15, theme.text)
+      nodes.add cell
+    if horizontal: row(nodes, gap = 0'px) else: column(nodes, gap = 0'px)
+  let track = scrollBarNode(trackId, content, page, position, horizontal)
+  if horizontal: column([data, track], gap = px(scrollbarGap), align = AlignStart)
+  else: row([data, track], gap = px(scrollbarGap), align = AlignStart)

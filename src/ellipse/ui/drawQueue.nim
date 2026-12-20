@@ -134,9 +134,9 @@ func placed*(queue: DrawQueue): bool {.inline.} =
 
 func hashRect(r: Rect): Hash = hash((r.x, r.y, r.w, r.h))
 
-proc clipPlacements*(queue: var DrawQueue; clip: Rect) =
+proc clipPlacements*(queue: var DrawQueue; clip: Rect; layer = 0) =
   for p in queue.placements.mitems:
-    if not p.visible or p.rank.layer != 0: continue
+    if not p.visible or p.rank.layer != layer: continue
     let x0 = max(p.area.x, clip.x)
     let y0 = max(p.area.y, clip.y)
     let x1 = min(p.area.x + p.area.w, clip.x + clip.w)

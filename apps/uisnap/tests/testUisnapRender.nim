@@ -775,6 +775,34 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
         inserted = true
     check inserted
 
+  test "the inspector scrollbar is visible and moves with the form":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    h.st.propRows.setLen(0)
+    for i in 0 ..< 50:
+      h.st.propRows.add PropRow(name: "Property " & $i, kind: pkBool,
+        onVal: watched(false))
+    h.ui.gui.debug = true
+    h.idleFrame()
+    var area: bumpy.Rect
+    for flash in h.ui.gui.runtime.flashes:
+      if flash.name == "InspectorBody":
+        area = flash.area
+    require area.w > 0 and area.h > 0
+    h.ui.gui.debug = false
+    h.settle()
+    let row = widgetId("uisnap/propbool/Property 0")
+    let firstRow = h.ui.gui.widgetBounds(row).get
+    let pixel = int(area.y + 10) * int(h.canvas.size.x) + int(area.x + area.w - 4)
+    let before = h.artist.readPixels(h.canvas)[pixel]
+    h.pointer = area.xy + area.wh * 0.5'f32
+    h.frame(WidgetInput(pointer: h.pointer, wheel: vec2(0, -20)))
+    check h.ui.gui.widgetBounds(row).get.y < firstRow.y
+    h.settle()
+    check h.artist.readPixels(h.canvas)[pixel] != before
+
   test "the finder and problems scrollbar thumbs repaint on wheel input":
     var h = startHarness()
     defer:
@@ -1000,6 +1028,23 @@ widget RootView() -> WidgetNode {.Region.}:
       widgetId("uisnap/prop/glyph/g/zap")).isNone
     let wheelPt = h.center("uisnap/prop/glyph/search")
     h.pointer = wheelPt
+    let grid = h.ui.gui.widgetBounds(widgetId("uisnap/prop/glyph/grid")).get
+    h.frame(WidgetInput(pointer: wheelPt, wheel: vec2(0, 1)))
+    require h.st.glyphScroll.shownOffset < 0
+    check h.st.glyphScroll.offset == 0
+    h.settle()
+    check h.st.glyphScroll.shownOffset == 0
+    h.frame(WidgetInput(pointer: wheelPt, wheel: vec2(0, -1)))
+    check h.st.glyphScroll.shownOffset > 0
+    check h.st.glyphScroll.shownOffset < 48
+    var firstGlyph: WidgetId
+    for glyph in allIcons:
+      if "a" in glyph.name:
+        firstGlyph = widgetId("uisnap/prop/glyph/g/" & glyph.name)
+        break
+    let cell = h.ui.gui.widgetBounds(firstGlyph).get
+    check cell.y < grid.y and cell.h == 36
+    check h.ui.gui.runtime.layout.occluded(firstGlyph, cell.x + 1, cell.y + 1)
     h.frame(WidgetInput(pointer: wheelPt, wheel: vec2(0, -300)))
     h.settle()
     for i in 0 ..< 12:

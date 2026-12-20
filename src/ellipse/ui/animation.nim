@@ -365,8 +365,7 @@ proc update*[T](a: var Animated[T]; dt: float32): bool =
       return false
     true
 type ScrollSpring* = object
-  ## the one scroll state machine, shared by runtime regions (filling
-  ## CSS scrollers and scrollArea views) and widget ScrollPositions:
+  ## Runtime scroll state for both full-content and windowed views.
   ## `target` is the logical destination (always in bounds), the spring
   ## value is the display offset (may overscroll past either bound).
   ## wheel input retargets; excess past a bound becomes a velocity kick

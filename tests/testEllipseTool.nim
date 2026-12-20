@@ -165,7 +165,7 @@ suite "ellipse tool projects":
         if kind == "nim":
           check fileExists(forged.record.path / (name & ".nimble"))
           let nimbleText = readFile(forged.record.path / (name & ".nimble"))
-          check "nim >= 2.4.3" in nimbleText
+          check "nim >= 2.4.4" in nimbleText
           check "srcDir" in nimbleText and "\"src\"" in nimbleText
           check "binDir" in nimbleText and "\"bin\"" in nimbleText
           check "src/" & moduleNameFor(name) & ".nim" in nimbleText
