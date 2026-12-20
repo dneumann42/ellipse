@@ -164,8 +164,8 @@ type
               ## (tab bar virtualization; wheel over the bar scrolls)
     tabScrollActive*: Table[DockZone, string] ## active pane the scroll
               ## offset was last adjusted for (snap only on change)
-    dragPreviewW*: Table[DockZone, float32] ## last sampled drag-preview
-              ## widths per zone (see dock.dragPreviewNode)
+    tabDropPreview*: Rect ## full bounds for the current empty drop zone
+    dropPreviewAreas*: array[DockZone, Rect] ## remembered while an overlay closes
     tabDragPane*: string ## folder tab being dragged to another zone
     tabDragFrom*: DockZone
     tabDragX*, tabDragY*: float32 ## press point of the tab drag

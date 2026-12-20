@@ -642,10 +642,11 @@ suite "dock":
       let p = start + (dest - start) * (i.float32 / 8'f32)
       h.pointer = p
       discard h.frame(WidgetInput(pointer: p, held: true))
-    discard h.frame(WidgetInput(pointer: dest, held: true))
+    for _ in 0 ..< 10:
+      discard h.frame(WidgetInput(pointer: dest, held: true))
     let shownSlot = h.ui.gui.widgetBounds(
       widgetId("main/dragpreview/center"))
-    check shownSlot.isSome and shownSlot.get.w > 50'f32 ## springing open
+    check shownSlot.isSome and shownSlot.get.w > 50'f32
     discard h.frame(WidgetInput(pointer: dest))
     h.settle()
     let st = h.ui.dockSnapshot("main")
@@ -727,34 +728,95 @@ suite "dock":
     manySettle(h)
     check h.ui.dockSnapshot("many").active[dzCenter] == "p49"
 
-  test "drag preview springs open at an empty edge; drop lands there":
+  test "empty top and side drop targets stay open across the entry boundary":
+    for zone in [dzTop, dzLeft, dzRight]:
+      var h = start()
+      discard h.idle()
+      h.settle()
+      case zone
+      of dzLeft: discard h.click("main/close/explorer")
+      of dzRight: discard h.click("main/close/inspector")
+      else: discard
+      h.settle()
+      let before = h.ui.gui.widgetBounds(widgetId("main/panel/canvas")).get
+      let original = h.ui.dockSnapshot("main")
+      let start = h.center("main/tab/preview")
+      # The top zone spans the dock, including the space above side panes.
+      let entry = case zone
+        of dzTop: vec2(140, 55)
+        of dzLeft: vec2(55, 300)
+        else: vec2(view.w - 55, 300)
+      let inward = case zone
+        of dzTop: vec2(0, 1)
+        of dzLeft: vec2(1, 0)
+        else: vec2(-1, 0)
+      let suffix = case zone
+        of dzTop: "top"
+        of dzLeft: "left"
+        else: "right"
+      let previewId = widgetId("main/dragpreview/" & suffix)
+      discard h.frame(WidgetInput(pointer: start,
+        pressed: some(start), held: true))
+      for _ in 0 ..< 3:
+        discard h.frame(WidgetInput(pointer: entry, held: true))
+      let shown = h.ui.gui.widgetBounds(previewId)
+      require shown.isSome
+      let target = h.ui.dockSnapshot("main").tabDropPreview
+      let firstSize = if zone == dzTop: shown.get.h else: shown.get.w
+      let targetSize = if zone == dzTop: target.h else: target.w
+      check firstSize > 0 and firstSize < targetSize
+      for i in 0 ..< 60:
+        # Pause inside the preview as well as jittering across the
+        # smaller entry strip while the button is held.
+        let depth = if i < 10: 55'f32
+                    elif i mod 2 == 0: 8'f32 else: 12'f32
+        let p = entry + inward * depth
+        discard h.frame(WidgetInput(pointer: p, held: true))
+        let st = h.ui.dockSnapshot("main")
+        check st.tabDropOk and st.tabDropZone == zone
+        check st.tabDropPreview == target
+        let animated = h.ui.gui.widgetBounds(previewId)
+        require animated.isSome
+        case zone
+        of dzTop: check animated.get.y == target.y
+        of dzLeft: check animated.get.x == target.x
+        else: check abs(animated.get.x + animated.get.w - view.w) < 0.1'f32
+        check h.ui.gui.widgetBounds(widgetId("main/panel/preview")).get == before
+      check h.ui.gui.widgetBounds(previewId) == some(target)
+      # Release inside the visible highlight, well past the entry strip.
+      # Use the release event position even if the sampled pointer is stale.
+      let dest = entry + inward * 55'f32
+      discard h.frame(WidgetInput(pointer: start, pointerReleased: some(dest)))
+      h.settle()
+      let st = h.ui.dockSnapshot("main")
+      check st.panes["preview"].decl.zone == zone
+      check st.order[zone] == @["preview"]
+      check (st.leftW, st.topH, st.rightW) ==
+        (original.leftW, original.topH, original.rightW)
+      check h.ui.gui.widgetBounds(previewId).isNone
+
+  test "leaving the window retracts the dock preview and cancels a release":
     var h = start()
     discard h.idle()
     h.settle()
-    discard h.click("main/close/explorer")
-    h.settle()
-    check h.ui.dockSnapshot("main").order[dzLeft].len == 0
-    let start = h.center("main/tab/inspector")
-    let dest = vec2(14, 300)
-    h.pointer = start
-    discard h.frame(WidgetInput(pointer: start,
-      pressed: some(start), held: true))
-    for i in 1 .. 8:
-      let p = start + (dest - start) * (i.float32 / 8'f32)
-      h.pointer = p
-      discard h.frame(WidgetInput(pointer: p, held: true))
-    for i in 0 ..< 16:
+    let start = h.center("main/tab/preview")
+    let dest = vec2(640, 30)
+    let preview = widgetId("main/dragpreview/top")
+    discard h.frame(WidgetInput(pointer: start, pressed: some(start), held: true))
+    for _ in 0 ..< 60:
       discard h.frame(WidgetInput(pointer: dest, held: true))
-    let preview = h.ui.gui.widgetBounds(widgetId("main/dragpreview/left"))
-    check preview.isSome and preview.get.w > 100'f32 ## sprung open
-    discard h.frame(WidgetInput(pointer: dest))
+    let open = h.ui.gui.widgetBounds(preview)
+    require open.isSome
+    discard h.frame(WidgetInput(pointer: dest, held: true, pointerOutside: true))
+    check not h.ui.dockSnapshot("main").tabDropOk
+    discard h.frame(WidgetInput(pointer: dest, held: true, pointerOutside: true))
+    let retracting = h.ui.gui.widgetBounds(preview)
+    require retracting.isSome
+    check retracting.get.h < open.get.h
+    discard h.frame(WidgetInput(pointer: dest, pointerOutside: true))
     h.settle()
-    let st = h.ui.dockSnapshot("main")
-    check st.panes["inspector"].decl.zone == dzLeft
-    check st.order[dzLeft] == @["inspector"]
-    check st.leftW > 100'f32 ## landed at the preview width
-    check h.ui.gui.widgetBounds(
-      widgetId("main/dragpreview/left")).isNone ## preview closed out
+    check h.ui.dockSnapshot("main").panes["preview"].decl.zone == dzCenter
+    check h.ui.gui.widgetBounds(preview).isNone
 
   test "Escape cancels a tab drag and the preview closes":
     var h = start()
