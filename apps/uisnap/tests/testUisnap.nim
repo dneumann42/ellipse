@@ -2,7 +2,7 @@ import std/[unittest, os, strutils, tempfiles]
 import ellipse/ui/widgets
 import ellipse/streaming/protocol
 import ellipse/uisnap/uisnap
-import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef]
+import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef, lookup]
 import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetForm]
 import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef, previewHarness]
 import uisnap/views/[lengthField, widgetTree]
@@ -979,6 +979,70 @@ suite "uisnap custom widget form":
     check not createWidgetFromForm(m2, st2)
     check "duplicate field" in st2.wfError.value
     check m2.files.len == before
+
+proc optNodeOf(src: string): NifNode =
+  let (root, errors) = nimToNif(src.strip() & "\n", "t.nim")
+  doAssert errors.len == 0, errors.join("; ")
+  root.children[0]
+
+suite "uisnap optimistic eval":
+  test "length and insets nodes evaluate to layout values":
+    check lengthFromNode(optNodeOf("px(12)")) == (true, px(12))
+    check lengthFromNode(optNodeOf("pt(2.5)")) == (true, pt(2.5))
+    check lengthFromNode(optNodeOf("120")) == (true, px(120))
+    check lengthFromNode(optNodeOf("fraction(1, 2)")) ==
+      (true, viewportFraction(0.5))
+    check lengthFromNode(optNodeOf("0.5'vw")).value ==
+      viewportFraction(0.5)
+    check lengthFromNode(optNodeOf("autoLength()")).value.isAutomatic
+    check lengthFromNode(optNodeOf("Length()")).value.isAutomatic
+    check not lengthFromNode(optNodeOf("controlHeight")).ok
+    check insetsFromNode(optNodeOf("px(4)")).value.top == px(4)
+    check insetsFromNode(optNodeOf("Insets(top: px(1), left: px(2))")).value ==
+      Insets(left: px(2), top: px(1), right: px(0), bottom: px(0))
+    check insetsFromNode(optNodeOf("(8'px, 4'px)")).value ==
+      Insets(left: px(4), top: px(8), right: px(4), bottom: px(8))
+
+  test "defsHash tracks definitions, not call-site inserts":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, sample, "sample.nim")
+    let h0 = defsHash(m)
+    check defsHash(m) == h0
+    insertChild(m, st, "Button")
+    check defsHash(m) == h0
+    check createWidgetDef(m, st, "ExtraWidget") == ""
+    check defsHash(m) != h0
+
+  test "syncPreview activates optimistic only while defs are unchanged":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, sample, "sample.nim")
+    let root = createTempDir("uisnap-opt-", "", "/tmp/opencode")
+    var rt = HotloadRuntime()
+    defer:
+      try:
+        stopRuntime(rt)
+      except CatchableError:
+        discard
+      try:
+        removeDir(root)
+      except OSError:
+        discard
+    rt.previewRoot = root
+    rt.supervisor = newHotloadSupervisor(root, "src/main.nim",
+      root / "bin" / ".hotload.sock")
+    rt.defsHashReal = defsHash(m)
+    selectPath(m, st, @[0])
+    insertChild(m, st, "Button")
+    syncPreview(rt, m)
+    check rt.optimistic
+    check rt.pendingBuild
+    check rt.optStage == osPending
+    discard createWidgetDef(m, st, "OptWidget")
+    syncPreview(rt, m)
+    check not rt.optimistic
+    check rt.pendingBuild
 
 suite "uisnap canvas preview harness":
   const harnessViews = """

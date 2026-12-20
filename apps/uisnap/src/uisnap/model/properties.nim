@@ -251,6 +251,106 @@ proc paddingFieldText(node: NifNode): string =
   let all = lengthFieldText(node)
   formatPaddingText([all, all, all, all])
 
+proc numericAmount(text: string): float =
+  var t = text.strip()
+  for suf in ["'f32", "'f64", "'f"]:
+    if t.endsWith(suf):
+      t = t[0 ..< t.len - suf.len]
+  try:
+    parseFloat(t)
+  except ValueError:
+    0.0
+
+proc lengthFromNode*(node: NifNode): tuple[ok: bool, value: Length] =
+  ## evaluate a length-shaped NIF node (suffix literals, px()/pt()/
+  ## viewportFraction()/containerFraction()/fraction()/autoLength(),
+  ## Length(...) object/call, bare numbers as px) for the optimistic
+  ## canvas renderer; ok=false for anything else
+  let unit = lengthUnit(node)
+  if unit >= 0 and node.children.len == 2:
+    let amountText = if node.tag == "callstrlit": node.children[1].atom
+      elif node.tag == "dot": node.children[0].atom
+      else: nifToNim(node.children[1])
+    let amount = numericAmount(amountText).float32
+    result.value = case unit
+      of 0: px(amount)
+      of 1: pt(amount)
+      of 2, 3: viewportFraction(amount)
+      else: containerFraction(amount)
+    result.ok = true
+    return
+  case isCallShaped(node)
+  of "fraction":
+    if node.children.len == 3:
+      let n = numericAmount(nifToNim(node.children[1]))
+      let d = numericAmount(nifToNim(node.children[2]))
+      if d != 0:
+        return (true, viewportFraction((n / d).float32))
+  of "autoLength":
+    return (true, autoLength())
+  of "Length":
+    if node.children.len == 1:
+      return (true, autoLength())
+    if node.children.len == 2:
+      return (true, px(numericAmount(nifToNim(node.children[1])).float32))
+  else:
+    discard
+  if headIdent(node) == "Length":
+    var unitName = "Pixels"
+    var amount = 0.0'f32
+    for c in node.children[1 ..< node.children.len]:
+      if c.tag in ["vv", "kv"] and c.children.len == 2:
+        if c.children[0].atom == "unit":
+          unitName = c.children[1].atom
+        elif c.children[0].atom == "amount":
+          amount = numericAmount(nifToNim(c.children[1])).float32
+    result.value = case unitName
+      of "FontPoints": pt(amount)
+      of "ViewportFraction": viewportFraction(amount)
+      of "ContainerFraction": containerFraction(amount)
+      of "Automatic": autoLength()
+      else: px(amount)
+    result.ok = true
+    return
+  if node.tag in ["intlit", "uintlit", "floatlit", "float64lit", "float32lit"]:
+    return (true, px(numericAmount(nifToNim(node)).float32))
+
+proc insetsFromNode*(node: NifNode): tuple[ok: bool, value: Insets] =
+  ## evaluate Insets(...) object form, tuple converters, or a single
+  ## length (all sides) for the optimistic canvas renderer
+  if headIdent(node) == "Insets":
+    var top, right, bottom, left: Length
+    for c in node.children[1 ..< node.children.len]:
+      if c.tag in ["vv", "kv"] and c.children.len == 2:
+        let parsed = lengthFromNode(c.children[1])
+        if not parsed.ok:
+          continue
+        case c.children[0].atom
+        of "top": top = parsed.value
+        of "right": right = parsed.value
+        of "bottom": bottom = parsed.value
+        of "left": left = parsed.value
+        else: discard
+    return (true, Insets(left: left, top: top, right: right, bottom: bottom))
+  if node.tag == "tup" and node.children.len == 2:
+    let v = lengthFromNode(node.children[0])
+    let h = lengthFromNode(node.children[1])
+    if v.ok and h.ok:
+      return (true, Insets(left: h.value, top: v.value, right: h.value,
+                           bottom: v.value))
+  if node.tag == "tup" and node.children.len == 4:
+    let t = lengthFromNode(node.children[0])
+    let r = lengthFromNode(node.children[1])
+    let b = lengthFromNode(node.children[2])
+    let l = lengthFromNode(node.children[3])
+    if t.ok and r.ok and b.ok and l.ok:
+      return (true, Insets(left: l.value, top: t.value, right: r.value,
+                           bottom: b.value))
+  let single = lengthFromNode(node)
+  if single.ok:
+    return (true, Insets(left: single.value, top: single.value,
+                         right: single.value, bottom: single.value))
+
 proc glyphIdentFor*(kebab: string): string =
   ## lucide kebab name -> source ident ("circle-help" -> "iconCircleHelp")
   result = "icon"

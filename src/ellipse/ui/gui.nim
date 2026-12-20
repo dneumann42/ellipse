@@ -107,6 +107,12 @@ func placeholder*(gui: Gui; entry: RegionEntry): LayoutNode[WidgetId] =
 
 proc invalidate*(gui: var Gui; id: WidgetId) = gui.runtime.invalidate(id)
 
+proc forgetBoxes*(gui: var Gui; id: WidgetId) =
+  ## drop placed-box ownership for the region subtree rooted at id
+  ## (placements re-register next layout); see runtime
+  ## forgetBoxesSubtree for when hosts need this
+  gui.runtime.forgetBoxesById(id)
+
 proc requestFrame*(gui: var Gui) = gui.runtime.requestFrame()
 
 proc invalidateAll*(gui: var Gui) = gui.runtime.invalidateAll()

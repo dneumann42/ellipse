@@ -2,7 +2,7 @@
 ## project-widget params, explicit widget ids. No mutation beyond
 ## selection-normalising helpers in selection.nim.
 
-import std/[strutils, tables]
+import std/[hashes, strutils, tables]
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
 import ./types
@@ -51,6 +51,39 @@ proc projectWidgetParams*(m: EditorModel; name: string): seq[UiParam] =
     if t.isWidget and t.widgetName == name:
       let w = widgetView(d, i, m.knownWidgets)
       return w.params
+
+proc previewWidgetView*(m: EditorModel): tuple[ok: bool, w: UiWidget] =
+  ## the widget the canvas renders (previewWidget, else RootView):
+  ## the server harness point at it, so the optimistic canvas must
+  ## render the same widget even when another top is selected
+  let name = if m.previewWidget.value.len > 0: m.previewWidget.value
+    else: "RootView"
+  let fileIdx = m.defFileOf.getOrDefault(name, -1)
+  if fileIdx < 0 or fileIdx >= m.files.len:
+    return
+  let d = if fileIdx == m.activeFile: m.doc else: m.files[fileIdx].doc
+  for i, t in d.tops:
+    if t.isWidget and t.widgetName == name:
+      return (true, widgetView(d, i, m.knownWidgets))
+
+proc defsHash*(m: EditorModel): uint64 =
+  ## fingerprint of every widget definition head (name, params,
+  ## features). The optimistic canvas is only honest while this
+  ## matches the fingerprint of the last successfully built
+  ## generation: creating/renaming a widget or changing a signature
+  ## forces a full reload, while body edits do not — the preview
+  ## widget's body is rendered faithfully from the doc, and other
+  ## defs' bodies are never expanded optimistically.
+  var h: uint64 = 1469598103934665603'u64
+  for i, f in m.files:
+    let d = if i == m.activeFile: m.doc else: f.doc
+    for t in d.tops:
+      if t.isWidget:
+        let head = if t.nif.children.len > 1: t.nif.children[1]
+          else: emptyNode()
+        h = (h xor cast[uint64](hash(t.widgetName))) * 1099511628211'u64
+        h = (h xor cast[uint64](hash(nifToNim(head)))) * 1099511628211'u64
+  if h == 0: 1'u64 else: h
 
 proc explicitIdOf*(el: UiElem): string =
   ## the widgetId("...") text on a call, or "" when it has none

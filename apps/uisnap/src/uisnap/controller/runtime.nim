@@ -3,7 +3,7 @@
 ## the plugin update hook; selection messages from the canvas are
 ## applied to the model here.
 
-import std/[monotimes, options, os, strutils, times]
+import std/[monotimes, options, os, strutils, tables, times]
 import sdl3
 import ellipse/fileDialogs
 import ellipse/ui/widgets
@@ -28,6 +28,9 @@ proc overlayHelperFound*(): bool =
   helper.len > 0 and fileExists(helper)
 
 type
+  OptStage* = enum
+    osIdle, osPending, osBuilding, osRestarting, osReceiving, osDone, osFailed
+
   HotloadRuntime* = object
     window*: Window ## parent window for native folder pickers
     supervisor*: HotloadSupervisor
@@ -42,6 +45,23 @@ type
     previewBuild*: string
     defaultPreview*: string ## prebuilt app shown instantly while a project builds
     skipBuild*: bool ## serve defaultPreview as-is (widget-test binary cache)
+    ## optimistic canvas: render the patched doc locally while the
+    ## real preview app rebuilds; stages drive the corner pie-chart
+    ## indicator in views/canvasPane
+    optimistic*: bool
+    optStage*: OptStage
+    stageRev*: Watched[int]
+    optGen*: int ## supervisor generation the pending build must pass
+    pendingBuild*: bool
+    optStartTicks*, buildStartTicks*, buildEndTicks*: int64
+    doneTicks*, failTicks*, lastBuildMs*: int64
+    lastQuantized*, lastSpin*: int
+    defsHashReal*: uint64 ## defs fingerprint of the last real generation
+    poolStrings*: Table[string, ref string]
+    poolBools*: Table[string, ref bool]
+    poolFloats*: Table[string, ref float]
+    poolFloat32s*: Table[string, ref float32]
+    poolInts*: Table[string, ref int]
 
 proc collectMap(m: EditorModel; el: UiElem; path: seq[int];
                 dest: var seq[EditorMapEntry]) =
@@ -76,8 +96,29 @@ proc stopRuntime*(rt: var HotloadRuntime) =
   rt.mapDirty = false
   rt.lastEditorSeq = 0
   rt.lastFrameSeq = 0
+  rt.optimistic = false
+  rt.pendingBuild = false
+  rt.optStage = osIdle
+  rt.optStartTicks = 0
+  rt.buildStartTicks = 0
+  rt.buildEndTicks = 0
+  rt.lastBuildMs = 0
+  rt.lastQuantized = -1
+  rt.lastSpin = -1
+  rt.defsHashReal = 0
+  rt.poolStrings = initTable[string, ref string]()
+  rt.poolBools = initTable[string, ref bool]()
+  rt.poolFloats = initTable[string, ref float]()
+  rt.poolFloat32s = initTable[string, ref float32]()
+  rt.poolInts = initTable[string, ref int]()
 
 proc startRuntime*(rt: var HotloadRuntime; root, entryRel: string) =
+  rt.poolStrings = initTable[string, ref string]()
+  rt.poolBools = initTable[string, ref bool]()
+  rt.poolFloats = initTable[string, ref float]()
+  rt.poolFloat32s = initTable[string, ref float32]()
+  rt.poolInts = initTable[string, ref int]()
+  rt.defsHashReal = 0
   let sup = newHotloadSupervisor(root, entryRel,
     root / "bin" / ".hotload.sock", "1280x720@1")
   sup.keepServerOnFailure = true
@@ -102,13 +143,16 @@ proc previewRelPath*(m: EditorModel; path: string): string =
   else:
     result = path
 
-proc syncPreview*(rt: HotloadRuntime; m: var EditorModel) =
+proc noteOptimisticCommit(rt: var HotloadRuntime; m: EditorModel)
+
+proc syncPreview*(rt: var HotloadRuntime; m: var EditorModel) =
   ## mirror the model files into the preview copy and point its
   ## entry at the canvas widget (see model/previewHarness); the
   ## hotload watcher rebuilds when a written file changes
   if rt.previewRoot.len == 0 or not m.previewDirty:
     return
   m.previewDirty = false
+  noteOptimisticCommit(rt, m)
   try:
     for file in m.files:
       let path = rt.previewRoot / previewRelPath(m, file.path)
@@ -147,9 +191,120 @@ proc syncPreview*(rt: HotloadRuntime; m: var EditorModel) =
     m.status = "preview update failed: " & err.msg
     bump(m)
 
-proc syncScratchPreview*(rt: HotloadRuntime; m: var EditorModel) =
+proc syncScratchPreview*(rt: var HotloadRuntime; m: var EditorModel) =
   ## old name kept for callers outside the runtime poll loop
   syncPreview(rt, m)
+
+proc setOptStage(rt: var HotloadRuntime; stage: OptStage) =
+  if rt.optStage == stage:
+    return
+  rt.optStage = stage
+  rt.stageRev := rt.stageRev.value + 1
+
+proc noteOptimisticCommit(rt: var HotloadRuntime; m: EditorModel) =
+  ## a dirty batch is about to mirror into the preview copy: start
+  ## (or restart) the optimistic bridge to the next real generation.
+  ## Suppressed when widget definitions changed since that generation
+  ## was built — custom widgets always wait for the full reload.
+  rt.pendingBuild = true
+  rt.optGen = if rt.supervisor != nil: rt.supervisor.serverGeneration else: 0
+  rt.optStartTicks = getMonoTime().ticks
+  rt.buildStartTicks = 0
+  rt.buildEndTicks = 0
+  rt.lastQuantized = -1
+  rt.lastSpin = -1
+  if rt.defsHashReal == 0:
+    rt.defsHashReal = defsHash(m)
+  rt.optimistic = rt.supervisor != nil and rt.previewRoot.len > 0 and
+    defsHash(m) == rt.defsHashReal
+  setOptStage(rt, osPending)
+
+proc optProgress*(rt: HotloadRuntime; nowTicks: int64): float32 =
+  ## completion fraction for the corner pie indicator; the building
+  ## span is estimated from the last successful build duration
+  case rt.optStage
+  of osIdle:
+    0'f32
+  of osFailed, osDone:
+    1'f32
+  of osPending:
+    let el = (nowTicks - rt.optStartTicks).float64 / 250_000_000.0
+    0.05'f32 + 0.20'f32 * clamp(el.float32, 0'f32, 1'f32)
+  of osBuilding:
+    if rt.lastBuildMs > 0 and rt.buildStartTicks > 0:
+      let el = (nowTicks - rt.buildStartTicks).float64 / 1_000_000.0
+      0.25'f32 + 0.54'f32 *
+        clamp((el / rt.lastBuildMs.float64).float32, 0'f32, 1'f32)
+    else:
+      0.52'f32
+  of osRestarting:
+    0.82'f32
+  of osReceiving:
+    0.93'f32
+
+proc pollOptimistic(rt: var HotloadRuntime; m: var EditorModel;
+                    nowTicks: int64) =
+  let sup = rt.supervisor
+  if sup == nil:
+    return
+  if rt.defsHashReal == 0:
+    rt.defsHashReal = defsHash(m)
+  if sup.building:
+    if rt.buildStartTicks == 0 and rt.pendingBuild:
+      rt.buildStartTicks = nowTicks
+  elif rt.buildStartTicks > 0:
+    rt.lastBuildMs = max(1'i64, (nowTicks - rt.buildStartTicks) div 1_000_000)
+    rt.buildStartTicks = 0
+    rt.buildEndTicks = nowTicks
+  if not rt.pendingBuild:
+    if rt.optStage == osDone and nowTicks - rt.doneTicks > 300_000_000:
+      setOptStage(rt, osIdle)
+    elif rt.optStage == osFailed and nowTicks - rt.failTicks > 3_500_000_000:
+      setOptStage(rt, osIdle)
+    return
+  let genAdvanced = sup.serverGeneration > rt.optGen
+  if sup.state == hsFailed and not sup.building:
+    rt.pendingBuild = false
+    rt.optimistic = false
+    rt.failTicks = nowTicks
+    setOptStage(rt, osFailed)
+    m.status = "build failed - canvas shows last built version"
+    bump(m)
+  elif genAdvanced and not sup.building and not sup.dirty and
+      rt.session != nil and rt.session.connected and rt.session.hasFrame:
+    ## a newer edit may already be queued behind this build; only
+    ## the latest generation satisfies the pending commit
+    rt.pendingBuild = false
+    rt.optimistic = false
+    rt.defsHashReal = defsHash(m)
+    rt.doneTicks = nowTicks
+    setOptStage(rt, osDone)
+  elif sup.building:
+    setOptStage(rt, osBuilding)
+  elif genAdvanced:
+    setOptStage(rt, osReceiving)
+  elif rt.buildEndTicks > 0:
+    setOptStage(rt, osRestarting)
+  elif sup.dirty:
+    setOptStage(rt, osPending)
+  ## rerun the canvas pane when the quantized pie fraction moves
+  ## (or the indeterminate sweep advances)
+  let q = int(optProgress(rt, nowTicks) * 50'f32)
+  let spinQ = if rt.optStage == osBuilding and rt.lastBuildMs == 0:
+    int((nowTicks div 100_000_000) mod 10) else: -1
+  if q != rt.lastQuantized or spinQ != rt.lastSpin:
+    rt.lastQuantized = q
+    rt.lastSpin = spinQ
+    rt.stageRev := rt.stageRev.value + 1
+
+proc canvasMapEntries*(m: EditorModel): seq[EditorMapEntry] =
+  ## selection map for the preview widget (the optimistic tree has
+  ## the same explicit ids, so local hit-testing reuses it)
+  let (ok, w) = previewWidgetView(m)
+  if not ok:
+    return
+  for i, el in w.body:
+    collectMap(m, el, @[i], result)
 
 proc sendMapAndSelection*(rt: HotloadRuntime; m: EditorModel) =
   if rt.session == nil or not rt.session.connected:
@@ -245,6 +400,7 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
     let session = rt.session
     supervisor.onBeforeRestart = proc() =
       if session.connected: session.sendEditorCmd(EditorCmdMsg(kind: ecReloadStop))
+  pollOptimistic(rt, m, now)
   let waitingForFrame = rt.session != nil and not rt.session.closed and
     not rt.session.hasFrame and supervisor.serverRunning()
   if supervisor.needsPoll() or waitingForConnection or waitingForFrame:

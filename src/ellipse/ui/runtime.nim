@@ -395,6 +395,21 @@ proc forgetBoxes(rt: var Runtime; slot: int) =
       rt.queueGrid(entry.id)
   rt.regions[slot].boxes.setLen(0)
 
+proc forgetBoxesSubtree*(rt: var Runtime; slot: int) =
+  ## forget every placed box in the slot's subtree: placements
+  ## re-register on the next layout pass. Hosts whose content tree
+  ## reshapes in place (uisnap optimistic canvas) call this before
+  ## rebuilding so boxes migrating between container slots do not
+  ## trip the duplicate-owner check against stale records.
+  if slot < 0 or slot >= rt.regions.len or not rt.regions[slot].live:
+    return
+  rt.forgetBoxes(slot)
+  for child in rt.regions[slot].children:
+    rt.forgetBoxesSubtree(child)
+
+proc forgetBoxesById*(rt: var Runtime; id: WidgetId) =
+  rt.forgetBoxesSubtree(rt.slotOf(id))
+
 proc release(rt: var Runtime; slot: int) =
   if not rt.regions[slot].live: return
   for child in rt.regions[slot].children:

@@ -4,7 +4,7 @@ import ellipse/ui/widgets
 import ellipse/platform/video
 import ellipse/platform/fdwatch
 import ellipse/uisnap/uisnap
-import uisnap/model/[types, editor, selection, inspector]
+import uisnap/model/[types, editor, editing, selection, inspector, lookup]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession, inspectorEdits]
 import ellipse/streaming/client
@@ -1677,3 +1677,193 @@ widget RootView() -> WidgetNode {.Region.}:
     h.settle()
     check h.m.previewWidget.value == "Actions"
     check h.m.previewDirty
+  test "optimistic canvas paints inserted Button before the build":
+    var h = startHarness()
+    let root = createTempDir("uisnap-opt-render-", "", "/tmp/opencode")
+    h.rt.previewRoot = root
+    h.rt.supervisor = newHotloadSupervisor(root, "src/main.nim",
+      root / "bin" / ".hotload.sock")
+    h.rt.defsHashReal = defsHash(h.m)
+    defer:
+      try:
+        stopRuntime(h.rt)
+      except CatchableError:
+        discard
+      try:
+        removeDir(root)
+      except OSError:
+        discard
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Label("hi")], gap = 8'px)
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    selectPath(h.m, h.st, @[0])
+    h.idleFrame()
+    h.settle()
+    ## prime the built-generation fingerprint after the open settle
+    h.rt.defsHashReal = defsHash(h.m)
+    h.rt.optimistic = false
+    selectPath(h.m, h.st, @[0])
+    insertChild(h.m, h.st, "Button")
+    let insertedPath = h.m.selectedPath.value
+    let buttonId = widgetId("uisnap/" & $(0) & "-button")
+    ## poll+build in the same frame the real app would: the edit
+    ## mirrors to the preview copy, optimistic activates, and the
+    ## local tree paints without any server frame (session is nil)
+    h.frame(WidgetInput(pointer: h.pointer), pollDrag = true)
+    check h.rt.optimistic
+    check h.rt.optStage == osPending
+    check h.rt.session == nil
+    h.idleFrame()
+    h.settle()
+    let bounds = h.ui.gui.widgetBounds(buttonId)
+    check bounds.isSome
+    if bounds.isSome:
+      check bounds.get.x >= 0 and bounds.get.y >= 0 and
+        bounds.get.w > 20 and bounds.get.h > 10
+    ## click-to-select resolves locally against the optimistic tree
+    selectPath(h.m, h.st, @[0])
+    check h.m.selectedPath.value == @[0]
+    h.click("uisnap/" & $(0) & "-button")
+    h.settle()
+    check h.m.selectedPath.value == insertedPath
+  test "optimistic paints over live session during rebuild":
+    var h = startHarness()
+    let parent = createTempDir("uisnap-opt-live-", "")
+    defer:
+      stopRuntime(h.rt)
+      h.artist.close()
+      sdl3.quit()
+      removeDir(parent)
+    openScratchProject(h.m, h.st, h.rt)
+    require h.rt.supervisor != nil
+    h.idleFrame()
+    h.settle()
+    doAssert h.waitForPreview(), "scratch preview " & $h.rt.supervisor.state
+    let frameBefore = h.rt.session.frameSeq()
+    nowNs = getMonoTime().ticks
+    h.ui.gui.runtime.clock.source = proc(): int64 = nowNs
+    h.st.gallerySearch := "button"
+    h.idleFrame()
+    h.settle()
+    let fromP = h.center("uisnap/finder-tree/pal/Button")
+    let toP = h.center(canvasKey)
+    h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
+    h.frame(WidgetInput(pointer: toP, held: true))
+    h.frame(WidgetInput(pointer: toP))
+    check "Button" in renderDoc(h.m.doc)
+    ## drive poll+build frames like the real update hook and probe
+    ## the canvas while the rebuild is still pending: the inserted
+    ## Button must be laid out AND painted locally (regression: kids
+    ## built in the pane region registered bounds but their paints
+    ## were dropped, flashing a blank canvas until the real frame)
+    let (okw, w) = selectedWidget(h.m)
+    require okw
+    let (eok, el) = elemAtSafe(w, h.m.selectedPath.value)
+    require eok
+    let bidStr = explicitIdOf(el)
+    require bidStr.len > 0
+    var probed = false
+    for i in 0 ..< 40:
+      h.frame(WidgetInput(pointer: h.pointer), pollDrag = true)
+      if not h.rt.optimistic:
+        continue
+      let bb = h.ui.gui.widgetBounds(widgetId(bidStr))
+      if bb.isNone:
+        continue
+      h.ui.gui.damageAll()
+      h.frame(WidgetInput(pointer: h.pointer), pollDrag = true)
+      check h.rt.optimistic
+      let pixels = h.artist.readPixels(h.canvas)
+      let fld = h.ui.theme.field
+      var fieldPx = 0
+      for yy in int(bb.get.y) ..< int(bb.get.y + bb.get.h):
+        for xx in int(bb.get.x) ..< int(bb.get.x + bb.get.w):
+          let q = pixels[yy * 1280 + xx]
+          if int(q.r) == int(fld.r * 255) and int(q.g) == int(fld.g * 255) and
+              int(q.b) == int(fld.b * 255):
+            inc fieldPx
+      check fieldPx > 5000
+      probed = true
+      break
+    check probed
+    discard frameBefore
+  test "optimistic survives moving nodes between containers":
+    var h = startHarness()
+    let root = createTempDir("uisnap-opt-moves-", "", "/tmp/opencode")
+    h.rt.previewRoot = root
+    h.rt.supervisor = newHotloadSupervisor(root, "src/main.nim",
+      root / "bin" / ".hotload.sock")
+    defer:
+      try:
+        stopRuntime(h.rt)
+      except CatchableError:
+        discard
+      try:
+        removeDir(root)
+      except OSError:
+        discard
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Row([Label("a"), Label("b")]), Label("tail")], gap = 8'px)
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    selectPath(h.m, h.st, @[0])
+    h.rt.defsHashReal = defsHash(h.m)
+    proc step(h: var Harness) =
+      h.frame(WidgetInput(pointer: h.pointer), pollDrag = true)
+      h.frame(WidgetInput(pointer: h.pointer), pollDrag = true)
+      h.ui.gui.damageAll()
+      h.frame(WidgetInput(pointer: h.pointer), pollDrag = true)
+      check h.rt.optimistic
+    h.idleFrame()
+    h.settle()
+    insertChild(h.m, h.st, "Button")
+    step(h)
+    selectPath(h.m, h.st, @[0, 0])
+    insertChild(h.m, h.st, "Button")
+    step(h)
+    selectPath(h.m, h.st, @[0])
+    insertChild(h.m, h.st, "Label")
+    step(h)
+    selectPath(h.m, h.st, @[0, 0])
+    moveChildTo(h.m, h.st, @[0], 0, 2)
+    step(h)
+    selectPath(h.m, h.st, @[1])
+    moveSelected(h.m, h.st, -1)
+    step(h)
+    moveSelected(h.m, h.st, 1)
+    step(h)
+    ## regression: move the Row's first Label out to the front of
+    ## the Column. Its occurrence-based region id stays the same
+    ## while its placeholder owner changes Row -> Column; the
+    ## ancestor places first, so the stale owner record used to
+    ## crash layout with a duplicate widget ID (runtime.nim
+    ## placeBoxes owner check).
+    var rowPath, labelPath: seq[int]
+    for fc in h.m.flatCalls:
+      if fc.name == "Row" and rowPath.len == 0:
+        rowPath = fc.path
+      if fc.name == "Label" and rowPath.len > 0 and labelPath.len == 0 and
+          fc.path.len == rowPath.len + 1 and
+          fc.path[0 ..< rowPath.len] == rowPath:
+        labelPath = fc.path
+    require rowPath.len > 0 and labelPath.len > 0
+    let colPath = rowPath[0 ..< rowPath.len - 1]
+    moveOntoTreeRow(h.m, h.st, labelPath, colPath)
+    step(h)
+    var colKids = 0
+    for fc in h.m.flatCalls:
+      if fc.path.len == colPath.len + 1 and
+          fc.path[0 ..< colPath.len] == colPath:
+        inc colKids
+    require colKids > 1
+    moveChildTo(h.m, h.st, colPath, colKids - 1, 0)
+    step(h)
+    let doc = renderDoc(h.m.doc)
+    check doc.count("\"a\"") + doc.count("\"b\"") + doc.count("\"tail\"") >= 3

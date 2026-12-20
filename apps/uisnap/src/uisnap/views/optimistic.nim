@@ -1,0 +1,419 @@
+## optimistic canvas renderer: interpret the patched doc (NIF ->
+## UiElem tree) with the same widget library the real preview app
+## uses, so an edit paints immediately while nim rebuilds the
+## preview. Render-only: event handlers are stripped, project
+## widget definitions are never expanded (a def change suppresses
+## optimistic mode in controller/runtime instead). Core catalog
+## widgets dispatch to their real procs (exact layout/paint);
+## everything else renders as a labelled placeholder box.
+
+import std/[strutils, tables]
+import ellipse/ui/widgets
+import ellipse/uisnap/uisnap
+import ../model/[types, lookup, catalog, properties, selection]
+import ../controller/runtime
+
+proc displayId(el: UiElem; path: seq[int]): WidgetId =
+  let explicit = explicitIdOf(el)
+  if explicit.len > 0:
+    return widgetId(explicit)
+  var parts: seq[string]
+  for i in path:
+    parts.add $i
+  widgetId("uisnap-opt/" & parts.join("/") & "/" & el.callName.toLowerAscii())
+
+proc poolKeyOf(node: NifNode; fallback: string): string =
+  let head = isCallShaped(node)
+  if head.len > 0 and head.startsWith("uisnapVar") and
+      node.children.len >= 2 and node.children[1].tag == "intlit":
+    return head & "(" & node.children[1].atom & ")"
+  fallback
+
+proc stringPool(rt: var HotloadRuntime; key, initial: string): var string =
+  if not rt.poolStrings.hasKey(key):
+    var r: ref string
+    new(r)
+    r[] = initial
+    rt.poolStrings[key] = r
+  let r = rt.poolStrings[key]
+  r[]
+
+proc boolPool(rt: var HotloadRuntime; key: string; initial: bool): var bool =
+  if not rt.poolBools.hasKey(key):
+    var r: ref bool
+    new(r)
+    r[] = initial
+    rt.poolBools[key] = r
+  let r = rt.poolBools[key]
+  r[]
+
+proc floatPool(rt: var HotloadRuntime; key: string; initial: float): var float =
+  if not rt.poolFloats.hasKey(key):
+    var r: ref float
+    new(r)
+    r[] = initial
+    rt.poolFloats[key] = r
+  let r = rt.poolFloats[key]
+  r[]
+
+proc unwrapNumeric(node: NifNode): tuple[ok: bool, text: string] =
+  ## plain decimal text when the node is a number-shaped expression
+  case node.tag
+  of "intlit", "uintlit", "floatlit", "float64lit", "float32lit":
+    (true, nifToNim(node))
+  of "dot":
+    if node.children.len == 2: (true, node.children[0].atom) else: (false, "")
+  of "callstrlit":
+    if node.children.len == 2: (true, node.children[1].atom) else: (false, "")
+  of "prefix":
+    if node.children.len == 2 and node.children[0].tag == "ident" and
+        node.children[0].atom in ["-", "+"]:
+      let inner = unwrapNumeric(node.children[1])
+      if inner.ok:
+        (true, (if node.children[0].atom == "-": "-" else: "") & inner.text)
+      else:
+        (false, "")
+    else:
+      (false, "")
+  else:
+    if node.tag == "call" and isCallShaped(node).len > 0 and
+        node.children.len == 2:
+      unwrapNumeric(node.children[1])
+    else:
+      (false, "")
+
+proc floatOr(node: NifNode; fallback: float32): float32 =
+  let unwrapped = unwrapNumeric(node)
+  if not unwrapped.ok:
+    return fallback
+  var t = unwrapped.text.strip()
+  for suf in ["'f32", "'f64", "'f"]:
+    if t.endsWith(suf):
+      t = t[0 ..< t.len - suf.len]
+  try:
+    parseFloat(t).float32
+  except ValueError:
+    fallback
+
+proc lengthOr(node: NifNode; fallback: Length): Length =
+  let parsed = lengthFromNode(node)
+  if not parsed.ok or parsed.value.isAutomatic:
+    return fallback
+  if not parsed.value.isSet:
+    ## px(0) from a non-numeric amount (px(controlHeight)) is a
+    ## failed parse, not a real zero — only a literal zero counts
+    let unwrapped = unwrapNumeric(node)
+    if not unwrapped.ok:
+      return fallback
+    try:
+      if parseFloat(unwrapped.text.strip()) != 0.0:
+        return fallback
+    except ValueError:
+      return fallback
+  parsed.value
+
+proc insetsOr(node: NifNode; fallback: Insets): Insets =
+  let parsed = insetsFromNode(node)
+  if parsed.ok: parsed.value else: fallback
+
+proc stringOr(node: NifNode; fallback = ""): string =
+  if node.tag in ["strlit", "rstrlit", "tristrlit"]:
+    node.atom
+  else:
+    fallback
+
+proc boolOr(node: NifNode; fallback = false): bool =
+  if node.tag == "ident":
+    if node.atom == "true": return true
+    if node.atom == "false": return false
+  if node.tag in ["intlit", "uintlit"]:
+    try:
+      return parseInt(node.atom) != 0
+    except ValueError:
+      discard
+  fallback
+
+proc boolVar(rt: var HotloadRuntime; node: NifNode; fallbackKey: string): var bool =
+  let pool = poolBoolCall(node)
+  let key = poolKeyOf(node, fallbackKey)
+  let initial = if pool.ok: pool.initial else: boolOr(node)
+  boolPool(rt, key, initial)
+
+proc stringVar(rt: var HotloadRuntime; node: NifNode;
+               fallbackKey: string): var string =
+  stringPool(rt, poolKeyOf(node, fallbackKey), stringOr(node))
+
+proc floatVar(rt: var HotloadRuntime; node: NifNode;
+              fallbackKey: string): var float =
+  floatPool(rt, poolKeyOf(node, fallbackKey), floatOr(node, 0).float64)
+
+const justifyValues = [JustifyStart, JustifyCenter, JustifyEnd,
+  SpaceBetween, SpaceAround, SpaceEvenly]
+const alignValues = [AlignStretch, AlignStart, AlignCenter, AlignEnd]
+const overflowValues = [OvVisible, OvHidden, OvClip, OvScroll,
+  OvAuto, OvInherit]
+
+proc justifyOr(node: NifNode; fallback: Justify): Justify =
+  if node.tag == "ident":
+    let i = justifyNames.find(node.atom)
+    if i >= 0:
+      return justifyValues[i]
+  fallback
+
+proc alignOr(node: NifNode; fallback: Align): Align =
+  if node.tag == "ident":
+    let i = alignNames.find(node.atom)
+    if i >= 0:
+      return alignValues[i]
+  fallback
+
+proc overflowOr(node: NifNode; fallback: OverflowMode): OverflowMode =
+  if node.tag == "ident":
+    let i = overflowNames.find(node.atom)
+    if i >= 0:
+      return overflowValues[i]
+  fallback
+
+proc glyphOr(node: NifNode; fallback: IconGlyph): IconGlyph =
+  if node.tag == "ident":
+    for entry in allIcons:
+      if glyphIdentFor(entry.name) == node.atom:
+        return entry.glyph
+  fallback
+
+proc argOf(props: seq[Property]; name: string): NifNode =
+  for p in props:
+    if p.spec.name == name:
+      return p.value
+  emptyNode()
+
+proc placeholderNode(m: EditorModel; el: UiElem; wid: WidgetId;
+                     props: seq[Property]): WidgetNode =
+  var text = el.callName
+  for cand in ["label", "text", "title", "caption"]:
+    let v = argOf(props, cand)
+    if v.tag in ["strlit", "rstrlit", "tristrlit"] and v.atom.len > 0:
+      text = v.atom
+      break
+  let wlen = lengthOr(argOf(props, "width"),
+    px(max(56'f32, textWidth(text, 14) + 24)))
+  let hlen = lengthOr(argOf(props, "height"), px(28))
+  currentUi().gui.build:
+    box(wid, id = wid, width = wlen, height = hlen):
+      fill(theme.field)
+      outline(theme.muted)
+      textPaint(text, 14, theme.muted)
+
+proc renderElems(m: EditorModel; rt: var HotloadRuntime;
+                 elems: seq[UiElem]; path: seq[int]): seq[WidgetNode]
+
+proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
+                path: seq[int]): seq[WidgetNode]
+
+proc linearNode(kids: seq[WidgetNode]; isRow: bool; wid: WidgetId;
+                gap: Length; padding: Insets; justify: Justify;
+                align: Align; width, height: Length;
+                overflow: OverflowMode): WidgetNode
+
+proc renderChildren(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
+                      path: seq[int]): seq[WidgetNode] =
+  for i, ch in el.children:
+    result.add renderElem(m, rt, ch, path & i)
+
+proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
+                path: seq[int]): seq[WidgetNode] =
+  if el.kind != ueCall:
+    return
+  let name = el.callName
+  let wid = displayId(el, path)
+  let props = callProperties(m, el)
+  let key = wid.widgetIdLabel
+  template children(): seq[WidgetNode] =
+    renderChildren(m, rt, el, path)
+  let lname = name.toLowerAscii()
+  ## project widgets: containers splice their children through
+  ## (chrome approximated away); leaves become placeholders. Def
+  ## bodies are never expanded — those edits wait for a full reload.
+  if name in m.defFileOf:
+    if isContainerName(m, name):
+      return children()
+    return @[placeholderNode(m, el, wid, props)]
+  case lname
+  of "row":
+    return @[linearNode(children(), true, wid,
+      lengthOr(argOf(props, "gap"), px(0)),
+      insetsOr(argOf(props, "padding"), Insets()),
+      justifyOr(argOf(props, "justify"), JustifyStart),
+      alignOr(argOf(props, "align"), AlignStretch),
+      lengthOr(argOf(props, "width"), autoLength()),
+      lengthOr(argOf(props, "height"), autoLength()),
+      overflowOr(argOf(props, "overflow"), OvVisible))]
+  of "column", "stack", "island":
+    return @[linearNode(children(), false, wid,
+      lengthOr(argOf(props, "gap"), px(0)),
+      insetsOr(argOf(props, "padding"), Insets()),
+      justifyOr(argOf(props, "justify"), JustifyStart),
+      alignOr(argOf(props, "align"), AlignStretch),
+      lengthOr(argOf(props, "width"), autoLength()),
+      lengthOr(argOf(props, "height"), autoLength()),
+      overflowOr(argOf(props, "overflow"), OvVisible))]
+  of "button":
+    return @[Button(id = wid,
+      label = stringOr(argOf(props, "label"), "Button"),
+      selected = boolOr(argOf(props, "selected")),
+      width = lengthOr(argOf(props, "width"), autoLength()),
+      height = lengthOr(argOf(props, "height"), px(controlHeight)),
+      enabled = boolOr(argOf(props, "enabled"), true),
+      flat = boolOr(argOf(props, "flat")))]
+  of "label":
+    return @[Label(
+      label = stringOr(argOf(props, "label"), "Label"),
+      size = floatOr(argOf(props, "size"), 16),
+      height = floatOr(argOf(props, "height"), 28),
+      muted = boolOr(argOf(props, "muted")))]
+  of "icon":
+    return @[Icon(
+      glyph = glyphOr(argOf(props, "glyph"), iconCircle),
+      size = floatOr(argOf(props, "size"), 16),
+      muted = boolOr(argOf(props, "muted")))]
+  of "iconbutton":
+    return @[IconButton(id = wid,
+      glyph = glyphOr(argOf(props, "glyph"), iconCircle),
+      selected = boolOr(argOf(props, "selected")),
+      enabled = boolOr(argOf(props, "enabled"), true),
+      width = lengthOr(argOf(props, "width"), px(controlHeight)),
+      height = lengthOr(argOf(props, "height"), px(controlHeight)),
+      padding = floatOr(argOf(props, "padding"), 7),
+      flat = boolOr(argOf(props, "flat")))]
+  of "textfield":
+    return @[TextField(id = wid,
+      value = stringVar(rt, argOf(props, "value"), key),
+      placeholder = stringOr(argOf(props, "placeholder")),
+      width = floatOr(argOf(props, "width"), 300))]
+  of "checkbox":
+    return @[Checkbox(id = wid,
+      label = stringOr(argOf(props, "label"), "Checkbox"),
+      checked = boolVar(rt, argOf(props, "checked"), key))]
+  of "switch":
+    return @[Switch(id = wid,
+      label = stringOr(argOf(props, "label"), "Switch"),
+      on = boolVar(rt, argOf(props, "on"), key))]
+  of "slider":
+    return @[Slider(id = wid,
+      key = stringOr(argOf(props, "key"), key),
+      value = floatVar(rt, argOf(props, "value"), key),
+      minimum = floatOr(argOf(props, "minimum"), 0).float64,
+      maximum = floatOr(argOf(props, "maximum"), 1).float64,
+      step = floatOr(argOf(props, "step"), 0).float64,
+      width = lengthOr(argOf(props, "width"), autoLength()),
+      enabled = boolOr(argOf(props, "enabled"), true))]
+  of "badge":
+    return @[Badge(label = stringOr(argOf(props, "label"), "Badge"))]
+  of "textlink":
+    return @[TextLink(id = wid,
+      label = stringOr(argOf(props, "label"), "Link"))]
+  of "card":
+    let kids = children()
+    let body = if kids.len == 1: kids[0]
+      elif kids.len > 1: linearNode(kids, false, widgetId("uisnap-opt/card-body"),
+        px(0), Insets(), JustifyStart, AlignStretch, autoLength(),
+        autoLength(), OvVisible)
+      else: Label(label = "")
+    return @[Card(
+      title = stringOr(argOf(props, "title"), "Card"),
+      body = body)]
+  of "box", "grid", "layer", "spacer":
+    if el.children.len > 0 and lname != "spacer":
+      return @[linearNode(children(), false, wid, px(0), Insets(),
+        JustifyStart, AlignStretch, autoLength(), autoLength(), OvVisible)]
+    return @[placeholderNode(m, el, wid, props)]
+  else:
+    discard
+  ## unknown catalog containers splice children through; anything
+  ## else is a placeholder (layout approximates until the real frame)
+  let (found, entry) = findWidget(name)
+  if found and "Container" in entry.features:
+    return children()
+  if isContainerName(m, name):
+    return children()
+  @[placeholderNode(m, el, wid, props)]
+
+proc renderElems(m: EditorModel; rt: var HotloadRuntime;
+                 elems: seq[UiElem]; path: seq[int]): seq[WidgetNode] =
+  for i, el in elems:
+    result.add renderElem(m, rt, el, path & i)
+
+proc linearNode(kids: seq[WidgetNode]; isRow: bool; wid: WidgetId;
+                gap: Length; padding: Insets; justify: Justify;
+                align: Align; width, height: Length;
+                overflow: OverflowMode): WidgetNode =
+  ## prebuilt kids must enter the container segment via the build
+  ## DSL insert (BaseContainer pattern): handing the seq to the
+  ## Row/Column widget proc registers layout but drops the kids'
+  ## paint segments, leaving the canvas blank where they belong
+  if isRow:
+    currentUi().gui.build:
+      Row(id = wid, gap = gap, padding = padding, justify = justify,
+          align = align, width = width, height = height,
+          overflow = overflow):
+        for k in kids:
+          insert k
+  else:
+    currentUi().gui.build:
+      Column(id = wid, gap = gap, padding = padding, justify = justify,
+             align = align, width = width, height = height,
+             overflow = overflow):
+        for k in kids:
+          insert k
+
+widget OptimisticBody(m: var EditorModel,
+                      rt: var HotloadRuntime) -> WidgetNode {.Region.}:
+  ## body of the hosted canvas region: building the kids here (not
+  ## in CanvasPane's own run) links their paint segments under the
+  ## canvas slot, which is what replay walks — building them in the
+  ## pane region registered layout but dropped their paints
+  watches m.version, rt.stageRev
+  ## doc edits migrate kid boxes between container slots; forget
+  ## the previous placements first or placeBoxes trips its
+  ## duplicate-owner check on the stale records
+  currentUi().gui.forgetBoxes(widgetId(canvasKey))
+  let (ok, w) = previewWidgetView(m)
+  var kids: seq[WidgetNode]
+  if ok:
+    kids = renderElems(m, rt, w.body, @[])
+  currentUi().gui.build:
+    Column(grow = 1, limits = SizeLimits(min: px(0))):
+      for k in kids:
+        insert k
+
+proc optimisticNode*(m: var EditorModel; rt: var HotloadRuntime;
+                     canvasId: WidgetId): WidgetNode =
+  ## the whole canvas content, built from the preview widget's body
+  ## (the same root the server harness renders), hosted exactly
+  ## like the dumb-client region it replaces
+  SceneCanvas(currentUi(), canvasKey, backdrop = true,
+    limits = SizeLimits(min: px(0)), body = OptimisticBody(m, rt))
+
+proc optimisticSelectAt*(m: var EditorModel; st: var EditorUiState;
+                         point: Vec2): bool =
+  ## click-to-select against the local tree (same explicit ids and
+  ## paths as the server map); only valid when the edited widget is
+  ## the one on the canvas
+  let (okw, w) = selectedWidget(m)
+  let (okp, pw) = previewWidgetView(m)
+  if not okw or not okp or w.name != pw.name:
+    return false
+  var best: seq[int]
+  var bestDepth = -1
+  for entry in canvasMapEntries(m):
+    if entry.widgetId.len == 0:
+      continue
+    let bounds = currentUi().gui.widgetBounds(widgetId(entry.widgetId))
+    if bounds.isSome and bounds.get.contains(point) and
+        entry.path.len >= bestDepth:
+      best = entry.path
+      bestDepth = entry.path.len
+  if best.len == 0:
+    return false
+  selectPath(m, st, best)
+  true
