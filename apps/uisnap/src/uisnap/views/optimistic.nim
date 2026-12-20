@@ -220,6 +220,86 @@ proc renderChildren(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
   for i, ch in el.children:
     result.add renderElem(m, rt, ch, path & i)
 
+proc blockInsertsChildren(n: NifNode; childParam: string;
+                          bound: seq[string]): bool =
+  ## true when the stmt tree only inserts the children param
+  ## (directly, or via a for loop over it) into the layout block —
+  ## the generated BaseContainer shape. Anything else (lets,
+  ## conditionals, other widgets) rejects expansion.
+  case n.tag
+  of "stmts":
+    for c in n.children:
+      if not blockInsertsChildren(c, childParam, bound):
+        return false
+    true
+  of "for":
+    if n.children.len < 3 or n.children[0].tag != "ident" or
+        n.children[1].tag != "ident" or
+        n.children[1].atom != childParam:
+      return false
+    for i in 2 ..< n.children.len:
+      if not blockInsertsChildren(n.children[i], childParam,
+          bound & n.children[0].atom):
+        return false
+    true
+  of "cmd", "call":
+    if n.children.len >= 2 and isCallShaped(n) == "insert" and
+        n.children[1].tag == "ident" and
+        (n.children[1].atom == childParam or n.children[1].atom in bound):
+      true
+    else:
+      false
+  of "discard":
+    true
+  else:
+    false
+
+proc expandWrapperDef(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
+                      path: seq[int]): tuple[ok: bool, nodes: seq[WidgetNode]] =
+  ## single-layout-wrapper container defs (the generated
+  ## BaseContainer: gui.build Column(gap, padding): for child in
+  ## children: insert child) render through their own layout node
+  ## with the call-site children, so padding/gap match the real
+  ## frame exactly instead of splicing children through bare
+  let fileIdx = m.defFileOf.getOrDefault(el.callName, -1)
+  if fileIdx < 0 or fileIdx >= m.files.len:
+    return
+  let d = if fileIdx == m.activeFile: m.doc else: m.files[fileIdx].doc
+  for i, t in d.tops:
+    if not (t.isWidget and t.widgetName == el.callName):
+      continue
+    let w = widgetView(d, i, m.knownWidgets)
+    var childParam = ""
+    for p in w.params:
+      if p.typeText == "openArray[WidgetNode]":
+        childParam = p.name
+        break
+    if childParam.len == 0 or w.body.len != 1:
+      return
+    let lay = w.body[0]
+    if lay.kind != ueCall or
+        lay.callName.toLowerAscii() notin ["column", "row"]:
+      return
+    var blk: NifNode
+    var foundBlock = false
+    for c in lay.nif.children:
+      if c.tag == "stmts":
+        blk = c
+        foundBlock = true
+    if not foundBlock or not blockInsertsChildren(blk, childParam, @[]):
+      return
+    let props = callProperties(m, lay)
+    return (true, @[linearNode(renderChildren(m, rt, el, path),
+      lay.callName.toLowerAscii() == "row", displayId(el, path),
+      lengthOr(argOf(props, "gap"), px(0)),
+      insetsOr(argOf(props, "padding"), Insets()),
+      justifyOr(argOf(props, "justify"), JustifyStart),
+      alignOr(argOf(props, "align"), AlignStretch),
+      lengthOr(argOf(props, "width"), autoLength()),
+      lengthOr(argOf(props, "height"), autoLength()),
+      overflowOr(argOf(props, "overflow"), OvVisible))])
+  (false, @[])
+
 proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
                 path: seq[int]): seq[WidgetNode] =
   if el.kind != ueCall:
@@ -231,10 +311,15 @@ proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
   template children(): seq[WidgetNode] =
     renderChildren(m, rt, el, path)
   let lname = name.toLowerAscii()
-  ## project widgets: containers splice their children through
+  ## project widgets: single-layout-wrapper defs (BaseContainer)
+  ## expand through their own layout node so padding/gap match
+  ## the real frame; other containers splice children through
   ## (chrome approximated away); leaves become placeholders. Def
-  ## bodies are never expanded — those edits wait for a full reload.
+  ## body edits wait for a full reload (defsHash gate).
   if name in m.defFileOf:
+    let (expanded, nodes) = expandWrapperDef(m, rt, el, path)
+    if expanded:
+      return nodes
     if isContainerName(m, name):
       return children()
     return @[placeholderNode(m, el, wid, props)]
@@ -381,17 +466,28 @@ widget OptimisticBody(m: var EditorModel,
   var kids: seq[WidgetNode]
   if ok:
     kids = renderElems(m, rt, w.body, @[])
-  currentUi().gui.build:
-    Column(grow = 1, limits = SizeLimits(min: px(0))):
-      for k in kids:
-        insert k
+  if kids.len == 1:
+    ## single root: return it directly so it keeps its natural
+    ## size exactly like the server root placement (a wrapper
+    ## Column would stretch it full-width)
+    kids[0]
+  else:
+    currentUi().gui.build:
+      Column(grow = 1, limits = SizeLimits(min: px(0))):
+        for k in kids:
+          insert k
 
 proc optimisticNode*(m: var EditorModel; rt: var HotloadRuntime;
                      canvasId: WidgetId): WidgetNode =
   ## the whole canvas content, built from the preview widget's body
   ## (the same root the server harness renders), hosted exactly
-  ## like the dumb-client region it replaces
-  SceneCanvas(currentUi(), canvasKey, backdrop = true,
+  ## like the dumb-client region it replaces. Backdrop fill is the
+  ## server's clear color (theme.background, serverHost paintFrame),
+  ## not panel — the remote texture covers it in real mode, so it
+  ## only shows here, and it must match to avoid a visible flash.
+  currentUi().gui.paint(canvasId, fill(currentUi().theme.background, 0'f32))
+  currentUi().gui.paint(canvasId, outline(currentUi().theme.border))
+  SceneCanvas(currentUi(), canvasKey, backdrop = false,
     limits = SizeLimits(min: px(0)), body = OptimisticBody(m, rt))
 
 proc optimisticSelectAt*(m: var EditorModel; st: var EditorUiState;

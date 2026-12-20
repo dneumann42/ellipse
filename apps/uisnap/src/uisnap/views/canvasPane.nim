@@ -85,6 +85,24 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
     node = optimisticNode(m, rt, canvasId)
     if st.drag.active:
       currentUi().gui.paint(canvasId, outline(theme.accent))
+    ## mirror the server editorPreview chrome (serverPlugin buildUi):
+    ## accent outline on the selected widget, muted outlines on
+    ## mapped widgets under the pointer
+    let selPath = m.selectedPath.value
+    if selPath.len > 0:
+      for e in canvasMapEntries(m):
+        if e.path == selPath and e.widgetId.len > 0:
+          currentUi().gui.paint(widgetId(e.widgetId), outline(theme.accent))
+          break
+    if not st.drag.active and previousBounds.isSome:
+      let pt = input.pointer
+      if previousBounds.get.contains(pt):
+        for e in canvasMapEntries(m):
+          if e.widgetId.len == 0:
+            continue
+          let b = currentUi().gui.widgetBounds(widgetId(e.widgetId))
+          if b.isSome and b.get.contains(pt):
+            currentUi().gui.paint(widgetId(e.widgetId), outline(theme.muted))
   elif rt.session != nil and rt.socketPath.len > 0:
     node = DumbClient(currentUi(), canvasKey, rt.socketPath,
       limits = SizeLimits(min: px(0)), artist = artist)

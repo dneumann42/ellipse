@@ -1787,6 +1787,28 @@ widget RootView() -> WidgetNode {.Region.}:
               int(q.b) == int(fld.b * 255):
             inc fieldPx
       check fieldPx > 5000
+      ## identity with the real frame: BaseContainer padding/gap
+      ## applied (button inset 20px, below label+gap), backdrop is
+      ## the server clear color, selection outline present
+      let cb = h.ui.gui.widgetBounds(widgetId(canvasKey))
+      require cb.isSome
+      check abs(bb.get.x - (cb.get.x + 20)) < 1.5'f32
+      check abs(bb.get.y - (cb.get.y + 20 + 28 + 8)) < 1.5'f32
+      let bg = h.ui.theme.background
+      let corner = pixels[int(cb.get.y + 5) * 1280 + int(cb.get.x + 5)]
+      proc byteOf(v: float32): int = int(v * 255)
+      proc nearByte(q: auto; c: auto): bool =
+        abs(int(q.r) - byteOf(c.r)) <= 2 and abs(int(q.g) - byteOf(c.g)) <= 2 and
+          abs(int(q.b) - byteOf(c.b)) <= 2
+      check nearByte(corner, bg)
+      let acc = h.ui.theme.accent
+      var accentPx = 0
+      for yy in int(bb.get.y) - 2 ..< int(bb.get.y) + 2:
+        for xx in int(bb.get.x) ..< int(bb.get.x + bb.get.w):
+          let q = pixels[yy * 1280 + xx]
+          if nearByte(q, acc):
+            inc accentPx
+      check accentPx > 10
       probed = true
       break
     check probed
