@@ -1,4 +1,5 @@
 import std/options
+import ./codec
 
 const
   protocolMagic* = 0x50534C45'u32
@@ -107,7 +108,7 @@ proc putStr(s: var seq[byte]; v: string) =
   for c in v: s.add byte(c)
 
 proc putBytes(s: var seq[byte]; v: openArray[byte]) {.inline.} =
-  for b in v: s.add b
+  s.add v
 
 type Reader = object
   data: seq[byte]
@@ -175,7 +176,7 @@ type FrameDecoder* = object
   start*: int
 
 proc feed*(d: var FrameDecoder; data: openArray[byte]) =
-  for b in data: d.buf.add b
+  d.buf.add data
 
 proc compact(d: var FrameDecoder) =
   if d.start == 0: return
@@ -240,6 +241,48 @@ proc decodeConfigure*(payload: openArray[byte]): ConfigureMsg =
   result.canvasH = getU32(r)
   result.full = getBool(r)
   if not atEnd(r): fail("configure payload has trailing bytes")
+
+proc putU32At(s: var seq[byte]; pos: int; v: uint32) {.inline.} =
+  s[pos] = byte(v)
+  s[pos + 1] = byte(v shr 8)
+  s[pos + 2] = byte(v shr 16)
+  s[pos + 3] = byte(v shr 24)
+
+proc putU16At(s: var seq[byte]; pos: int; v: uint16) {.inline.} =
+  s[pos] = byte(v)
+  s[pos + 1] = byte(v shr 8)
+
+proc encodeFrameMessage*(seq: uint32; rects: openArray[DeviceRect];
+                         pixels: openArray[byte]): seq[byte] =
+  ## One-allocation framed mkFrame message: header placeholder,
+  ## payload header (codec byte + rect table), then RLE packets
+  ## appended directly into the message buffer. Falls back to raw
+  ## pixels (truncating the packets) when RLE is not smaller.
+  ## Bytes are identical to encodeMessage(mkFrame, seq,
+  ## encodeFramePayload(codec, rects, data)) for the chosen codec.
+  let capEstimate = headerSize + 5 + rects.len * 16 +
+    min(pixels.len, 65536 + pixels.len div 16)
+  result = newSeqOfCap[byte](capEstimate)
+  result.setLen(headerSize)
+  result.add codecRle
+  putU32(result, uint32(rects.len))
+  for rect in rects:
+    putU32(result, rect.x)
+    putU32(result, rect.y)
+    putU32(result, rect.w)
+    putU32(result, rect.h)
+  let payloadStart = result.len
+  encodeRleInto(result, pixels)
+  if result.len - payloadStart >= pixels.len:
+    result.setLen(payloadStart)
+    result.add pixels
+    result[headerSize] = codecRaw
+  putU32At(result, 0, protocolMagic)
+  putU32At(result, 4, protocolVersion)
+  putU32At(result, 8, seq)
+  putU16At(result, 12, uint16(mkFrame))
+  putU16At(result, 14, 0)
+  putU32At(result, 16, uint32(result.len - headerSize))
 
 proc encodeFramePayload*(codec: uint8; rects: openArray[DeviceRect];
                         pixels: openArray[byte]): seq[byte] =

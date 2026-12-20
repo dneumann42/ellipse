@@ -15,7 +15,7 @@ const
   defaultTipMaxWidth* = 300'f32
     ## long tip text wraps at 300px
 
-func tipKey*(anchor: WidgetId): WidgetId =
+proc tipKey*(anchor: WidgetId): WidgetId =
   widgetId(anchor.widgetIdLabel & "/tip")
 
 func hasTooltips*(ui: WidgetUi): bool =

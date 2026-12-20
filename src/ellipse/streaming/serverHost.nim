@@ -206,8 +206,7 @@ proc writerLoop(h: StreamServerHost) {.thread.} =
       h.controlQueue.delete(0)
       localRects.setLen(0)
     elif fd >= 0 and h.frameSlot.len > 0:
-      localBytes = h.frameSlot
-      h.frameSlot.setLen(0)
+      localBytes = move(h.frameSlot)
       localRects = h.frameRects
       h.frameRects.setLen(0)
       isFrame = true
@@ -311,7 +310,7 @@ proc queueControl*(h: StreamServerHost; framed: seq[byte]) =
   signalHost(h)
   unlockHost(h)
 
-proc queueFrame*(h: StreamServerHost; framed: seq[byte]; rects: seq[DeviceRect]) =
+proc queueFrame*(h: StreamServerHost; framed: sink seq[byte]; rects: seq[DeviceRect]) =
   lockHost(h)
   if h.frameSlot.len > 0 and h.frameRects.len > 0:
     h.unsentRects = unionRects(h.unsentRects, h.frameRects)
@@ -497,20 +496,12 @@ proc sendPending*(p: StreamPresenter; artist: Artist2D) =
     p.unsentRects = unionRects(p.unsentRects, p.pendingRects)
     p.pendingRects.setLen(0)
     return
-  let pixels = artist.readPixels(p.canvas)
-  let stride = p.canvasW
-  var packed: seq[byte]
+  var readRects: seq[bumpy.Rect]
   for rect in p.pendingRects:
-    let rw = int(rect.w)
-    let rh = int(rect.h)
-    for row in 0 ..< rh:
-      let base = (int(rect.y) + row) * stride + int(rect.x)
-      for col in 0 ..< rw:
-        let px = pixels[base + col]
-        packed.add [px.r, px.g, px.b, px.a]
-  let (codec, data) = encodePixels(packed)
-  let framed = encodeMessage(mkFrame, p.frameSeq,
-    encodeFramePayload(codec, p.pendingRects, data))
+    readRects.add bumpy.rect(float32(rect.x), float32(rect.y),
+                             float32(rect.w), float32(rect.h))
+  let packed = artist.readPixelsRects(p.canvas, readRects)
+  let framed = encodeFrameMessage(p.frameSeq, p.pendingRects, packed)
   p.host.queueFrame(framed, p.pendingRects)
   inc p.frameSeq
   p.pendingRects.setLen(0)

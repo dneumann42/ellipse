@@ -89,13 +89,15 @@ var
   guiCanvasPixelScale: float32
   guiResizeEvents: int
   guiLastLogicalChangeTicks: int64
-  guiLastWakeTicks: int64
+  guiLastGrowTicks: int64
   guiLastPresentTicks*: int64
   guiSkipPresentUntil: int64
   guiPresentIntervalNs: int64 = 8_000_000
   guiPresentBlocked*: bool
   guiResizeInFlight: bool
   guiLastPresentWinW*, guiLastPresentWinH*: float32
+  guiBlockedBuilt: bool
+  guiBlockedBuiltSize: Vec2
   guiDirectWindow: bool
   guiResizedThisFrame: bool
   guiWindowSize* = GuiFallbackSize
@@ -164,6 +166,7 @@ proc ensureGuiCanvas(ui: var WidgetUi; artist: Artist2D; app: Application) =
   if guiCanvas == nil:
     let size = (canvasTarget(needed[0]), canvasTarget(needed[1]))
     guiCanvas = artist.createCanvas(size[0], size[1])
+    guiLastGrowTicks = nowTicks
     guiCanvasSize = size
     guiCanvasPixelScale = drawableScale(needed, guiWindowSize)
     ui.gui.runtime.canvasScale = guiCanvasPixelScale
@@ -184,13 +187,17 @@ proc ensureGuiCanvas(ui: var WidgetUi; artist: Artist2D; app: Application) =
     ui.gui.damageAll()
     ui.gui.requestFrame()
     ratioChanged = false
+  ## Throttle growth reallocs by time since the last one, not by
+  ## time since the last drag move: the old rule deferred for the
+  ## whole drag (moves kept resetting the 150ms window), leaving a
+  ## stretched stale canvas until release. Now the canvas sharpens
+  ## at the latest size at most every 120ms during a drag.
   let deferGrow = outgrown and not ratioChanged and
-    guiLastLogicalChangeTicks > 0 and
-    nowTicks - guiLastLogicalChangeTicks < 150_000_000
+    guiLastGrowTicks > 0 and
+    nowTicks - guiLastGrowTicks < 120_000_000
   if deferGrow:
-    if nowTicks - guiLastWakeTicks >= 140_000_000:
-      guiLastWakeTicks = nowTicks
-      ui.gui.wakeIn(initDuration(milliseconds = 160))
+    ui.gui.wakeIn(initDuration(
+      nanoseconds = 120_000_000 - (nowTicks - guiLastGrowTicks)))
     ui.gui.requestFrame()
   elif outgrown or ratioChanged:
     var size = (max(guiCanvasSize[0], canvasTarget(needed[0])),
@@ -198,6 +205,7 @@ proc ensureGuiCanvas(ui: var WidgetUi; artist: Artist2D; app: Application) =
     if ratioChanged and not outgrown:
       size = (canvasTarget(needed[0]), canvasTarget(needed[1]))
     artist.resize(guiCanvas, size[0], size[1])
+    guiLastGrowTicks = nowTicks
     guiCanvasSize = size
     guiCanvasPixelScale = ratio
     ui.gui.runtime.canvasScale = guiCanvasPixelScale
@@ -481,24 +489,36 @@ plugin GUI:
       (guiResizeInFlight and guiLastPresentTicks > 0 and
         getMonoTime().ticks - guiLastPresentTicks > 250_000_000) or
       (guiDirectWindow and ui.debugOverlayLive)
+    ## During a resize drag, present at most once per display
+    ## refresh (mailbox swapchain: stale presents are dropped by the
+    ## compositor, so cadence is the only limiter) phase-locked to
+    ## the last present. The old 2x-interval rule capped drag
+    ## updates at refresh/2 - visibly steppy against the pointer.
     if guiActive and not overlayChanged and (guiResizeEvents > 0 or guiResizedThisFrame) and
         guiLastPresentTicks > 0:
       let now = getMonoTime().ticks
       let settled = now - guiLastLogicalChangeTicks > 120_000_000
       let heartbeat = now - guiLastPresentTicks > 250_000_000
-      let smallDelta = abs(guiWindowSize.x - guiLastPresentWinW) < 4 and
-        abs(guiWindowSize.y - guiLastPresentWinH) < 4
-      let tooSoon = now < guiLastPresentTicks + 2 * guiPresentIntervalNs
-      if not settled and not heartbeat and (tooSoon or smallDelta):
+      let tooSoon = now < guiLastPresentTicks + guiPresentIntervalNs
+      if not settled and not heartbeat and tooSoon:
         guiActive = false
-        guiSkipPresentUntil = max(guiLastPresentTicks +
-          2 * guiPresentIntervalNs, now + guiPresentIntervalNs)
+        guiSkipPresentUntil = guiLastPresentTicks + guiPresentIntervalNs
         inc guiDiagnostics.skippedSincePrint
     guiOverlayOnly = not guiActive and ui.debugOverlayLive and guiCanvas != nil
-    if guiActive and not app.stopped:
+    ## Present-blocked retry: the frame is already built and painted
+    ## into the canvas. Re-presenting it must not rebuild the whole
+    ## tree on every 1ms poll while the swapchain refuses (post-
+    ## resize acquire failures during a drag did exactly that).
+    if not guiPresentBlocked or changed or overlayChanged or
+        guiWindowSize != guiBlockedBuiltSize:
+      guiBlockedBuilt = false
+    let retryPresent = guiPresentBlocked and guiBlockedBuilt
+    if guiActive and not app.stopped and not retryPresent:
       root = WidgetNode()
       let beginStart = getMonoTime().ticks
       ui.beginWidgets(guiViewport(), guiViewport(), effectiveInput)
+      guiBlockedBuilt = true
+      guiBlockedBuiltSize = guiWindowSize
       if guiDiagnostics.enabled():
         guiDiagnostics.afterBeginTicks = getMonoTime().ticks
         guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
@@ -518,9 +538,14 @@ plugin GUI:
     if guiDirectWindow:
       ui.drawDebugOverlay(artist, guiViewport())
       printGuiTiming(artist, ui)
+      guiResizedThisFrame = false
     elif guiCanvas != nil:
       presentGuiCanvas(artist, ui)
       printGuiTiming(artist, ui)
+      ## "resized since last present" - must clear on every present,
+      ## not only under timing diagnostics (printGuiTiming's reset),
+      ## or the drag throttle sticks on for every later frame
+      guiResizedThisFrame = false
     else:
       guiActive = false
 

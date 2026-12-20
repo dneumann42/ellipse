@@ -281,3 +281,58 @@ proc readPixels*(artist: Artist2D; canvas: Canvas): seq[ColorRGBX] =
   defer: unmapGPUTransferBuffer(artist.device, staging)
   result = newSeq[ColorRGBX](int(width * height))
   copyMem(addr result[0], mapped, int(byteCount))
+
+proc readPixelsRects*(artist: Artist2D; canvas: Canvas;
+                      rects: openArray[bumpy.Rect]): seq[byte] =
+  ## Read back only the given device-pixel rects of a canvas, tightly
+  ## packed RGBA rows concatenated per rect. One staging buffer and
+  ## one copy pass for all rects, unlike readPixels which copies the
+  ## whole canvas. Rects must lie inside the canvas; empty rects are
+  ## skipped.
+  artist.requireIdle()
+  if canvas == nil or not artist.owned(canvas.texture):
+    raise newException(SDLError, "Invalid or foreign canvas")
+  let canvasW = canvas.texture.width
+  let canvasH = canvas.texture.height
+  var totalBytes: uint64 = 0
+  for r in rects:
+    if r.w <= 0 or r.h <= 0: continue
+    let x = int(r.x)
+    let y = int(r.y)
+    let w = int(r.w)
+    let h = int(r.h)
+    if x < 0 or y < 0 or w < 1 or h < 1 or x + w > canvasW or y + h > canvasH:
+      raise newException(SDLError, "Readback rect outside canvas")
+    totalBytes += uint64(w) * uint64(h) * 4
+  if totalBytes == 0: return @[]
+  if totalBytes > high(uint32).uint64:
+    raise newException(SDLError, "Canvas is too large to read back")
+  var info = GPUTransferBufferCreateInfo(usage: GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+                                         size: uint32(totalBytes))
+  let staging = createGPUTransferBuffer(artist.device, addr info)
+  if staging == nil: failSDL("Create canvas readback buffer")
+  defer: releaseGPUTransferBuffer(artist.device, staging)
+  let command = artist.newCommand()
+  let pass = beginGPUCopyPass(command)
+  var offset: uint32 = 0
+  for r in rects:
+    if r.w <= 0 or r.h <= 0: continue
+    var source = GPUTextureRegion(texture: cast[ptr GPUTexture](canvas.texture.gpu),
+      x: uint32(int(r.x)), y: uint32(int(r.y)),
+      w: uint32(int(r.w)), h: uint32(int(r.h)), d: 1)
+    var destination = GPUTextureTransferInfo(
+      transfer_buffer: cast[ptr GPUTransferBuffer](staging),
+      offset: offset, pixels_per_row: uint32(int(r.w)),
+      rows_per_layer: uint32(int(r.h)))
+    downloadFromGPUTexture(pass, addr source, addr destination)
+    offset += uint32(int(r.w) * int(r.h) * 4)
+  endGPUCopyPass(pass)
+  let fence = submitGPUCommandBufferAndAcquireFence(command)
+  if fence == nil: failSDL("Submit canvas readback")
+  defer: releaseGPUFence(artist.device, fence)
+  if not waitForGPUFences(artist.device, true, [fence]): failSDL("Wait for canvas readback")
+  let mapped = mapGPUTransferBuffer(artist.device, staging, false)
+  if mapped == nil: failSDL("Map canvas readback")
+  defer: unmapGPUTransferBuffer(artist.device, staging)
+  result = newSeq[byte](int(totalBytes))
+  copyMem(addr result[0], mapped, int(totalBytes))

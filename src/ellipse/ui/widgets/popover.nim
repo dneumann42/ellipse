@@ -19,7 +19,7 @@ proc panelPaint*(ui: var WidgetUi; panelId: WidgetId; radius = 10'f32;
     roundedStroke: withAlpha(ui.theme.border, alpha),
     cornerRadius: radius, area: insetArea(0.5, 0.5, 0.5, 0.5)))
 
-func panelIdOf*(key: WidgetId): WidgetId =
+proc panelIdOf*(key: WidgetId): WidgetId =
   widgetId(key.widgetIdLabel & "/panel")
 
 proc popover*(ui: var WidgetUi; key, anchor: WidgetId; content: WidgetNode;

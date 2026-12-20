@@ -87,6 +87,8 @@ type
     pages: seq[AtlasPage]
     glyphs: Table[GlyphKey, Glyph]
     placements: Table[Rune, Placement]
+    asciiPlacements: array[128, Placement] ## direct-indexed fast path (most text)
+    asciiValid: array[128, bool]
     kerning: Table[(Rune, Rune), float32]
     flushes*: int
     pendingScratch: seq[tuple[glyph: Glyph, x: float32]]
@@ -114,6 +116,7 @@ proc openFace(data: string; role = FaceText): FontFace =
 proc addFace(font: WidgetFont; data: string; role: FontFaceRole) =
   font.faces.add openFace(data, role)
   font.placements.clear()
+  reset(font.asciiValid)
   font.kerning.clear()
 
 proc addFallback*(font: WidgetFont; data: string) =
@@ -189,7 +192,14 @@ proc `&`*(glyph: IconGlyph; text: string): string =
   iconText(glyph) & text
 
 proc placement(font: WidgetFont; ch: Rune): Placement =
-  if ch in font.placements: return font.placements[ch]
+  if uint32(ch) < 128 and font.asciiValid[int32(ch)]:
+    return font.asciiPlacements[int32(ch)]
+  let cached = font.placements.getOrDefault(ch, Placement(face: -1))
+  if cached.face >= 0:
+    if uint32(ch) < 128:
+      font.asciiPlacements[int32(ch)] = cached
+      font.asciiValid[int32(ch)] = true
+    return cached
   var order: seq[int]
   if isPrivateUse(ch):
     for index, face in font.faces:
@@ -213,6 +223,9 @@ proc placement(font: WidgetFont; ch: Rune): Placement =
     result = font.placement(fallback)
     result.found = false
   font.placements[ch] = result
+  if uint32(ch) < 128:
+    font.asciiPlacements[int32(ch)] = result
+    font.asciiValid[int32(ch)] = true
 
 proc shown(font: WidgetFont; ch: Rune): Rune =
   if font.placement(ch).found: ch
@@ -244,16 +257,17 @@ proc glyphInkBox*(font: WidgetFont; ch: Rune): GlyphInkBox =
 proc glyphInkBox*(font: WidgetFont; glyph: IconGlyph): GlyphInkBox =
   font.glyphInkBox(Rune(glyph))
 
-proc kern(font: WidgetFont; previous, ch: Rune): float32 =
+proc kernPlaced(font: WidgetFont; a: Placement; previous: Rune;
+                  b: Placement; ch: Rune): float32 =
   let key = (previous, ch)
-  if key in font.kerning: return font.kerning[key]
-  let a = font.placement(previous)
-  let b = font.placement(ch)
+  let cached = font.kerning.getOrDefault(key, NaN)
+  if cached == cached: return cached
   if a.found and b.found and a.face == b.face:
     var amount: cint
     if glyphKerning(font.faces[a.face].metrics, uint32(previous), uint32(ch), amount):
       result = amount.float32 / referencePixels
   font.kerning[key] = result
+
 
 proc ascent*(font: WidgetFont; size: float32): float32 =
   if font == nil or font.faces.len == 0: return
@@ -265,25 +279,39 @@ proc lineHeight*(font: WidgetFont; size: float32): float32 =
 
 proc textWidthRunes*(font: WidgetFont; chars: openArray[Rune]; size: float32): float32 =
   if font == nil or font.faces.len == 0: return
+  let repl = font.placement(replacement)
+  let fallbackCh = if repl.found: replacement else: Rune('?')
+  let fallbackPlace = if repl.found: repl else: font.placement(Rune('?'))
   var previous = Rune(0)
+  var prevPlace = Placement(face: -1)
   var first = true
   for raw in chars:
-    let ch = font.shown(raw)
-    if not first: result += font.kern(previous, ch)
-    result += font.placement(ch).advance
+    var place = font.placement(raw)
+    let ch = if place.found: raw else: fallbackCh
+    if ch != raw: place = fallbackPlace
+    if not first: result += font.kernPlaced(prevPlace, previous, place, ch)
+    result += place.advance
     previous = ch
+    prevPlace = place
     first = false
   result *= size
 
 proc textWidth*(font: WidgetFont; text: string; size: float32): float32 =
   if font == nil or font.faces.len == 0: return
+  let repl = font.placement(replacement)
+  let fallbackCh = if repl.found: replacement else: Rune('?')
+  let fallbackPlace = if repl.found: repl else: font.placement(Rune('?'))
   var previous = Rune(0)
+  var prevPlace = Placement(face: -1)
   var first = true
   for raw in text.runes:
-    let ch = font.shown(raw)
-    if not first: result += font.kern(previous, ch)
-    result += font.placement(ch).advance
+    var place = font.placement(raw)
+    let ch = if place.found: raw else: fallbackCh
+    if ch != raw: place = fallbackPlace
+    if not first: result += font.kernPlaced(prevPlace, previous, place, ch)
+    result += place.advance
     previous = ch
+    prevPlace = place
     first = false
   result *= size
 
@@ -348,7 +376,8 @@ proc glyph(font: WidgetFont; ch: Rune; size, scale: float32): Glyph =
   ## size, so <0.5px off what was asked for
   let pixels = max(1'i32, int32(round(size * scale)))
   let key: GlyphKey = (ch, pixels)
-  if key in font.glyphs: return font.glyphs[key]
+  let hit = font.glyphs.getOrDefault(key, Glyph(page: -2))
+  if hit.page != -2: return hit
   result = font.rasterize(ch, pixels)
   if result.page >= 0:
     result.pixels = pixels.float32
@@ -387,16 +416,23 @@ proc drawWidgetRunes*(font: WidgetFont; artist: Artist2D; chars: openArray[Rune]
   font.pendingScratch.setLen(0)
   template pending: untyped = font.pendingScratch
   var pen = bounds.x
+  let repl = font.placement(replacement)
+  let fallbackCh = if repl.found: replacement else: Rune('?')
+  let fallbackPlace = if repl.found: repl else: font.placement(Rune('?'))
   var previous = Rune(0)
+  var prevPlace = Placement(face: -1)
   var first = true
   for raw in chars:
-    let ch = font.shown(raw)
-    if not first: pen += font.kern(previous, ch) * size
-    let advance = font.placement(ch).advance * size
+    var place = font.placement(raw)
+    let ch = if place.found: raw else: fallbackCh
+    if ch != raw: place = fallbackPlace
+    if not first: pen += font.kernPlaced(prevPlace, previous, place, ch) * size
+    let advance = place.advance * size
     if pen + advance > edge: break
     pending.add (font.glyph(ch, size, scale), pen)
     pen += advance
     previous = ch
+    prevPlace = place
     first = false
   font.flush(artist)
   for entry in pending:

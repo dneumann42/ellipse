@@ -141,6 +141,12 @@ task streamClient, "Build the dumb stream client (bin/streamClient)":
   ensureWaylandRuntime()
   exec "nim c --incremental:on -d:release -o:bin/streamClient src/ellipse/streaming/dumbClient.nim"
 
+task benchClock4k, "Run the 4K headless clock-stream benchmark (5s, appends benchmarks/clock4k/results.csv)":
+  exec "sh benchmarks/clock4k/run.sh"
+
+task benchResize, "Run the headless-sway window-resize benchmark (appends benchmarks/resize/results.csv)":
+  exec "sh benchmarks/resize/run.sh"
+
 task streamFixture, "Build the streaming fixture server app (bin/streamServerApp)":
   ensureWaylandRuntime()
   exec "nim c -d:release -o:bin/streamServerApp tests/streaming/streamServerApp.nim"

@@ -170,6 +170,7 @@ type
     floatAnims: Table[WidgetId, AnimEntry[float32]]
     vecAnims: Table[WidgetId, AnimEntry[Vec2]]
     rectAnims: Table[WidgetId, AnimEntry[bumpy.Rect]]
+    pruneFreedMark: int ## runtime.stats.freed at last pruneAnims scan
     fadeSeen: Table[WidgetId, int]
     numberValues*: Table[WidgetId, string]
     pickerHues*: Table[WidgetId, float32]
@@ -528,6 +529,11 @@ proc pruneAnimTable[T](ui: var WidgetUi;
     table.del(key)
 
 proc pruneAnims(ui: var WidgetUi) =
+  # Dead anim entries appear only when regions are freed; skip the
+  # full table scan on frames where nothing was freed.
+  let freed = ui.gui.runtime.stats.freed
+  if freed == ui.pruneFreedMark: return
+  ui.pruneFreedMark = freed
   ui.pruneAnimTable(ui.colorAnims)
   ui.pruneAnimTable(ui.floatAnims)
   ui.pruneAnimTable(ui.vecAnims)
@@ -868,7 +874,7 @@ proc controlBorder*(ui: var WidgetUi; id: WidgetId): chroma.Color =
                else: ui.theme.border
   ui.animColor(widgetId(id.widgetIdLabel & "/border"), target, parent = id)
 
-func childId*(key: string; child: string): WidgetId = widgetId(key & "/" & child)
+proc childId*(key: string; child: string): WidgetId = widgetId(key & "/" & child)
 
 proc pressIn*(ui: var WidgetUi; id: WidgetId; area: bumpy.Rect): Option[Vec2] =
   ui.gui.runtime.note(PressBox, id)
@@ -943,7 +949,7 @@ proc overlayMonitorFor*(ui: var WidgetUi; key: WidgetId;
 func overlayStatus*(ui: WidgetUi; key: WidgetId): OverlayStatus =
   ui.externalOverlays.overlayStatus(key)
 
-func overlayStatus*(ui: WidgetUi; key: string): OverlayStatus =
+proc overlayStatus*(ui: WidgetUi; key: string): OverlayStatus =
   ui.overlayStatus(widgetId(key))
 
 proc requestOverlayWindowAction*(ui: var WidgetUi; key: WidgetId; action: string) =

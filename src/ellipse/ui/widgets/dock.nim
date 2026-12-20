@@ -358,9 +358,14 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
   let pane = st.panes[activeId]
   let rad = paneRadius(pane.decl, radius)
   let panelId = widgetId(key & "/panel/" & activeId)
-  # Refresh the pane body whenever the caller builds the dock. The region
-  # provides resolved panel bounds even on the first frame.
-  region(panelId, onChange(), ui.frameIndex()):
+  # Refresh the pane body when its identity or docked size changes.
+  # Pane children still rerun on their own watches/input (panel then
+  # runs as a pass-through), and a dirty parent forces the panel.
+  # frameIndex deps here previously reran every panel subtree on
+  # every frame the dock was visited (any hover/scroll anywhere).
+  let panelDeps = (activeId, int(zone), int(effSize * 16), pane.full,
+                   pane.decl.title)
+  region(panelId, onChange(), panelDeps):
     ui.gui.paint(panelId, fill(ui.theme.panel, rad))
     ui.gui.paint(panelId, OutlineRoundedRect(roundedStroke: ui.theme.border,
       cornerRadius: rad, area: insetArea(0.5, 0.5, 0.5, 0.5)))

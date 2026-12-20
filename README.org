@@ -11,20 +11,24 @@ Ellipse is an framework designed for desktop applications and video games. It co
 
 In your projects entrypoint put this
 
-#+begin_src nim
+#+name: hello
+#+begin_src nim :render ellipse :results file :width 320 :height 188
+import ellipse/applications
+import ellipse/streaming/serverPlugin
+import ellipse/ui/widgets
+import std/sugar
 
-import ellipse
-
-plugin Playground:
+plugin Hello:
   proc buildUi(ui: var WidgetUi, root: var WidgetNode) =
     root = ui.build:
-      Label("Hello, World", size = 32)
-
-when isMainModule:
-  let cfg = ApplicationConfig(applicationId: "my-app", title: "My App", size: vec2(1280, 720))
-  startApplication(cfg)
-
+      Card("Hello"):
+        column(padding = 1'pt, gap = 16'px):
+          Label("World", size = 32)
+          Label("Foo", height = 64)
 #+end_src
+
+#+RESULTS: hello
+[[file:res/hello.png]]
 
 * Anatomy of an Application
 

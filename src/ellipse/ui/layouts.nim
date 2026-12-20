@@ -1,7 +1,6 @@
 import std/[hashes, macros, options, strutils, tables]
 import bumpy
 import vmath
-import kiwiberry
 import ./[events, widgetIds]
 import ./deps/meventgen
 import ../overlays/types
@@ -230,8 +229,8 @@ func distributePrecisely(shares: sink seq[FlexShare]; remaining: float64): seq[f
 proc solveLine(bounds: Rect; items: openArray[LineItem];
                style: PixelStyle): seq[Rect] =
   ## padding/gaps come off first; can't shrink enough => overflow past end.
-  ## one shared flex rate (grow, or shrink*basis); weights scaled by smallest
-  ## so Kiwi keeps every coefficient
+  ## one shared flex rate (grow, or shrink*basis) with per-item caps:
+  ## exact water-filling via distributePrecisely below
   checkBounds(bounds)
   if items.len == 0:
     return @[]
@@ -260,8 +259,6 @@ proc solveLine(bounds: Rect; items: openArray[LineItem];
     baseTotal += clamp(item.basis, item.minSize, item.maxSize).float64
   let growing = available > baseTotal
   var limitTotal = 0.0
-  var smallestWeight = Inf
-  var largestWeight = 0.0
   var flex = newSeq[FlexShare](items.len)
   for i, item in work:
     let basis = clamp(item.basis, item.minSize, item.maxSize).float64
@@ -269,8 +266,6 @@ proc solveLine(bounds: Rect; items: openArray[LineItem];
     let weight = if growing: item.grow.float64 else: item.shrink.float64 * item.basis.float64
     if weight > 0 and basis != limit:
       flex[i] = (basis, limit, weight)
-      smallestWeight = min(smallestWeight, weight)
-      largestWeight = max(largestWeight, weight)
       limitTotal += limit
     else:
       flex[i] = (basis, basis, 0.0)
@@ -299,39 +294,11 @@ proc solveLine(bounds: Rect; items: openArray[LineItem];
   if target == baseTotal or target == limitTotal:
     for i, item in flex:
       sizes[i] = if target == baseTotal: item.basis else: item.limit
-  elif largestWeight / smallestWeight > 1.0e6 or abs(target - baseTotal) < 1.0e-7:
-    sizes = distributePrecisely(flex, target - baseTotal)
   else:
-    var solver = initSolver()
-    let rate = vars"flex rate"
-    solver.constraint((rate == 0'ks) | Weak)
-    var endPosition = toExpression(0'ks)
-    var variables = newSeq[Variable](items.len)
-    for i, item in flex:
-      if item.weight == 0:
-        endPosition.add(KiwiScalar(item.basis))
-        continue
-      let size = newVariable()
-      variables[i] = size
-      let weight = KiwiScalar(item.weight / smallestWeight)
-      if growing:
-        solver.constraint(size >= item.basis)
-        if item.limit < Inf:
-          solver.constraint(size <= item.limit)
-        solver.constraint(size <= item.basis + rate * weight)
-      else:
-        solver.constraint(size <= item.basis)
-        solver.constraint(size >= item.limit)
-        solver.constraint(size >= item.basis - rate * weight)
-      let next = newVariable()
-      solver.constraint(next == endPosition + size)
-      endPosition = toExpression(next)
-    solver.constraint(endPosition == target)
-    solver.update()
-    for i, variable in variables:
-      sizes[i] = if variable.isNil: flex[i].basis
-                 else: clamp(variable.value.float64,
-                   min(flex[i].basis, flex[i].limit), max(flex[i].basis, flex[i].limit))
+    ## one shared flex rate with per-item caps is exact water-filling;
+    ## distributePrecisely computes it directly (the old Kiwi solver
+    ## built a fresh constraint system per container per frame)
+    sizes = distributePrecisely(flex, target - baseTotal)
 
   let originX = bounds.x.float64 + style.left
   let originY = bounds.y.float64 + style.top
@@ -408,7 +375,7 @@ func resolveOverflow(overflow, overflowX, overflowY: OverflowMode):
   (x: if overflowX == OvInherit: overflow else: overflowX,
    y: if overflowY == OvInherit: overflow else: overflowY)
 
-func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
+func row*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
                   padding = Insets(); justify = JustifyStart;
                   align = AlignStretch; width = px(0);
                   height = px(0); overflow = OvVisible;
@@ -418,8 +385,37 @@ func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
   width.amount.checkSize("row width")
   height.amount.checkSize("row height")
   let resolved = resolveOverflow(overflow, overflowX, overflowY)
-  result = LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
+  result = LayoutNode[Widget](isBox: false, children: move(children), style: LineStyle(
     direction: RowDirection, gap: gap, padding: padding, justify: justify,
+    align: align, width: width, height: height,
+    overflowX: resolved.x, overflowY: resolved.y))
+  when defined(ellipseEditorPreview):
+    result.previewContainer = true
+
+func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
+                  padding = Insets(); justify = JustifyStart;
+                  align = AlignStretch; width = px(0);
+                  height = px(0); overflow = OvVisible;
+                  overflowX = OvInherit; overflowY = OvInherit):
+    LayoutNode[Widget] =
+  ## Array/openArray callers copy once into the sink-seq core below;
+  ## seq callers bind the sink overload directly and move.
+  row(@children, gap = gap, padding = padding, justify = justify,
+      align = align, width = width, height = height, overflow = overflow,
+      overflowX = overflowX, overflowY = overflowY)
+
+func column*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
+                     padding = Insets(); justify = JustifyStart;
+                     align = AlignStretch; width = px(0);
+                     height = px(0); overflow = OvVisible;
+                     overflowX = OvInherit; overflowY = OvInherit):
+    LayoutNode[Widget] =
+  ## 0 width/height = size from children+gap+padding; nonzero fixes it
+  width.amount.checkSize("column width")
+  height.amount.checkSize("column height")
+  let resolved = resolveOverflow(overflow, overflowX, overflowY)
+  result = LayoutNode[Widget](isBox: false, children: move(children), style: LineStyle(
+    direction: ColumnDirection, gap: gap, padding: padding, justify: justify,
     align: align, width: width, height: height,
     overflowX: resolved.x, overflowY: resolved.y))
   when defined(ellipseEditorPreview):
@@ -431,16 +427,9 @@ func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                      height = px(0); overflow = OvVisible;
                      overflowX = OvInherit; overflowY = OvInherit):
     LayoutNode[Widget] =
-  ## 0 width/height = size from children+gap+padding; nonzero fixes it
-  width.amount.checkSize("column width")
-  height.amount.checkSize("column height")
-  let resolved = resolveOverflow(overflow, overflowX, overflowY)
-  result = LayoutNode[Widget](isBox: false, children: @children, style: LineStyle(
-    direction: ColumnDirection, gap: gap, padding: padding, justify: justify,
-    align: align, width: width, height: height,
-    overflowX: resolved.x, overflowY: resolved.y))
-  when defined(ellipseEditorPreview):
-    result.previewContainer = true
+  column(@children, gap = gap, padding = padding, justify = justify,
+         align = align, width = width, height = height, overflow = overflow,
+         overflowX = overflowX, overflowY = overflowY)
 
 func withSizing*[Widget](node: sink LayoutNode[Widget]; grow = 0'f32;
                          shrink = 1'f32; limits = SizeLimits()): LayoutNode[Widget] =
@@ -560,7 +549,7 @@ type
     frameResolved: bool
     events: EventState
     focus: FocusState
-    callCounts: Table[string, int]
+    callCounts: Table[uint, int] ## keyed by interned site-key pointer
     metrics: LayoutMetrics
     preferred: Table[WidgetId, tuple[width, height: Length]]
     resolved: Table[WidgetId, Rect]
@@ -636,7 +625,8 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
   var items: seq[LineItem]
   var unchanged = wasContainer and previous.style == style and
     previous.children.len == node.children.len
-  for i, child in node.children:
+  for i in 0 ..< node.children.len:
+    let child {.cursor.} = node.children[i]
     let prior = if wasContainer and i < previous.children.len:
                   previous.children[i]
                 else: nil
@@ -747,24 +737,29 @@ proc declareBox[Widget](state: var LayoutState; widget: sink Widget;
   var identity = id
   let generateId = identity == WidgetId()
   let site = if state.idScope.len == 0: site else: state.idScope & "|" & site
+  var siteKey: uint
+  var occurrence = 0
   if generateId:
-    let occurrence = state.callCounts.getOrDefault(site)
-    identity = automaticWidgetId(site, occurrence)
+    let e = internedIdKey(site)
+    siteKey = cast[uint](e.key)
+    occurrence = state.callCounts.getOrDefault(siteKey)
+    identity = automaticWidgetIdInterned(e, occurrence)
   if state.preferred.hasKey(identity):
     raise newException(ValueError, "duplicate widget ID: " & identity.widgetIdLabel)
   result = box(widget, width, height, identity)
   state.preferred[identity] = (width, height)
   state.events.noteBoxDeclaration()
   if generateId:
-    state.callCounts[site] = state.callCounts.getOrDefault(site) + 1
+    state.callCounts[siteKey] = occurrence + 1
 
 template box*[Widget](state: var LayoutState; widget: Widget;
                       width = px(0); height = px(0);
                       id = WidgetId()): LayoutNode[Widget] =
   ## auto id = call site + occurrence; use explicit id if items reorder at same site
-  const site = instantiationInfo(fullPaths = true)
-  state.declareBox(widget, width, height, id,
-    site.filename & ":" & $site.line & ":" & $site.column)
+  const siteInfo = instantiationInfo(fullPaths = true)
+  const siteText = siteInfo.filename & ":" & $siteInfo.line & ":" &
+    $siteInfo.column
+  state.declareBox(widget, width, height, id, siteText)
 
 proc expandPaint(body, painter, widget: NimNode): NimNode =
   result = newStmtList()
@@ -933,7 +928,10 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
           "results, then use the var here -- or build a `seq` for dynamic " &
           "children and pass it explicitly (`row(children)`).", child)
       children.add expandUi(child, state, painter)
-    result.add children
+    let seqChildren = newNimNode(nnkPrefix, node[^1])
+    seqChildren.add newIdentNode("@")
+    seqChildren.add children
+    result.add seqChildren
   elif isBox and state.kind != nnkEmpty:
     result.add state
 
@@ -944,7 +942,10 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
       let expanded = argument.copyNimTree()
       for j, element in expanded:
         expanded[j] = expandUi(element, state, painter)
-      argument = expanded
+      let seqArgument = newNimNode(nnkPrefix, expanded)
+      seqArgument.add newIdentNode("@")
+      seqArgument.add expanded
+      argument = seqArgument
     if argument.kind == nnkExprEqExpr and
         (argument[0].eqIdent("grow") or argument[0].eqIdent("shrink") or
          argument[0].eqIdent("limits")):
@@ -1385,8 +1386,8 @@ func usesViewport*[Widget](node: LayoutNode[Widget]): bool =
       style.padding.top.unit == ViewportFraction or
       style.padding.bottom.unit == ViewportFraction:
     return true
-  for child in node.children:
-    if child.usesViewport: return true
+  for i in 0 ..< node.children.len:
+    if node.children[i].usesViewport: return true
   false
 
 func intrinsicOf*(memo: LayoutMemo): WidgetSize =
@@ -1453,7 +1454,7 @@ proc dropResolved*(state: var LayoutState; id: WidgetId) =
 
 proc setClip*(state: var LayoutState; id: WidgetId; clip: Option[Rect]) =
   if clip.isSome: state.clips[id] = clip.get
-  else: state.clips.del(id)
+  elif id in state.clips: state.clips.del(id)
 
 func clipOf*(state: LayoutState; id: WidgetId): Option[Rect] =
   if state.layerOf(id) == 0 and state.clips.hasKey(id): some(state.clips[id])
@@ -1520,6 +1521,6 @@ proc hash*[Widget](node: LayoutNode[Widget]): Hash =
       h = h !& hash(node.widget)
   else:
     h = h !& 2 !& hash(node.style)
-    for child in node.children:
-      h = h !& hash(child)
+    for i in 0 ..< node.children.len:
+      h = h !& hash(node.children[i])
   !$h

@@ -1,4 +1,4 @@
-import std/[algorithm, hashes, monotimes, options, os, sequtils, strutils, tables, times]
+import std/[algorithm, hashes, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import ./animation
 import ./drawQueue
 import ./runtime/[clock, damage, interest, refresh, regions, schedule, spatial]
@@ -103,7 +103,7 @@ type
 
 const RootSlot = 0
 
-func rootId(): WidgetId = widgetId("ellipse/root")
+proc rootId(): WidgetId = widgetId("ellipse/root")
 
 proc ensureRoot(rt: var Runtime) =
   if rt.regions.len > 0: return
@@ -1068,12 +1068,26 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
   when defined(ellipseEditorPreview):
     region.containers = move(placement.containers)
   let placed = move(placement.boxes)
-  for i, box in placed:
-    if box.id == WidgetId():
-      raise newException(ValueError, "declare boxes with a layout state or explicit ID")
-    for j in 0 ..< i:
-      if placed[j].id == box.id:
+  # Duplicate / still-placed scans are O(n^2) in the slot's box count;
+  # big slots (root segments owning many direct boxes) use a hash set.
+  # WidgetId hashes are cached at construction, so set probes are cheap.
+  let useSet = placed.len > 24 or region.boxes.len > 24
+  var placedSet: HashSet[WidgetId]
+  if useSet:
+    placedSet = initHashSet[WidgetId](placed.len * 2)
+    for box in placed:
+      if box.id == WidgetId():
+        raise newException(ValueError, "declare boxes with a layout state or explicit ID")
+      if box.id in placedSet:
         raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
+      placedSet.incl(box.id)
+  for i, box in placed:
+    if not useSet:
+      if box.id == WidgetId():
+        raise newException(ValueError, "declare boxes with a layout state or explicit ID")
+      for j in 0 ..< i:
+        if placed[j].id == box.id:
+          raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
     let owner = rt.owners.getOrDefault(box.id, -1)
     if owner >= 0 and owner != slot and rt.regions[owner].live:
       raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
@@ -1082,10 +1096,13 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
     if not moved and (placed[i].id != entry.id or placed[i].bounds != entry.bounds):
       moved = true
     var stillPlaced = false
-    for box in placed:
-      if box.id == entry.id:
-        stillPlaced = true
-        break
+    if useSet:
+      stillPlaced = entry.id in placedSet
+    else:
+      for box in placed:
+        if box.id == entry.id:
+          stillPlaced = true
+          break
     if not stillPlaced and rt.owners.getOrDefault(entry.id, -1) == slot:
       rt.owners.del(entry.id)
       rt.layout.dropResolved(entry.id)
@@ -1313,25 +1330,32 @@ proc refreshExtent(rt: var Runtime; slot: int) =
     region.extent = if region.hasExtent: union(region.extent, p.extent) else: p.extent
     region.hasExtent = true
 
-proc refreshSubtree(rt: var Runtime; slot: int) =
-  var at = slot
-  while at >= 0:
-    template region: untyped = rt.regions[at]
-    var has = region.hasExtent
-    var area = region.extent
-    var layer = region.maxLayer
-    for child in region.children:
-      if not rt.regions[child].live or not rt.regions[child].hasSubtree: continue
-      layer = max(layer, rt.regions[child].subtreeLayer)
-      area = if has: union(area, rt.regions[child].subtree) else: rt.regions[child].subtree
-      has = true
-    if has == region.hasSubtree and area == region.subtree and layer == region.subtreeLayer and
-        at != slot:
-      break
-    region.hasSubtree = has
-    region.subtree = area
-    region.subtreeLayer = layer
-    at = region.parent
+proc refreshSubtreeSelf(rt: var Runtime; slot: int) =
+  template region: untyped = rt.regions[slot]
+  var has = region.hasExtent
+  var area = region.extent
+  var layer = region.maxLayer
+  for child in region.children:
+    if not rt.regions[child].live or not rt.regions[child].hasSubtree: continue
+    layer = max(layer, rt.regions[child].subtreeLayer)
+    area = if has: union(area, rt.regions[child].subtree) else: rt.regions[child].subtree
+    has = true
+  region.hasSubtree = has
+  region.subtree = area
+  region.subtreeLayer = layer
+
+proc refreshSubtrees(rt: var Runtime; touched: openArray[int]) =
+  ## one bottom-up pass over the touched slots and their ancestors:
+  ## each parent recomputes its subtree union once per frame instead
+  ## of once per touched descendant (the old per-slot ancestor walk)
+  var slots: seq[int]
+  for slot in touched:
+    var at = slot
+    while at >= 0 and at notin slots:
+      slots.add at
+      at = rt.regions[at].parent
+  for slot in rt.byDepth(slots, deepest = true):
+    if rt.regions[slot].live: rt.refreshSubtreeSelf(slot)
 
 proc placeDrawing(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
@@ -1345,7 +1369,6 @@ proc placeDrawing(rt: var Runtime; slot: int) =
   region.redraw = false
   rt.refreshExtent(slot)
   rt.layered.toggle(slot, region.maxLayer > 0)
-  rt.refreshSubtree(slot)
   inc rt.stats.replaced
 
 proc refreshGrid(rt: var Runtime; slot: int) =
@@ -1429,6 +1452,7 @@ proc update*(rt: var Runtime) =
       if slot notin touched: touched.add slot
   for slot in rt.byDepth(touched, deepest = true):
     if rt.regions[slot].live: rt.placeDrawing(slot)
+  rt.refreshSubtrees(touched)
   if rt.layout.externalLayers.len > 0: rt.externalDamage = rt.damage
   else: rt.externalDamage.clear()
   let focus = rt.layout.focusedId

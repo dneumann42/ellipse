@@ -81,7 +81,7 @@ proc rowsWidth(ui: WidgetUi; items: openArray[MenuItem]): float32 =
     if item.shortcut.len > 0: w += ui.font.textWidth(item.shortcut, 13) + 28
     result = max(result, w)
 
-func subLayer(row: WidgetId): WidgetId = widgetId(row.widgetIdLabel & "/pop")
+proc subLayer(row: WidgetId): WidgetId = widgetId(row.widgetIdLabel & "/pop")
 
 proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
               cursor, depth: int; picked: var string): WidgetNode =

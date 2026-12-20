@@ -2,7 +2,7 @@ import std/[options, os, times, unittest]
 import ellipse/ui/testing
 import ellipse/ui/widgets
 
-const
+let
   saveId = widgetId("test/save")
   chainId = widgetId("test/chain")
 
