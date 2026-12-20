@@ -169,6 +169,26 @@ proc defaultTextFor(name, param: string): string =
   else:
     "new " & name
 
+proc varHelperFor(typ: string): string =
+  ## generated-project pool helper returning a var slot for a var param
+  var t = typ.strip()
+  if t.startsWith("var "):
+    t = t[4 ..^ 1].strip()
+  case t
+  of "bool": "uisnapVarBool"
+  of "int": "uisnapVarInt"
+  of "float": "uisnapVarFloat"
+  of "float32": "uisnapVarFloat32"
+  of "string": "uisnapVarString"
+  of "Color": "uisnapVarColor"
+  of "ScrollPosition": "uisnapVarScrollPosition"
+  of "TreeEditorState": "uisnapVarTreeEditorState"
+  of "Palette": "uisnapVarPalette"
+  of "Selection": "uisnapVarSelection"
+  of "seq[string]": "uisnapVarSeqString"
+  of "TreeDragState": "uisnapVarTreeDragState"
+  else: "uisnapVar" & t.replace("[", "").replace("]", "").replace(" ", "")
+
 proc makeInsertElem(m: var EditorModel; name: string): UiElem =
   var args: seq[NifNode]
   var childFromBracket = false
@@ -194,27 +214,40 @@ proc makeInsertElem(m: var EditorModel; name: string): UiElem =
           strLitNode("uisnap/" & $m.nextId & "-" & name.toLowerAscii())))
       inc m.nextId
       continue
-    if info.hasDefault or info.isVar:
+    if info.hasDefault:
+      continue
+    ## every value arg is named: positional binding breaks when
+    ## has-default params are skipped before later params (Table's
+    ## selected/rowHeight sit between scrollY and headerCell), and
+    ## the widget template binds named args by name regardless.
+    ## The children bracket stays positional: doc children parsing
+    ## (and ensureChildSlot) keys off a direct bracket child.
+    template named(value: NifNode): NifNode =
+      treeNode("vv", identNode(info.name), value)
+    if info.isVar:
+      args.add named(snippetNode(varHelperFor(info.typ) &
+        "(" & $m.varSlot & ")"))
+      inc m.varSlot
       continue
     let typ = info.typ.strip()
     if typ == "string":
-      args.add strLitNode(defaultTextFor(name, info.name))
+      args.add named(strLitNode(defaultTextFor(name, info.name)))
     elif typ in ["int", "int32", "int64", "uint", "uint32"]:
-      args.add intLitNode(0)
+      args.add named(intLitNode(0))
     elif typ in ["float", "float32", "float64"]:
-      args.add floatLitNode(0.0)
+      args.add named(floatLitNode(0.0))
     elif typ == "bool":
-      args.add boolLitNode(false)
+      args.add named(boolLitNode(false))
     elif typ == "openArray[WidgetNode]" and not childFromBracket:
       args.add NifNode(tag: "bracket")
       childFromBracket = true
     elif typ.startsWith("openArray[") and typ.endsWith("]"):
       let itemType = typ["openArray[".len ..< typ.high]
-      args.add snippetNode("default(seq[" & itemType & "])")
+      args.add named(snippetNode("default(seq[" & itemType & "])"))
     elif typ.len > 0:
-      args.add snippetNode("default(" & typ & ")")
+      args.add named(snippetNode("default(" & typ & ")"))
     else:
-      args.add strLitNode(defaultTextFor(name, info.name))
+      args.add named(strLitNode(defaultTextFor(name, info.name)))
   var children = @[identNode(name)]
   children.add args
   UiElem(kind: ueCall, nif: NifNode(tag: "call", children: children),

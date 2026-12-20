@@ -39,6 +39,8 @@ type
     mapDirty*: bool
     previewRoot*: string
     previewBuild*: string
+    defaultPreview*: string ## prebuilt app shown instantly while a project builds
+    skipBuild*: bool ## serve defaultPreview as-is (widget-test binary cache)
 
 proc collectMap(m: EditorModel; el: UiElem; path: seq[int];
                 dest: var seq[EditorMapEntry]) =
@@ -82,6 +84,9 @@ proc startRuntime*(rt: var HotloadRuntime; root, entryRel: string) =
     sup.binaryPath = rt.previewBuild / extractFilename(sup.binaryPath)
     sup.nextBinaryPath = sup.binaryPath & ".next"
     sup.serverDataDir = rt.previewRoot / "bin" / "appdata"
+  if rt.defaultPreview.len > 0 and fileExists(rt.defaultPreview):
+    sup.initialBinary = rt.defaultPreview
+    sup.reuseBinary = rt.skipBuild
   rt.supervisor = sup
   rt.socketPath = sup.socketPath
   sup.start()

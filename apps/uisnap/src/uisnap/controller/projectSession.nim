@@ -24,6 +24,7 @@ proc loadProject(m: var EditorModel; ui: var EditorUiState;
   m.dirty = false
   m.previewDirty = false
   m.nextId = 0
+  m.varSlot = 0
   rebuildDefs(m)
   let defaultRoot = if "RootView" in m.projectWidgets: "RootView"
                     elif m.projectWidgets.len > 0: m.projectWidgets[0]

@@ -74,6 +74,7 @@ type
     projectWidgets*: seq[string]
     defFileOf*: Table[string, int]
     nextId*: int
+    varSlot*: int ## pool slots for generated var-param state (uisnapVar* helpers)
     mapDirty*: bool ## selection map needs resending to the canvas
 
   FolderPickTarget* = enum

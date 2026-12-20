@@ -11,6 +11,16 @@ import ./uisnap/model/[types, editor]
 import ./uisnap/controller/[uiState, runtime, projectSession, inspectorEdits]
 import ./uisnap/views/editorApp
 
+proc defaultPreviewPath(): string =
+  ## prebuilt scratch app served on the canvas instantly while the
+  ## opened project builds (nimble app builds it beside the exe;
+  ## UISNAP_DEFAULT_PREVIEW overrides for tests/dev)
+  let env = getEnv("UISNAP_DEFAULT_PREVIEW")
+  if env.len > 0 and fileExists(env):
+    return env
+  let beside = parentDir(getAppFilename()) / "uisnap-default-preview"
+  if fileExists(beside): beside else: ""
+
 plugin Uisnap:
   var model = initEditorModel()
   var uiState = initEditorUiState()
@@ -20,6 +30,7 @@ plugin Uisnap:
             uiState: var EditorUiState; runtime: var HotloadRuntime) =
     discard app.setWindowTitle("uisnap - Nim UI editor")
     runtime.window = app.window
+    runtime.defaultPreview = defaultPreviewPath()
     var projectDir = ""
     var newName = ""
     var newParent = ""
@@ -53,6 +64,10 @@ plugin Uisnap:
     if not overlayHelperFound():
       model.status &= "  ellipse-overlay helper not found next to the " &
         "executable - pane undock unavailable (nimble run builds it)"
+      bump(model)
+    if runtime.defaultPreview.len == 0:
+      model.status &= "  uisnap-default-preview not found - canvas " &
+        "waits for the first build (nimble app builds it)"
       bump(model)
 
   proc unload(model: var EditorModel; uiState: var EditorUiState;

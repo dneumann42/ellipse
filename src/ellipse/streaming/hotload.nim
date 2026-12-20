@@ -14,6 +14,8 @@ type
     sizeSpec*: string
     serverDataDir*: string
     editorPreview*: bool
+    initialBinary*: string ## prebuilt binary served instantly while the first real build runs
+    reuseBinary*: bool ## serve initialBinary only; never invoke nim (test cache)
     binaryPath*: string
     nextBinaryPath*: string
     state*: HotloadState
@@ -161,6 +163,8 @@ proc drainBuildPipe(s: HotloadSupervisor) =
     break
 
 proc startBuild(s: HotloadSupervisor) =
+  if s.reuseBinary:
+    return
   stderr.writeLine("hotload: building " & s.mainFile)
   s.liveOutput.setLen(0)
   # Incremental compilation keeps rebuilds on save fast: unchanged
@@ -241,7 +245,31 @@ proc newHotloadSupervisor*(projectDir, mainFile, socketPath: string;
   if not watchFd(result.inotifyFd, proc() = drainInotify(sup)):
     raise newException(StreamError, "hotload: fdwatch unavailable for inotify")
 
+proc installInitialBinary(s: HotloadSupervisor) =
+  let src = absolutePath(s.initialBinary)
+  let dst = absolutePath(s.binaryPath)
+  if src == dst:
+    return
+  createDir(dst.parentDir)
+  if fileExists(dst):
+    removeFile(dst)
+  try:
+    createHardLink(src, dst)
+  except CatchableError:
+    copyFile(src, dst)
+  ## a copied/linked binary must be executable even when the
+  ## source lost its exec bits (plain copyFile drops them)
+  try:
+    setFilePermissions(dst, getFilePermissions(dst) +
+      {fpUserExec, fpGroupExec, fpOthersExec})
+  except CatchableError:
+    discard
+
 proc start*(s: HotloadSupervisor) =
+  if s.initialBinary.len > 0 and fileExists(s.initialBinary):
+    s.installInitialBinary()
+    s.startServer()
+    s.state = hsRunning
   s.startBuild()
 
 proc serverRunning*(s: HotloadSupervisor): bool =

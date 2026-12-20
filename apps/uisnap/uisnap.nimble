@@ -14,12 +14,14 @@ requires "nim >= 2.4.4"
 # ellipse is wired in by config.nims from the sibling ../ellipse
 # checkout; there is no published ellipse release to require yet.
 
-task app, "Build uisnap + ellipse-overlay helper (helper must sit beside the exe for pane undock)":
+task app, "Build uisnap + ellipse-overlay helper + prebuilt default canvas app (helpers must sit beside the exe)":
   exec "nim c -d:release -o:bin/ellipse-overlay ../../src/ellipse/overlays/helper.nim"
+  exec "nim c -r --hints:off -o:bin/buildDefaultPreview tools/buildDefaultPreview.nim bin/uisnap-default-preview"
   exec "nim c -d:release -o:bin/uisnap src/uisnap.nim"
 
 task run, "Build and run uisnap":
   exec "nim c -d:release -o:bin/ellipse-overlay ../../src/ellipse/overlays/helper.nim"
+  exec "nim c -r --hints:off -o:bin/buildDefaultPreview tools/buildDefaultPreview.nim bin/uisnap-default-preview"
   exec "nim c -r -d:release -o:bin/uisnap src/uisnap.nim"
 
 task test, "Headless editor-glue test (open/edit/save via state ops)":
@@ -27,6 +29,10 @@ task test, "Headless editor-glue test (open/edit/save via state ops)":
 
 task renderTest, "Offscreen paint + palette-click proof (writes /tmp/opencode/uisnap.rgba)":
   exec "nim c -r --hints:off -o:bin/testUisnapRender tests/testUisnapRender.nim"
+
+task widgetTest, "Every finder widget inserts, builds, paints and selects on the canvas (batch binaries cached under /tmp/opencode)":
+  exec "nim c -r --hints:off -o:bin/buildDefaultPreview tools/buildDefaultPreview.nim bin/uisnap-default-preview"
+  exec "nim c -r --hints:off -o:bin/testUisnapWidgets tests/testUisnapWidgets.nim"
 
 task hotload, "Watch sources, rebuild the headless anima on save, keep the dumb client open":
   exec "mkdir -p bin && nim c --incremental:on -d:release -o:bin/streamClient ../../src/ellipse/streaming/dumbClient.nim && bin/streamClient --hotload . --main src/uisnap.nim --socket bin/.hotload.sock --size 640x420@1"

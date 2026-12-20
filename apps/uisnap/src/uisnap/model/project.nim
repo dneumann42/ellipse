@@ -58,8 +58,87 @@ proc initAppState*(): AppState =
   AppState()
 """
 
-  viewsSource* = """import ellipse/ui/widgets
+  viewsSource* = """import chroma
+import ellipse/ui/widgets
 import ./state
+
+## Editor-generated state pools: a widget dropped from the uisnap
+## finder receives one pool slot per var parameter, so it compiles
+## and paints without hand-written backing fields. Slot values
+## reset when the preview rebuilds.
+var uisnapVarBools: seq[bool]
+proc uisnapVarBool(slot: int): var bool =
+  if slot >= uisnapVarBools.len:
+    uisnapVarBools.setLen(slot + 1)
+  uisnapVarBools[slot]
+
+var uisnapVarInts: seq[int]
+proc uisnapVarInt(slot: int): var int =
+  if slot >= uisnapVarInts.len:
+    uisnapVarInts.setLen(slot + 1)
+  uisnapVarInts[slot]
+
+var uisnapVarFloats: seq[float]
+proc uisnapVarFloat(slot: int): var float =
+  if slot >= uisnapVarFloats.len:
+    uisnapVarFloats.setLen(slot + 1)
+  uisnapVarFloats[slot]
+
+var uisnapVarFloat32s: seq[float32]
+proc uisnapVarFloat32(slot: int): var float32 =
+  if slot >= uisnapVarFloat32s.len:
+    uisnapVarFloat32s.setLen(slot + 1)
+  uisnapVarFloat32s[slot]
+
+var uisnapVarStrings: seq[string]
+proc uisnapVarString(slot: int): var string =
+  if slot >= uisnapVarStrings.len:
+    uisnapVarStrings.setLen(slot + 1)
+  uisnapVarStrings[slot]
+
+var uisnapVarColors: seq[Color]
+proc uisnapVarColor(slot: int): var Color =
+  if slot >= uisnapVarColors.len:
+    uisnapVarColors.setLen(slot + 1)
+  uisnapVarColors[slot]
+
+var uisnapVarScrollPositions: seq[ScrollPosition]
+proc uisnapVarScrollPosition(slot: int): var ScrollPosition =
+  if slot >= uisnapVarScrollPositions.len:
+    uisnapVarScrollPositions.setLen(slot + 1)
+  uisnapVarScrollPositions[slot]
+
+var uisnapVarPalettes: seq[Palette]
+proc uisnapVarPalette(slot: int): var Palette =
+  if slot >= uisnapVarPalettes.len:
+    uisnapVarPalettes.setLen(slot + 1)
+  uisnapVarPalettes[slot]
+
+var uisnapVarSelections: seq[Selection]
+proc uisnapVarSelection(slot: int): var Selection =
+  if slot >= uisnapVarSelections.len:
+    uisnapVarSelections.setLen(slot + 1)
+  uisnapVarSelections[slot]
+
+var uisnapVarSeqStrings: seq[seq[string]]
+proc uisnapVarSeqString(slot: int): var seq[string] =
+  if slot >= uisnapVarSeqStrings.len:
+    uisnapVarSeqStrings.setLen(slot + 1)
+  uisnapVarSeqStrings[slot]
+
+var uisnapVarTreeDragStates: seq[TreeDragState]
+proc uisnapVarTreeDragState(slot: int): var TreeDragState =
+  if slot >= uisnapVarTreeDragStates.len:
+    uisnapVarTreeDragStates.setLen(slot + 1)
+  uisnapVarTreeDragStates[slot]
+
+var uisnapVarTreeEditorStates: seq[TreeEditorState]
+proc uisnapVarTreeEditorState(slot: int): var TreeEditorState =
+  if slot >= uisnapVarTreeEditorStates.len:
+    uisnapVarTreeEditorStates.setLen(slot + 1)
+  if uisnapVarTreeEditorStates[slot].isNil:
+    uisnapVarTreeEditorStates[slot] = TreeEditorState()
+  uisnapVarTreeEditorStates[slot]
 
 widget BaseContainer(id: WidgetId,
                      children: openArray[WidgetNode]) -> WidgetNode {.category = "project", Container, Region.}:
