@@ -1,6 +1,10 @@
 ## project toolbar: sits above the dock (not a dock pane). File and
 ## Help menus emit semantic events; EditorApp (controller) handles them.
+## The View menu (DockViewMenu) acts on the dock directly: presets,
+## restoring undocked/closed panes, and NIF layout save/load under
+## <projectRoot>/layouts (./layouts for scratch projects).
 
+import std/os
 import ellipse/ui/widgets
 import ../model/types
 import ../controller/runtime
@@ -21,6 +25,10 @@ widget Toolbar(m: var EditorModel,
     event Pressed:
       doSave = true
   saveBtn = saveBtn.tip(saveLabel)
+  let layoutsDir = if m.projectRoot.len > 0: m.projectRoot / "layouts"
+                   else: "layouts"
+  let viewMenu = DockViewMenu(currentUi(), "uisnap/menu/view", "uisnap-dock",
+    layoutsDir = layoutsDir, height = 28'px, icon = iconView)
   var picked = ""
   var fileMenu, helpMenu: WidgetNode
   handleEvents:
@@ -48,5 +56,6 @@ widget Toolbar(m: var EditorModel,
   currentUi().gui.build:
     Row(gap = 6'px, padding = 6'px, align = AlignCenter):
       insert fileMenu
+      insert viewMenu
       insert helpMenu
       insert saveBtn

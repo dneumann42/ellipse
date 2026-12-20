@@ -133,6 +133,9 @@ type
     floatGrabX*, floatGrabY*: float32
     floatGrabW*, floatGrabH*: float32
     full*: bool ## external fullscreen requested (helper tracks the truth)
+    gen*: int ## placement generation: bumped on undock/redock/close/open/
+              ## apply so the zone panel region reruns instead of replaying
+              ## the segment captured before the pane left the dock
 
   DockState* = object
     panes*: Table[string, DockPaneState]
@@ -150,6 +153,12 @@ type
     barDragPane*: string ## pane whose docked bar is being dragged out
     barDragX*, barDragY*: float32
     barDragArmed*: bool
+    pendingInvalidate*: seq[string] ## pane panels to invalidate at the end
+              ## of the next renderDock (see queuePanelInvalidate)
+    viewSaveOpen*: bool ## DockViewMenu save-name popover is showing
+    viewSaveFresh*: bool ## save popover just opened: skip outside-close one frame
+    viewSaveText*: Watched[string] ## save popover layout-name field
+    viewSaveError*: string ## last save failure, shown in the popover
 
   WidgetUi* = ref object
     gui*: Gui

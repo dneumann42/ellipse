@@ -9,12 +9,14 @@ import ./[context, popover, tooltip]
 type
   MenuItem* = object
     label*, shortcut*: string
+    id*: string ## action id reported instead of label when picked ("" = label)
     separator*: bool
     enabled*: bool
     children*: seq[MenuItem]
 
-func menuItem*(label: string; shortcut = ""; enabled = true): MenuItem =
-  MenuItem(label: label, shortcut: shortcut, enabled: enabled)
+func menuItem*(label: string; shortcut = ""; enabled = true;
+              id = ""): MenuItem =
+  MenuItem(label: label, shortcut: shortcut, enabled: enabled, id: id)
 
 macro subMenu*(args: varargs[untyped]): untyped =
   ## subMenu(label, children), or subMenu(label): with a block of items
@@ -112,7 +114,7 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
     let highlighted = item.enabled and
       (hovered or open or (depth == 0 and selectableIndex == cursor and item.enabled))
     if item.enabled and item.children.len == 0 and ui.clicked(rowId):
-      picked = item.label
+      picked = if item.id.len > 0: item.id else: item.label
     let vst = ui.visualState(rowId, item.enabled)
     let theme = ui.theme
     let ink = if not item.enabled or vst == wsDisabled: theme.muted
@@ -219,7 +221,8 @@ widget MenuTree(key: string, title: string,
             setCurrentMenuCursor(0)
           elif currentMenuCursor() >= 0:
             let at = items.selectableAt(currentMenuCursor())
-            if at >= 0 and items[at].children.len == 0: picked = items[at].label
+            if at >= 0 and items[at].children.len == 0:
+              picked = if items[at].id.len > 0: items[at].id else: items[at].label
           else: closeMenu(currentUi(), )
         of Text:
           if stroke.text == " " and not open:

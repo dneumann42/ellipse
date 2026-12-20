@@ -56,6 +56,9 @@ task galleryTest, "Check the gallery's state handling headlessly":
 task dockTest, "Check dock zones, splitters, tabs, undock/redock and corner painting":
   exec "nim c -r -o:bin/testDock tests/testDock.nim"
 
+task dockLayoutTest, "Check dock layouts, presets, the View menu and NIF save/load":
+  exec "nim c -r -o:bin/testDockLayout tests/testDockLayout.nim"
+
 task animationTest, "Check curves, tweens/springs, speed scaling and animated carets":
   exec "nim c -r -o:bin/testAnimation tests/testAnimation.nim"
 

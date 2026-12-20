@@ -912,8 +912,11 @@ widget DockDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
   if resetHit:
     resetDock(currentUi(), "gallery-dock")
     g.note("Dock reset")
+  let viewMenu = DockViewMenu(currentUi(), "dockdemo/view", "gallery-dock",
+    layoutsDir = "layouts")
   var dockNode: WidgetNode
-  var closedId, undockedId, dockedId: string
+  var closedId, undockedId, dockedId, savedLayout, loadedLayout: string
+  var appliedPreset = ""
   var dockedZone = dzCenter
   handleEvents:
     event DockPaneClosed(e):
@@ -923,6 +926,12 @@ widget DockDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
     event DockPaneDocked(e):
       dockedId = e.id
       dockedZone = e.zone
+    event DockLayoutSaved(e):
+      savedLayout = e.name
+    event DockLayoutLoaded(e):
+      loadedLayout = e.name
+    event DockPresetApplied(e):
+      appliedPreset = e.preset
     dockNode = Dock("gallery-dock", gap = 8'px, radius = 12'f32):
       left "explorer", "Explorer", 240'px:
         dockBodyBox(currentUi(),  "Explorer body")
@@ -940,13 +949,20 @@ widget DockDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
     g.note("Undocked pane into its own window: " & undockedId)
   if dockedId.len > 0:
     g.note("Redocked " & dockedId & " to " & $dockedZone)
+  if savedLayout.len > 0:
+    g.note("Saved dock layout: " & savedLayout)
+  if loadedLayout.len > 0:
+    g.note("Loaded dock layout: " & loadedLayout)
+  if appliedPreset.len > 0:
+    g.note("Dock preset applied: " & appliedPreset)
   column(gap = 8'px):
-    resetBtn
+    row([resetBtn, viewMenu], gap = 8'px, align = AlignCenter)
     column([dockNode], height = 470'px)
 widget DockPageView(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
   column(gap = 10'px):
     hint("Five zones, draggable splitters, tabbed center panes.")
     hint("Undock a pane into its own window, then redock it as a tab or by replacing a pane.")
+    hint("The View menu restores undocked/closed panes, applies presets, and saves layouts as NIF files.")
     DockDemo( g)
     hint("Replace closes the displaced pane. External minimize: Sway scratchpad. In-app: restore pill.")
 widget DialogsPageView(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
