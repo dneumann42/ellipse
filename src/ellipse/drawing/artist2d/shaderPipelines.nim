@@ -50,8 +50,8 @@ proc destroyShader*(artist: Artist2D; shader: Shader2D) =
   artist.shaders.del(key)
 
 proc pipelineFor(artist: Artist2D; shader: Shader2D;
-                 format: GPUTextureFormat): GPUGraphicsPipeline =
-  result = shader.pipelines.getOrDefault(format)
+                 format: GPUTextureFormat; blend = true): GPUGraphicsPipeline =
+  result = shader.pipelines.getOrDefault((format, blend))
   if result != nil: return
   var buffer = GPUVertexBufferDescription(pitch: uint32(sizeof(Vertex2D)))
   var attributes = [
@@ -64,7 +64,7 @@ proc pipelineFor(artist: Artist2D; shader: Shader2D;
     GPUVertexAttribute(location: 3, format: GPU_VERTEXELEMENTFORMAT_FLOAT4,
       offset: uint32(offsetOf(Vertex2D, bounds)))]
   var target = GPUColorTargetDescription(format: format,
-    blend_state: GPUColorTargetBlendState(enable_blend: true,
+    blend_state: GPUColorTargetBlendState(enable_blend: blend,
       src_color_blendfactor: GPU_BLENDFACTOR_ONE,
       dst_color_blendfactor: GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
       color_blend_op: GPU_BLENDOP_ADD,
@@ -85,4 +85,4 @@ proc pipelineFor(artist: Artist2D; shader: Shader2D;
       num_color_targets: 1))
   result = createGPUGraphicsPipeline(artist.device, addr info)
   if result == nil: failSDL("Create 2D graphics pipeline")
-  shader.pipelines[format] = result
+  shader.pipelines[(format, blend)] = result

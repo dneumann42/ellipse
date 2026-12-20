@@ -1,4 +1,4 @@
-import std/[options, os, sets, tables, unittest]
+import std/[options, os, sequtils, sets, tables, unittest]
 import sdl3
 import ellipse/ui/widgets
 import ellipse/overlays/native
@@ -126,6 +126,92 @@ suite "dock":
     discard h.frame(WidgetInput(pointer: c + vec2(60, 0)))
     h.settle()
     check h.ui.dockSnapshot("main").leftW > 335'f32
+
+  test "splitter and tab hover leave pane bodies cached":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.ui.gui.runtime.takeDamage(view)
+    h.pointer = h.center("main/split/left")
+    let splitter = h.idle()
+    check "main/split/left" in splitter
+    check h.ui.gui.runtime.currentCursor() == ckEwResize
+    let damage = h.ui.gui.runtime.takeDamage(view)
+    check not damage.full and damage.rects.len > 0
+    check damage.rects.allIt(it.w < 24)
+    h.pointer = h.center("main/tab/preview")
+    let tab = h.idle()
+    check "main/tab/preview/title" in tab
+    check "main/tab/preview/decoration" in tab
+    for id in ["main/panel/explorer", "main/panel/canvas", "main/panel/inspector",
+               "main/panel/log"]:
+      check id notin splitter and id notin tab
+
+  test "panel wheel and tab activation keep the rest of a cached workspace intact":
+    var h = start()
+    var toolbarRuns, sideRuns, previewRuns: int
+    let scroller = widgetId("split-workspace/scroll")
+    proc sideBody(): WidgetNode =
+      inc sideRuns
+      bodyWidget(h.ui, "split-workspace/side", "Side")
+    proc previewBody(): WidgetNode =
+      inc previewRuns
+      bodyWidget(h.ui, "split-workspace/preview", "Preview")
+    proc step(input: WidgetInput) =
+      nowNs += 16_666_667
+      h.ui.beginWidgets(view, view, input)
+      let tree = h.ui.build:
+        region(widgetId("split-workspace")):
+          let toolbar = region(widgetId("split-workspace/toolbar")):
+            inc toolbarRuns
+            bodyWidget(h.ui, "split-workspace/tools", "Toolbar")
+          let dock = Dock("isolation"):
+            left "side", "Side", 160'px:
+              sideBody()
+            center "content", "Content":
+              region(scroller):
+                var rows: seq[WidgetNode]
+                for index in 0 ..< 20:
+                  rows.add bodyWidget(h.ui, "split-workspace/row/" & $index, "Row")
+                    .withSizing(shrink = 0)
+                column(rows, overflowY = OvAuto)
+                  .withSizing(grow = 1, limits = SizeLimits(min: px(0)))
+            center "preview", "Preview":
+              previewBody()
+          column([toolbar, dock], gap = 8'px).withSizing(grow = 1)
+      h.ui.gui.resolveOnly(tree)
+    let outside = WidgetInput(pointer: vec2(-1, -1))
+    step(outside)
+    step(outside)
+    let side = h.ui.gui.widgetBounds(widgetId("isolation/panel/side")).get
+    let tools = h.ui.gui.widgetBounds(widgetId("split-workspace/tools")).get
+    discard h.ui.gui.runtime.takeDamage(view)
+    let blank = WidgetInput(pointer: side.xy + side.wh * 0.5'f32, wheel: vec2(0, -1))
+    h.ui.routeInput(blank)
+    check not h.ui.gui.frameWanted()
+    let point = h.center("split-workspace/row/0")
+    let scroll = WidgetInput(pointer: point, wheel: vec2(0, -2))
+    h.ui.routeInput(scroll)
+    step(scroll)
+    check h.ui.gui.runtime.scrollTargetOf(scroller) > 0
+    var repainted = false
+    for _ in 0 ..< 50:
+      step(WidgetInput(pointer: point))
+      let damage = h.ui.gui.runtime.takeDamage(view)
+      check not damage.full
+      check damage.rects.allIt(not it.intersects(side) and not it.intersects(tools))
+      repainted = repainted or damage.rects.len > 0
+    check h.ui.gui.runtime.scrollMetrics(scroller).offset > 0
+    check repainted
+    let tab = h.center("isolation/tab/preview")
+    step(WidgetInput(pointer: tab, pressed: some(tab), held: true))
+    check h.ui.dockSnapshot("isolation").active[dzCenter] == "preview"
+    for _ in 0 ..< 50:
+      let damage = h.ui.gui.runtime.takeDamage(view)
+      check not damage.full
+      check damage.rects.allIt(not it.intersects(side) and not it.intersects(tools))
+      step(WidgetInput(pointer: tab))
+    check toolbarRuns == 1 and sideRuns == 1 and previewRuns == 1
 
   test "center tabs switch the active pane":
     var h = start()

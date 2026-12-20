@@ -494,6 +494,7 @@ template startApplication*(applicationConfig: ApplicationConfig) =
         if guiActive:
           if endDraw(app):
             guiLastPresentTicks = getMonoTime().ticks
+            ui.recordGuiPresent(artist, guiLastPresentTicks)
             guiLastPresentWinW = guiWindowSize.x
             guiLastPresentWinH = guiWindowSize.y
             if guiPresentBlocked:
@@ -504,6 +505,7 @@ template startApplication*(applicationConfig: ApplicationConfig) =
             guiPresentBlocked = false
             inc guiDiagnostics.framesSincePrint
           else:
+            ui.retryGuiPresent()
             if guiDiagnostics.blockedCount == 0:
               guiDiagnostics.blockedStartTicks = getMonoTime().ticks
             inc guiDiagnostics.blockedCount
@@ -513,9 +515,11 @@ template startApplication*(applicationConfig: ApplicationConfig) =
             guiDiagnostics.endDrawNs = getMonoTime().ticks - guiDiagnostics.stampAfterDraw
             guiDiagnostics.iterNs = getMonoTime().ticks - guiDiagnostics.stampIterStart
           dispatchPluginHook("afterPresent")
-        else: app.artist2D.cancelFrame()
+        else:
+          app.artist2D.cancelFrame()
+          ui.drawGuiOverlayOnly(app, artist)
       elif not app.stopped:
-        ui.drawGuiOverlayOnly(artist)
+        ui.drawGuiOverlayOnly(app, artist)
       guiDiagnostics.traceIteration(artist, guiActive, guiPresentBlocked,
         guiWindowSize, vec2(guiLastPresentWinW, guiLastPresentWinH))
     let ellipseMode = app.shutdownMode

@@ -15,7 +15,7 @@ type
     vertex, fragment: GPUShader
     owner: pointer
     params: bool
-    pipelines: Table[GPUTextureFormat, GPUGraphicsPipeline]
+    pipelines: Table[tuple[format: GPUTextureFormat, blend: bool], GPUGraphicsPipeline]
   DrawOptions* = object
     rotation*: float32
     origin*: Option[Vec2]
@@ -34,6 +34,7 @@ type
     pipeline: GPUGraphicsPipeline
     shader: Shader2D
     filter: FilterMode
+    blend: bool
     usesParams: bool
     params: ShaderParams
     first, count: uint32

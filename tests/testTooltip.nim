@@ -10,6 +10,23 @@ proc panelOf(sim: UiSim; anchor: WidgetId): Option[Rect] =
   sim.ui.gui.layerPanel(tipKey(anchor))
 
 suite "tooltips":
+  test "a passive anchor wakes the popup without rerunning its parent":
+    var runs = 0
+    let sim = newUiSim(proc(): WidgetNode =
+      let pane = region(widgetId("test/pane")):
+        inc runs
+        currentUi().build:
+          box(saveId, id = saveId, width = 80'px, height = 24'px).tip("A passive tooltip")
+      currentUi().buildWidgetPopups()
+      pane)
+    discard sim.idle()
+    let point = sim.bounds(saveId).xy + sim.bounds(saveId).wh * 0.5'f32
+    sim.ui.routeInput(WidgetInput(pointer: point))
+    check sim.ui.gui.frameWanted()
+    discard sim.moveTo(point)
+    check sim.panelOf(saveId).isSome
+    check runs == 1
+
   test "text tip shows on hover and hides on leave":
     let sim = newUiSim(proc(): WidgetNode =
       let btn = Button(saveId, "Save")

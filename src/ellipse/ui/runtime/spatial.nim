@@ -25,8 +25,8 @@ iterator covered(grid: SpatialGrid; area: Rect): (int32, int32) =
   let size = grid.cellSize
   let x0 = int32(floor(area.x / size))
   let y0 = int32(floor(area.y / size))
-  let x1 = int32(floor((area.x + max(area.w, 0) - 0.001'f32) / size))
-  let y1 = int32(floor((area.y + max(area.h, 0) - 0.001'f32) / size))
+  let x1 = int32(ceil((area.x + area.w) / size)) - 1
+  let y1 = int32(ceil((area.y + area.h) / size)) - 1
   for y in y0 .. max(y0, y1):
     for x in x0 .. max(x0, x1):
       yield (x, y)

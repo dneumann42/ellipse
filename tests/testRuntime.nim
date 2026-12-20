@@ -1,6 +1,7 @@
 import std/[options, os, random, sequtils, times, unittest]
 import bumpy, sdl3
 import ellipse/ui/widgets
+import ellipse/ui/widgets/debugOverlay
 import ellipse/platform/video
 
 const view = rect(0, 0, 400, 300)
@@ -123,6 +124,72 @@ suite "incremental runtime":
         fixed("ticker/face", 10, 10)
     discard ui.frame(page)
     check ui.gui.nextWake().get == 20 * 16_666_667'i64
+
+  test "mixed cadence sleeps until the earliest deadline":
+    var ui = fresh()
+    var animate = true
+    proc page(): WidgetNode =
+      let fast = region(widgetId("fast"), (if animate: everyFrame() else: onChange())):
+        inc childRuns
+        fixed("fast/face", 10, 10)
+      let slow = region(widgetId("slow"), every(initDuration(seconds = 1))):
+        inc siblingRuns
+        fixed("slow/face", 10, 10)
+      row([fast, slow])
+    discard ui.frame(page)
+    check ui.gui.nextWake().get == DefaultPeriod
+    clockNs = DefaultPeriod - 1
+    check not ui.gui.frameWanted()
+    clockNs = DefaultPeriod
+    check ui.gui.frameWanted()
+    discard ui.frame(page)
+    check childRuns == 2 and siblingRuns == 1
+    animate = false
+    ui.gui.requestFrame()
+    discard ui.frame(page)
+    check not ui.gui.frameWanted()
+    check ui.gui.takePresent()
+    check ui.gui.nextWake().get == second
+    clockNs = second
+    discard ui.frame(page)
+    check childRuns == 2 and siblingRuns == 2
+
+  test "an animation wake goes away when its region is replaced":
+    var ui = fresh()
+    var animate = true
+    proc page(): WidgetNode =
+      if animate:
+        region(widgetId("animated")):
+          keepAnimating(currentUi())
+          keepAnimating(currentUi())
+          fixed("animated/face", 10, 10)
+      else:
+        region(widgetId("replacement")):
+          fixed("replacement/face", 10, 10)
+    discard ui.frame(page)
+    check ui.gui.nextWake().get == DefaultPeriod
+    animate = false
+    discard ui.frame(proc(): WidgetNode = fixed("between", 10, 10))
+    discard ui.frame(page)
+    check ui.gui.nextWake().isNone
+
+  test "diagnostics can wake independently and report idle FPS":
+    var ui = fresh()
+    discard ui.frame(proc(): WidgetNode = fixed("face", 10, 10))
+    ui.gui.debug = true
+    check ui.debugOverlayDue(clockNs)
+    check not ui.gui.frameWanted()
+    ui.gui.runtime.debugOverlayPending = false
+    ui.gui.runtime.noteUiPresent(0)
+    ui.gui.runtime.noteUiPresent(DefaultPeriod)
+    ui.gui.runtime.debugPaintAt = DefaultPeriod
+    ui.gui.runtime.debugPaintFps = 2
+    check ui.gui.runtime.uiFps(DefaultPeriod) == 2
+    check ui.debugOverlayWake(DefaultPeriod).get == DefaultPeriod + second
+    clockNs = DefaultPeriod + second
+    check ui.debugOverlayDue(clockNs)
+    check ui.gui.runtime.uiFps(clockNs) == 0
+    check not ui.gui.frameWanted()
 
   test "a region that checks hover runs on enter and leave only":
     var ui = fresh()
@@ -288,6 +355,95 @@ suite "incremental runtime":
     check rt.stats.runs == 3
     discard ui.frame(at(390, 290), page)
     check rt.stats.runs == 2
+
+  test "an island runs only the hovered branch and leaves on window exit":
+    var ui = fresh()
+    proc page(): WidgetNode =
+      island(widgetId("panel")):
+        inc parentRuns
+        let hoveredChild = region(widgetId("hover-target")):
+          inc childRuns
+          discard hovered(widgetId("hover-face"))
+          fixed("hover-face", 50, 20)
+        let sibling = region(widgetId("sibling")):
+          inc siblingRuns
+          fixed("sibling-face", 50, 20)
+        row([hoveredChild, sibling], align = AlignStart)
+    discard ui.frame(page)
+    let point = widgetBounds(widgetId("hover-face")).get.xy + vec2(2, 2)
+    discard ui.frame(WidgetInput(pointer: point), page)
+    check childRuns == 2 and siblingRuns == 1
+    ui.routeInput(WidgetInput(pointer: point + vec2(1, 1)))
+    check not ui.gui.frameWanted()
+    let outside = WidgetInput(pointer: point, pointerOutside: true)
+    ui.routeInput(outside)
+    check ui.gui.frameWanted()
+    discard ui.frame(outside, page)
+    check childRuns == 3 and siblingRuns == 1
+
+  test "a cursor-only hit changes the cursor without scheduling a frame":
+    var ui = fresh()
+    proc page(): WidgetNode =
+      currentUi().noteCursor(widgetId("grip"), ckEwResize)
+      fixed("grip", 50, 20)
+    discard ui.frame(page)
+    let point = widgetBounds(widgetId("grip")).get.xy + vec2(2, 2)
+    ui.routeInput(WidgetInput(pointer: point))
+    check ui.gui.runtime.currentCursor() == ckEwResize
+    check not ui.gui.frameWanted()
+    ui.routeInput(WidgetInput(pointer: point, pointerOutside: true))
+    check ui.gui.runtime.currentCursor() == ckDefault
+    check not ui.gui.frameWanted()
+
+  test "a popup changes hover under a stationary pointer":
+    var ui = fresh()
+    var popup, over: bool
+    let face = widgetId("under/face")
+    proc page(): WidgetNode =
+      if popup:
+        currentUi().gui.floatLayer(LayerSpec[WidgetId](key: widgetId("above"),
+          node: fixed("above/face", 80, 40), anchor: face,
+          point: AttachTopLeft, anchorPoint: AttachTopLeft))
+      region(widgetId("under")):
+        over = hovered(face)
+        fixed("under/face", 80, 40)
+    discard ui.frame(page)
+    let point = widgetBounds(face).get.xy + vec2(2, 2)
+    discard ui.frame(WidgetInput(pointer: point), page)
+    check over
+    popup = true
+    discard ui.frame(WidgetInput(pointer: point), page)
+    check ui.gui.frameWanted()
+    discard ui.frame(WidgetInput(pointer: point), page)
+    check not over
+    popup = false
+    discard ui.frame(WidgetInput(pointer: point), page)
+    check ui.gui.frameWanted()
+    discard ui.frame(WidgetInput(pointer: point), page)
+    check over
+
+  test "a table resize edge changes the cursor without rebuilding header content":
+    var ui = fresh()
+    ui.gui.setAnimationsEnabled(false)
+    let header = widgetId("table/header")
+    var width = 160'f32
+    proc adornment(): WidgetNode =
+      inc siblingRuns
+      fixed("table/adornment", 8, 16)
+    proc page(): WidgetNode =
+      row([TableHeaderCell(header, "Name", width, resizable = true,
+                          leading = adornment, trailing = nil)], align = AlignStart)
+    discard ui.frame(page)
+    let bounds = widgetBounds(header).get
+    let title = WidgetInput(pointer: bounds.xy + vec2(25, 10))
+    ui.routeInput(title)
+    discard ui.frame(title, page)
+    check siblingRuns == 1
+    check ui.gui.runtime.currentCursor() == ckPointer
+    let grip = WidgetInput(pointer: bounds.xy + vec2(bounds.w - 2, 10))
+    ui.routeInput(grip)
+    check ui.gui.runtime.currentCursor() == ckEwResize
+    check not ui.gui.frameWanted()
 
   test "hovering a tooltip anchor does not rerun its panel siblings":
     var ui = fresh()
@@ -508,6 +664,25 @@ proc settlePageScroll(ui: var WidgetUi; target: float32; cap = 120): int =
   cap
 
 suite "overflow scrollers":
+  test "a consumed wheel does not wake an enclosing wheel reader":
+    var ui = fresh()
+    scrollMode = OvAuto
+    proc page(): WidgetNode =
+      region(widgetId("wheel-parent")):
+        inc parentRuns
+        discard input.wheel
+        scrollerRoot()
+    parentRuns = 0
+    discard ui.frame(page)
+    discard ui.frame(page)
+    let point = vec2(50, 150)
+    discard ui.frame(WidgetInput(pointer: point, wheel: vec2(0, -2)), page)
+    for _ in 0 ..< 50:
+      clockNs += DefaultPeriod
+      discard ui.frame(WidgetInput(pointer: point), page)
+    check rt.scrollMetrics(widgetId("page")).offset > 0
+    check parentRuns == 1
+
   test "overflow-y auto makes a filling scroller that wheel-scrolls by moving boxes":
     var ui = fresh()
     scrollMode = OvAuto
@@ -815,14 +990,15 @@ proc gpuScene(): WidgetNode =
     column([row([still, blink], gap = 12'px, align = AlignStart), hover, menu],
            gap = 10'px, padding = 8'px, align = AlignStart, justify = SpaceBetween)
 
-proc testDamageMatchesFullRepaint() =
+proc testDamageMatchesFullRepaint(transparent: bool) =
   doAssert initEllipseVideo(offscreen = true), $getError()
   defer: sdl3.quit()
   let artist = createArtist2D(nil)
   defer: artist.close()
   let damaged = artist.createCanvas(800, 600)
   let full = artist.createCanvas(800, 600)
-  let background = color(0.05, 0.06, 0.08)
+  let background = if transparent: none(typeof(transparent2D))
+                   else: some(color(0.05, 0.06, 0.08))
   var ui = fresh()
   ui.theme = darkWidgets()
   ui.gui.runtime.canvasScale = 1
@@ -834,10 +1010,10 @@ proc testDamageMatchesFullRepaint() =
     let tree = currentUi().gui.build:
       gpuScene()
     artist.beginFrame()
-    let painted = ui.gui.renderDamage(artist, damaged, tree, some(background))
+    let painted = ui.gui.renderDamage(artist, damaged, tree, background)
     let logical = vec2(damaged.size.x / rt.canvasScale,
                        damaged.size.y / rt.canvasScale)
-    artist.setTarget(full, some(background), some(logical))
+    artist.setTarget(full, some(background.get(transparent2D)), some(logical))
     rt.replayAll(artist)
     artist.endFrame()
     let a = artist.readPixels(damaged)
@@ -881,4 +1057,5 @@ proc testDamageMatchesFullRepaint() =
   echo "GPU damage repaint matches a full repaint"
 
 if "--gpu" in commandLineParams():
-  testDamageMatchesFullRepaint()
+  testDamageMatchesFullRepaint(transparent = false)
+  testDamageMatchesFullRepaint(transparent = true)

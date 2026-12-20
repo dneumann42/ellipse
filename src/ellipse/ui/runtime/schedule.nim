@@ -5,6 +5,7 @@ type
     due*: int64
     slot*: int
     stamp*: uint32
+    animation*: bool
 
   Schedule* = object
     heap: HeapQueue[Deadline]
@@ -12,8 +13,9 @@ type
 func `<`*(a, b: Deadline): bool =
   a.due < b.due or (a.due == b.due and a.slot < b.slot)
 
-proc add*(schedule: var Schedule; due: int64; slot: int; stamp: uint32) =
-  schedule.heap.push Deadline(due: due, slot: slot, stamp: stamp)
+proc add*(schedule: var Schedule; due: int64; slot: int; stamp: uint32;
+          animation = false) =
+  schedule.heap.push Deadline(due: due, slot: slot, stamp: stamp, animation: animation)
 
 func len*(schedule: Schedule): int = schedule.heap.len
 

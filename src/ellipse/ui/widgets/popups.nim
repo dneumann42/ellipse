@@ -1,4 +1,4 @@
-import std/[monotimes, times]
+import std/[monotimes, tables, times]
 import ./[context, label, button, textField, modal, popover, tooltip]
 
 proc messageBox*(ui: var WidgetUi; message: string; buttons: openArray[string];
@@ -156,7 +156,7 @@ widget PopupLayer() -> WidgetNode {.category = "overlay", Region.}:
   WidgetNode()
 
 proc buildWidgetPopups*(ui: var WidgetUi) =
-  if ui.messages.len > 0 or ui.toasts.len > 0 or ui.hasTooltips():
+  if ui.messages.len > 0 or ui.toasts.len > 0 or ui.tips.len > 0:
     discard ui.build:
       PopupLayer()
 

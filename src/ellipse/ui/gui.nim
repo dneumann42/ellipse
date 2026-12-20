@@ -114,11 +114,13 @@ proc invalidateAll*(gui: var Gui) = gui.runtime.invalidateAll()
 func debug*(gui: Gui): bool = gui.runtime.debug
 
 proc `debug=`*(gui: var Gui; on: bool) =
+  if gui.runtime.debug == on: return
   gui.runtime.debug = on
+  gui.runtime.debugOverlayPending = true
+  gui.runtime.debugOverlayRetryAt = 0
   if not on:
     gui.runtime.flashes.setLen(0)
     gui.runtime.records.setLen(0)
-  gui.runtime.requestFrame()
 
 proc wakeAt*(gui: var Gui; time: MonoTime) = gui.runtime.wakeAt(time)
 
@@ -186,15 +188,18 @@ proc paintResolvedDamage*(gui: var Gui; artist: Artist2D; canvas: Canvas;
   gui.runtime.background = background
   gui.runtime.paintDamage(artist, canvas, viewport)
 
-proc paintResolvedWindow*(gui: var Gui; artist: Artist2D;
-                          background = none(Color)): bool =
-  ## Replay the frame prepared by resolveOnly into the window target.
+proc replayResolvedWindow*(gui: var Gui; artist: Artist2D; background: Option[Color]) =
   let viewport = gui.runtime.layout.viewport
   gui.runtime.background = background
-  gui.runtime.discardDamage()
   let logical = some(vec2(viewport.x + viewport.w, viewport.y + viewport.h))
   artist.setTarget(nil, some(background.get(transparent2D)), logical, some(Stretch))
   gui.runtime.replayAll(artist)
+
+proc paintResolvedWindow*(gui: var Gui; artist: Artist2D;
+                          background = none(Color)): bool =
+  ## Replay the frame prepared by resolveOnly into the window target.
+  discard gui.runtime.takeDamage(gui.runtime.layout.viewport)
+  gui.replayResolvedWindow(artist, background)
   true
 
 proc renderDamage*(gui: var Gui; artist: Artist2D; canvas: Canvas;

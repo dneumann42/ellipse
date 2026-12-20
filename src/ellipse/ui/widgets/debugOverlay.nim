@@ -28,12 +28,38 @@ func reasonLabel(reason: DirtyReason): string =
   of Settled: "settle"
   of Descendant: "path"
 
-proc debugOverlayLive*(ui: var WidgetUi): bool =
-  ui.gui.debug and ui.gui.runtime.flashes.len > 0
+proc debugOverlayWake*(ui: WidgetUi; now: int64): Option[int64] =
+  template rt: untyped = ui.gui.runtime
+  if rt.debugOverlayPending:
+    return some(max(now, rt.debugOverlayRetryAt))
+  if not ui.gui.debug: return none(int64)
+  var deadline = high(int64)
+  if rt.records.len > 0:
+    let expiry = rt.records[^1].at + FlashLife
+    if expiry > rt.debugPaintAt: deadline = min(deadline, expiry)
+  let present = rt.lastUiPresent()
+  if present.isSome:
+    let expiry = present.get + FpsWindow
+    if expiry > rt.debugPaintAt: deadline = min(deadline, expiry)
+    if rt.uiFps(now) != rt.debugPaintFps:
+      deadline = min(deadline, rt.debugPaintAt + 250_000_000)
+  if deadline != high(int64): some(deadline) else: none(int64)
+
+proc debugOverlayDue*(ui: WidgetUi; now: int64): bool =
+  let wake = ui.debugOverlayWake(now)
+  wake.isSome and wake.get <= now
+
+proc retryDebugOverlay*(ui: var WidgetUi; now: int64) =
+  ui.gui.runtime.debugOverlayPending = true
+  ui.gui.runtime.debugOverlayRetryAt = now + DefaultPeriod
 
 proc drawDebugOverlay*(ui: var WidgetUi; artist: Artist2D; viewport: bumpy.Rect) =
-  if not ui.gui.debug: return
   let now = ui.gui.runtime.clock.read()
+  ui.gui.runtime.debugOverlayPending = false
+  ui.gui.runtime.debugPaintAt = now
+  if not ui.gui.debug: return
+  let fps = ui.gui.runtime.uiFps(now)
+  ui.gui.runtime.debugPaintFps = fps
   ui.gui.runtime.pruneFlashes(now, FlashLife)
   let font = ui.font
   for flash in ui.gui.runtime.flashes:
@@ -66,20 +92,21 @@ proc drawDebugOverlay*(ui: var WidgetUi; artist: Artist2D; viewport: bumpy.Rect)
     lines.add &"frame {last.frame}   work {last.work.float / 1e6:.2f} ms   regions {ui.gui.runtime.regionCount}"
     lines.add &"ran {last.runs}   skipped {last.skips}   solo {last.solo}   relayout {last.relayouts}"
     lines.add (if last.full: "damage: full repaint"
-               elif last.damage.len == 0: "damage: none, nothing presented"
+               elif last.damage.len == 0: "damage: none"
                else: &"damage: {last.damage.len} rect" & (if last.damage.len > 1: "s" else: ""))
   else:
-    lines.add "debug: waiting for a frame"
+    lines.add "Waiting for widget work"
+  lines.insert(&"UI FPS {fps}", 0)
   for i, line in lines:
     font.drawWidgetText(artist, line, rect(panel.x + 10, panel.y + 6 + i.float32 * 18,
       panel.w - 20, 18), 13, if i == 0: text else: muted)
   var x = panel.x + 10
   for reason in [TimerTick, InputEvent, DepsChanged, Invalidated, NewRegion, ParentRan, Descendant]:
     let label = reasonLabel(reason)
-    artist.fillRect(rect(x, panel.y + 66, 8, 8), reasonColor(reason))
-    font.drawWidgetText(artist, label, rect(x + 11, panel.y + 60, 60, 18), 11, muted)
+    artist.fillRect(rect(x, panel.y + 84, 8, 8), reasonColor(reason))
+    font.drawWidgetText(artist, label, rect(x + 11, panel.y + 78, 60, 18), 11, muted)
     x += 14 + font.textWidth(label, 11) + 4
-  let graph = rect(panel.x + 10, panel.y + 84, panel.w - 20, 46)
+  let graph = rect(panel.x + 10, panel.y + 102, panel.w - 20, 28)
   artist.fillRect(graph, color(1, 1, 1, 0.05))
   let shown = min(records.len, 60)
   let barWidth = graph.w / 60

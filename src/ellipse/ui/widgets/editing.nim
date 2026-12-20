@@ -272,9 +272,10 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
   let height = max(controlHeight, lineHeight * heightRows.float32 + 2 * padY)
   let ink = if vst == wsDisabled: theme.muted
             elif value.len > 0: theme.text else: theme.muted
-  if isFocused and area.isSome and ui.input.pressed.isSome and
-      ui.over(id, ui.input.pressed.get) and value.len > 0:
-    let point = ui.input.pressed.get
+  let press = if isFocused and area.isSome and value.len > 0: ui.pressIn(id)
+              else: none(Vec2)
+  if press.isSome:
+    let point = press.get
     let targetLine = clamp(first + int((point.y - area.get.y - padY) / lineHeight), 0, lines.high)
     var at = 0
     for i in 0 ..< targetLine: at += lines[i].runeLen + 1

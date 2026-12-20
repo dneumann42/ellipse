@@ -80,6 +80,11 @@ proc fillRect*(artist: Artist2D; rect: bumpy.Rect; color: chroma.Color; options 
   else:
     artist.emitShape(rect.corners, quadIndices, rect, color, options)
 
+proc replaceRect*(artist: Artist2D; area: bumpy.Rect; color: chroma.Color) =
+  ## Write the background into a retained target, including its alpha.
+  if area.w > 0 and area.h > 0:
+    artist.emitShape(area.corners, quadIndices, area, color, DrawOptions(), blend = false)
+
 proc fillTriangle*(artist: Artist2D; a, b, c: Vec2; color: chroma.Color; options = DrawOptions()) =
   let points = [a, b, c]
   artist.emitShape(points, [0'u32, 1, 2], pointBounds(points), color, options)

@@ -84,6 +84,9 @@ var
   guiActive* = true
   guiLastScene: EllipseScene = InvalidScene
   guiOverlayOnly = false
+  guiExternalOnly = false
+  guiForcePresent = false
+  guiPaintedCanvas = false
   guiCanvas: Canvas
   guiCanvasSize: (int, int)
   guiCanvasPixelScale: float32
@@ -128,11 +131,29 @@ proc presentGuiCanvas(artist: Artist2D; ui: var WidgetUi) =
     artist.draw(guiCanvas, guiViewport())
   ui.drawDebugOverlay(artist, guiViewport())
 
-proc drawGuiOverlayOnly*(ui: var WidgetUi; artist: Artist2D) =
-  if streamMode or not guiOverlayOnly: return
-  artist.beginFrame()
-  presentGuiCanvas(artist, ui)
-  artist.endFrame()
+proc drawGuiOverlayOnly*(ui: var WidgetUi; app: Application; artist: Artist2D) =
+  if streamMode: return
+  if guiOverlayOnly:
+    guiOverlayOnly = false
+    artist.beginFrame()
+    if guiDirectWindow:
+      ui.gui.replayResolvedWindow(artist, some(ui.theme.background))
+      ui.drawDebugOverlay(artist, guiViewport())
+    else:
+      presentGuiCanvas(artist, ui)
+    if not artist.endFrame():
+      ui.retryDebugOverlay(getMonoTime().ticks)
+  if guiExternalOnly:
+    guiExternalOnly = false
+    ui.renderExternalOverlays(artist, app.window)
+
+proc recordGuiPresent*(ui: var WidgetUi; artist: Artist2D; now: int64) =
+  let stats = artist.lastFrameStats
+  if not streamMode and stats.swapW > 0 and stats.swapH > 0:
+    ui.gui.runtime.noteUiPresent(now)
+
+proc retryGuiPresent*(ui: var WidgetUi) =
+  if guiPaintedCanvas: ui.gui.runtime.restorePaintDamage()
 
 proc roundUpCanvas(v: int): int = ((max(1, v) + 255) div 256) * 256
 
@@ -224,15 +245,17 @@ proc waitTimeout(ui: var WidgetUi): int32 =
       return int32(min((guiSkipPresentUntil - now + 999_999) div 1_000_000,
         int64(high(int32))))
     return 0
-  let overlay = if ui.debugOverlayLive: 16'i32 else: -1'i32
-  let next = ui.gui.nextWake()
-  var wait = overlay
+  let now = getMonoTime().ticks
+  let overlay = ui.debugOverlayWake(now)
+  var next = ui.gui.nextWake()
+  if overlay.isSome and (next.isNone or overlay.get < next.get):
+    next = overlay
+  var wait = -1'i32
   if next.isSome:
-    let remaining = next.get - getMonoTime().ticks
+    let remaining = next.get - now
     wait = if remaining <= 0: 0'i32
            else: int32(min((remaining + 999_999) div 1_000_000,
              int64(high(int32))))
-    if overlay >= 0: wait = min(wait, overlay)
   if guiResizeInFlight:
     let cap = int32(max(1'i64, guiPresentIntervalNs div 1_000_000))
     if wait < 0 or wait > cap: wait = cap
@@ -428,25 +451,29 @@ plugin GUI:
         if event.window.windowID == getWindowID(app.window):
           app.stop()
         changed = true
-      of EVENT_KEY_DOWN:
+      of EVENT_KEY_DOWN, EVENT_KEY_UP:
         if event.key.scancode == SCANCODE_F12 and event.key.windowID == getWindowID(app.window):
-          ui.gui.debug = not ui.gui.debug
-          changed = true
+          if event.type == EVENT_KEY_DOWN and not event.key.repeat:
+            ui.gui.debug = not ui.gui.debug
         else: discard applySdlEvent(uiInput, event, getWindowID(app.window))
       of EVENT_WINDOW_MOUSE_ENTER:
         if event.window.windowID == getWindowID(app.window):
           cursorPointerEntered()
+          discard applySdlEvent(uiInput, event, getWindowID(app.window))
       of EVENT_WINDOW_MOUSE_LEAVE:
         if event.window.windowID == getWindowID(app.window):
           cursorPointerLeft()
+          discard applySdlEvent(uiInput, event, getWindowID(app.window))
       of EVENT_WINDOW_EXPOSED:
-        ui.gui.damageAll()
-        ui.gui.requestFrame()
-        changed = true
+        if event.window.windowID == getWindowID(app.window):
+          ui.gui.damageAll()
+          ui.gui.requestFrame()
+          changed = true
       of EVENT_WINDOW_RESIZED, EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-        inc guiResizeEvents
-        ui.gui.requestFrame()
-        changed = true
+        if event.window.windowID == getWindowID(app.window):
+          inc guiResizeEvents
+          ui.gui.requestFrame()
+          changed = true
       of EVENT_USER:
         if event.user.code == fdWakeCode:
           runReadyFds()
@@ -486,10 +513,12 @@ plugin GUI:
     if guiResizeInFlight and
         getMonoTime().ticks - guiLastLogicalChangeTicks > 120_000_000:
       guiResizeInFlight = false
-    guiActive = changed or overlayChanged or ui.gui.frameWanted() or guiPresentBlocked or
+    let now = getMonoTime().ticks
+    let workWanted = ui.gui.frameWanted()
+    guiForcePresent = guiPresentBlocked or guiResizedThisFrame or
       (guiResizeInFlight and guiLastPresentTicks > 0 and
-        getMonoTime().ticks - guiLastPresentTicks > 250_000_000) or
-      (guiDirectWindow and ui.debugOverlayLive)
+        now - guiLastPresentTicks > 250_000_000)
+    guiActive = changed or overlayChanged or workWanted or guiForcePresent
     ## During a resize drag, present at most once per display
     ## refresh (mailbox swapchain: stale presents are dropped by the
     ## compositor, so cadence is the only limiter) phase-locked to
@@ -505,12 +534,13 @@ plugin GUI:
         guiActive = false
         guiSkipPresentUntil = guiLastPresentTicks + guiPresentIntervalNs
         inc guiDiagnostics.skippedSincePrint
-    guiOverlayOnly = not guiActive and ui.debugOverlayLive and guiCanvas != nil
+    guiOverlayOnly = (guiDirectWindow or guiCanvas != nil) and ui.debugOverlayDue(now)
+    guiExternalOnly = false
     ## Present-blocked retry: the frame is already built and painted
     ## into the canvas. Re-presenting it must not rebuild the whole
     ## tree on every 1ms poll while the swapchain refuses (post-
     ## resize acquire failures during a drag did exactly that).
-    if not guiPresentBlocked or changed or overlayChanged or
+    if not guiPresentBlocked or changed or overlayChanged or workWanted or
         guiWindowSize != guiBlockedBuiltSize:
       guiBlockedBuilt = false
     let retryPresent = guiPresentBlocked and guiBlockedBuilt
@@ -526,16 +556,22 @@ plugin GUI:
 
   proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: 100.} =
     if streamMode: return
+    guiPaintedCanvas = false
+    syncCursor(ui)
+    let requested = ui.gui.takePresent()
+    if not (requested or guiForcePresent or ui.gui.runtime.hasDamage() or
+            artist.hasDrawWork()):
+      guiActive = false
+      guiExternalOnly = ui.externalOverlays.overlayActive
+      return
     let bg = ui.theme.background
     let paintStart = getMonoTime().ticks
     let background = if bg.a >= 1: some(bg) else: none(chroma.Color)
     if guiDirectWindow:
       discard ui.gui.paintResolvedWindow(artist, background)
     else:
-      discard ui.gui.paintResolvedDamage(artist, guiCanvas, background)
+      guiPaintedCanvas = ui.gui.paintResolvedDamage(artist, guiCanvas, background)
     if guiDiagnostics.enabled(): guiDiagnostics.stagePaintNs = getMonoTime().ticks - paintStart
-    syncCursor(ui)
-    discard ui.gui.takePresent()
     if guiDirectWindow:
       ui.drawDebugOverlay(artist, guiViewport())
       printGuiTiming(artist, ui)

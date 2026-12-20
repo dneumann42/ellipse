@@ -41,6 +41,7 @@ var editorPendingSelect: bool
 var editorPendingX, editorPendingY: float32
 when defined(ellipseEditorPreview):
   var editorConnected: bool
+  var editorHoverBounds: seq[bumpy.Rect]
 
 proc editorMixKey(a, b: uint64): uint64 =
   ## mirrors runtime.mixKey (region identity derivation)
@@ -104,6 +105,7 @@ proc processEditorCmds(app: var Application; ui: var WidgetUi;
     of ecSetSelection:
       editorSelected = cmd.path
       editorHasSelection = cmd.path.len > 0
+      ui.gui.requestFrame()
     of ecSelectAt:
       ## Resolve against the widget bounds when preparing the next frame.
       editorPendingSelect = true
@@ -139,18 +141,18 @@ plugin StreamHost:
       ui.gui.invalidateAll()
       ui.gui.requestFrame()
     clearStreamEdges(uiInput)
-    var waitMs = 1000
+    var waitMs = -1
     if ui.gui.frameWanted():
       waitMs = 0
     else:
       let wake = ui.gui.nextWake()
       if wake.isSome:
-        let remaining = int((wake.get - getMonoTime().ticks) div 1_000_000)
-        waitMs = min(waitMs, max(0, remaining))
+        let remaining = int((wake.get - getMonoTime().ticks + 999_999) div 1_000_000)
+        waitMs = max(0, remaining)
     # The network wait cannot see SDL wakes from a nested stream or file watcher.
     if hasFdWatches():
-      waitMs = min(waitMs, fdWatchIntervalMs)
-    discard presenter.host.waitForWork(waitMs)
+      waitMs = if waitMs < 0: fdWatchIntervalMs else: min(waitMs, fdWatchIntervalMs)
+    discard presenter.host.waitForWork(waitMs, presenter.seenGen)
     runReadyFds(discardWakeEvent = true)
     var changed = presenter.drainMessages(artist, ui, uiInput)
     presenter.sendPending(artist)
@@ -160,6 +162,15 @@ plugin StreamHost:
     processEditorCmds(app, ui, presenter.host)
     presenter.ensureCanvas(artist, ui)
     ui.routeInput(uiInput)
+    presenter.syncStreamCursor(ui)
+    when defined(ellipseEditorPreview):
+      let hoverBounds = if editorConnected and presenter.focus.pointerInside and
+                          presenter.focus.windowFocused:
+                          ui.gui.runtime.previewContainersAt(presenter.lastPointer)
+                        else: @[]
+      if hoverBounds != editorHoverBounds:
+        editorHoverBounds = hoverBounds
+        changed = true
     guiActive = changed or ui.gui.frameWanted()
     if guiActive and not app.stopped:
       root = WidgetNode()
@@ -177,10 +188,8 @@ plugin StreamHost:
     if editorPendingSelect:
       resolveEditorSelect(streamPresenter.host)
     when defined(ellipseEditorPreview):
-      if editorConnected and streamPresenter.focus.pointerInside and
-          streamPresenter.focus.windowFocused:
-        for bounds in ui.gui.runtime.previewContainersAt(streamPresenter.lastPointer):
-          ui.gui.paint(bounds, outline(ui.theme.muted))
+      for bounds in editorHoverBounds:
+        ui.gui.paint(bounds, outline(ui.theme.muted))
     if editorHasSelection:
       for i, entry in editorMap:
         if entry.path == editorSelected and editorRects[i].isSome:

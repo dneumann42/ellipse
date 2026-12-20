@@ -4,7 +4,7 @@
 ## selection stay with the caller (see sortedTableOrder/toggleTableSort).
 
 import std/[algorithm, strutils, tables]
-import ./[context, label, scrollbar]
+import ./[context, label, regions, scrollbar]
 
 type
   TableSort* = object
@@ -90,6 +90,7 @@ widget TableHeaderCell(title: string, width: var float32,
   ## via Interactive, so the strip can win the press.
   emits Pressed
   let theme = theme
+  let hitId = rt.currentRegion()
   let boundsOpt = widgetBounds(id)
   let hasBounds = boundsOpt.isSome
   let bounds = boundsOpt.get(rect(0, 0, 0, 0))
@@ -99,12 +100,12 @@ widget TableHeaderCell(title: string, width: var float32,
   template inside(point: untyped): bool =
     hasBounds and visible.contains(point) and hit.contains(point) and
       not occluded(id, point)
-  let handleW = 8'f32
+  const handleW = 8
   var resizing = false
   if resizable and hasBounds:
     let strip = rect(bounds.x + bounds.w - handleW, bounds.y, handleW, height)
-    let press = pressIn(id, strip)
-    if press.isSome:
+    let press = pressIn(hitId, strip)
+    if press.isSome and not pointerUsed and inside(press.get):
       columnDrags[id] = vec2(press.get.x, width)
       capture(id, ckEwResize)
       pointerUsed = true
@@ -115,84 +116,76 @@ widget TableHeaderCell(title: string, width: var float32,
       resizing = true
     else:
       columnDrags.del(id)
-  let isDisabled = visualState(id, sortable) == wsDisabled
-  let isFocused = isFocused(id)
-  let pointer = input.pointer
-  let isHovered = inside(pointer)
+  let isDisabled = not sortable or cursorSuppressed()
   var pressedNow = false
   if sortable and not resizing and not isDisabled:
-    let press = pressIn(id, hit)
+    let press = pressIn(hitId, hit)
     if press.isSome and not pointerUsed and inside(press.get):
       pointerUsed = true
       pressedNow = true
     if keyActivated(id): pressedNow = true
   if pressedNow:
     emit Pressed()
-  let targetBg = if isDisabled: theme.panel
-    elif resizing or pressedNow: blendInk(theme.panel, theme.accent, 0.30'f32)
-    elif active: blendInk(theme.panel, theme.accent, 0.20'f32)
-    elif isHovered: blendInk(theme.panel, theme.border, 0.55'f32)
-    else: theme.panel
-  let bg = animColor(widgetId(id.widgetIdLabel & "/hfill"), targetBg, parent = id)
   let ink = if sortable and not isDisabled: theme.text else: theme.muted
   if not cursorSuppressed():
-    if resizable and hasBounds:
-      let p = input.pointer
-      if p.x >= bounds.x + bounds.w - handleW and bounds.contains(p):
-        noteCursor(id, ckEwResize)
-      elif sortable:
-        noteCursor(id, ckPointer)
-    elif sortable:
-      noteCursor(id, ckPointer)
-  ## background paints first, so the title built below lands on top
-  paintAt(0, id, fill(bg, 0,
-    DrawArea(offsetX: -shift, offsetWidth: shift, offsetHeight: height)))
-  paintAt(1, id, fill(theme.border, 0,
-                             localArea(rect(-shift, height, width + shift, 1))))
-  paintAt(2, id, fill(if resizing: theme.accent
-                        else: withAlpha(theme.border, 0.45'f32), 0,
-                        localArea(rect(width - 1, 0, 1, height + 1))))
-  if isFocused:
-    paintAt(3, id, outline(theme.accent,
-      DrawArea(offsetX: 0.5 - shift, offsetY: 0.5, offsetWidth: -1 + shift,
-               offsetHeight: height - 1)))
-  var content: seq[WidgetNode]
-  ## adornments and title may shrink to zero: in a narrowed (partially
-  ## scrolled-off) cell they clip at the cell edge instead of painting
-  ## over the next column
-  if not leading.isNil:
-    content.add leading().withSizing(limits = SizeLimits(min: px(0)))
-  ## clamp explicitly: a 0-width rowNode target reads as unset and the
-  ## row would measure full content width, painting the title unclipped
-  ## past the cell (and past the table border) in narrowed cells
-  let titleNode = currentUi().gui.build:
-    box(WidgetId(),
-        width = px(min(textWidth(title, 14) + 4,
-                       max(0'f32, width - 20))),
-        height = px(height)):
-      textPaint(title, 14, ink,
-                   DrawArea(offsetX: -shift, offsetWidth: shift - 4))
-  content.add titleNode.withSizing(limits = SizeLimits(min: px(0)))
-  let spacer = currentUi().gui.build:
-    box(WidgetId(), width = px(0), height = px(1))
-  content.add spacer.withSizing(grow = 1)
-  if not trailing.isNil:
-    content.add trailing().withSizing(limits = SizeLimits(min: px(0)))
-  if active:
-    let arrow = currentUi().gui.build:
-      box(WidgetId(), width = px(14), height = px(height), shrink = 0):
-        PaintTriangle(corners: (if descending:
-            [vec2(0, 0), vec2(1, 0), vec2(0.5, 1)]
-          else: [vec2(0, 1), vec2(1, 1), vec2(0.5, 0)]),
-          triangleColor: ink,
-          area: localArea(rect(2, (height - 6) / 2, 10, 6)))
-    content.add arrow
-  ## row width is content-box: subtract the padding or the cell measures
-  ## 20px wide and every following column shifts right
-  let rowNode = row(content, gap = 6'px,
-                    padding = Insets(left: 10'px, right: 10'px),
-                    width = px(max(0'f32, width - 20)), height = px(height),
-                    align = AlignCenter)
+    if sortable: noteCursor(hitId, ckPointer)
+    if resizable: rt.note(ResizeCursorEdge, hitId, handleW)
+  discard region(childId(id.widgetIdLabel, "header-paint"), onChange(),
+                 (height, width, shift, active, isDisabled, resizing, pressedNow)):
+    let targetBg = if isDisabled: theme.panel
+      elif resizing or pressedNow: blendInk(theme.panel, theme.accent, 0.30'f32)
+      elif active: blendInk(theme.panel, theme.accent, 0.20'f32)
+      elif hovered(hitId): blendInk(theme.panel, theme.border, 0.55'f32)
+      else: theme.panel
+    let bg = animColor(widgetId(id.widgetIdLabel & "/hfill"), targetBg, parent = id)
+    paint(id, fill(bg, 0,
+      DrawArea(offsetX: -shift, offsetWidth: shift, offsetHeight: height)))
+    paint(id, fill(theme.border, 0, localArea(rect(-shift, height, width + shift, 1))))
+    paint(id, fill(if resizing: theme.accent else: withAlpha(theme.border, 0.45'f32),
+      0, localArea(rect(width - 1, 0, 1, height + 1))))
+    if isFocused(id):
+      paint(id, outline(theme.accent,
+        DrawArea(offsetX: 0.5 - shift, offsetY: 0.5, offsetWidth: -1 + shift,
+                 offsetHeight: height - 1)))
+    box(id, id = id)
+  let rowNode = region(childId(id.widgetIdLabel, "header-content")):
+    var content: seq[WidgetNode]
+    ## adornments and title may shrink to zero: in a narrowed (partially
+    ## scrolled-off) cell they clip at the cell edge instead of painting
+    ## over the next column
+    if not leading.isNil:
+      content.add leading().withSizing(limits = SizeLimits(min: px(0)))
+    ## clamp explicitly: a 0-width rowNode target reads as unset and the
+    ## row would measure full content width, painting the title unclipped
+    ## past the cell (and past the table border) in narrowed cells
+    let titleNode = currentUi().gui.build:
+      box(WidgetId(),
+          width = px(min(textWidth(title, 14) + 4,
+                         max(0'f32, width - 20))),
+          height = px(height)):
+        textPaint(title, 14, ink,
+                     DrawArea(offsetX: -shift, offsetWidth: shift - 4))
+    content.add titleNode.withSizing(limits = SizeLimits(min: px(0)))
+    let spacer = currentUi().gui.build:
+      box(WidgetId(), width = px(0), height = px(1))
+    content.add spacer.withSizing(grow = 1)
+    if not trailing.isNil:
+      content.add trailing().withSizing(limits = SizeLimits(min: px(0)))
+    if active:
+      let arrow = currentUi().gui.build:
+        box(WidgetId(), width = px(14), height = px(height), shrink = 0):
+          PaintTriangle(corners: (if descending:
+              [vec2(0, 0), vec2(1, 0), vec2(0.5, 1)]
+            else: [vec2(0, 1), vec2(1, 1), vec2(0.5, 0)]),
+            triangleColor: ink,
+            area: localArea(rect(2, (height - 6) / 2, 10, 6)))
+      content.add arrow
+    ## row width is content-box: subtract the padding or the cell measures
+    ## 20px wide and every following column shifts right
+    row(content, gap = 6'px,
+                      padding = Insets(left: 10'px, right: 10'px),
+                      width = px(max(0'f32, width - 20)), height = px(height),
+                      align = AlignCenter)
   ## a 1px box carries the cell id (bounds origin); the paints extend
   ## over the content row behind it (the Section trick)
   let bgBox = currentUi().gui.build:
@@ -212,6 +205,7 @@ widget TableRow(cells: TableRowBody, cols: int,
   ## TableHeaderCell.
   emits Pressed
   let theme = theme
+  let hitId = rt.currentRegion()
   let boundsOpt = widgetBounds(id)
   let hasBounds = boundsOpt.isSome
   let bounds = boundsOpt.get(rect(0, 0, 0, 0))
@@ -219,7 +213,7 @@ widget TableRow(cells: TableRowBody, cols: int,
   template inside(point: untyped): bool =
     hasBounds and visible.contains(point) and hit.contains(point) and
       not occluded(id, point)
-  let press = pressIn(id, hit)
+  let press = pressIn(hitId, hit)
   var pressedNow = false
   if press.isSome and not pointerUsed and inside(press.get):
     pointerUsed = true
@@ -228,27 +222,32 @@ widget TableRow(cells: TableRowBody, cols: int,
   if keyActivated(id): pressedNow = true
   if pressedNow:
     emit Pressed()
-  let depressed = capturing(id).isSome and inside(input.pointer)
-  let base = if shade.a == 0: theme.field else: shade
-  let fillInk = if selected: theme.accent
-    elif depressed: withAlpha(theme.accent, 0.4'f32)
-    elif inside(input.pointer): blendInk(base, theme.border, 0.5'f32)
-    else: base
+  let captured = capturing(id).isSome
+  discard region(childId(id.widgetIdLabel, "row-paint"), onChange(),
+                 (height, selected, shade, captured)):
+    let over = hovered(hitId)
+    let base = if shade.a == 0: theme.field else: shade
+    let fillInk = if selected: theme.accent
+      elif captured and over: withAlpha(theme.accent, 0.4'f32)
+      elif over: blendInk(base, theme.border, 0.5'f32)
+      else: base
+    paint(id, fill(fillInk, 0, DrawArea(offsetHeight: height)))
+    if isFocused(id):
+      paint(id, outline(theme.accent,
+        DrawArea(offsetX: 0.5, offsetY: 0.5, offsetWidth: -1,
+                 offsetHeight: height - 1)))
+    box(id, id = id)
   let bgBox = currentUi().gui.build:
     box(id, id = id, width = px(width), height = px(1), shrink = 0)
-  paintAt(0, id, fill(fillInk, 0, DrawArea(offsetHeight: height)))
-  if isFocused(id):
-    paintAt(1, id, outline(theme.accent,
-      DrawArea(offsetX: 0.5, offsetY: 0.5, offsetWidth: -1,
-               offsetHeight: height - 1)))
-  var cellNodes: seq[WidgetNode]
-  for c in 0 ..< cols:
-    let cShift = if c < shifts.len: shifts[c] else: 0'f32
-    let cWidth = if c < widths.len: widths[c] else: width
-    cellNodes.add cells(c, cShift, cWidth)
-  column([bgBox, row(cellNodes, gap = 0'px, width = px(width),
-                     height = px(height), align = AlignStart)],
-         gap = 0'px, align = AlignStart)
+  let body = region(childId(id.widgetIdLabel, "row-content")):
+    var cellNodes: seq[WidgetNode]
+    for c in 0 ..< cols:
+      let cShift = if c < shifts.len: shifts[c] else: 0'f32
+      let cWidth = if c < widths.len: widths[c] else: width
+      cellNodes.add cells(c, cShift, cWidth)
+    row(cellNodes, gap = 0'px, width = px(width), height = px(height),
+        align = AlignStart)
+  column([bgBox, body], gap = 0'px, align = AlignStart)
 
 widget TableHead(rows: openArray[WidgetNode]) -> WidgetNode {.category = "data".}:
   ## <thead>: a column of header rows

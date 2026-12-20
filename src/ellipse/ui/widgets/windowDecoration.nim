@@ -33,8 +33,8 @@ proc windowDragStep*(ui: var WidgetUi; place: var DialogPlacement; handle: Widge
       place.dx = place.grabDx + ui.input.pointer.x - place.grabX
       place.dy = place.grabDy + ui.input.pointer.y - place.grabY
     return
-  let press = ui.pressedAt()
-  if press.isSome and ui.over(handle, press.get):
+  let press = ui.pressIn(handle)
+  if press.isSome and not ui.pointerUsed:
     ui.pointerUsed = true
     ui.capture(handle, ckMove)
     place = DialogPlacement(dx: place.dx, dy: place.dy, dragging: true,

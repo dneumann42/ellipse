@@ -40,9 +40,10 @@ func shapeColor(color: chroma.Color; options: DrawOptions): chroma.Color =
   premultiply(modulate(color, options.tint.get(white2D)))
 
 proc emitShape(artist: Artist2D; points: openArray[Vec2]; indices: openArray[uint32];
-               bounds: bumpy.Rect; color: chroma.Color; options: DrawOptions) =
+               bounds: bumpy.Rect; color: chroma.Color; options: DrawOptions;
+               blend = true) =
   artist.requireFrame()
-  artist.startBatch(artist.white, options, indices.len)
+  artist.startBatch(artist.white, options, indices.len, blend)
   let base = uint32(artist.vertices.len)
   let tint = shapeColor(color, options)
   if options.rotation == 0 and not options.flipX and not options.flipY:

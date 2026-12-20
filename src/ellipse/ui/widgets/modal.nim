@@ -128,8 +128,8 @@ widget Modal(key: string, title: string,
   let panel = if full: column(sections)
               else: column(sections, width = px(width))
 
-  let press = pressedAt()
-  if dismissable and top and press.isSome and over(id, press.get) and
+  let press = pressIn(id)
+  if dismissable and top and not pointerUsed and press.isSome and
       not inLayer(id, press.get):
     pointerUsed = true
     reason = "backdrop"

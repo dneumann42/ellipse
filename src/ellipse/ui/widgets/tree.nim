@@ -4,7 +4,7 @@
 ## collapses (again: parent), Enter/Space picks.
 
 import std/[math, sets, tables]
-import ./[context, dragPreview, label, scrollbar, tooltip]
+import ./[context, dragPreview, label, regions, scrollbar, tooltip]
 
 defineEvent TreeRowPressed(nodeId: string, rowId: WidgetId, x: float32, y: float32)
 defineEvent TreeActivated(nodeId: string, byPointer: bool)
@@ -200,7 +200,7 @@ widget Tree(key: string, items: openArray[TreeNode],
     let prior = widgetBounds(rowId).get(rect(0, 0, 0, 0))
     let twistyX = 4'f32 + entry.depth.float32 * indentStep
     let press = pressIn(rowId)
-    let rowPressed = press.isSome and not pointerUsed and over(rowId, press.get)
+    let rowPressed = press.isSome and not pointerUsed
     let onTwisty = entry.hasChildren and rowPressed and
       rect(prior.x + twistyX, prior.y, 16'f32, rowHeight).contains(press.get)
     if onTwisty:
@@ -342,19 +342,7 @@ widget Tree(key: string, items: openArray[TreeNode],
       let entry = rows[index]
       let rowId = rowKey(index)
       let isSelected = selected == entry.nodeId
-      let isFocused = isFocused(rowId)
       let isDropTarget = dropTarget == entry.nodeId or parentTarget == entry.nodeId
-      let theme = theme
-      let shade = if isDropTarget: lerp(theme.panel, theme.accent, 0.36'f32)
-                  elif isSelected: lerp(theme.panel, theme.accent, 0.18'f32)
-                  elif visualState(rowId) == wsDepressed: lerp(theme.panel, theme.accent, 0.3'f32)
-                  elif hovered(rowId): theme.border
-                  else: theme.panel
-      let ink = if isSelected: theme.accent else: theme.text
-      let bg = animColor(childId(key, "motion/fill/" & entry.nodeId), shade, parent = rowId)
-      let edge = animColor(childId(key, "motion/edge/" & entry.nodeId),
-        if isFocused or isDropTarget or (dragging and entry.nodeId == drag.nodeId): theme.accent
-        else: withAlpha(theme.accent, 0), parent = rowId)
       let turn = if entry.hasChildren:
                    animate(childId(key, "motion/twisty/" & entry.nodeId),
                      if entry.expanded: 1'f32 else: 0'f32,
@@ -367,20 +355,35 @@ widget Tree(key: string, items: openArray[TreeNode],
       let opacity = lerp(0.25'f32, 1'f32, entrance)
       let twistyX = 4'f32 + entry.depth.float32 * indentStep - 4 * (1 - entrance)
       let textX = twistyX + 16'f32
-      let node = ui.build:
-        box(rowId, id = rowId, width = px(width), height = px(rowHeight),
-            shrink = 0):
-          fill(bg)
-          if edge.a > 0.004'f32:
-            outline(edge)
-          if entry.hasChildren:
-            PaintTriangle(corners: treeTwisty(turn),
-              triangleColor: withAlpha(theme.muted, opacity),
-              area: DrawArea(y: 0.5, width: 0, height: 0,
-                offsetX: twistyX + 3'f32, offsetY: -3'f32,
-                offsetWidth: 7'f32, offsetHeight: 6'f32))
-          textPaint(entry.label, controlTextSize, withAlpha(ink, opacity),
-            insetArea(textX, 0, 8, 0))
+      let isDragged = dragging and entry.nodeId == drag.nodeId
+      let node = region(childId(rowId.widgetIdLabel, "face"), onChange(),
+                        (width, rowHeight, entry.label, entry.hasChildren,
+                         isSelected, isDropTarget, isDragged, opacity, twistyX, textX, turn)):
+        let theme = theme
+        let shade = if isDropTarget: lerp(theme.panel, theme.accent, 0.36'f32)
+                    elif isSelected: lerp(theme.panel, theme.accent, 0.18'f32)
+                    elif visualState(rowId) == wsDepressed: lerp(theme.panel, theme.accent, 0.3'f32)
+                    elif hovered(rowId): theme.border
+                    else: theme.panel
+        let ink = if isSelected: theme.accent else: theme.text
+        let bg = animColor(childId(key, "motion/fill/" & entry.nodeId), shade, parent = rowId)
+        let edge = animColor(childId(key, "motion/edge/" & entry.nodeId),
+          if isFocused(rowId) or isDropTarget or isDragged: theme.accent
+          else: withAlpha(theme.accent, 0), parent = rowId)
+        ui.build:
+          box(rowId, id = rowId, width = px(width), height = px(rowHeight),
+              shrink = 0):
+            fill(bg)
+            if edge.a > 0.004'f32:
+              outline(edge)
+            if entry.hasChildren:
+              PaintTriangle(corners: treeTwisty(turn),
+                triangleColor: withAlpha(theme.muted, opacity),
+                area: DrawArea(y: 0.5, width: 0, height: 0,
+                  offsetX: twistyX + 3'f32, offsetY: -3'f32,
+                  offsetWidth: 7'f32, offsetHeight: 6'f32))
+            textPaint(entry.label, controlTextSize, withAlpha(ink, opacity),
+              insetArea(textX, 0, 8, 0))
       nodes.add node
     if markerVisible:
       let markerY = ui.animStep(drag.marker, drag.insertAt.float32 * rowHeight) - shown

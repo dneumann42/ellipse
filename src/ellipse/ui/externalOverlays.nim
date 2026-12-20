@@ -390,12 +390,12 @@ proc pollExternalOverlays*(ui: var WidgetUi; input: var WidgetInput;
       entry.held = input.held
       entry.middleHeld = input.middleHeld
       ui.externalOverlays.inputSurface = selected
-      result = true
   elif ui.externalOverlays.inputSurface != WidgetId() and not parentPointerChanged and
       not parentPressed and not parentKeys:
     let entry = ui.externalOverlays.entries.getOrDefault(ui.externalOverlays.inputSurface)
     if entry != nil and entry.process.alive:
       input.pointer = entry.lastPointer
+      input.pointerOutside = false
       input.held = entry.held
       input.middleHeld = entry.middleHeld
     else:
@@ -410,6 +410,6 @@ proc pollExternalOverlays*(ui: var WidgetUi; input: var WidgetInput;
   if surface != WidgetId() and ui.externalOverlays.entries.hasKey(surface):
     let entry = ui.externalOverlays.entries[surface]
     if entry.process.alive:
-      entry.process.queueCursor(ord(ui.gui.runtime.cursorAt(input.pointer)))
+      entry.process.queueCursor(ord(ui.gui.runtime.cursorAt(input.pointer, surface)))
   for callback in callbacks:
     callback.call(callback.status)

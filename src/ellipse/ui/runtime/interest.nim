@@ -4,7 +4,7 @@ type
   InterestKind* = enum
     HoverBox, PressBox, FocusBox, PointerArea, PressAny, HeldAny, WheelArea,
     KeysAny, TextAny, ContextRead, StateRead, WheelBox, ScrollRead, ViewportRead,
-    CursorBox
+    CursorBox, ResizeCursorEdge, WheelAbove
 
   CursorKind* = enum
     ## platform-neutral; hosts map these onto native cursors (SDL3 system

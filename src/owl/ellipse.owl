@@ -179,7 +179,7 @@ fun abort-frame { raw.ellipse-app-abort-frame app-handle }
 ; build aborts the half-built frame, frees the app, and re-raises.
 ; (timeout : -1) blocks forever waiting for input when idle.
 fun ellipse-run title String width Number height Number build \
-    (app-id String : "owl-app") (timeout Number : 16) \
+    (app-id String : "owl-app") (timeout Number : -1) \
     (layer-namespace String : "") (layer-output String : "") \
     (layer-thickness Number : 0) (layer-exclusive Number : -1) \
     (layer-level Number : 2) (layer-anchor-end Boolean : false) \

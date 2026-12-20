@@ -3758,8 +3758,8 @@ proc caretFromPoint(ui: var WidgetUi; s: TreeEditorState; id: WidgetId;
 
 proc handleClick(ui: var WidgetUi; s: TreeEditorState; id: WidgetId): bool =
   ## click anchors mark; drag extends region from there
-  let press = ui.input.pressed
-  if press.isNone or not ui.over(id, press.get): return false
+  let press = ui.pressIn(id)
+  if press.isNone: return false
   s.closeCompletion()
   if s.pending:
     discard s.tryMaterialize()

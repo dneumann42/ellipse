@@ -62,7 +62,8 @@ proc unlockHost(h: StreamServerHost) {.inline.} =
   unlockMutex(h.mutex)
 
 proc signalHost(h: StreamServerHost) {.inline.} =
-  signalCondition(h.cond)
+  # The widget loop and the writer share this condition with different predicates.
+  broadcastCondition(h.cond)
 
 proc stoppedFlag(h: StreamServerHost): bool =
   lockMutex(h.mutex)
@@ -284,24 +285,25 @@ proc lastAck*(h: StreamServerHost): uint32 =
   result = h.lastAckSeq
   unlockHost(h)
 
-proc hasWorkLocked(h: StreamServerHost): bool {.inline.} =
+proc hasWorkLocked(h: StreamServerHost; seenGeneration: int): bool {.inline.} =
   h.inputQueue.len > 0 or h.editorCmdQueue.len > 0 or
-    h.viewportReq.isSome or h.quitFlag or h.focusDirty
+    h.viewportReq.isSome or h.quitFlag or h.focusDirty or
+    (seenGeneration >= 0 and h.connGen != seenGeneration)
 
-proc waitForWork*(h: StreamServerHost; timeoutMs: int): bool =
+proc waitForWork*(h: StreamServerHost; timeoutMs: int; seenGeneration = -1): bool =
   lockHost(h)
   result = false
   if timeoutMs >= 0:
     let deadline = getMonoTime().ticks + int64(timeoutMs) * 1_000_000
-    while not hasWorkLocked(h) and not h.stopFlag:
+    while not hasWorkLocked(h, seenGeneration) and not h.stopFlag:
       let remaining = deadline - getMonoTime().ticks
       if remaining <= 0: break
       let waitMs = cint(min(remaining div 1_000_000 + 1, int64(high(cint))))
       discard waitConditionTimeout(h.cond, h.mutex, waitMs)
   else:
-    while not hasWorkLocked(h) and not h.stopFlag:
-      discard waitConditionTimeout(h.cond, h.mutex, 100)
-  result = hasWorkLocked(h)
+    while not hasWorkLocked(h, seenGeneration) and not h.stopFlag:
+      waitCondition(h.cond, h.mutex)
+  result = hasWorkLocked(h, seenGeneration)
   unlockHost(h)
 
 proc queueControl*(h: StreamServerHost; framed: seq[byte]) =
@@ -426,13 +428,12 @@ proc drainMessages*(p: StreamPresenter; artist: Artist2D;
           logicalW: p.logicalW, logicalH: p.logicalH, pixelScale: p.pixelScale,
           canvasW: uint32(size.w), canvasH: uint32(size.h), full: true))))
     p.ensureCanvas(artist, ui)
-  if p.host.takeInput(input):
-    result = true
+  discard p.host.takeInput(input)
   p.lastPointer = input.pointer
   let focus = p.host.takeFocus()
   if focus.dirty:
     p.focus = focus.msg
-    result = true
+    input.pointerOutside = not p.focus.pointerInside
   if not p.focus.windowFocused:
     input.held = false
     input.middleHeld = false
@@ -459,6 +460,15 @@ proc currentCursor(p: StreamPresenter; ui: var WidgetUi): CursorKind =
   if held.isSome: result = held.get
   else: result = ui.gui.runtime.cursorAt(p.lastPointer)
 
+proc syncStreamCursor*(p: StreamPresenter; ui: var WidgetUi) =
+  let cursor = p.currentCursor(ui)
+  let visible = p.focus.pointerInside and p.focus.windowFocused
+  if int(cursor) != p.lastCursorKind or visible != p.lastCursorVisible:
+    p.lastCursorKind = int(cursor)
+    p.lastCursorVisible = visible
+    p.host.queueControl(encodeMessage(mkCursor, 0,
+      encodeCursor(uint8(cursor), visible)))
+
 proc paintFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D) =
   if p.canvas == nil: return
   let bg = ui.theme.background
@@ -474,13 +484,7 @@ proc paintFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D) =
     rects = @[p.fullRect()]
   p.pendingRects = rects
   p.forceFull = false
-  let cursor = p.currentCursor(ui)
-  let visible = p.focus.pointerInside and p.focus.windowFocused
-  if int(cursor) != p.lastCursorKind or visible != p.lastCursorVisible:
-    p.lastCursorKind = int(cursor)
-    p.lastCursorVisible = visible
-    p.host.queueControl(encodeMessage(mkCursor, 0,
-      encodeCursor(uint8(cursor), visible)))
+  p.syncStreamCursor(ui)
   discard ui.gui.takePresent()
 
 proc render*(p: StreamPresenter; ui: var WidgetUi; root: WidgetNode;
@@ -515,15 +519,16 @@ proc pollFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D;
   if waitMs != 0:
     let wake = ui.gui.nextWake()
     if wake.isSome:
-      let remaining = int((wake.get - getMonoTime().ticks) div 1_000_000)
+      let remaining = int((wake.get - getMonoTime().ticks + 999_999) div 1_000_000)
       let capped = max(0, remaining)
       waitMs = if waitMs < 0: capped else: min(waitMs, capped)
-  discard p.host.waitForWork(waitMs)
+  discard p.host.waitForWork(waitMs, p.seenGen)
   if p.host.quitRequested(): return false
   discard p.drainMessages(artist, ui, input)
   if p.host.quitRequested(): return false
   p.ensureCanvas(artist, ui)
   ui.routeInput(input)
+  p.syncStreamCursor(ui)
   ui.beginWidgets(rect(0'f32, 0'f32, p.logicalW, p.logicalH),
     rect(0'f32, 0'f32, p.logicalW, p.logicalH), input)
   true

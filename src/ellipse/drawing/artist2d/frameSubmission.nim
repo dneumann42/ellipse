@@ -37,6 +37,9 @@ proc windowToLogical*(artist: Artist2D; point: Vec2): Vec2 =
 
 func lastFrameStats*(artist: Artist2D): FrameStats = artist.frameStats
 
+func hasDrawWork*(artist: Artist2D): bool =
+  artist.passes.len > 1 or artist.indices.len > 0
+
 proc beginFrame*(artist: Artist2D; clear = black2D) =
   artist.requireIdle()
   artist.curveScale = vec2(1, 1)
@@ -144,7 +147,8 @@ proc cancelFrame*(artist: Artist2D) =
   artist.batches.setLen(0)
   artist.passes.setLen(0)
 
-proc startBatch(artist: Artist2D; texture: Texture2D; options: DrawOptions; count: int) =
+proc startBatch(artist: Artist2D; texture: Texture2D; options: DrawOptions;
+                count: int; blend = true) =
   artist.requireFrame()
   if not artist.owned(texture):
     raise newException(SDLError, "Invalid or foreign texture")
@@ -160,13 +164,14 @@ proc startBatch(artist: Artist2D; texture: Texture2D; options: DrawOptions; coun
   if artist.batches.len > artist.passes[^1].first:
     template last: untyped = artist.batches[^1]
     if last.shader == shader and last.texture == texture and last.filter == filter and
-        last.clip == artist.clip and
+        last.clip == artist.clip and last.blend == blend and
         (not shader.params or last.params == options.params):
       last.count += uint32(count)
       return
-  let pipeline = artist.pipelineFor(shader, if target == nil: artist.windowFormat else: canvasFormat)
+  let format = if target == nil: artist.windowFormat else: canvasFormat
+  let pipeline = artist.pipelineFor(shader, format, blend)
   artist.batches.add Batch(clip: artist.clip, texture: texture, pipeline: pipeline, shader: shader,
-    filter: filter, usesParams: shader.params, params: options.params,
+    filter: filter, blend: blend, usesParams: shader.params, params: options.params,
     first: uint32(artist.indices.len), count: uint32(count))
 
 func grownBufferSize(required, capacity: uint32): uint32 =

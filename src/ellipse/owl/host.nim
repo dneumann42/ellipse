@@ -95,11 +95,12 @@ proc eventWait(h: OwlHost; capMs: cint): cint =
     return 0
   if h.ui.externalOverlays.overlayActive:
     result = if result < 0: 8'i32 else: min(result, 8'i32)
-  if h.ui.debugOverlayLive:
-    result = if result < 0: 16'i32 else: min(result, 16'i32)
-  let wake = h.ui.gui.nextWake()
+  let now = getMonoTime().ticks
+  let overlay = h.ui.debugOverlayWake(now)
+  var wake = h.ui.gui.nextWake()
+  if overlay.isSome and (wake.isNone or overlay.get < wake.get): wake = overlay
   if wake.isSome:
-    let remaining = wake.get - getMonoTime().ticks
+    let remaining = wake.get - now
     let ms =
       if remaining <= 0: 0'i32
       else: cint(min((remaining + 999_999) div 1_000_000,
@@ -193,11 +194,11 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
     h.building = true
     h.activateBuild()
     return true
-  var input = WidgetInput(pointer: h.curInput.pointer)
-  var ev: Event
-  var parentPointerChanged = false
-  var firstWait = true
+  var input = h.curInput
   while not h.quit:
+    clearGuiEdges(input)
+    var ev: Event
+    var parentPointerChanged = false
     let wait = h.eventWait(timeoutMs)
     if waitEventTimeout(ev, wait):
       while true:
@@ -211,24 +212,25 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
         of EVENT_WINDOW_CLOSE_REQUESTED:
           if ev.window.windowID == getWindowID(h.app.window):
             h.quit = true
-        of EVENT_KEY_DOWN:
+        of EVENT_KEY_DOWN, EVENT_KEY_UP:
           if ev.key.scancode == SCANCODE_F12 and
               ev.key.windowID == getWindowID(h.app.window):
-            h.ui.gui.debug = not h.ui.gui.debug
+            if ev.type == EVENT_KEY_DOWN and not ev.key.repeat:
+              h.ui.gui.debug = not h.ui.gui.debug
           else:
             discard applySdlEvent(input, ev, getWindowID(h.app.window))
         of EVENT_WINDOW_MOUSE_ENTER:
           if ev.window.windowID == getWindowID(h.app.window):
             cursorPointerEntered()
+            discard applySdlEvent(input, ev, getWindowID(h.app.window))
         of EVENT_WINDOW_MOUSE_LEAVE:
           if ev.window.windowID == getWindowID(h.app.window):
             cursorPointerLeft()
-        of EVENT_WINDOW_EXPOSED:
-          h.ui.gui.damageAll()
-          h.ui.gui.requestFrame()
-        of EVENT_WINDOW_RESIZED, EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-          h.ui.gui.damageAll()
-          h.ui.gui.requestFrame()
+            discard applySdlEvent(input, ev, getWindowID(h.app.window))
+        of EVENT_WINDOW_EXPOSED, EVENT_WINDOW_RESIZED, EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+          if ev.window.windowID == getWindowID(h.app.window):
+            h.ui.gui.damageAll()
+            h.ui.gui.requestFrame()
         of EVENT_USER:
           if ev.user.code == fdWakeCode:
             runReadyFds()
@@ -236,27 +238,28 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
         else:
           discard applySdlEvent(input, ev, getWindowID(h.app.window))
         if not pollEvent(ev): break
-      break
-    if wait >= 0: break
-    if firstWait:
-      firstWait = false
-      continue
-    break
+    if h.quit: return false
+    h.curInput = input
+    discard h.app.pollLayer()
+    let oldSize = (h.viewportW, h.viewportH)
+    h.refreshWindowSize()
+    if (h.viewportW, h.viewportH) != oldSize or h.needsDamage:
+      h.ui.gui.damageAll()
+      h.ui.gui.requestFrame()
+      h.needsDamage = false
+    h.ensureCanvas()
+    let overlayChanged = h.ui.pollExternalOverlays(input, parentPointerChanged)
+    h.ui.routeInput(input)
+    syncCursor(h.ui)
+    if timeoutMs >= 0 or overlayChanged or h.ui.gui.frameWanted(): break
+    if h.canvas != nil and h.ui.debugOverlayDue(getMonoTime().ticks):
+      let artist = h.app.artist2D
+      artist.beginFrame()
+      h.presentCanvas()
+      h.ui.drawDebugOverlay(artist, h.viewportRect)
+      if not artist.endFrame(): h.ui.retryDebugOverlay(getMonoTime().ticks)
+    input = h.curInput
   if h.quit: return false
-  h.curInput = input
-  discard h.app.pollLayer()
-  let oldSize = (h.viewportW, h.viewportH)
-  h.refreshWindowSize()
-  if (h.viewportW, h.viewportH) != oldSize:
-    h.ui.gui.damageAll()
-    h.ui.gui.requestFrame()
-  if h.needsDamage:
-    h.ui.gui.damageAll()
-    h.needsDamage = false
-  h.ensureCanvas()
-  discard h.ui.pollExternalOverlays(input, parentPointerChanged)
-  h.ui.routeInput(input)
-  syncCursor(h.ui)
   h.ui.beginWidgets(h.viewportRect, h.viewportRect, input)
   h.building = true
   h.activateBuild()
@@ -278,17 +281,30 @@ proc presentFrame*(h: OwlHost; root: WidgetNode) =
   h.ui.buildWidgetPopups()
   h.ensureCanvas()
   h.ui.gui.resolveOnly(root)
-  artist.beginFrame()
-  let bg = h.ui.theme.background
-  try:
-    discard h.ui.gui.paintResolvedDamage(artist, h.canvas,
-      if bg.a >= 1: some(bg) else: none(chroma.Color))
-    h.presentCanvas()
-    h.ui.drawDebugOverlay(artist, h.viewportRect)
-  except CatchableError:
-    artist.cancelFrame()
-    raise
-  let presented = artist.endFrame()
+  let requested = h.ui.gui.takePresent()
+  let hasDamage = h.ui.gui.runtime.hasDamage()
+  let uiPresent = requested or hasDamage
+  var presented = false
+  if uiPresent or h.ui.debugOverlayDue(getMonoTime().ticks):
+    artist.beginFrame()
+    let bg = h.ui.theme.background
+    try:
+      if hasDamage:
+        discard h.ui.gui.paintResolvedDamage(artist, h.canvas,
+          if bg.a >= 1: some(bg) else: none(chroma.Color))
+      h.presentCanvas()
+      h.ui.drawDebugOverlay(artist, h.viewportRect)
+    except CatchableError:
+      artist.cancelFrame()
+      raise
+    presented = artist.endFrame()
+    if presented:
+      if uiPresent: h.ui.recordGuiPresent(artist, getMonoTime().ticks)
+    elif uiPresent:
+      if hasDamage: h.ui.gui.runtime.restorePaintDamage()
+      h.ui.gui.requestFrame()
+    else:
+      h.ui.retryDebugOverlay(getMonoTime().ticks)
   h.ui.renderExternalOverlays(artist, h.app.window)
   if getEnv("ELLIPSE_OWL_TRACE").len > 0:
     stderr.writeLine("owl-host present frame=", h.ui.gui.frameIndex,

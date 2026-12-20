@@ -1,4 +1,4 @@
-import std/[algorithm, hashes, monotimes, options, sequtils, sets, tables, times]
+import std/[algorithm, deques, hashes, monotimes, options, sequtils, sets, tables, times]
 import ./animation
 import ./drawQueue
 import ./runtime/[clock, damage, interest, refresh, regions, schedule, spatial, scrolling]
@@ -38,6 +38,7 @@ type
     wheelDelta*: Vec2
     shiftWheel*: bool
     surface*: WidgetId
+    pointerOutside*: bool
     keys*: int
     text*: bool
     focusBefore*: WidgetId
@@ -71,9 +72,13 @@ type
     redraws: seq[int]
     layerOrder: int
     wanted: bool
-    continuous: int
     pointer: Vec2
+    pointerViewport*: Option[Rect]
     hasPointer: bool
+    pointerOutside: bool
+    pointerSurface: WidgetId
+    hoverHits: HashSet[tuple[owner: int, lifetime: uint32, id: WidgetId]]
+    boxWatch: Table[WidgetId, seq[int]]
     heldCursor: CursorKind
     cursorHeld: bool
     scrollSteppedAt: int
@@ -94,6 +99,11 @@ type
     background*: Option[Color]
     stats*: RuntimeStats
     debug*: bool
+    debugOverlayPending*: bool
+    debugOverlayRetryAt*: int64
+    debugPaintAt*: int64
+    debugPaintFps*: int
+    uiPresents: Deque[int64]
     flashes*: seq[DebugFlash]
     records*: seq[FrameRecord]
     ranNow: seq[tuple[slot: int, reason: DirtyReason, solo: bool]]
@@ -120,6 +130,20 @@ func frame*(rt: Runtime): int = rt.clock.frame
 func frameTime*(rt: Runtime): int64 = rt.clock.now
 
 func frameDelta*(rt: Runtime): int64 = rt.clock.delta
+
+const FpsWindow* = 1_000_000_000'i64
+
+proc noteUiPresent*(rt: var Runtime; now: int64) =
+  while rt.uiPresents.len > 0 and rt.uiPresents.peekFirst() <= now - FpsWindow:
+    discard rt.uiPresents.popFirst()
+  rt.uiPresents.addLast(now)
+
+func uiFps*(rt: Runtime; now: int64): int =
+  for at in rt.uiPresents:
+    if at > now - FpsWindow: inc result
+
+func lastUiPresent*(rt: Runtime): Option[int64] =
+  if rt.uiPresents.len > 0: some(rt.uiPresents.peekLast()) else: none(int64)
 
 func regionCount*(rt: Runtime): int = rt.index.len
 
@@ -186,12 +210,13 @@ proc invalidateLayerOwner*(rt: var Runtime; key: WidgetId) =
         return
 
 proc requestFrame*(rt: var Runtime) =
+  rt.ensureRoot()
   rt.wanted = true
-  rt.nextWanted = true
+  if rt.current >= 0: rt.nextWanted = true
   rt.presentWanted = true
 
 proc takePresent*(rt: var Runtime): bool =
-  result = rt.presentWanted or rt.continuous > 0
+  result = rt.presentWanted
   rt.presentWanted = false
 
 proc toggle(list: var seq[int]; slot: int; on: bool) =
@@ -201,27 +226,24 @@ proc toggle(list: var seq[int]; slot: int; on: bool) =
 
 proc reschedule(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
-  inc region.stamp
   let cadence = region.policy.cadence
-  let continuous = cadence.continuous
-  if continuous != region.continuous:
-    region.continuous = continuous
-    rt.continuous += (if continuous: 1 else: -1)
-  region.scheduled = 0
   var due = 0'i64
   if cadence.interval > 0:
     due = rt.clock.gridAfter(cadence.interval, cadence.wall)
-  if cadence.frames > 0:
-    let byFrames = rt.clock.gridAfter(cadence.frames.int64 * rt.clock.period, false)
+  let frames = if cadence.continuous: 1 else: cadence.frames
+  if frames > 0:
+    let byFrames = rt.clock.gridAfter(frames.int64 * rt.clock.period, false)
     due = if due == 0: byFrames else: min(due, byFrames)
+  if due == region.scheduled: return
+  inc region.stamp
+  region.scheduled = due
   if due > 0:
-    region.scheduled = due
     rt.schedule.add(due, slot, region.stamp)
 
 proc wakeAt*(rt: var Runtime; time: int64) =
   rt.ensureRoot()
   let slot = max(rt.current, RootSlot)
-  rt.schedule.add(time, -1 - slot, 0)
+  rt.schedule.add(time, -1 - slot, rt.regions[slot].lifetime)
 
 proc wakeAt*(rt: var Runtime; time: MonoTime) = rt.wakeAt(time.ticks)
 
@@ -247,18 +269,25 @@ proc animationFrame*(rt: var Runtime): AnimationFrame =
 
 proc animationDt*(rt: var Runtime): float32 = rt.animationFrame().dt
 
-proc wakeNextFrame*(rt: var Runtime) =
+proc wakeNextFrame*(rt: var Runtime; owner = WidgetId()) =
   ## one more run next tick, then sleep again - how animating widgets get
   ## frames without going continuous
   rt.ensureRoot()
   rt.clock.start()
   let period = if rt.clock.period > 0: rt.clock.period else: DefaultPeriod
-  rt.wakeAt(rt.clock.now + period)
+  let slot = if owner == WidgetId(): max(rt.current, RootSlot)
+             else: rt.slotOf(owner)
+  if slot < 0: return
+  if rt.regions[slot].animationWake == 0:
+    let due = rt.clock.now + period
+    rt.regions[slot].animationWake = due
+    rt.schedule.add(due, -1 - slot, rt.regions[slot].lifetime, animation = true)
 
 proc liveDeadline(rt: Runtime; deadline: Deadline): bool =
   if deadline.slot < 0:
     let slot = -1 - deadline.slot
-    slot < rt.regions.len and rt.regions[slot].live
+    slot < rt.regions.len and rt.regions[slot].live and
+      rt.regions[slot].lifetime == deadline.stamp
   else:
     deadline.slot < rt.regions.len and rt.regions[deadline.slot].live and
       rt.regions[deadline.slot].stamp == deadline.stamp
@@ -271,7 +300,7 @@ proc nextWake*(rt: var Runtime): Option[int64] =
 proc frameWanted*(rt: var Runtime; now: int64): bool =
   if rt.regions.len == 0: return true
   rt.takeSignal()
-  if rt.wanted or rt.continuous > 0 or rt.settle.len > 0 or rt.pendingIslands.len > 0:
+  if rt.wanted or rt.settle.len > 0 or rt.pendingIslands.len > 0:
     return true
   let next = rt.nextWake()
   next.isSome and next.get <= now
@@ -280,23 +309,26 @@ proc frameWanted*(rt: var Runtime): bool = rt.frameWanted(rt.clock.read())
 
 proc popDeadlines(rt: var Runtime) =
   let now = rt.clock.now
-  var popped = 0
   while rt.schedule.len > 0 and rt.schedule.peek.due <= now:
     let deadline = rt.schedule.pop()
-    inc popped
     if not rt.liveDeadline(deadline): continue
     if deadline.slot < 0:
-      rt.markDirty(-1 - deadline.slot, TimerTick)
+      let slot = -1 - deadline.slot
+      if deadline.animation: rt.regions[slot].animationWake = 0
+      rt.markDirty(slot, TimerTick)
     else:
       rt.regions[deadline.slot].scheduled = 0
+      if rt.regions[deadline.slot].policy.cadence.continuous:
+        rt.presentWanted = true
       rt.markDirty(deadline.slot, TimerTick)
   if rt.schedule.len > 64 and rt.schedule.len > 4 * rt.index.len:
-    var stamps = newSeq[tuple[live: bool, stamp: uint32]](rt.regions.len)
-    for slot, region in rt.regions: stamps[slot] = (region.live, region.stamp)
+    var stamps = newSeq[tuple[live: bool, stamp, lifetime: uint32]](rt.regions.len)
+    for slot, region in rt.regions:
+      stamps[slot] = (region.live, region.stamp, region.lifetime)
     rt.schedule.compact(proc(deadline: Deadline): bool =
       if deadline.slot < 0:
         let slot = -1 - deadline.slot
-        slot < stamps.len and stamps[slot].live
+        slot < stamps.len and stamps[slot].live and stamps[slot].lifetime == deadline.stamp
       else:
         deadline.slot < stamps.len and stamps[deadline.slot].live and
           stamps[deadline.slot].stamp == deadline.stamp)
@@ -307,10 +339,16 @@ proc unregisterInterests(rt: var Runtime; slot: int) =
   rt.keysAny.toggle(slot, false)
   rt.textAny.toggle(slot, false)
   for entry in rt.regions[slot].interests:
-    if entry.kind == FocusBox:
+    case entry.kind
+    of FocusBox:
       if entry.id in rt.focusWatch:
         rt.focusWatch[entry.id].toggle(slot, false)
         if rt.focusWatch[entry.id].len == 0: rt.focusWatch.del(entry.id)
+    of HoverBox, CursorBox, ResizeCursorEdge, PressBox, WheelBox, WheelAbove:
+      if entry.id in rt.boxWatch:
+        rt.boxWatch[entry.id].toggle(slot, false)
+        if rt.boxWatch[entry.id].len == 0: rt.boxWatch.del(entry.id)
+    else: discard
 
 
 proc registerInterests(rt: var Runtime; slot: int) =
@@ -321,6 +359,8 @@ proc registerInterests(rt: var Runtime; slot: int) =
     of KeysAny: rt.keysAny.toggle(slot, true)
     of TextAny: rt.textAny.toggle(slot, true)
     of FocusBox: rt.focusWatch.mgetOrPut(entry.id, @[]).toggle(slot, true)
+    of HoverBox, CursorBox, ResizeCursorEdge, PressBox, WheelBox, WheelAbove:
+      rt.boxWatch.mgetOrPut(entry.id, @[]).toggle(slot, true)
     else: discard
   if slot notin rt.gridDirty: rt.gridDirty.add slot
 
@@ -342,11 +382,16 @@ proc contextWrite*(rt: var Runtime; key: int) =
         rt.markDirty(slot, Invalidated)
         break
 
+proc queueGrid(rt: var Runtime; id: WidgetId) =
+  for slot in rt.boxWatch.getOrDefault(id):
+    if slot notin rt.gridDirty: rt.gridDirty.add slot
+
 proc forgetBoxes(rt: var Runtime; slot: int) =
   for entry in rt.regions[slot].boxes:
     if rt.owners.getOrDefault(entry.id, -1) == slot:
       rt.owners.del(entry.id)
       rt.layout.dropResolved(entry.id)
+      rt.queueGrid(entry.id)
   rt.regions[slot].boxes.setLen(0)
 
 proc release(rt: var Runtime; slot: int) =
@@ -365,10 +410,10 @@ proc release(rt: var Runtime; slot: int) =
   rt.layerOwners.toggle(slot, false)
   rt.floating.toggle(slot, false)
   rt.layered.toggle(slot, false)
-  if region.continuous: dec rt.continuous
   if rt.index.getOrDefault(region.id, -1) == slot: rt.index.del(region.id)
   let stamp = region.stamp + 1
-  region = Region(stamp: stamp, parent: -1, ran: -1, visited: -1)
+  region = Region(stamp: stamp, lifetime: region.lifetime + 1,
+    parent: -1, ran: -1, visited: -1)
   rt.free.add slot
   inc rt.stats.freed
 
@@ -376,7 +421,8 @@ proc allocate(rt: var Runtime; id: WidgetId; parent: int): int =
   if rt.free.len > 0:
     result = rt.free.pop()
     let stamp = rt.regions[result].stamp
-    rt.regions[result] = Region(stamp: stamp)
+    let lifetime = rt.regions[result].lifetime
+    rt.regions[result] = Region(stamp: stamp, lifetime: lifetime)
   else:
     result = rt.regions.len
     rt.regions.add Region()
@@ -425,15 +471,24 @@ proc descends(rt: Runtime; slot, ancestor: int): bool
 
 proc collectChildren(rt: var Runtime; slot: int) =
   let visiting = rt.regions[slot].visiting
-  var orderChanged = visiting.len != rt.regions[slot].children.len
-  for i, child in rt.regions[slot].children:
-    if not orderChanged and visiting[i] != child: orderChanged = true
+  if visiting == rt.regions[slot].children: return
+  var survivors: seq[int]
+  for child in rt.regions[slot].children:
     if rt.regions[child].live and rt.regions[child].parent == slot and
         rt.regions[child].visited != rt.frame:
       rt.release(child)
-  if orderChanged:
+    elif rt.regions[child].live and rt.regions[child].parent == slot:
+      survivors.add child
+  # Insertions and removals already damage their own bounds. Only a change
+  # in the relative paint order of retained children needs additional damage.
+  if survivors.len > 1:
+    let retained = survivors.toHashSet()
+    var previous = 0
     for child in visiting:
-      if rt.regions[child].hasSubtree: rt.damage.add rt.regions[child].subtree
+      if child in retained:
+        if child != survivors[previous] and rt.regions[child].hasSubtree:
+          rt.damage.add rt.regions[child].subtree
+        inc previous
   rt.regions[slot].children = visiting
 
 proc measureRegion(rt: var Runtime; slot: int) =
@@ -777,6 +832,8 @@ proc enterRegion*(rt: var Runtime; id: WidgetId; policy: Refresh; deps: Hash;
       slot == RootSlot):
     raise newException(ValueError, "duplicate region ID: " & id.widgetIdLabel)
   if slot >= 0 and rt.regions[slot].parent != parent:
+    if rt.regions[slot].hasSubtree:
+      rt.damage.add rt.regions[slot].subtree
     let previousParent = rt.regions[slot].parent
     if previousParent >= 0:
       rt.regions[previousParent].children.keepItIf(it != slot)
@@ -923,10 +980,6 @@ proc beginFrame*(rt: var Runtime; viewport: Rect; fontSize: float32) =
         rt.regions[entry.slot].dirty:
       rt.markDirty(entry.slot, entry.reason)
   rt.takeSignal()
-  if rt.continuous > 0:
-    for slot in 1 ..< rt.regions.len:
-      if rt.regions[slot].live and rt.regions[slot].continuous:
-        rt.markDirty(slot, TimerTick)
   if fontChanged:
     rt.damage.addFull()
     for slot in 1 ..< rt.regions.len:
@@ -1012,6 +1065,12 @@ proc soloIslands*(rt: var Runtime): seq[WidgetId] =
 
 func isLive*(rt: Runtime; id: WidgetId): bool = rt.slotOf(id) >= 0
 
+func regionRunFrame*(rt: Runtime; id: WidgetId): int =
+  let slot = rt.slotOf(id)
+  if slot < 0: -1
+  elif rt.regions[slot].running: rt.frame
+  else: rt.regions[slot].ran
+
 proc beginSolo*(rt: var Runtime; id: WidgetId): RegionEntry =
   let slot = rt.slotOf(id)
   if slot < 0 or rt.regions[slot].ran == rt.frame or rt.current < 0:
@@ -1022,7 +1081,7 @@ proc beginSolo*(rt: var Runtime; id: WidgetId): RegionEntry =
                           else: ParentRan), true)
   rt.regions[slot].soloFocus = rt.regions[slot].focus
   let resume = rt.current
-  rt.regions[slot].forcing = true
+  rt.regions[slot].forcing = rt.regions[slot].dirty or rt.regions[slot].ran < 0
   rt.startRun(slot)
   rt.regions[slot].returnTo = -1
   rt.regions[slot].parentRunning = resume
@@ -1121,6 +1180,7 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
     rt.layout.setResolved(box.id, box.bounds)
     rt.layout.setLayerOf(box.id, layer)
     rt.layout.setClip(box.id, clip)
+    rt.queueGrid(box.id)
   region.bounds = bounds
   if region.scrolled: rt.noteScroll(slot)
   region.placed = true
@@ -1146,7 +1206,7 @@ proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect)
 
 proc watchesPointer(rt: Runtime; slot: int): bool =
   for entry in rt.regions[slot].interests:
-    if entry.kind in {HoverBox, PointerArea}: return true
+    if entry.kind == PointerArea: return true
 
 proc layoutChild(rt: var Runtime; child: int; all: bool) =
   let bounds = rt.layout.widgetBounds(rt.regions[child].anchor)
@@ -1257,6 +1317,7 @@ proc markLayer(rt: var Runtime; slot, layer: int) =
   for entry in rt.regions[slot].boxes:
     if entry.id != rt.regions[slot].id:
       rt.layout.setLayerOf(entry.id, layer)
+      rt.queueGrid(entry.id)
   for child in rt.regions[slot].children:
     if rt.regions[child].live and rt.regions[child].parent == slot:
       rt.markLayer(child, layer)
@@ -1400,30 +1461,40 @@ func scrollTrackBounds(rt: Runtime; slot: int; horizontal: bool): Option[Rect] =
 proc refreshGrid(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
   var entries: seq[SpatialEntry]
-  var areas: seq[Rect]
+  var areas: seq[tuple[bounds: Rect, id: WidgetId]]
   if region.placed:
-    areas.add(if region.clipped: intersect(region.bounds, region.clip) else: region.bounds)
+    let bounds = if region.clipped: intersect(region.bounds, region.clip) else: region.bounds
+    areas.add (bounds, region.anchor)
   for layer in region.layers:
     let hit = rt.layout.widgetBounds(layer.spec.key)
-    if hit.isSome: areas.add hit.get
+    if hit.isSome: areas.add (hit.get, layer.spec.key)
   for entry in region.interests:
     case entry.kind
-    of HoverBox, PressBox, WheelBox, CursorBox:
+    of HoverBox, PressBox, WheelBox, CursorBox, ResizeCursorEdge, WheelAbove:
       let bounds = rt.layout.widgetBounds(entry.id)
       let clip = rt.layout.clipOf(entry.id)
-      let area = if clip.isSome: intersect(bounds.get(rect(0, 0, 0, 0)), clip.get)
-                 else: bounds.get(rect(0, 0, 0, 0))
+      var area = bounds.get(rect(0, 0, 0, 0))
+      if entry.kind == ResizeCursorEdge:
+        let width = min(area.w, entry.key.float32)
+        area.x += area.w - width
+        area.w = width
+      elif entry.kind == WheelAbove and bounds.isSome:
+        area.h = entry.key.float32
+        area.y -= area.h
+      if clip.isSome: area = intersect(area, clip.get)
       if area.w > 0 and area.h > 0:
         entries.add SpatialEntry(owner: slot, area: area, kind: ord(entry.kind),
-          layer: rt.layout.layerOf(entry.id), depth: region.depth,
+          layer: rt.layout.layerOf(entry.id),
+          depth: region.depth + ord(entry.kind == ResizeCursorEdge),
           cursor: if entry.kind == CursorBox: CursorKind(entry.key)
+                  elif entry.kind == ResizeCursorEdge: ckEwResize
                   else: ckDefault,
           id: entry.id)
     of PointerArea, WheelArea:
-      for area in areas:
+      for (area, id) in areas:
         if area.w > 0 and area.h > 0:
           entries.add SpatialEntry(owner: slot, area: area, kind: ord(entry.kind),
-            layer: rt.layout.layerOf(region.id), depth: region.depth)
+            layer: rt.layout.layerOf(id), depth: region.depth, id: id)
     else: discard
   for horizontal in [false, true]:
     let axis = region.scrollAxes[horizontal]
@@ -1441,23 +1512,61 @@ proc refreshGrid(rt: var Runtime; slot: int) =
         cursor: if horizontal: ckEwResize else: ckNsResize, id: id)
   rt.grid.set(slot, entries)
 
-proc cursorAt*(rt: Runtime; point: Vec2): CursorKind =
+func inside(bounds: Rect; point: Vec2): bool =
+  point.x >= bounds.x and point.x < bounds.x + bounds.w and
+    point.y >= bounds.y and point.y < bounds.y + bounds.h
+
+func pointerHit*(rt: Runtime; id: WidgetId; point: Vec2; surface: WidgetId): bool =
+  let ownerSurface = rt.layout.surfaceOf(id)
+  if ownerSurface != surface and
+      (surface != WidgetId() or id == WidgetId() or
+       id != rt.layout.layerKey(rt.layout.topModalLayer)):
+    return false
+  let bounds = rt.layout.widgetBounds(id)
+  let surfaceBounds = rt.layout.surfaceBounds(surface)
+  let visible = if surface == WidgetId(): rt.pointerViewport.get(surfaceBounds)
+                else: surfaceBounds
+  bounds.isSome and bounds.get.inside(point) and
+    visible.inside(point) and
+    not rt.layout.occluded(id, point.x, point.y)
+
+proc cursorAt*(rt: Runtime; point: Vec2; surface = WidgetId()): CursorKind =
   ## cursor of the topmost declared box at point (layer, then depth);
   ## boxes under a higher layer's hit rect don't count (modal backdrop)
   if rt.cursorHeld: return rt.heldCursor
   result = ckDefault
   var best = (-1, -1)
   for entry in rt.grid.query(point):
-    if InterestKind(entry.kind) != CursorBox or entry.cursor == ckDefault:
+    if InterestKind(entry.kind) notin {CursorBox, ResizeCursorEdge} or entry.cursor == ckDefault:
       continue
-    if rt.layout.occluded(entry.id, point.x, point.y): continue
+    if not rt.pointerHit(entry.id, point, surface): continue
     let rank = (entry.layer, entry.depth)
     if rank >= best:
       best = rank
       result = entry.cursor
 
 proc currentCursor*(rt: Runtime): CursorKind =
-  if not rt.hasPointer: ckDefault else: rt.cursorAt(rt.pointer)
+  if rt.cursorHeld: rt.heldCursor
+  elif not rt.hasPointer or rt.pointerOutside: ckDefault
+  else: rt.cursorAt(rt.pointer, rt.pointerSurface)
+
+proc updateHover(rt: var Runtime; candidates: openArray[SpatialEntry]) =
+  var hits: typeof(rt.hoverHits)
+  for entry in candidates:
+    if InterestKind(entry.kind) == HoverBox and
+        rt.pointerHit(entry.id, rt.pointer, rt.pointerSurface):
+      hits.incl (entry.owner, rt.regions[entry.owner].lifetime, entry.id)
+  var changed: HashSet[int]
+  for hit in hits:
+    if hit notin rt.hoverHits: changed.incl hit.owner
+  for hit in rt.hoverHits:
+    if hit notin hits and rt.regions[hit.owner].live and
+        rt.regions[hit.owner].lifetime == hit.lifetime and
+        (HoverBox, hit.id, 0) in rt.regions[hit.owner].interests:
+      changed.incl hit.owner
+  rt.hoverHits = move hits
+  for slot in changed:
+    rt.markDirty(slot, InputEvent)
 
 proc update*(rt: var Runtime) =
   if rt.regions.len == 0: return
@@ -1500,6 +1609,9 @@ proc update*(rt: var Runtime) =
   rt.wanted = rt.nextWanted or rt.pendingIslands.len > 0 or rt.settle.len > 0 or
     rt.regions[RootSlot].dirty or rt.regions[RootSlot].pending
   rt.nextWanted = false
+  if rt.hasPointer and not rt.pointerOutside:
+    let candidates = rt.grid.query(rt.pointer)
+    rt.updateHover(candidates)
   if rt.debug:
     var record = FrameRecord(frame: rt.frame, at: rt.clock.now,
       work: monotonicNs() - rt.workStart, runs: rt.stats.runs, skips: rt.stats.skips,
@@ -1585,16 +1697,22 @@ proc discardDamage*(rt: var Runtime) = rt.damage.clear()
 
 proc damageAll*(rt: var Runtime) = rt.damage.addFull()
 
+proc restorePaintDamage*(rt: var Runtime) =
+  if rt.lastPaintFull:
+    rt.damage.addFull()
+  else:
+    for area in rt.lastDamage: rt.damage.add(area)
+
 proc takeDamage*(rt: var Runtime; viewport: Rect): tuple[rects: seq[Rect], full: bool] =
-  rt.damage.take(viewport)
+  result = rt.damage.take(viewport)
+  if rt.debug and rt.records.len > 0 and rt.records[^1].frame == rt.frame:
+    rt.records[^1].damage = result.rects
+    rt.records[^1].full = result.full
 
 proc paintDamage*(rt: var Runtime; artist: Artist2D; canvas: Canvas; viewport: Rect): bool =
-  let (rects, full) = rt.damage.take(viewport)
+  let (rects, full) = rt.takeDamage(viewport)
   rt.lastDamage = rects
   rt.lastDamageFull = full
-  if rt.debug and rt.records.len > 0 and rt.records[^1].frame == rt.frame:
-    rt.records[^1].damage = rects
-    rt.records[^1].full = full
   rt.lastPaintFull = full
   if rects.len == 0: return false
   let anchored = rt.canvasScale > 0 and canvas != nil
@@ -1607,15 +1725,17 @@ proc paintDamage*(rt: var Runtime; artist: Artist2D; canvas: Canvas; viewport: R
     vec2(viewport.x + viewport.w, viewport.y + viewport.h))
   rt.lastPaintFull = full or not capacityOk
   let background = rt.background
-  if full or background.isNone or not capacityOk:
+  if full or not capacityOk:
     artist.setTarget(canvas, some(background.get(transparent2D)), logical)
     rt.replayAll(artist)
     return true
   artist.setTarget(canvas, none(Color), logical)
   let previous = artist.drawClip
+  let pixel = artist.logicalPixelSize()
+  let clearArea = rect(viewport.xy - pixel, viewport.wh + pixel * 2)
   for area in rects:
     artist.setDrawClip(some(area))
-    artist.fillRect(area, background.get)
+    artist.replaceRect(clearArea, background.get(transparent2D))
     rt.replayAll(artist, some(area))
   artist.setDrawClip(previous)
   true
@@ -1632,10 +1752,6 @@ proc routeFocus*(rt: var Runtime; before, after: WidgetId) =
   rt.dirtyFocus(before)
   rt.dirtyFocus(after)
   rt.wanted = true
-
-func inside(bounds: Rect; point: Vec2): bool =
-  point.x >= bounds.x and point.x < bounds.x + bounds.w and
-    point.y >= bounds.y and point.y < bounds.y + bounds.h
 
 proc dragScroll(rt: var Runtime; slot: int; horizontal: bool;
                 at, grab, slide: float32) =
@@ -1733,22 +1849,25 @@ proc routeScrolls(rt: var Runtime; input: RouteInput) =
 
 proc route*(rt: var Runtime; input: RouteInput) =
   rt.ensureRoot()
+  rt.wheelEaten = false
   rt.routeScrolls(input)
   let previous = rt.pointer
-  let moved = not rt.hasPointer or input.pointer != rt.pointer
+  let moved = not rt.hasPointer or input.pointer != rt.pointer or
+    input.pointerOutside != rt.pointerOutside or input.surface != rt.pointerSurface
   if moved:
-    var candidates = rt.grid.query(input.pointer)
-    if rt.hasPointer: candidates.add rt.grid.query(previous)
-    for entry in candidates:
-      case InterestKind(entry.kind)
-      of HoverBox:
-        if not rt.hasPointer or entry.contains(previous) != entry.contains(input.pointer):
-          rt.markDirty(entry.owner, InputEvent)
-      of PointerArea:
-        rt.markDirty(entry.owner, InputEvent)
-      else: discard
+    let candidates = if input.pointerOutside: @[] else: rt.grid.query(input.pointer)
+    let oldCandidates = if rt.hasPointer and not rt.pointerOutside:
+                          rt.grid.query(previous) else: @[]
+    rt.pointer = input.pointer
+    rt.pointerOutside = input.pointerOutside
+    rt.pointerSurface = input.surface
+    rt.updateHover(candidates)
+    var pointerOwners: HashSet[int]
+    for group in [candidates, oldCandidates]:
+      for entry in group:
+        if InterestKind(entry.kind) == PointerArea: pointerOwners.incl entry.owner
+    for owner in pointerOwners: rt.markDirty(owner, InputEvent)
     if input.held or rt.held: rt.dirtyAll(rt.heldAny)
-  rt.pointer = input.pointer
   rt.hasPointer = true
   if input.pressed.isSome or input.buttonPressed.isSome:
     let point = if input.pressed.isSome: input.pressed.get
@@ -1772,9 +1891,12 @@ proc route*(rt: var Runtime; input: RouteInput) =
     rt.dirtyAll(rt.heldAny)
     rt.dirtyAll(rt.pressAny)
   rt.held = input.held
-  if input.wheel:
+  if input.wheel and not input.pointerOutside and not rt.wheelEaten:
     for entry in rt.grid.query(input.pointer):
-      if InterestKind(entry.kind) in {WheelArea, WheelBox}: rt.markDirty(entry.owner, InputEvent)
+      if InterestKind(entry.kind) in {WheelArea, WheelBox, WheelAbove} and
+          rt.layout.surfaceOf(entry.id) == input.surface and
+          not rt.layout.occluded(entry.id, input.pointer.x, input.pointer.y):
+        rt.markDirty(entry.owner, InputEvent)
   if input.keys > 0:
     rt.dirtyAll(rt.keysAny)
     rt.dirtyFocus(rt.layout.focusedId)

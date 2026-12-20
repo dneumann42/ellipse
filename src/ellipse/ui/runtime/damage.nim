@@ -44,7 +44,7 @@ func snap(area, viewport: Rect; bleed: float32): Rect =
   rect(x0, y0, x1 - x0, y1 - y0)
 
 proc take*(damage: var Damage; viewport: Rect; bleed = 2'f32; cap = 12;
-           fullFraction = 0.6'f32; slack = 1.25'f32): tuple[rects: seq[Rect], full: bool] =
+           fullFraction = 1'f32; slack = 1.25'f32): tuple[rects: seq[Rect], full: bool] =
   defer: damage.clear()
   if damage.full:
     return (@[viewport], true)
@@ -76,8 +76,9 @@ proc take*(damage: var Damage; viewport: Rect; bleed = 2'f32; cap = 12;
           best = (i, j)
     rects[best[0]] = union(rects[best[0]], rects[best[1]])
     rects.del(best[1])
-  var total = 0'f32
-  for r in rects: total += r.area
-  if total >= viewport.area * fullFraction:
-    return (@[viewport], true)
-  (rects, false)
+  if fullFraction < 1'f32:
+    var total = 0'f32
+    for r in rects: total += r.area
+    if total >= viewport.area * fullFraction:
+      return (@[viewport], true)
+  (rects, rects.len == 1 and rects[0] == viewport)

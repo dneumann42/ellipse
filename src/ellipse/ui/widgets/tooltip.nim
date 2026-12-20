@@ -19,7 +19,8 @@ proc tipKey*(anchor: WidgetId): WidgetId =
   widgetId(anchor.widgetIdLabel & "/tip")
 
 func hasTooltips*(ui: WidgetUi): bool =
-  ui.tips.len > 0
+  for entry in ui.tips.values:
+    if entry.since.isSome: return true
 
 proc wrapTipText*(font: WidgetFont; text: string; size: float32;
                   maxWidth: float32): seq[string] =
@@ -99,29 +100,13 @@ proc tooltipRows*(ui: var WidgetUi;
 proc registerTip(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
   if body == nil or anchor == WidgetId():
     return
-  # menu open / pointer held kills the tip and forgets hover, so
-  # the delay restarts clean. no modal check needed: hovered is
-  # already false under a modal, true for widgets inside it.
-  if ui.pointerHeld or ui.popup != WidgetId():
-    ui.tips.del(anchor)
-    return
-  ## unnoted: noting HoverBox here dirties the region that
-  ## registers the tip (often a whole dock panel) on hover edges,
-  ## forcing every descendant to rerun. The anchor's own widget
-  ## and tooltipLayer (root scope) still note real hover interest.
-  if not ui.hoveredUnnoted(anchor):
-    ui.tips.del(anchor)
-    return
+  # The popup pass owns hover interest even when the declaring region is cached.
   inc ui.tipSeq
-  var entry = ui.tips.getOrDefault(anchor)
-  if entry.body == nil:
-    entry.since = getMonoTime()
-    if ui.tipDelay > initDuration(milliseconds = 0):
-      # wake when the delay elapses, else a still pointer sleeps forever
-      ui.gui.wakeIn(ui.tipDelay)
+  var entry = ui.tips.mgetOrPut(anchor, TooltipEntry()).addr
   entry.body = body
   entry.seq = ui.tipSeq
-  ui.tips[anchor] = entry
+  entry.owner = ui.gui.runtime.currentRegion()
+  entry.declaredAt = ui.gui.frameIndex()
 
 proc tooltip*(ui: var WidgetUi; anchor: WidgetId; text: string;
               shortcut = "") =
@@ -193,15 +178,29 @@ proc tooltipLayer*(ui: var WidgetUi) =
   var winnerBody: TooltipBody
   var bestSeq = -1
   var gone: seq[WidgetId]
-  for anchor, entry in ui.tips:
-    if entry.body == nil or suppressed or not ui.hovered(anchor):
+  var wake = none(Duration)
+  for anchor, entry in ui.tips.mpairs:
+    if entry.body == nil or (entry.declaredAt != ui.gui.frameIndex() and
+        (not ui.gui.runtime.isLive(entry.owner) or ui.gui.widgetBounds(anchor).isNone)):
       gone.add anchor
-    elif entry.seq > bestSeq and now >= entry.since + ui.tipDelay:
+      continue
+    let over = ui.hovered(anchor)
+    if suppressed or not over:
+      entry.since = none(MonoTime)
+      if entry.declaredAt != ui.gui.runtime.regionRunFrame(entry.owner):
+        gone.add anchor
+      continue
+    if entry.since.isNone:
+      entry.since = some(now)
+      if ui.tipDelay > initDuration():
+        wake = some(ui.tipDelay)
+    if entry.seq > bestSeq and now >= entry.since.get + ui.tipDelay:
       winner = anchor
       winnerBody = entry.body
       bestSeq = entry.seq
   for anchor in gone:
     ui.tips.del(anchor)
+  if wake.isSome: ui.gui.wakeIn(wake.get)
   if winnerBody != nil:
     let content = winnerBody()
     ui.popover(tipKey(winner), winner, content,

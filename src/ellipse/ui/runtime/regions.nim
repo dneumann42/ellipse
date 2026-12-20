@@ -20,6 +20,8 @@ type
     id*: WidgetId
     live*: bool
     stamp*: uint32
+    lifetime*: uint32
+    animationWake*: int64
     parent*: int
     depth*: int
     children*: seq[int]
@@ -67,7 +69,6 @@ type
     subtreeLayer*: int
     hovered*: bool
     reason*: DirtyReason
-    continuous*: bool
     scheduled*: int64
     inset*: tuple[left, top, right, bottom: float32]
     interests*: seq[tuple[kind: InterestKind, id: WidgetId, key: int]]

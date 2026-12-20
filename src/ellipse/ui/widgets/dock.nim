@@ -78,6 +78,16 @@ proc paneWidgetId(key, paneId: string): WidgetId =
 proc tabWidgetId(key, paneId: string): WidgetId =
   widgetId(key & "/tab/" & paneId)
 
+proc panelWidgetId(key, paneId: string): WidgetId =
+  widgetId(key & "/panel/" & paneId)
+
+proc dockControlsId(key: string): WidgetId =
+  childId(key, "dock-controls")
+
+proc animateDock[T](ui: var WidgetUi; dock: string; key: WidgetId; target: T;
+                    transition: Transition; parent = WidgetId()): T =
+  ui.animate(key, target, transition, parent, wakeOwner = dockControlsId(dock))
+
 proc splitWidgetId(key: string; zone: DockZone): WidgetId =
   widgetId(key & "/split/" & zoneName(zone))
 
@@ -292,18 +302,15 @@ proc splitterNode(ui: var WidgetUi; key: string; zone: DockZone;
   ## (max(splitterSize, dock gap)) so every pane gap measures the
   ## same on both axes
   let id = splitWidgetId(key, zone)
-  let active = dragging or ui.hovered(id)
-  let ink = if dragging: ui.theme.accent else: ui.theme.border
-  if horizontal:
+  region(id, onChange(), (horizontal, dragging, size)):
+    let active = dragging or ui.hovered(id)
+    let ink = if dragging: ui.theme.accent else: ui.theme.border
     ui.build:
-      box(id, id = id, width = px(size), shrink = 0):
+      box(id, id = id, width = px(if horizontal: size else: 0'f32),
+          height = px(if horizontal: 0'f32 else: size), shrink = 0):
         if active:
-          fill(ink, 1, insetArea(2, 0, 2, 0))
-  else:
-    ui.build:
-      box(id, id = id, height = px(size), shrink = 0):
-        if active:
-          fill(ink, 1, insetArea(0, 2, 0, 2))
+          fill(ink, 1, if horizontal: insetArea(2, 0, 2, 0)
+                       else: insetArea(0, 2, 0, 2))
 
 proc dragPreviewKey(key: string; zone: DockZone): WidgetId =
   widgetId(key & "/dragpreview/" & zoneName(zone))
@@ -434,18 +441,17 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
         ui.input.keys = kept
         break
     let activeId = st.active.getOrDefault(zone, ids[0])
-    ## wheel over the tab bar scrolls the tab strip (manual hit
-    ## test: the bar has no region of its own to claim the wheel)
-    let wheel = ui.input.wheel()
-    if (wheel.x != 0 or wheel.y != 0) and activeId != "":
-      let panelB = ui.gui.widgetBounds(
-        widgetId(key & "/panel/" & activeId))
-      if panelB.isSome:
+    if ids.len > 1:
+      let panelId = panelWidgetId(key, activeId)
+      ui.gui.runtime.note(WheelAbove, panelId, dockHeaderHeight.int)
+      let input = ui.inputSnapshot()
+      let wheel = input.wheel
+      let panelB = ui.gui.widgetBounds(panelId)
+      if wheel != vec2(0, 0) and panelB.isSome:
         let barRect = rect(panelB.get.x,
           panelB.get.y - dockHeaderHeight, panelB.get.w, dockHeaderHeight)
-        if barRect.contains(ui.input.pointer) and
-            not ui.gui.occluded(widgetId(key & "/panel/" & activeId),
-              ui.input.pointer):
+        if not input.pointerOutside and barRect.contains(input.pointer) and
+            not ui.gui.occluded(panelId, input.pointer):
           ui.input.wheel = vec2(0, 0)
           let dir = if wheel.x != 0: wheel.x else: wheel.y
           var off = st.tabScroll.getOrDefault(zone, 0)
@@ -538,7 +544,7 @@ proc dockedBar(ui: var WidgetUi; key: string; st: var DockState;
   var bar: seq[WidgetNode] = @[]
   let ids = st.order.getOrDefault(zone, @[])
   let activeId = st.active.getOrDefault(zone, "")
-  let panelId = widgetId(key & "/panel/" & activeId)
+  let panelId = panelWidgetId(key, activeId)
   ## tab bar virtualization: only the tabs fitting the bar width
   ## (from the scroll offset) are built; the crossing tab is
   ## clipped by OvHidden, the rest are reachable by wheel
@@ -594,24 +600,25 @@ proc dockedBar(ui: var WidgetUi; key: string; st: var DockState;
     ## full height; the rise animation sinks paint + text instead.
     let tabId = tabWidgetId(key, pid)
     registerFocus(tabId)
-    ui.noteCursor(tabId, ckPointer)
     let isActive = pid == activeId
     let title = st.panes[pid].decl.title
     let tabW = folderTabWidth(ui, title)
-    let ink = if isActive or ui.hovered(tabId): ui.theme.text
-              else: ui.theme.muted
     let sink = (1 - rises[i]) * folderTabInsetH
     let textX = (tabW - ui.font.textWidth(title, folderTabTextSize)) / 2
-    let tabNode = ui.build:
-      box(tabId, id = tabId, width = px(tabW), height = px(dockHeaderHeight),
-          shrink = 0):
-        textPaint(title, folderTabTextSize, ink,
-          DrawArea(offsetX: textX, offsetY: sink, offsetHeight: -sink))
+    let tabNode = region(childId(tabId.widgetIdLabel, "title"), onChange(),
+                         (title, tabW, textX, sink, isActive)):
+      ui.noteCursor(tabId, ckPointer)
+      let ink = if isActive or ui.hovered(tabId): ui.theme.text else: ui.theme.muted
+      ui.build:
+        box(tabId, id = tabId, width = px(tabW), height = px(dockHeaderHeight),
+            shrink = 0):
+          textPaint(title, folderTabTextSize, ink,
+            DrawArea(offsetX: textX, offsetY: sink, offsetHeight: -sink))
     bar.add tabNode
     usedW += widths[i] + 2'f32
     ## keep the close channel initialized at 1 so a later close
     ## animates from fully open
-    discard ui.animate(widgetId(tabId.widgetIdLabel & "/close"),
+    discard ui.animateDock(key, widgetId(tabId.widgetIdLabel & "/close"),
       1'f32, damp(20), parent = tabId)
   ## closing tabs collapse out of the bar (width + alpha + sink)
   var stillClosing: seq[DockClosingTab] = @[]
@@ -620,7 +627,7 @@ proc dockedBar(ui: var WidgetUi; key: string; st: var DockState;
       stillClosing.add ct
       continue
     let tabId = tabWidgetId(key, ct.pane)
-    let factor = ui.animate(
+    let factor = ui.animateDock(key,
       widgetId(tabId.widgetIdLabel & "/close"), 0'f32, damp(20),
       parent = tabId)
     if factor < 0.02'f32: continue
@@ -717,8 +724,9 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
   # runs as a pass-through), and a dirty parent forces the panel.
   # frameIndex deps here previously reran every panel subtree on
   # every frame the dock was visited (any hover/scroll anywhere).
+  let highlighted = st.tabDragArmed and st.tabDropOk and st.tabDropZone == zone
   let panelDeps = (activeId, int(zone), int(effSize * 16), pane.full,
-                   pane.decl.title, pane.gen)
+                   pane.decl.title, pane.gen, rad, highlighted)
   ## folder tabs, paint order: inactive tabs first (recessed, their
   ## bases buried under the panel body), panel body next (its top
   ## edge crosses behind the inactive tabs), active tab last in
@@ -741,33 +749,33 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
   for i, pid in ids:
     if pid == activeId: activeIdx = i
     let tabId = tabWidgetId(key, pid)
-    rises.add ui.animate(tabId,
+    rises.add ui.animateDock(key, tabId,
       if pid == activeId: 1'f32 else: 0'f32,
       damp(24), parent = tabId)
   for i, pid in ids:
     if pid == activeId: continue
     let tabId = tabWidgetId(key, pid)
     let sink = (1 - rises[i]) * folderTabInsetH
-    let outlineInk = if ui.focused(tabId):
-                       withAlpha(ui.theme.accent, 0.85'f32)
-                     else: ui.theme.border
-    let fillTarget = if ui.hovered(tabId) or ui.focused(tabId):
-                       ui.theme.border
-                     else: ui.theme.field
-    let fillInk = ui.animColor(
-      widgetId(tabId.widgetIdLabel & "/fill"), fillTarget,
-      rate = 32'f32, parent = tabId)
-    ui.gui.paint(tabId, fill(fillInk, tabRad,
-      DrawArea(offsetY: sink,
-        offsetHeight: folderTabInsetH + 2 - sink)))
-    ui.gui.paint(tabId, OutlineRoundedRect(roundedStroke: outlineInk,
-      cornerRadius: tabRad,
-      area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
-        offsetHeight: folderTabInsetH + 1 - sink)))
+    # Use the tab box as the anchor and keep this paint before the panel.
+    discard region(childId(tabId.widgetIdLabel, "decoration"), onChange(), (sink, tabRad)):
+      let focused = ui.focused(tabId)
+      let outlineInk = if focused: withAlpha(ui.theme.accent, 0.85'f32)
+                       else: ui.theme.border
+      let fillTarget = if ui.hovered(tabId) or focused: ui.theme.border else: ui.theme.field
+      let fillInk = ui.animColor(
+        widgetId(tabId.widgetIdLabel & "/fill"), fillTarget,
+        rate = 32'f32, parent = tabId)
+      ui.gui.paint(tabId, fill(fillInk, tabRad,
+        DrawArea(offsetY: sink, offsetHeight: folderTabInsetH + 2 - sink)))
+      ui.gui.paint(tabId, OutlineRoundedRect(roundedStroke: outlineInk,
+        cornerRadius: tabRad,
+        area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
+          offsetHeight: folderTabInsetH + 1 - sink)))
+      box(tabId, id = tabId)
   for ct in st.closingTabs:
     if ct.zone != zone: continue
     let tabId = tabWidgetId(key, ct.pane)
-    let factor = ui.animate(
+    let factor = ui.animateDock(key,
       widgetId(tabId.widgetIdLabel & "/close"), 0'f32, damp(20),
       parent = tabId)
     if factor < 0.02'f32: continue
@@ -809,7 +817,7 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
         area: DrawArea(width: 0, height: 0, offsetX: 0,
           offsetY: panelTopY - dockHeaderHeight,
           offsetWidth: rad + 0.5, offsetHeight: 1)))
-    if st.tabDragArmed and st.tabDropOk and st.tabDropZone == zone:
+    if highlighted:
       ui.gui.paint(panelId, OutlineRoundedRect(
         roundedStroke: ui.theme.accent, cornerRadius: rad,
         area: DrawArea(offsetX: 3,
@@ -833,9 +841,9 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
     let outlineInk = if ui.focused(tabId):
                        withAlpha(ui.theme.accent, 0.85'f32)
                      else: ui.theme.border
-    let fillInk = ui.animColor(
+    let fillInk = ui.animateDock(key,
       widgetId(tabId.widgetIdLabel & "/fill"), ui.theme.panel,
-      rate = 32'f32, parent = tabId)
+      damp(32, epsilon = 0.002'f32), parent = tabId)
     ui.gui.paint(tabId, fill(fillInk, tabRad,
       DrawArea(offsetY: sink, offsetHeight: 2 - sink)))
     let fx = 0.5'f32 / tabW
@@ -1088,16 +1096,30 @@ proc renderDock(ui: var WidgetUi; key: string;
   var st = ui.docks[dockId]
   var events: seq[DockEvent] = @[]
   seedDock(ui, st, panes)
-  paneInteractions(ui, st, events, key)
+  let controlsId = dockControlsId(key)
+  var controlsDeps: array[DockZone, tuple[ids: seq[string], active: string, closable: bool]]
+  for zone in allZones:
+    let active = st.active.getOrDefault(zone)
+    controlsDeps[zone] = (st.order.getOrDefault(zone), active,
+                         active in st.panes and st.panes[active].decl.closable)
+  # A tab click or splitter drag must reach this input region without
+  # forcing the region that builds the other panes and surrounding app.
+  discard region(controlsId, onChange(), controlsDeps):
+    paneInteractions(ui, st, events, key)
+    if st.order.getOrDefault(dzLeft).len > 0:
+      ui.splitterDrag(st, key, dzLeft, horizontal = true, dir = 1)
+    if st.order.getOrDefault(dzRight).len > 0:
+      ui.splitterDrag(st, key, dzRight, horizontal = true, dir = -1)
+    if st.order.getOrDefault(dzTop).len > 0:
+      ui.splitterDrag(st, key, dzTop, horizontal = false, dir = 1)
+    if st.order.getOrDefault(dzBottom).len > 0:
+      ui.splitterDrag(st, key, dzBottom, horizontal = false, dir = -1)
+    box(controlsId, id = controlsId)
   let hasLeft = st.order.getOrDefault(dzLeft, @[]).len > 0
   let hasRight = st.order.getOrDefault(dzRight, @[]).len > 0
   let hasTop = st.order.getOrDefault(dzTop, @[]).len > 0
   let hasBottom = st.order.getOrDefault(dzBottom, @[]).len > 0
   let hasCenter = st.order.getOrDefault(dzCenter, @[]).len > 0
-  if hasLeft: ui.splitterDrag(st, key, dzLeft, horizontal = true, dir = 1)
-  if hasRight: ui.splitterDrag(st, key, dzRight, horizontal = true, dir = -1)
-  if hasTop: ui.splitterDrag(st, key, dzTop, horizontal = false, dir = 1)
-  if hasBottom: ui.splitterDrag(st, key, dzBottom, horizontal = false, dir = -1)
   st.ensureActive()
   let eff = effectiveZoneSizes(st, ui.viewport(), hasLeft, hasRight,
     hasTop, hasBottom)
@@ -1125,7 +1147,7 @@ proc renderDock(ui: var WidgetUi; key: string;
   for zone in allZones:
     let target = if previewActive and zone == st.tabDropZone:
       dragPreviewTarget(st, zone, vp) else: 0'f32
-    let w = ui.animate(dragPreviewKey(key, zone), target,
+    let w = ui.animateDock(key, dragPreviewKey(key, zone), target,
       spring(220, 26), parent = dragPreviewKey(key, zone))
     st.dragPreviewW[zone] = max(0'f32, w)
     if w > 0.5'f32: squeezing = true
@@ -1135,7 +1157,7 @@ proc renderDock(ui: var WidgetUi; key: string;
   var zoneVis: array[DockZone, float32]
   for zone in allZones:
     let occupied = st.order.getOrDefault(zone, @[]).len > 0
-    let v = ui.animate(zoneVisKey(key, zone),
+    let v = ui.animateDock(key, zoneVisKey(key, zone),
       if occupied: 1'f32 else: 0'f32, damp(18), parent = WidgetId())
     zoneVis[zone] = v
     if v > 0.02'f32 and v < 0.98'f32: squeezing = true
@@ -1224,7 +1246,20 @@ proc renderDock(ui: var WidgetUi; key: string;
     if p.float and paneId notin st.closed:
       floating.add paneId
   for paneId in floating:
-    st.floatPane(ui, key, events, paneId, radius)
+    let pane = st.panes[paneId]
+    let owner = childId(key, "float-controls/" & paneId)
+    let floatKey = floatWidgetId(key, paneId)
+    let status = ui.overlayStatus(floatKey)
+    let external = ui.externalOverlays.entries.getOrDefault(floatKey)
+    let deps = (pane.gen, pane.full, pane.decl.title, pane.decl.radius, radius,
+                pane.floatW, pane.floatH, st.menuFor == paneId,
+                ui.externalOverlays.enabled, status.placement,
+                status.width, status.height, status.monitor,
+                if external != nil: external.dismissed else: "")
+    discard region(owner, onChange(), deps):
+      st.floatPane(ui, key, events, paneId, radius)
+      let anchor = floatKey.panelIdOf
+      box(anchor, id = anchor)
   for paneId in st.pendingInvalidate:
     ui.invalidate(widgetId(key & "/panel/" & paneId))
   st.pendingInvalidate.setLen(0)

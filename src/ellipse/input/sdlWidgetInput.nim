@@ -26,9 +26,21 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
   ## the headless SDL simulator (ui/simSdl) so tests exercise this code
   template point(x, y: float32): Vec2 = vec2(x, y)
   case event.type
+  of EVENT_WINDOW_MOUSE_ENTER:
+    if event.window.windowID == target:
+      var x, y: cfloat
+      discard getMouseState(x, y)
+      input.pointer = point(x, y)
+      input.pointerOutside = false
+      return true
+  of EVENT_WINDOW_MOUSE_LEAVE:
+    if event.window.windowID == target:
+      input.pointerOutside = true
+      return true
   of EVENT_MOUSE_MOTION:
     if event.motion.windowID == target:
       input.pointer = point(event.motion.x, event.motion.y)
+      input.pointerOutside = false
       return true
   of EVENT_MOUSE_BUTTON_DOWN, EVENT_MOUSE_BUTTON_UP:
     if event.button.windowID == target:
@@ -39,6 +51,7 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
         elif event.button.button == BUTTON_RIGHT: pbRight
         else: pbOther
       input.pointer = location
+      if event.type == EVENT_MOUSE_BUTTON_DOWN: input.pointerOutside = false
       if event.type == EVENT_MOUSE_BUTTON_DOWN:
         input.pressedButton = button
         if button == pbLeft:
@@ -58,6 +71,7 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
     if event.wheel.windowID == target:
       let direction = if event.wheel.direction == MOUSEWHEEL_FLIPPED: -1'f32 else: 1'f32
       input.pointer = point(event.wheel.mouse_x, event.wheel.mouse_y)
+      input.pointerOutside = false
       input.wheel += vec2(event.wheel.x, event.wheel.y) * direction
       return true
   of EVENT_WINDOW_FOCUS_LOST:
