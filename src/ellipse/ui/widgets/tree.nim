@@ -3,13 +3,15 @@
 ## Tab rows: Up/Down move, Right expands (again: first child), Left
 ## collapses (again: parent), Enter/Space picks.
 
-import ./[context, label, scrollbar, tooltip]
+import std/[math, sets, tables]
+import ./[context, dragPreview, label, scrollbar, tooltip]
 
 defineEvent TreeRowPressed(nodeId: string, rowId: WidgetId, x: float32, y: float32)
 defineEvent TreeActivated(nodeId: string, byPointer: bool)
 defineEvent TreePicked(id: WidgetId, nodeId: string, label: string)
 defineEvent TreeReordered(id: WidgetId, nodeId: string, fromIndex: int,
                           toIndex: int)
+defineEvent TreeDroppedOn(id: WidgetId, nodeId: string, targetId: string)
 
 const
   treeRowHeight* = 24'f32
@@ -85,8 +87,17 @@ type
     fromIndex*: int
     targetIndex*: int
     insertAt*: int    ## flattened boundary, 0..rows.len (not a sibling index)
+    source: WidgetId
+    label: string
+    origin: Vec2
+    marker: Animated[float32]
+    preview: DragPreview
+    seenRows: bool
+    previousRows: HashSet[string]
+    entrances: Table[string, Animated[float32]]
 
   TreeDragPredicate* = proc(nodeId: string): bool {.closure.}
+  TreeDropPredicate* = proc(nodeId, targetId: string): bool {.closure.}
 
 func dragDropIndex*(rows: openArray[TreeRow]; dragParent, dragNodeId: string;
                     insertAt: int): tuple[fromIndex, toIndex: int] =
@@ -113,18 +124,31 @@ func toggleTreeNode*(expanded: var seq[string]; nodeId: string) =
       return
   expanded.add nodeId
 
+func treeTwisty(turn: float32): array[3, Vec2] =
+  let angle = turn * (PI.float32 / 2)
+  let x = cos(angle)
+  let y = sin(angle)
+  let center = vec2(0.5, 0.5)
+  for i, corner in [vec2(-0.5, -0.5), vec2(-0.5, 0.5), vec2(0.5, 0)]:
+    result[i] = center + vec2(corner.x * x - corner.y * y, corner.x * y + corner.y * x)
+
 widget Tree(key: string, items: openArray[TreeNode],
             expanded: var seq[string], selected: var string,
             scroll: var ScrollPosition, draggable: TreeDragPredicate,
             drag: var TreeDragState, visibleRows = 10,
-            width = 280'f32, stableRowIds = false, fixedSelection = false) -> WidgetNode {.category = "data", Focusable, Region.}:
+            width = 280'f32, stableRowIds = false, fixedSelection = false,
+            dropTarget = "", acceptDrop = TreeDropPredicate(nil)) -> WidgetNode {.category = "data", Focusable, Region.}:
   ## TreePicked tracks selection changes and TreeActivated tracks actions.
   ## Fixed selection leaves the highlight caller-owned while moving focus.
-  ## The caller applies TreeReordered to its own data.
+  ## The caller applies TreeReordered to its own data. dropTarget highlights
+  ## a node ID when an application-owned drag is over the tree. With
+  ## acceptDrop, the middle of a row can also receive TreeDroppedOn.
   emits TreePicked
   emits TreeRowPressed
   emits TreeActivated
   emits TreeReordered
+  emits TreeDroppedOn
+  var ui = currentUi()
   let id = widgetId(key)
   let trackId = childId(key, "scrollbar")
   let rowHeight = treeRowHeight
@@ -190,9 +214,16 @@ widget Tree(key: string, items: openArray[TreeNode],
         var siblingIndex = 0
         for other in rows[0 ..< index]:
           if other.parentId == entry.parentId: inc siblingIndex
-        drag = TreeDragState(active: true, nodeId: entry.nodeId,
-          parentId: entry.parentId, fromIndex: siblingIndex,
-          targetIndex: siblingIndex, insertAt: index)
+        drag.active = true
+        drag.nodeId = entry.nodeId
+        drag.parentId = entry.parentId
+        drag.fromIndex = siblingIndex
+        drag.targetIndex = siblingIndex
+        drag.insertAt = index
+        drag.source = rowId
+        drag.label = entry.label
+        drag.origin = press.get
+        drag.marker = initAnimated(index.float32 * rowHeight, damp(28))
         capture(rowId, ckMove)
       if activated(rowId):
         emit TreeActivated(nodeId: entry.nodeId, byPointer: rowPressed)
@@ -228,32 +259,62 @@ widget Tree(key: string, items: openArray[TreeNode],
               ensureVisible(parentIndex)
               setFocus(rowKey(parentIndex))
               break
-  if drag.active and input.held and first < rows.len:
-    let anchor = widgetBounds(rowKey(first))
-      .get(rect(0, 0, width, rowHeight))
-    let rel = clamp((input.pointer.y - anchor.y) / rowHeight,
-                    -0.5'f32, pageRows.float32 + 0.5'f32)
-    var insertAt = clamp(first + int(rel + 0.5'f32), 0, rows.len)
-    var sibFirst = rows.len
-    var sibLast = -1
-    for index, entry in rows:
-      if entry.parentId == drag.parentId:
-        sibFirst = min(sibFirst, index)
-        sibLast = index
-    if sibLast >= 0:
-      insertAt = clamp(insertAt, sibFirst, sibLast + 1)
-      drag.insertAt = insertAt
-      drag.targetIndex = dragDropIndex(rows, drag.parentId, drag.nodeId,
-                                       insertAt).toIndex
-  let dragInsertAt = if drag.active: drag.insertAt else: -1
-  let dragNodeId = if drag.active: drag.nodeId else: ""
-  if drag.active and input.pointerReleased().isSome:
-    if drag.targetIndex != drag.fromIndex:
-      emit TreeReordered(id: id, nodeId: drag.nodeId,
-                         fromIndex: drag.fromIndex,
-                         toIndex: drag.targetIndex)
-    drag.active = false
   rows = visibleTreeRows(items, expanded)
+  var dragPoint: Vec2
+  var dragging = false
+  var markerVisible = false
+  var parentTarget: string
+  if drag.active:
+    let released = input.pointerReleased()
+    let held = capturing(drag.source)
+    let point = if released.isSome: released else: held
+    drag.targetIndex = drag.fromIndex
+    if point.isSome:
+      dragPoint = point.get
+      dragging = held.isSome and released.isNone and dragMoved(drag.origin, dragPoint)
+      let bounds = widgetBounds(viewId)
+      if dragMoved(drag.origin, dragPoint) and bounds.isSome and ui.over(viewId, dragPoint):
+        var position = (dragPoint.y - bounds.get.y + previous) / rowHeight
+        for visibleIndex in visibleRows:
+          if visibleIndex < rows.len:
+            let row = widgetBounds(rowKey(visibleIndex))
+            if row.isSome:
+              position = visibleIndex.float32 + (dragPoint.y - row.get.y) / rowHeight
+              break
+        let index = int(floor(position))
+        let fraction = position - index.float32
+        if acceptDrop != nil and index in 0 ..< rows.len and fraction in 0.25'f32 .. 0.75'f32:
+          let candidate = rows[index].nodeId
+          if candidate != drag.nodeId and candidate != drag.parentId and
+              acceptDrop(drag.nodeId, candidate):
+            parentTarget = candidate
+        let boundary = int(floor(position + 0.5'f32))
+        var sibFirst = rows.len
+        var sibLast = -1
+        var sourcePresent = false
+        for index, entry in rows:
+          if entry.parentId == drag.parentId:
+            sibFirst = min(sibFirst, index)
+            sibLast = index
+            if entry.nodeId == drag.nodeId: sourcePresent = true
+        if not sourcePresent:
+          parentTarget = ""
+        elif parentTarget.len == 0:
+          drag.insertAt = clamp(boundary, sibFirst, sibLast + 1)
+          drag.targetIndex = dragDropIndex(rows, drag.parentId, drag.nodeId, drag.insertAt).toIndex
+          markerVisible = dragging and drag.targetIndex != drag.fromIndex
+    if held.isNone or released.isSome:
+      if released.isSome:
+        if parentTarget.len > 0:
+          emit TreeDroppedOn(id: id, nodeId: drag.nodeId, targetId: parentTarget)
+        elif drag.targetIndex != drag.fromIndex:
+          emit TreeReordered(id: id, nodeId: drag.nodeId,
+            fromIndex: drag.fromIndex, toIndex: drag.targetIndex)
+        rows = visibleTreeRows(items, expanded)
+      parentTarget = ""
+      drag.active = false
+  ui.drawDragPreview(key & "/drag-preview", drag.preview, drag.label,
+    drag.origin, dragPoint, dragging)
 
   if pickedId.len > 0:
     emit TreePicked(id: id, nodeId: pickedId, label: pickedLabel)
@@ -261,6 +322,20 @@ widget Tree(key: string, items: openArray[TreeNode],
   let shownContent = rows.len.float32 * rowHeight
   let shown = scrollWindowOffset(viewId, trackId, shownContent, page, scroll)
   let window = visibleItems(shown, page, rowHeight, rows.len)
+  var knownRows: HashSet[string]
+  for entry in rows:
+    knownRows.incl entry.nodeId
+  var entrances: Table[string, Animated[float32]]
+  for index in window:
+    let nodeId = rows[index].nodeId
+    if nodeId in drag.entrances:
+      entrances[nodeId] = drag.entrances[nodeId]
+    elif drag.seenRows and nodeId notin drag.previousRows:
+      entrances[nodeId] = initAnimated(0'f32, tween(0.16'f32))
+  drag.seenRows = true
+  drag.previousRows = move knownRows
+  drag.entrances = move entrances
+
   let body = scrollWindow(viewId, width, page, vec2(0, window.a.float32 * rowHeight - shown)):
     var nodes: seq[WidgetNode]
     for index in window:
@@ -268,41 +343,49 @@ widget Tree(key: string, items: openArray[TreeNode],
       let rowId = rowKey(index)
       let isSelected = selected == entry.nodeId
       let isFocused = isFocused(rowId)
+      let isDropTarget = dropTarget == entry.nodeId or parentTarget == entry.nodeId
       let theme = theme
-      let shade = if isSelected: lerp(theme.panel, theme.accent, 0.18'f32)
-                  elif visualState(rowId) == wsDepressed:
-                    withAlpha(theme.accent, 0.4'f32)
+      let shade = if isDropTarget: lerp(theme.panel, theme.accent, 0.36'f32)
+                  elif isSelected: lerp(theme.panel, theme.accent, 0.18'f32)
+                  elif visualState(rowId) == wsDepressed: lerp(theme.panel, theme.accent, 0.3'f32)
                   elif hovered(rowId): theme.border
-                  else: theme.panel  ## opaque rows: no see-through to the window
+                  else: theme.panel
       let ink = if isSelected: theme.accent else: theme.text
-      let twistyX = 4'f32 + entry.depth.float32 * indentStep
+      let bg = animColor(childId(key, "motion/fill/" & entry.nodeId), shade, parent = rowId)
+      let edge = animColor(childId(key, "motion/edge/" & entry.nodeId),
+        if isFocused or isDropTarget or (dragging and entry.nodeId == drag.nodeId): theme.accent
+        else: withAlpha(theme.accent, 0), parent = rowId)
+      let turn = if entry.hasChildren:
+                   animate(childId(key, "motion/twisty/" & entry.nodeId),
+                     if entry.expanded: 1'f32 else: 0'f32,
+                     tween(0.16'f32), parent = rowId)
+                 else: 0'f32
+      var entrance = 1'f32
+      if entry.nodeId in drag.entrances:
+        entrance = animStep(drag.entrances[entry.nodeId], 1'f32)
+        if entrance == 1'f32: drag.entrances.del(entry.nodeId)
+      let opacity = lerp(0.25'f32, 1'f32, entrance)
+      let twistyX = 4'f32 + entry.depth.float32 * indentStep - 4 * (1 - entrance)
       let textX = twistyX + 16'f32
-      let node = currentUi().gui.build:
+      let node = ui.build:
         box(rowId, id = rowId, width = px(width), height = px(rowHeight),
             shrink = 0):
-          if shade.a > 0.004'f32:
-            fill(shade)
-          if isFocused or entry.nodeId == dragNodeId:
-            outline(theme.accent)
-          if index == dragInsertAt:
-            PaintRect(fill: theme.accent,
-                      area: localArea(rect(0'f32, -1'f32, width, 2'f32)))
-          if index == rows.len - 1 and dragInsertAt == rows.len:
-            PaintRect(fill: theme.accent,
-                      area: localArea(rect(0'f32, rowHeight - 1'f32,
-                                           width, 2'f32)))
+          fill(bg)
+          if edge.a > 0.004'f32:
+            outline(edge)
           if entry.hasChildren:
-            PaintTriangle(
-              corners: (if entry.expanded:
-                          [vec2(0, 0), vec2(1, 0), vec2(0.5, 1)]
-                        else:
-                          [vec2(0, 0), vec2(0, 1), vec2(1, 0.5)]),
-              triangleColor: theme.muted,
-              area: DrawArea(x: 0, y: 0.5, width: 0, height: 0,
-                             offsetX: twistyX + 3'f32, offsetY: -3'f32,
-                             offsetWidth: 7'f32, offsetHeight: 6'f32))
-          textPaint(entry.label, controlTextSize, ink, insetArea(textX, 0, 8, 0))
+            PaintTriangle(corners: treeTwisty(turn),
+              triangleColor: withAlpha(theme.muted, opacity),
+              area: DrawArea(y: 0.5, width: 0, height: 0,
+                offsetX: twistyX + 3'f32, offsetY: -3'f32,
+                offsetWidth: 7'f32, offsetHeight: 6'f32))
+          textPaint(entry.label, controlTextSize, withAlpha(ink, opacity),
+            insetArea(textX, 0, 8, 0))
       nodes.add node
+    if markerVisible:
+      let markerY = ui.animStep(drag.marker, drag.insertAt.float32 * rowHeight) - shown
+      ui.gui.paint(viewId, PaintRect(fill: ui.theme.accent,
+        area: localArea(rect(0, markerY - 1, width, 2))))
     if rows.len == 0:
       nodes.add Label("No nodes to display.", muted = true)
     column(nodes, gap = 0'px, align = AlignStart)

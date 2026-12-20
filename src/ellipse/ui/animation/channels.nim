@@ -8,7 +8,6 @@ type
   Channel[T] = object
     owner: WidgetId
     state: T
-    sampledAt: int64
 
   BoundsMotion = object
     anchor: WidgetId
@@ -22,26 +21,15 @@ type
     bounds: Table[WidgetId, Channel[BoundsMotion]]
     fadeSeen: Table[WidgetId, int]
 
-func channelFrame(frame: AnimationFrame; sampledAt: int64; retargeted: bool): AnimationFrame =
-  result = frame
-  if retargeted:
-    # Time before the new target was declared belongs to the old transition.
-    result.dt = 0
-  elif frame.speed > 0:
-    # Unrelated frames can run between samples of a cached widget region.
-    result.dt = frame.speed * (float32(frame.timeNs - sampledAt) / 1e9'f32)
-
 proc sample[T](table: var Table[WidgetId, Channel[Animated[T]]];
                key, owner: WidgetId; start, target: T; transition: Transition;
                frame: AnimationFrame): tuple[value: T, moving: bool] =
   var entry = table.getOrDefault(key)
   if not entry.state.initialized:
-    entry = Channel[Animated[T]](owner: owner, state: initAnimated(start, transition),
-      sampledAt: frame.timeNs)
-  let tick = frame.channelFrame(entry.sampledAt, entry.state.target != target)
-  result.moving = entry.state.advanceTo(target, tick)
+    entry = Channel[Animated[T]](owner: owner, state: initAnimated(start, transition))
+  let retargeted = entry.state.target != target
+  result.moving = entry.state.sampleTo(target, frame, retargeted)
   result.value = entry.state.value
-  entry.sampledAt = frame.timeNs
   table[key] = entry
 
 proc sample*[T](channels: var AnimationChannels; key, owner: WidgetId;
@@ -116,11 +104,9 @@ proc sampleBounds*(channels: var AnimationChannels; owner, anchor: WidgetId;
         if previous.isSome:
           entry.state.rect = initAnimated(previous.get, transition)
       if entry.state.rect.moving or entry.state.anchor != anchor:
-        let tick = frame.channelFrame(entry.sampledAt, entry.state.anchor != anchor)
-        if entry.state.rect.advanceTo(target.get, tick):
+        if entry.state.rect.sampleTo(target.get, frame, entry.state.anchor != anchor):
           result = some(entry.state.rect.value)
   if result.isNone:
     entry.state.rect = Animated[Rect]()
   entry.state.anchor = anchor
-  entry.sampledAt = frame.timeNs
   channels.bounds[owner] = entry

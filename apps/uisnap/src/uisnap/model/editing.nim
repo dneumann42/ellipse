@@ -346,6 +346,45 @@ proc isProtectedBase(m: EditorModel; path: seq[int]): bool =
   idx >= 0 and idx < m.doc.tops.len and m.doc.tops[idx].isWidget and
     m.doc.tops[idx].widgetName == "RootView"
 
+proc moveOntoTreeRow*(m: var EditorModel; ui: var EditorUiState;
+                      sourcePath, targetPath: seq[int]) =
+  let (okw, w0) = selectedWidget(m)
+  if not okw or sourcePath.len == 0 or targetPath.len == 0 or
+      isProtectedBase(m, sourcePath):
+    return
+  let sourceParent = sourcePath[0 ..< sourcePath.len - 1]
+  if targetPath == sourceParent or
+      (targetPath.len >= sourcePath.len and targetPath[0 ..< sourcePath.len] == sourcePath):
+    return
+  var w = w0
+  let (sourceExists, source) = elemAtSafe(w, sourcePath)
+  let (targetExists, target) = elemAtSafe(w, targetPath)
+  if not sourceExists or source.kind != ueCall or not targetExists or
+      target.kind != ueCall or not isContainerName(m, target.callName):
+    return
+
+  let siblings = if sourceParent.len == 0: addr w.body
+                 else: addr elemAt(w.body[sourceParent[0]], sourceParent[1 .. ^1])[].children
+  siblings[].delete(sourcePath[^1])
+  # Removing a sibling can shift the destination or one of its ancestors.
+  var movedTarget = targetPath
+  let depth = sourceParent.len
+  if targetPath.len > depth and targetPath[0 ..< depth] == sourceParent and
+      targetPath[depth] > sourcePath[^1]:
+    dec movedTarget[depth]
+  let parent = elemAt(w.body[movedTarget[0]], movedTarget[1 .. ^1])
+  ensureChildSlot(parent[])
+  let index = parent[].children.len
+  parent[].children.add source
+  commitWidget(m.doc, w)
+  discard commitDoc(m)
+  m.selectedPath := movedTarget & index
+  ui.defName = ""
+  refreshFlat(m)
+  loadCallFields(m, ui)
+  m.status = "moved " & source.callName & " into " & target.callName
+  bump(m)
+
 proc deleteSelected*(m: var EditorModel; ui: var EditorUiState) =
   let (okw, w0) = selectedWidget(m)
   if not okw:

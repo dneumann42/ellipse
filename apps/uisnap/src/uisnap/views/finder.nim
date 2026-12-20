@@ -1,12 +1,9 @@
-## The finder keeps one project root selected and uses library rows as
-## drag targets: clicking a row only selects it, insertion happens
-## exclusively on drop over the canvas.
+## The finder keeps one project root selected and starts palette drags
+## from library rows.
 
 import std/strutils
 import ellipse/ui/widgets
 import ../model/[types, catalog]
-import ../controller/runtime
-import ./widgetTree
 
 const
   finderKey = "uisnap/finder-tree"
@@ -25,8 +22,6 @@ widget FinderFilters(st: var EditorUiState) -> WidgetNode {.Region.}:
 widget FinderList(m: var EditorModel, st: var EditorUiState,
                   available: Rect) -> WidgetNode {.Region.}:
   emits RootSelectRequested(name: string)
-  emits FinderDropped(name: string, x: float32, y: float32)
-  emits FinderDropCancelled(name: string)
   emits FinderEditRequested(name: string)
   watches st.gallerySearch, m.version, m.selectedTop, m.path
   let top = m.selectedTop.value
@@ -41,14 +36,14 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
   for name in m.projectWidgets:
     if name != rootName and (not searching or query.toLowerAscii() in name.toLowerAscii()):
       components.add treeLeaf(name, id = palettePrefix & name,
-        tip = "Drag onto the canvas to insert")
+        tip = "Drag onto the canvas or a tree row")
   if components.len > 0:
     items.add treeNode("Project components", components, id = componentsNode)
   for group in finderGroups(m, query):
     var widgets: seq[TreeNode]
     for item in group.items:
       widgets.add treeLeaf(item.name & item.badge, id = palettePrefix & item.name,
-        tip = "Drag onto the canvas to insert")
+        tip = "Drag onto the canvas or a tree row")
     items.add treeNode(group.heading, widgets, id = "category/" & group.heading)
   if not st.finderBuilt:
     st.finderBuilt = true
@@ -108,25 +103,7 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
     st.drag = DragState(active: true, name: pressedName, itemId: pressedId,
       fromX: position.x, fromY: position.y, x: position.x, y: position.y,
       wasHeld: true)
-  if st.drag.active:
-    let held = capturing(st.drag.itemId)
-    if held.isSome:
-      st.drag.x = held.get.x
-      st.drag.y = held.get.y
-      ## wake the tree pane so its drop-target outline tracks along
-      st.dragSeq := st.dragSeq.value + 1
-    else:
-      let dropped = input.pointer
-      let moved = abs(dropped.x - st.drag.fromX) + abs(dropped.y - st.drag.fromY)
-      let bounds = widgetBounds(widgetId(canvasKey))
-      if moved >= 6:
-        if (bounds.isSome and bounds.get.contains(dropped)) or
-            treeRowPathAt(m, currentUi(), dropped).len > 0:
-          emit FinderDropped(name: st.drag.name, x: dropped.x, y: dropped.y)
-        else:
-          emit FinderDropCancelled(name: st.drag.name)
-      st.drag = DragState()
-      st.dragJustEnded = true
+    st.dragSeq := st.dragSeq.value + 1
   Column(gap = 4'px, grow = 1, limits = SizeLimits(min: px(0))):
     if m.projectWidgets.len > 0:
       Row(gap = 4'px):

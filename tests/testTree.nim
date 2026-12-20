@@ -196,6 +196,22 @@ suite "tree widget":
     check labels[2] == "Layer 2"
     check labels[3] == "Layer 1"
 
+  test "release uses the final pointer and a drop outside the tree cancels":
+    let h = start(@["world", "region/a"])
+    let source = h.rowPoint(2)
+    let target = h.rowPoint(3) + vec2(0, 10)
+    h.frame(WidgetInput(pointer: source, pressed: some(source), held: true))
+    h.frame(WidgetInput(pointer: target, held: true))
+    let outside = vec2(view.w - 5, target.y)
+    h.frame(WidgetInput(pointer: outside, pointerReleased: some(outside)))
+    check not h.drag.active
+    check h.reordered.len == 0
+
+    h.frame(WidgetInput(pointer: source, pressed: some(source), held: true))
+    h.frame(WidgetInput(pointer: target, pointerReleased: some(target)))
+    check not h.drag.active
+    check h.reordered == @[("0/0/0", 0, 1)]
+
   test "stale ids are pruned":
     var h = start(@["world", "gone"])
     h.selected = "gone"

@@ -131,10 +131,11 @@ type
     dragSeq*: Watched[int] ## bumped when poll finalizes a drag drop
     dragDropKind*: DragOutcome
     dragDropName*: string
-    dragDropX*, dragDropY*: float32
+    dragDropPath*: seq[int]
     newName*: Watched[string]
     newParent*: Watched[string]
     drag*: DragState
+    dragPreview*: DragPreview
     dragJustEnded*: bool
     canvasPressActive*: bool
     canvasPressX*, canvasPressY*: float32

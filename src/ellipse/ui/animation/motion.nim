@@ -51,6 +51,8 @@ type
     delayLeft: float32
     active: bool
     vel: T
+    sampled: bool
+    sampledAt: int64
 
 const
   backS = 1.70158'f32
@@ -398,6 +400,19 @@ proc advanceTo*[T](a: var Animated[T]; target: T; frame: AnimationFrame): bool =
     return false
   a.setTarget(target)
   a.update(frame.dt)
+
+proc sampleTo*[T](a: var Animated[T]; target: T; frame: AnimationFrame;
+                  retargeted = false): bool =
+  ## Measure elapsed time from the last sample, even if other regions drew
+  ## more recently. Discrete retargets start at the last drawn position.
+  var tick = frame
+  if retargeted:
+    tick.dt = 0
+  elif a.sampled and frame.speed > 0:
+    tick.dt = frame.speed * (float32(frame.timeNs - a.sampledAt) / 1e9'f32)
+  a.sampled = true
+  a.sampledAt = frame.timeNs
+  a.advanceTo(target, tick)
 
 func fadeEnvelope*(age, remaining: float32; enter, exit: Transition): float32 =
   ## Opacity for an effect with a fixed lifetime, with independent entrance

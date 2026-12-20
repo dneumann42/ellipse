@@ -428,7 +428,7 @@ proc animDt*(ui: var WidgetUi): float32 = ui.gui.animationDt()
 proc keepAnimating*(ui: var WidgetUi) = ui.gui.wakeNextFrame()
 
 proc animStep*[T](ui: var WidgetUi; a: var Animated[T]; target: T): T =
-  if a.advanceTo(target, ui.gui.runtime.animationFrame()):
+  if a.sampleTo(target, ui.gui.runtime.animationFrame()):
     ui.keepAnimating()
   a.value
 
