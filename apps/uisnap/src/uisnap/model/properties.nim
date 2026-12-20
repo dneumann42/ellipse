@@ -269,7 +269,7 @@ proc propKind(typ: string; default: NifNode): PropKind =
   case typ
   of "string": pkText
   of "IconGlyph": pkGlyph
-  of "bool": pkBool
+  of "bool", "var bool": pkBool
   of "int": pkInt
   of "float", "float64": pkFloat
   of "float32": pkFloat32
@@ -458,12 +458,43 @@ proc propertyValue*(kind: PropKind; text: string): NifNode =
     except ValueError:
       emptyNode()
 
+proc poolBoolCall*(node: NifNode): tuple[ok: bool, slot: int, initial: bool] =
+  ## uisnapVarBool(n) / uisnapVarBoolInit(n, lit) pool-backed var bool
+  let head = isCallShaped(node)
+  if head notin ["uisnapVarBool", "uisnapVarBoolInit"]:
+    return
+  if node.children.len < 2 or node.children[1].tag != "intlit":
+    return
+  try:
+    result.slot = parseInt(node.children[1].atom)
+  except ValueError:
+    return
+  result.ok = true
+  if head == "uisnapVarBoolInit" and node.children.len >= 3 and
+      node.children[2].tag == "ident":
+    result.initial = node.children[2].atom == "true"
+
+proc propBoolValue*(prop: Property): bool =
+  ## current boolean for pkBool rows: literal ident, or pool init value
+  let pool = poolBoolCall(prop.value)
+  if pool.ok:
+    return pool.initial
+  prop.value.tag == "ident" and prop.value.atom == "true"
+
 proc setProperty*(elem: var UiElem; prop: Property; value: NifNode) =
+  var v = value
+  if prop.spec.typ == "var bool" and value.tag == "ident" and
+      value.atom in ["true", "false"]:
+    ## a var param cannot take a literal; toggling a pool-backed bool
+    ## rewrites the pool call to carry the new initial value instead
+    let pool = poolBoolCall(prop.value)
+    if pool.ok:
+      v = callNode("uisnapVarBoolInit", intLitNode(pool.slot), value)
   if prop.argument < 0:
-    setProp(elem, prop.spec.name, value)
+    setProp(elem, prop.spec.name, v)
   else:
     let arg = addr elem.nif.children[prop.argument]
     if arg[].tag in ["vv", "kv"]:
-      arg[].children[1] = value
+      arg[].children[1] = v
     else:
-      arg[] = value
+      arg[] = v

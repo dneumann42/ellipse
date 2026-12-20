@@ -35,6 +35,7 @@ type
     curText*: string ## current call-site text ("" when using default)
     hasCur*: bool
     isVar*: bool
+    poolBool*: bool ## var bool backed by a uisnapVarBool* pool slot (editable)
     value*: Watched[string]
     onVal*: Watched[bool]
 
@@ -106,7 +107,6 @@ type
     finderScroll*: ScrollPosition
     glyphScroll*: ScrollPosition ## glyph popover grid scroll (inspector)
     finderTreeDrag*: TreeDragState
-    finderBuilt*: bool
     finderQuery*: string
     propRows*: seq[PropRow]
     eventRows*: seq[EventRow]

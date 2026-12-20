@@ -45,11 +45,6 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
       widgets.add treeLeaf(item.name & item.badge, id = palettePrefix & item.name,
         tip = "Drag onto the canvas or a tree row")
     items.add treeNode(group.heading, widgets, id = "category/" & group.heading)
-  if not st.finderBuilt:
-    st.finderBuilt = true
-    for branch in expandedTreeNodes(items):
-      if branch != componentsNode:
-        st.finderExpanded.add branch
   if st.finderQuery != query:
     st.finderQuery = query
     st.finderScroll = ScrollPosition()

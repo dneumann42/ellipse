@@ -210,6 +210,14 @@ proc rebuildElemNif(e: UiElem): NifNode =
             kept.add s
       for ch in e.children:
         kept.add rebuildElemNif(ch)
+      if kept.len == 0 and not e.childFromBracket:
+        if e.callName in ["Row", "Column", "row", "column"]:
+          ## emptied layout containers keep their children slot as an
+          ## empty bracket: Row([]) is valid, a bare "Row:" is not
+          result.children[i].tag = "bracket"
+        else:
+          result.children[i].children = @[NifNode(tag: "discard")]
+          break
       result.children[i].children = kept
       break
 

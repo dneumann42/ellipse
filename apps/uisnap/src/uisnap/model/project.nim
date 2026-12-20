@@ -58,6 +58,19 @@ proc initAppState*(): AppState =
   AppState()
 """
 
+  boolInitHelperSource* = """var uisnapVarBoolInits: seq[bool]
+proc uisnapVarBoolInit(slot: int, initial: bool): var bool =
+  if slot >= uisnapVarBoolInits.len:
+    uisnapVarBoolInits.setLen(slot + 1)
+  if slot >= uisnapVarBools.len:
+    uisnapVarBools.setLen(slot + 1)
+  if not uisnapVarBoolInits[slot]:
+    uisnapVarBoolInits[slot] = true
+    uisnapVarBools[slot] = initial
+  uisnapVarBools[slot]
+
+"""
+
   viewsSource* = """import chroma
 import ellipse/ui/widgets
 import ./state
@@ -72,7 +85,7 @@ proc uisnapVarBool(slot: int): var bool =
     uisnapVarBools.setLen(slot + 1)
   uisnapVarBools[slot]
 
-var uisnapVarInts: seq[int]
+""" & boolInitHelperSource & """var uisnapVarInts: seq[int]
 proc uisnapVarInt(slot: int): var int =
   if slot >= uisnapVarInts.len:
     uisnapVarInts.setLen(slot + 1)

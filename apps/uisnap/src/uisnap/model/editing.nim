@@ -5,7 +5,7 @@
 import std/strutils
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup, inspector, catalog, selection, properties]
+import ./[types, lookup, inspector, catalog, selection, properties, project]
 
 proc commitDoc*(m: var EditorModel): bool =
   ## sync the working doc into the project file table. In project
@@ -90,6 +90,51 @@ proc editDefinition(m: var EditorModel; edit: InspectorEdit): string =
       return ""
   "definition not found: " & defName
 
+proc ensurePoolBoolInit(m: var EditorModel) =
+  ## pool-bool checkbox edits rewrite calls to uisnapVarBoolInit(...);
+  ## projects forged before that helper existed get it injected into
+  ## the file holding the uisnapVar* pools, right after uisnapVarBool
+  var needs = false
+  for f in m.files:
+    if "uisnapVarBoolInit(" in renderDoc(f.doc):
+      needs = true
+      break
+  if not needs:
+    return
+  for f in m.files:
+    if "proc uisnapVarBoolInit" in renderDoc(f.doc):
+      return
+  let (root, errors) = nimToNif(boolInitHelperSource, "pool.nim")
+  if errors.len > 0 or root.children.len == 0:
+    return
+  for i in 0 ..< m.files.len:
+    if "proc uisnapVarBool(" notin renderDoc(m.files[i].doc):
+      continue
+    var at = -1
+    for ti, t in m.files[i].doc.tops:
+      if "proc uisnapVarBool(" in nifToNim(t.nif):
+        at = ti
+        break
+    if at < 0:
+      return
+    var inserted = 0
+    for j in countdown(root.children.len - 1, 0):
+      m.files[i].doc.tops.insert(
+        TopNode(nif: root.children[j], dirty: true), at + 1)
+      inc inserted
+    if i == m.activeFile:
+      m.doc = m.files[i].doc
+      if at < m.selectedTop.value:
+        m.selectedTop := m.selectedTop.value + inserted
+    if m.projectRoot.len > 0:
+      try:
+        saveDoc(m.files[i].doc, m.files[i].path)
+      except CatchableError as err:
+        m.status = "pool helper save failed: " & err.msg
+    else:
+      m.previewDirty = true
+    return
+
 proc applyInspectorEdits*(m: var EditorModel; ui: var EditorUiState;
                           edits: openArray[InspectorEdit]) =
   if edits.len == 0:
@@ -125,6 +170,7 @@ proc applyInspectorEdits*(m: var EditorModel; ui: var EditorUiState;
       ui.rejectedEdits[edit.key] = edit.value
   commitCall()
   if changed:
+    ensurePoolBoolInit(m)
     refreshFlat(m)
     loadCallFields(m, ui, preserveRejected = true)
   if failures.len > 0:

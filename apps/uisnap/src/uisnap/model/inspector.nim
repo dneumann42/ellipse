@@ -26,7 +26,8 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
       let cur = fieldText(prop)
       ui.propRows.add PropRow(name: prop.spec.name, kind: prop.kind,
         curText: cur, hasCur: prop.argument >= 0, isVar: prop.spec.typ.startsWith("var "),
-        value: watched(cur), onVal: watched(cur == "true"))
+        poolBool: poolBoolCall(prop.value).ok,
+        value: watched(cur), onVal: watched(propBoolValue(prop)))
     ## events
     var evNames: seq[string]
     if found:

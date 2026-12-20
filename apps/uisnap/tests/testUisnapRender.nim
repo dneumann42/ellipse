@@ -261,6 +261,9 @@ suite "uisnap render":
     check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/root")).isSome
     check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/pal/BaseContainer")).isNone
     check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/pal/RootView")).isNone
+    ## library categories start collapsed; search still expands matches
+    check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/pal/Button")).isNone
+    check h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/pal/Switch")).isNone
     check h.st.finderSelected == "root"
     h.click("uisnap/finder-tree/category/Project components")
     h.settle()
@@ -282,6 +285,29 @@ suite "uisnap render":
     h.settle()
     check h.m.doc.tops[h.m.selectedTop.value].widgetName == "BaseContainer"
     check h.st.finderSelected == "root"
+
+  test "pool switch bool toggles from the inspector checkbox":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    openSource(h.m, h.st, viewsSource, "views.nim")
+    h.idleFrame()
+    h.settle()
+    h.st.gallerySearch := "switch"
+    h.idleFrame()
+    h.settle()
+    h.dragToCanvas("uisnap/finder-tree/pal/Switch")
+    check "Switch" in renderDoc(h.m.doc)
+    h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/propbool/on")).isSome
+    h.click("uisnap/propbool/on")
+    nowNs += 500_000_000
+    h.idleFrame()
+    h.settle()
+    check "uisnapVarBoolInit(0, true)" in renderDoc(h.m.doc)
 
   test "widget tree tab expands nodes into inline props forms":
     var h = startHarness()
@@ -722,6 +748,14 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     h.st.gallerySearch := ""
     h.idleFrame()
     h.settle()
+    ## categories start collapsed (content fits, nothing to scroll);
+    ## expand them all so the list overflows, then scroll it
+    for cat in widgetCategories():
+      h.st.finderExpanded.add "category/" & cat
+    h.st.finderExpanded.add "category/Project components"
+    bump(h.m)
+    h.idleFrame()
+    h.settle()
     ## search stays pinned above the scroll area while scrolling,
     ## and the list really scrolls (content moves under the wheel)
     let searchY = h.ui.gui.widgetBounds(widgetId("uisnap/gsearch")).get.y
@@ -854,6 +888,14 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
         problemsArea = flash.area
     require problemsArea.w > 0
     h.ui.gui.debug = false
+    h.settle()
+    ## categories start collapsed; expand them all so the finder
+    ## overflows and its scrollbar thumb can move
+    for cat in widgetCategories():
+      h.st.finderExpanded.add "category/" & cat
+    h.st.finderExpanded.add "category/Project components"
+    bump(h.m)
+    h.idleFrame()
     h.settle()
     let finderTrack = h.ui.gui.widgetBounds(widgetId("uisnap/finder-tree/scrollbar"))
     require finderTrack.isSome

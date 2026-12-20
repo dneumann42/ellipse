@@ -370,3 +370,7 @@ proc newPNode*(b: var NimBridge; nIn: NifNode): PNode =
   else:
     for c in n.children:
       result.add newPNode(b, c)
+    if n.tag in ["stmts", "stmtsexpr"] and result.len == 0:
+      ## an empty block unparses to a bare ":" (invalid Nim); discard
+      ## keeps emptied containers/bodies parseable
+      result.add newNodeI(nkDiscardStmt, info)

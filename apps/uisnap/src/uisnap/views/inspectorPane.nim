@@ -14,7 +14,10 @@ widget PropRowWidget(st: var EditorUiState, index: int,
   let rowName = st.propRows[index].name
   let kind = st.propRows[index].kind
   var field: WidgetNode
-  if st.propRows[index].isVar or kind == pkSource:
+  if st.propRows[index].poolBool:
+    field = st.debouncedField(st.propRows[index].onVal, (ifProp, rowName), v):
+      Checkbox(widgetId(base & "bool/" & rowName), rowName, v)
+  elif st.propRows[index].isVar or kind == pkSource:
     let value = st.propRows[index].curText
     field = Label(if value.len > 0: value else: "See Source", size = 13,
       height = 24, muted = true)

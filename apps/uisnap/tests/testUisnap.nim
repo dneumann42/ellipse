@@ -74,6 +74,54 @@ suite "uisnap editor glue":
     check doc2.tops.len == m.doc.tops.len
     removeFile(path)
 
+  test "emptied block Row and column render as empty brackets":
+    for (src, want) in [
+        ("widget RootView() -> WidgetNode {.Region.}:\n  Row:\n    Label(\"hi\")\n",
+         "Row([])"),
+        ("widget RootView() -> WidgetNode {.Region.}:\n  column:\n    Label(\"hi\")\n",
+         "column([])")]:
+      var m = initEditorModel()
+      var st = initEditorUiState()
+      openSource(m, st, src, "s.nim")
+      require m.errors.len == 0
+      selectPath(m, st, @[0, 0])
+      deleteSelected(m, st)
+      let text = renderDoc(m.doc)
+      check want in text
+      let (_, errors) = nimToNif(text, "s.nim")
+      check errors.len == 0
+
+  test "pool-backed switch bool edits via init helper, injected when missing":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    ## old template: pools present, uisnapVarBoolInit not yet defined
+    let src = viewsSource.replace(boolInitHelperSource, "")
+    check "uisnapVarBoolInit" notin src
+    openSource(m, st, src, "views.nim")
+    require m.errors.len == 0
+    insertChild(m, st, "Switch")
+    var onRowFound = false
+    for row in st.propRows:
+      if row.name == "on":
+        onRowFound = true
+        check row.kind == pkBool
+        check row.poolBool
+        check not row.onVal.value
+    require onRowFound
+    applyPropNamed(m, st, "on", "true")
+    var text = renderDoc(m.doc)
+    check "uisnapVarBoolInit(0, true)" in text
+    check "proc uisnapVarBoolInit" in text
+    check "on = true" notin text
+    for row in st.propRows:
+      if row.name == "on":
+        check row.onVal.value
+    applyPropNamed(m, st, "on", "false")
+    text = renderDoc(m.doc)
+    check "uisnapVarBoolInit(0, false)" in text
+    let (_, errors) = nimToNif(text, "views.nim")
+    check errors.len == 0
+
 const rootSample = """
 widget RootView() -> WidgetNode {.Region.}:
   column(id = widgetId("uisnap/0-column"), gap = 8'px):
