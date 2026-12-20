@@ -21,8 +21,10 @@ var supervisor: HotloadSupervisor
 var errorScroll: ScrollPosition
 var copiedAtTicks: int64
 var lastReconnectTicks: int64
+var sessionGeneration: int
 var lastFrameCounter: uint32
 var buildLogVisibleUntilTicks: int64
+var lastBuildOutputLen: int
 
 proc parseClientArgs() =
   var i = 1
@@ -182,7 +184,7 @@ plugin DumbClient:
       dumbSocketPath = supervisor.socketPath
       supervisor.start()
     else:
-      dumbSession = newRemoteSession(dumbSocketPath)
+      dumbSession = newRemoteSession(dumbSocketPath, waitForHello = true)
       registerRemoteSession(widgetId("remote"), dumbSession)
       dumbSession.poll(artist)
 
@@ -192,7 +194,12 @@ plugin DumbClient:
     if clientMode == cmHotload:
       if supervisor == nil: return
       let now = getMonoTime().ticks
+      let previousState = supervisor.state
+      if dumbSession != nil and dumbSession.terminal: supervisor.onBeforeRestart = nil
       supervisor.pollTick(now)
+      if supervisor.state != previousState or lastBuildOutputLen != supervisor.liveOutput.len:
+        lastBuildOutputLen = supervisor.liveOutput.len
+        ui.gui.requestFrame()
       if supervisor.building:
         buildLogVisibleUntilTicks = now + 2_500_000_000
       if dumbSession != nil:
@@ -201,19 +208,22 @@ plugin DumbClient:
           lastFrameCounter = dumbSession.frameSeq()
           ui.gui.requestFrame()
       let running = supervisor.serverRunning()
-      let waitingForConnection = running and (dumbSession == nil or dumbSession.closed)
-      if waitingForConnection and now - lastReconnectTicks >= 250_000_000:
+      let replacedPeer = sessionGeneration != supervisor.serverGeneration
+      let waitingForConnection = running and (dumbSession == nil or
+        (dumbSession.closed and dumbSession.canReconnect(replacedPeer)))
+      if waitingForConnection and now - lastReconnectTicks >= 25_000_000:
         lastReconnectTicks = now
         var connected: bool
         if dumbSession == nil:
           try:
-            dumbSession = newRemoteSession(dumbSocketPath)
+            dumbSession = newRemoteSession(dumbSocketPath, waitForHello = true)
             connected = true
           except CatchableError:
             discard
         else:
-          connected = dumbSession.tryReconnect()
+          connected = dumbSession.tryReconnect(replacedPeer)
         if connected:
+          sessionGeneration = supervisor.serverGeneration
           registerRemoteSession(widgetId("remote"), dumbSession)
           ui.gui.invalidate(widgetId("remote"))
           ui.gui.requestFrame()
@@ -225,16 +235,26 @@ plugin DumbClient:
       let waitingForFrame = running and dumbSession != nil and
         not dumbSession.closed and not dumbSession.hasFrame
       if supervisor.needsPoll() or waitingForConnection or waitingForFrame:
-        # This hook runs before GUI.update advances the frame clock.
-        ui.gui.wakeAt(getMonoTime() + initDuration(milliseconds = 100))
+        let delay = if waitingForConnection: 25 else: 100
+        ui.gui.wakeAt(getMonoTime() + initDuration(milliseconds = delay))
     else:
       if dumbSession == nil: return
       dumbSession.poll(artist)
+      if dumbSession.terminal:
+        app.stop()
+      elif dumbSession.closed:
+        let now = getMonoTime().ticks
+        if now - lastReconnectTicks >= 25_000_000:
+          lastReconnectTicks = now
+          if dumbSession.tryReconnect():
+            registerRemoteSession(widgetId("remote"), dumbSession)
+            ui.gui.invalidate(widgetId("remote"))
+            ui.gui.requestFrame()
+        if dumbSession.closed:
+          ui.gui.wakeAt(getMonoTime() + initDuration(milliseconds = 25))
       if dumbSession.frameSeq() != lastFrameCounter:
         lastFrameCounter = dumbSession.frameSeq()
         ui.gui.requestFrame()
-      if dumbSession.closed:
-        app.stop()
 
   proc buildUi*(ui: var WidgetUi, root: var WidgetNode, artist: Artist2D) =
     if clientMode == cmHotload:
@@ -245,6 +265,12 @@ plugin DumbClient:
       if dumbSession == nil: return
       root = ui.build:
         DumbClient(ui, "remote", dumbSocketPath, artist = artist)
+
+  proc unload*() =
+    if supervisor != nil: supervisor.stop()
+    if dumbSession != nil:
+      dumbSession.close()
+      dumbSession = nil
 
 when isMainModule:
   startApplication(ApplicationConfig(

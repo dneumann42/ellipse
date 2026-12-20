@@ -3824,25 +3824,8 @@ proc paintCompletionPopup(artist: Artist2D; bounds: Rect;
         treeFontSize, theme.muted)
 
 proc captureColor(theme: WidgetTheme; capture: string): Color =
-  ## zero theme entry -> built-in dark default (heading/comment ->
-  ## accent/muted), so themes w/o syntax colors still highlight
-  proc pick(c: Color; fallback: Color): Color =
-    if c.r == 0 and c.g == 0 and c.b == 0 and c.a == 0: fallback else: c
-  let syn = theme.syntax
-  case capture
-  of "@string": pick(syn.string, color(0.9, 0.78, 0.42))
-  of "@number": pick(syn.number, color(0.55, 0.85, 0.6))
-  of "@constant": pick(syn.constant, color(0.72, 0.62, 1.0))
-  of "@keyword": pick(syn.keyword, color(0.42, 0.74, 1.0))
-  of "@property": pick(syn.property, color(0.96, 0.62, 0.45))
-  of "@function": pick(syn.function, color(0.65, 0.78, 1.0))
-  of "@variable": pick(syn.variable, color(0.78, 0.86, 0.96))
-  of "@type": pick(syn.typ, color(0.45, 0.9, 0.85))
-  of "@punctuation": pick(syn.punctuation, color(0.62, 0.68, 0.78))
-  of "@operator": pick(syn.operator, color(0.85, 0.8, 0.95))
-  of "@heading": pick(syn.heading, theme.accent)
-  of "@comment": pick(syn.comment, theme.muted)
-  else: theme.text
+  syntaxColor(theme, capture)
+
 
 widget TreeEditor(state: var TreeEditorState,
                             width = 640'f32, height = 0'f32, minRows = 6,

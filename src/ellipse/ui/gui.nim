@@ -188,18 +188,22 @@ proc paintResolvedDamage*(gui: var Gui; artist: Artist2D; canvas: Canvas;
   gui.runtime.background = background
   gui.runtime.paintDamage(artist, canvas, viewport)
 
-proc replayResolvedWindow*(gui: var Gui; artist: Artist2D; background: Option[Color]) =
+proc replayResolvedWindow*(gui: var Gui; artist: Artist2D; background: Option[Color];
+                           pixels = vec2(0, 0)) =
   let viewport = gui.runtime.layout.viewport
   gui.runtime.background = background
   let logical = some(vec2(viewport.x + viewport.w, viewport.y + viewport.h))
-  artist.setTarget(nil, some(background.get(transparent2D)), logical, some(Stretch))
+  if pixels.x > 0 and pixels.y > 0:
+    artist.setWindowPixelTarget(pixels, gui.runtime.canvasScale, some(background.get(transparent2D)))
+  else:
+    artist.setTarget(nil, some(background.get(transparent2D)), logical, some(Stretch))
   gui.runtime.replayAll(artist)
 
 proc paintResolvedWindow*(gui: var Gui; artist: Artist2D;
-                          background = none(Color)): bool =
+                          background = none(Color); pixels = vec2(0, 0)): bool =
   ## Replay the frame prepared by resolveOnly into the window target.
   discard gui.runtime.takeDamage(gui.runtime.layout.viewport)
-  gui.replayResolvedWindow(artist, background)
+  gui.replayResolvedWindow(artist, background, pixels)
   true
 
 proc renderDamage*(gui: var Gui; artist: Artist2D; canvas: Canvas;

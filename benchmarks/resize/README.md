@@ -9,10 +9,10 @@ the desktop one, end to end:
 
 `SDL setWindowSize` (driver plugin, in-process) -> sway accepts and
 configures the toplevel -> SDL emits `EVENT_WINDOW_RESIZED` +
-`EVENT_WINDOW_PIXEL_SIZE_CHANGED` -> GUI plugin `ensureGuiCanvas`
-(canvas realloc when outgrown, `damageAll`, font re-raster via full
-repaint, grow-deferral and present throttling during resize) ->
-layout resolve + paint -> Vulkan present to the Wayland surface.
+`EVENT_WINDOW_PIXEL_SIZE_CHANGED` -> GUI plugin samples the logical and
+drawable extents -> grow the retained canvas if needed -> resolve
+layout and repaint damage -> present with a fixed pixel mapping.
+The GUI coalesces resize events at the display's presentation cadence.
 
 That is the same code and event flow as a desktop run; what differs
 is only the display stack underneath (headless sway + Mesa llvmpipe
@@ -61,10 +61,9 @@ untouched. `BENCH_PERF=0` disables profiling.
 - `steps/<ts>-<pid>.steps.csv` - one row per resize step:
   `configure_ms` (send -> drawable size first observed at target,
   i.e. canvas regen ready; driver polls at 1ms) and
-  `first_frame_ms` (send -> first present at the new size,
-  timestamped in the draw hook), plus hold presents/pixels.
-  Note the canvas is grow-only (`ensureGuiCanvas` keeps the max
-  size), so later shrink steps skip realloc - visible in the data.
+  `first_frame_ms` (send -> first draw at the new size, sampled
+  before swapchain submission), plus hold draws/pixels. The retained
+  canvas only grows when the requested extent exceeds its capacity.
 - `events/<ts>-<pid>.events.csv` - driver milestones
   (`SDL_SET_WINDOW_SIZE`, `drawable_at_target`,
   `first_present_at_target`, optional `SWAYMSG_OUTPUT_RES`).

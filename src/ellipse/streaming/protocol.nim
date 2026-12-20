@@ -1,12 +1,21 @@
-import std/options
+import std/[math, options]
 import ./codec
 
 const
   protocolMagic* = 0x50534C45'u32
-  protocolVersion* = (1'u32 shl 16) or 3'u32
+  protocolVersion* = (1'u32 shl 16) or 4'u32
   headerSize* = 20
   maxPayload* = 64 * 1024 * 1024
   maxText* = 1_000_000
+
+proc streamVersionStamp*(binary: string): string =
+  binary & ".stream-version"
+
+proc hasCurrentStreamVersion*(binary: string): bool =
+  try:
+    readFile(streamVersionStamp(binary)) == $protocolVersion
+  except IOError:
+    false
 
 type
   StreamError* = object of CatchableError
@@ -14,7 +23,7 @@ type
   MessageKind* = enum
     mkHello = 0, mkConfigure, mkFrame, mkCursor, mkBye,
     mkViewport, mkInput, mkFocus, mkQuit, mkAck, mkWindowAction,
-    mkEditorCmd, mkEditorState
+    mkEditorCmd, mkEditorState, mkFrameEnd
 
   DeviceRect* = object
     x*, y*, w*, h*: uint32
@@ -23,6 +32,7 @@ type
     logicalW*, logicalH*, pixelScale*: float32
     canvasW*, canvasH*: uint32
     full*: bool
+    revision*, baseline*: uint32
 
   FrameMsg* = object
     seq*: uint32
@@ -111,12 +121,18 @@ proc putBytes(s: var seq[byte]; v: openArray[byte]) {.inline.} =
   s.add v
 
 type Reader = object
-  data: seq[byte]
-  pos: int
+  data: ptr UncheckedArray[byte]
+  len, pos: int
+
+proc reader(data: openArray[byte]; pos = 0): Reader =
+  result.len = data.len
+  result.pos = pos
+  if data.len > 0:
+    result.data = cast[ptr UncheckedArray[byte]](unsafeAddr data[0])
 
 proc need(r: Reader; n: int) =
-  if n < 0 or r.pos + n > r.data.len:
-    fail("stream payload truncated at " & $r.pos & " need " & $n & " have " & $r.data.len)
+  if n < 0 or r.pos + n > r.len:
+    fail("stream payload truncated at " & $r.pos & " need " & $n & " have " & $r.len)
 
 proc getU8(r: var Reader): uint8 =
   r.need(1)
@@ -148,19 +164,17 @@ proc getStr(r: var Reader): string =
   if n < 0 or n > maxText: fail("stream text length invalid: " & $n)
   r.need(n)
   result = newString(n)
-  for i in 0 ..< n:
-    result[i] = char(r.data[r.pos + i])
+  if n > 0: copyMem(addr result[0], addr r.data[r.pos], n)
   r.pos += n
 
 proc getBytes(r: var Reader; n: int): seq[byte] =
   r.need(n)
-  result = newSeq[byte](n)
-  for i in 0 ..< n:
-    result[i] = r.data[r.pos + i]
+  result = newSeqUninit[byte](n)
+  if n > 0: copyMem(addr result[0], addr r.data[r.pos], n)
   r.pos += n
 
 proc atEnd(r: Reader): bool {.inline.} =
-  r.pos == r.data.len
+  r.pos == r.len
 
 proc encodeMessage*(kind: MessageKind; seq: uint32; payload: openArray[byte]): seq[byte] =
   putU32(result, protocolMagic)
@@ -184,15 +198,15 @@ proc compact(d: var FrameDecoder) =
     d.buf.setLen(0)
     d.start = 0
   elif d.start > 65536:
-    var moved: seq[byte]
-    for i in d.start ..< d.buf.len: moved.add d.buf[i]
-    d.buf = moved
+    let remaining = d.buf.len - d.start
+    moveMem(addr d.buf[0], addr d.buf[d.start], remaining)
+    d.buf.setLen(remaining)
     d.start = 0
 
 proc tryTake*(d: var FrameDecoder): Option[WireMessage] =
   let avail = d.buf.len - d.start
   if avail < headerSize: return none(WireMessage)
-  var r = Reader(data: d.buf, pos: d.start)
+  var r = reader(d.buf, d.start)
   let magic = getU32(r)
   if magic != protocolMagic:
     fail("stream bad magic: " & $magic)
@@ -206,7 +220,7 @@ proc tryTake*(d: var FrameDecoder): Option[WireMessage] =
   if payloadLen > uint32(maxPayload):
     fail("stream payload too large: " & $payloadLen)
   if avail < headerSize + int(payloadLen): return none(WireMessage)
-  if kindRaw > uint16(mkEditorState):
+  if kindRaw > uint16(high(MessageKind)):
     fail("stream unknown message kind: " & $kindRaw)
   var payload: seq[byte]
   payload = getBytes(r, int(payloadLen))
@@ -219,7 +233,7 @@ proc encodeHello*(title: string): seq[byte] =
   putStr(result, title)
 
 proc decodeHello*(payload: openArray[byte]): tuple[version: uint32, title: string] =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.version = getU32(r)
   result.title = getStr(r)
   if not atEnd(r): fail("hello payload has trailing bytes")
@@ -231,15 +245,19 @@ proc encodeConfigure*(msg: ConfigureMsg): seq[byte] =
   putU32(result, msg.canvasW)
   putU32(result, msg.canvasH)
   putBool(result, msg.full)
+  putU32(result, msg.revision)
+  putU32(result, msg.baseline)
 
 proc decodeConfigure*(payload: openArray[byte]): ConfigureMsg =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.logicalW = getF32(r)
   result.logicalH = getF32(r)
   result.pixelScale = getF32(r)
   result.canvasW = getU32(r)
   result.canvasH = getU32(r)
   result.full = getBool(r)
+  result.revision = getU32(r)
+  result.baseline = getU32(r)
   if not atEnd(r): fail("configure payload has trailing bytes")
 
 proc putU32At(s: var seq[byte]; pos: int; v: uint32) {.inline.} =
@@ -260,17 +278,17 @@ proc encodeFrameMessage*(seq: uint32; rects: openArray[DeviceRect];
   ## pixels (truncating the packets) when RLE is not smaller.
   ## Bytes are identical to encodeMessage(mkFrame, seq,
   ## encodeFramePayload(codec, rects, data)) for the chosen codec.
-  let capEstimate = headerSize + 5 + rects.len * 16 +
+  let capEstimate = headerSize + 5 + rects.len * 8 +
     min(pixels.len, 65536 + pixels.len div 16)
   result = newSeqOfCap[byte](capEstimate)
   result.setLen(headerSize)
   result.add codecRle
   putU32(result, uint32(rects.len))
   for rect in rects:
-    putU32(result, rect.x)
-    putU32(result, rect.y)
-    putU32(result, rect.w)
-    putU32(result, rect.h)
+    putU16(result, uint16(rect.x))
+    putU16(result, uint16(rect.y))
+    putU16(result, uint16(rect.w))
+    putU16(result, uint16(rect.h))
   let payloadStart = result.len
   encodeRleInto(result, pixels)
   if result.len - payloadStart >= pixels.len:
@@ -289,28 +307,29 @@ proc encodeFramePayload*(codec: uint8; rects: openArray[DeviceRect];
   putU8(result, codec)
   putU32(result, uint32(rects.len))
   for rect in rects:
-    putU32(result, rect.x)
-    putU32(result, rect.y)
-    putU32(result, rect.w)
-    putU32(result, rect.h)
+    putU16(result, uint16(rect.x))
+    putU16(result, uint16(rect.y))
+    putU16(result, uint16(rect.w))
+    putU16(result, uint16(rect.h))
   putBytes(result, pixels)
 
 proc decodeFramePayload*(seq: uint32; payload: openArray[byte]): FrameMsg =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.seq = seq
   result.codec = getU8(r)
   let count = getU32(r)
   if count > 4096: fail("frame rect count invalid: " & $count)
   for _ in 0 ..< int(count):
-    result.rects.add DeviceRect(x: getU32(r), y: getU32(r), w: getU32(r), h: getU32(r))
-  result.pixels = getBytes(r, r.data.len - r.pos)
+    result.rects.add DeviceRect(x: uint32(getU16(r)), y: uint32(getU16(r)),
+      w: uint32(getU16(r)), h: uint32(getU16(r)))
+  result.pixels = getBytes(r, r.len - r.pos)
 
 proc encodeCursor*(kind: uint8; visible: bool): seq[byte] =
   putU8(result, kind)
   putBool(result, visible)
 
 proc decodeCursor*(payload: openArray[byte]): tuple[kind: uint8, visible: bool] =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.kind = getU8(r)
   result.visible = getBool(r)
 
@@ -318,7 +337,7 @@ proc encodeText*(text: string): seq[byte] =
   putStr(result, text)
 
 proc decodeText*(payload: openArray[byte]): string =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result = getStr(r)
   if not atEnd(r): fail("text payload has trailing bytes")
 
@@ -328,10 +347,17 @@ proc encodeViewport*(logicalW, logicalH, pixelScale: float32): seq[byte] =
   putF32(result, pixelScale)
 
 proc decodeViewport*(payload: openArray[byte]): tuple[w, h, scale: float32] =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.w = getF32(r)
   result.h = getF32(r)
   result.scale = getF32(r)
+  if not atEnd(r): fail("viewport payload has trailing bytes")
+  let w = ceil(result.w.float64 * result.scale.float64)
+  let h = ceil(result.h.float64 * result.scale.float64)
+  if not (result.w > 0 and result.h > 0 and result.scale > 0 and
+           w >= 1 and h >= 1 and w <= 16384 and h <= 16384 and
+           w * h <= float64(maxPayload div 2)):
+    fail("invalid stream viewport")
 
 proc encodeKey(s: var seq[byte]; key: KeyMsg) =
   putU8(s, key.kind)
@@ -373,7 +399,7 @@ proc encodeInput*(msg: InputMsg): seq[byte] =
   for key in msg.released: encodeKey(result, key)
 
 proc decodeInput*(payload: openArray[byte]): InputMsg =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.pointerX = getF32(r)
   result.pointerY = getF32(r)
   result.hasPressed = getBool(r)
@@ -403,7 +429,7 @@ proc encodeFocus*(msg: FocusMsg): seq[byte] =
   putBool(result, msg.pointerInside)
 
 proc decodeFocus*(payload: openArray[byte]): FocusMsg =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.windowFocused = getBool(r)
   result.viewFocused = getBool(r)
   result.pointerInside = getBool(r)
@@ -430,7 +456,7 @@ proc encodeEditorCmd*(msg: EditorCmdMsg): seq[byte] =
     putBool(result, e.isContainer)
 
 proc decodeEditorCmd*(payload: openArray[byte]): EditorCmdMsg =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.kind = EditorCmdKind(getU8(r))
   result.x = getF32(r)
   result.y = getF32(r)
@@ -452,7 +478,7 @@ proc encodeEditorState*(msg: EditorStateMsg): seq[byte] =
   putStr(result, msg.message)
 
 proc decodeEditorState*(payload: openArray[byte]): EditorStateMsg =
-  var r = Reader(data: @payload, pos: 0)
+  var r = reader(payload)
   result.hasSelection = getBool(r)
   result.path = decodePath(r)
   result.message = getStr(r)

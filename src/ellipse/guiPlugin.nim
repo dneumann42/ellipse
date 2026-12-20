@@ -77,6 +77,7 @@ proc processEvents*(app: var Application) =
 const
   GuiFallbackSize = vec2(1280.0'f32, 720.0'f32)
   GuiDefaultFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
+  GuiCodeFont = staticRead("../../assets/fonts/liberation-mono/LiberationMono-Regular.ttf")
   GuiSymbolFont = staticRead("../../assets/fonts/dejavu/DejaVuSans-Symbols.ttf")
   GuiIconFont = staticRead("../../assets/fonts/lucide/lucide.ttf")
 
@@ -90,9 +91,11 @@ var
   guiCanvas: Canvas
   guiCanvasSize: (int, int)
   guiCanvasPixelScale: float32
+  guiDrawable: Vec2
+  guiPaintedExtent: Vec2
+  guiBlockedBuiltExtent: Vec2
   guiResizeEvents: int
   guiLastLogicalChangeTicks: int64
-  guiLastGrowTicks: int64
   guiLastPresentTicks*: int64
   guiSkipPresentUntil: int64
   guiPresentIntervalNs: int64 = 8_000_000
@@ -120,15 +123,8 @@ proc refreshGuiWindowSize(artist: Artist2D) =
     discard
 
 proc presentGuiCanvas(artist: Artist2D; ui: var WidgetUi) =
-  artist.setTarget(nil, none(chroma.Color), some(guiWindowSize), some(Stretch))
-  let scale = ui.gui.runtime.canvasScale
-  if scale > 0:
-    let canvasSize = guiCanvas.size
-    let region = rect(0, 0, min(canvasSize.x, guiWindowSize.x * scale),
-      min(canvasSize.y, guiWindowSize.y * scale))
-    artist.draw(guiCanvas.texture.sprite(region), guiViewport())
-  else:
-    artist.draw(guiCanvas, guiViewport())
+  artist.presentPixelCanvas(guiCanvas, guiPaintedExtent, guiCanvasPixelScale,
+    ui.theme.background)
   ui.drawDebugOverlay(artist, guiViewport())
 
 proc drawGuiOverlayOnly*(ui: var WidgetUi; app: Application; artist: Artist2D) =
@@ -137,11 +133,11 @@ proc drawGuiOverlayOnly*(ui: var WidgetUi; app: Application; artist: Artist2D) =
     guiOverlayOnly = false
     artist.beginFrame()
     if guiDirectWindow:
-      ui.gui.replayResolvedWindow(artist, some(ui.theme.background))
+      ui.gui.replayResolvedWindow(artist, some(ui.theme.background), guiPaintedExtent)
       ui.drawDebugOverlay(artist, guiViewport())
     else:
       presentGuiCanvas(artist, ui)
-    if not artist.endFrame():
+    if not artist.endFrame() or artist.lastFrameStats.windowExtentChanged:
       ui.retryDebugOverlay(getMonoTime().ticks)
   if guiExternalOnly:
     guiExternalOnly = false
@@ -149,7 +145,10 @@ proc drawGuiOverlayOnly*(ui: var WidgetUi; app: Application; artist: Artist2D) =
 
 proc recordGuiPresent*(ui: var WidgetUi; artist: Artist2D; now: int64) =
   let stats = artist.lastFrameStats
-  if not streamMode and stats.swapW > 0 and stats.swapH > 0:
+  if streamMode: return
+  if stats.windowExtentChanged:
+    ui.gui.requestFrame()
+  elif stats.swapW > 0 and stats.swapH > 0:
     ui.gui.runtime.noteUiPresent(now)
 
 proc retryGuiPresent*(ui: var WidgetUi) =
@@ -164,78 +163,52 @@ proc drawableScale(size: (int, int); window: Vec2): float32 =
   if window.x <= 0 or window.y <= 0: 1'f32
   else: min(size[0].float32 / window.x, size[1].float32 / window.y)
 
-proc ensureGuiCanvas(ui: var WidgetUi; artist: Artist2D; app: Application) =
+proc updateGuiExtent(ui: var WidgetUi; artist: Artist2D) =
   let oldWindowSize = guiWindowSize
+  let oldDrawable = guiDrawable
   refreshGuiWindowSize(artist)
-  var needed = guiCanvasSize
   try:
     let drawable = artist.drawableSize()
     if drawable.x > 0 and drawable.y > 0:
-      needed = (int(drawable.x), int(drawable.y))
+      guiDrawable = drawable
   except CatchableError:
     discard
-  if needed == (0, 0):
-    needed = (max(1, int(ceil(guiWindowSize.x))),
-              max(1, int(ceil(guiWindowSize.y))))
-  guiDiagnostics.drawable = needed
-  let logicalChanged = guiWindowSize != oldWindowSize
-  let nowTicks = getMonoTime().ticks
-  if logicalChanged:
+  if guiDrawable.x <= 0 or guiDrawable.y <= 0:
+    guiDrawable = guiWindowSize
+  guiDiagnostics.drawable = (int(guiDrawable.x), int(guiDrawable.y))
+  if guiWindowSize != oldWindowSize or guiDrawable != oldDrawable:
     guiResizedThisFrame = true
-    guiLastLogicalChangeTicks = nowTicks
+    guiLastLogicalChangeTicks = getMonoTime().ticks
     guiResizeInFlight = true
+    ui.gui.requestFrame()
+  # Allow for the drawable's integer rounding without re-rasterizing fonts
+  # as a fractional-scale window grows and shrinks by a point.
+  let scale = drawableScale(guiDiagnostics.drawable, guiWindowSize)
+  let tolerance = 1'f32 / max(1'f32, min(guiWindowSize.x, guiWindowSize.y))
+  if guiCanvasPixelScale <= 0 or abs(scale - guiCanvasPixelScale) > tolerance:
+    guiCanvasPixelScale = scale
+    ui.gui.runtime.canvasScale = scale
+    ui.gui.damageAll()
+    ui.gui.requestFrame()
+
+proc ensureGuiCanvas(ui: var WidgetUi; artist: Artist2D) =
+  if guiDirectWindow: return
+  let w = int(ceil(max(guiDrawable.x, guiWindowSize.x * guiCanvasPixelScale)))
+  let h = int(ceil(max(guiDrawable.y, guiWindowSize.y * guiCanvasPixelScale)))
+  if guiCanvas != nil and w <= guiCanvasSize[0] and h <= guiCanvasSize[1]: return
+  guiCanvasSize = (max(guiCanvasSize[0], canvasTarget(w)),
+                   max(guiCanvasSize[1], canvasTarget(h)))
   if guiCanvas == nil:
-    let size = (canvasTarget(needed[0]), canvasTarget(needed[1]))
-    guiCanvas = artist.createCanvas(size[0], size[1])
-    guiLastGrowTicks = nowTicks
-    guiCanvasSize = size
-    guiCanvasPixelScale = drawableScale(needed, guiWindowSize)
-    ui.gui.runtime.canvasScale = guiCanvasPixelScale
-    ui.gui.damageAll()
-    ui.gui.requestFrame()
-    return
-  let ratio = drawableScale(needed, guiWindowSize)
-  var ratioChanged = guiCanvasPixelScale <= 0 or
-    abs(ratio - guiCanvasPixelScale) > 0.1'f32 * guiCanvasPixelScale
-  let outgrown = needed[0] > guiCanvasSize[0] or needed[1] > guiCanvasSize[1]
-  if guiCanvasPixelScale > 0 and not outgrown and
-      abs(ratio - guiCanvasPixelScale) > 0.01'f32 * guiCanvasPixelScale:
-    # canvas still fits, so drift (fractional scale, monitor move) needs
-    # no realloc - remap + full repaint re-rasterises glyphs. skipping
-    # this upscales the old canvas on present and text goes soft.
-    guiCanvasPixelScale = ratio
-    ui.gui.runtime.canvasScale = ratio
-    ui.gui.damageAll()
-    ui.gui.requestFrame()
-    ratioChanged = false
-  ## Throttle growth reallocs by time since the last one, not by
-  ## time since the last drag move: the old rule deferred for the
-  ## whole drag (moves kept resetting the 150ms window), leaving a
-  ## stretched stale canvas until release. Now the canvas sharpens
-  ## at the latest size at most every 120ms during a drag.
-  let deferGrow = outgrown and not ratioChanged and
-    guiLastGrowTicks > 0 and
-    nowTicks - guiLastGrowTicks < 120_000_000
-  if deferGrow:
-    ui.gui.wakeIn(initDuration(
-      nanoseconds = 120_000_000 - (nowTicks - guiLastGrowTicks)))
-    ui.gui.requestFrame()
-  elif outgrown or ratioChanged:
-    var size = (max(guiCanvasSize[0], canvasTarget(needed[0])),
-                max(guiCanvasSize[1], canvasTarget(needed[1])))
-    if ratioChanged and not outgrown:
-      size = (canvasTarget(needed[0]), canvasTarget(needed[1]))
-    artist.resize(guiCanvas, size[0], size[1])
-    guiLastGrowTicks = nowTicks
-    guiCanvasSize = size
-    guiCanvasPixelScale = ratio
-    ui.gui.runtime.canvasScale = guiCanvasPixelScale
-    ui.gui.damageAll()
-    ui.gui.requestFrame()
-    guiResizedThisFrame = true
-    guiDiagnostics.reallocThisFrame = true
-  elif logicalChanged:
-    ui.gui.requestFrame()
+    guiCanvas = artist.createCanvas(guiCanvasSize[0], guiCanvasSize[1], Nearest)
+  else:
+    artist.resize(guiCanvas, guiCanvasSize[0], guiCanvasSize[1])
+  ui.gui.damageAll()
+  guiDiagnostics.reallocThisFrame = true
+
+proc updatePresentInterval(window: Window) =
+  let displayMode = getCurrentDisplayMode(getDisplayForWindow(window))
+  if displayMode != nil and displayMode.refresh_rate > 0:
+    guiPresentIntervalNs = int64(1_000_000_000.0 / displayMode.refresh_rate.float64)
 
 proc waitTimeout(ui: var WidgetUi): int32 =
   if guiPresentBlocked: return 1
@@ -361,15 +334,14 @@ plugin GUI:
     if ui.font == nil:
       ui.font = artist.loadWidgetFontData(GuiDefaultFont,
         fallbacks = [GuiSymbolFont], icons = [GuiIconFont])
+    if ui.codeFont.isNil:
+      ui.codeFont = artist.loadWidgetFontData(GuiCodeFont,
+        fallbacks = [GuiSymbolFont])
     if ui.theme == WidgetTheme():
       ui.theme = darkWidgets()
     if ui.tipDelay == initDuration(milliseconds = 0):
       ui.tipDelay = defaultTipDelay
-    let displayMode = getCurrentDisplayMode(
-      getDisplayForWindow(app.window))
-    if displayMode != nil and displayMode.refresh_rate > 0:
-      let interval = int64(1_000_000_000.0 / displayMode.refresh_rate.float64)
-      guiPresentIntervalNs = clamp(interval, 4_000_000, 17_000_000)
+    updatePresentInterval(app.window)
     discard startTextInput(app.window)
     if getEnv("ELLIPSE_DEBUG").len > 0 and getEnv("ELLIPSE_DEBUG") != "0":
       ui.gui.debug = true
@@ -436,6 +408,9 @@ plugin GUI:
       if event.isDisplayChange and ui.externalOverlays.overlayActive:
         ui.externalOverlays.displaysChanged = true
         changed = true
+      if event.type == EVENT_WINDOW_DISPLAY_CHANGED and
+          event.window.windowID == getWindowID(app.window):
+        updatePresentInterval(app.window)
       if event.type in [EVENT_WINDOW_MOVED, EVENT_WINDOW_DISPLAY_CHANGED] and
           ui.externalOverlays.overlayActive:
         if event.type == EVENT_WINDOW_DISPLAY_CHANGED:
@@ -466,7 +441,7 @@ plugin GUI:
           discard applySdlEvent(uiInput, event, getWindowID(app.window))
       of EVENT_WINDOW_EXPOSED:
         if event.window.windowID == getWindowID(app.window):
-          ui.gui.damageAll()
+          if guiDirectWindow or guiCanvas == nil: ui.gui.damageAll()
           ui.gui.requestFrame()
           changed = true
       of EVENT_WINDOW_RESIZED, EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -477,8 +452,8 @@ plugin GUI:
       of EVENT_USER:
         if event.user.code == fdWakeCode:
           runReadyFds()
-        # synthetic wake (file dialog done etc) - a frame is all it needs
-        changed = true
+        else:
+          changed = true
       else:
         discard applySdlEvent(uiInput, event, getWindowID(app.window))
       if event.type == EVENT_TEXT_INPUT:
@@ -486,21 +461,7 @@ plugin GUI:
         event.text.text = nil
     guiDiagnostics.finishDrain(getMonoTime().ticks - drainStart)
     let stageStart = getMonoTime().ticks
-    if guiDirectWindow:
-      let oldWindowSize = guiWindowSize
-      refreshGuiWindowSize(artist)
-      if guiWindowSize != oldWindowSize:
-        guiResizedThisFrame = true
-        guiLastLogicalChangeTicks = getMonoTime().ticks
-        guiResizeInFlight = true
-      try:
-        let drawable = artist.drawableSize()
-        if drawable.x > 0 and drawable.y > 0:
-          guiDiagnostics.drawable = (int(drawable.x), int(drawable.y))
-      except CatchableError:
-        discard
-    else:
-      ui.ensureGuiCanvas(artist, app)
+    ui.updateGuiExtent(artist)
     let ensureDone = getMonoTime().ticks
     guiDiagnostics.ensureNs = ensureDone - stageStart
     var effectiveInput = uiInput
@@ -534,22 +495,25 @@ plugin GUI:
         guiActive = false
         guiSkipPresentUntil = guiLastPresentTicks + guiPresentIntervalNs
         inc guiDiagnostics.skippedSincePrint
-    guiOverlayOnly = (guiDirectWindow or guiCanvas != nil) and ui.debugOverlayDue(now)
+    guiOverlayOnly = not guiResizedThisFrame and not guiPresentBlocked and
+      guiPaintedExtent.x > 0 and ui.debugOverlayDue(now)
     guiExternalOnly = false
     ## Present-blocked retry: the frame is already built and painted
     ## into the canvas. Re-presenting it must not rebuild the whole
     ## tree on every 1ms poll while the swapchain refuses (post-
     ## resize acquire failures during a drag did exactly that).
     if not guiPresentBlocked or changed or overlayChanged or workWanted or
-        guiWindowSize != guiBlockedBuiltSize:
+        guiWindowSize != guiBlockedBuiltSize or guiDrawable != guiBlockedBuiltExtent:
       guiBlockedBuilt = false
     let retryPresent = guiPresentBlocked and guiBlockedBuilt
     if guiActive and not app.stopped and not retryPresent:
+      ui.ensureGuiCanvas(artist)
       root = WidgetNode()
       let beginStart = getMonoTime().ticks
       ui.beginWidgets(guiViewport(), guiViewport(), effectiveInput)
       guiBlockedBuilt = true
       guiBlockedBuiltSize = guiWindowSize
+      guiBlockedBuiltExtent = guiDrawable
       if guiDiagnostics.enabled():
         guiDiagnostics.afterBeginTicks = getMonoTime().ticks
         guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
@@ -567,8 +531,9 @@ plugin GUI:
     let bg = ui.theme.background
     let paintStart = getMonoTime().ticks
     let background = if bg.a >= 1: some(bg) else: none(chroma.Color)
+    guiPaintedExtent = guiDrawable
     if guiDirectWindow:
-      discard ui.gui.paintResolvedWindow(artist, background)
+      discard ui.gui.paintResolvedWindow(artist, background, guiPaintedExtent)
     else:
       guiPaintedCanvas = ui.gui.paintResolvedDamage(artist, guiCanvas, background)
     if guiDiagnostics.enabled(): guiDiagnostics.stagePaintNs = getMonoTime().ticks - paintStart

@@ -81,6 +81,7 @@ type
     viewport*: tuple[w, h: float32]
     hosted*: bool
     hostViewport*: Rect
+    hostPlacement*: proc(bounds: Rect; scale: float32) {.closure.}
     hostWidth*, hostHeight*: Length
     hostGrow*, hostShrink*: float32
     hostLimits*: SizeLimits

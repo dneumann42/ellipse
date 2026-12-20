@@ -51,6 +51,30 @@ proc draw*(artist: Artist2D; canvas: Canvas; position: Vec2; options = DrawOptio
   if canvas == nil: raise newException(SDLError, "Expected a canvas")
   artist.draw(canvas.texture, position, options)
 
+proc drawPixelTexture*(artist: Artist2D; texture: Texture2D; extent: Vec2;
+                       bounds: bumpy.Rect) =
+  ## Snap both viewport edges in device space and crop the source to that
+  ## footprint. The source and destination have exactly the same pixel extent.
+  let transform = artist.currentPixelTransform()
+  let topLeft = transform.toDrawable(bounds.xy)
+  let bottomRight = transform.toDrawable(bounds.xy + bounds.wh)
+  let start = vec2(round(topLeft.x), round(topLeft.y))
+  let stop = vec2(round(bottomRight.x), round(bottomRight.y))
+  let footprint = min(extent, stop - start)
+  if footprint.x < 1 or footprint.y < 1: return
+  let origin = transform.toLogical(start)
+  artist.draw(texture.sprite(rect(vec2(0, 0), footprint)),
+    rect(origin, footprint / transform.scale), DrawOptions(filter: some(Nearest)))
+
+proc presentPixelCanvas*(artist: Artist2D; canvas: Canvas; pixels: Vec2;
+                         scale: float32; background: chroma.Color) =
+  let clear = if background.a >= 1: some(background) else: none(chroma.Color)
+  artist.setWindowPixelTarget(pixels, scale, clear)
+  let footprint = min(canvas.size, pixels)
+  artist.draw(canvas.texture.sprite(bumpy.rect(0, 0, footprint.x, footprint.y)),
+    bumpy.rect(0, 0, footprint.x / scale, footprint.y / scale),
+    DrawOptions(filter: some(Nearest)))
+
 proc drawMesh*(artist: Artist2D; vertices: openArray[Vertex2D]; indices: openArray[uint32];
                texture: Texture2D = nil; options = DrawOptions()) =
   artist.requireFrame()

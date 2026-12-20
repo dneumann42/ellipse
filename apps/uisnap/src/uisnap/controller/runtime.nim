@@ -36,6 +36,7 @@ type
     lastFrameSeq*: uint32
     lastEditorSeq*: uint32
     lastReconnectTicks*: int64
+    sessionGeneration: int
     mapDirty*: bool
     previewRoot*: string
     previewBuild*: string
@@ -71,6 +72,7 @@ proc stopRuntime*(rt: var HotloadRuntime) =
   rt.previewBuild = ""
   rt.socketPath = ""
   rt.lastReconnectTicks = 0
+  rt.sessionGeneration = 0
   rt.mapDirty = false
   rt.lastEditorSeq = 0
   rt.lastFrameSeq = 0
@@ -170,35 +172,41 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
   syncScratchPreview(rt, m)
   let now = getMonoTime().ticks
   let priorState = supervisor.state
+  if rt.session != nil and rt.session.terminal: supervisor.onBeforeRestart = nil
   supervisor.pollTick(now)
   if supervisor.state != priorState:
     bump(m)
   if rt.session != nil: rt.session.poll(artist)
-  let waitingForConnection = (rt.session == nil or rt.session.closed) and
-    supervisor.serverRunning()
-  if waitingForConnection and now - rt.lastReconnectTicks >= 250_000_000:
+  let replacedPeer = rt.sessionGeneration != supervisor.serverGeneration
+  let waitingForConnection = supervisor.serverRunning() and
+    (rt.session == nil or (rt.session.closed and rt.session.canReconnect(replacedPeer)))
+  if waitingForConnection and now - rt.lastReconnectTicks >= 25_000_000:
     rt.lastReconnectTicks = now
     if rt.session == nil:
       try:
-        let session = newRemoteSession(rt.socketPath)
+        let session = newRemoteSession(rt.socketPath, waitForHello = true)
         session.setArtist(artist)
         rt.session = session
-        supervisor.onBeforeRestart = proc() =
-          if session.connected and not session.closed:
-            session.sendEditorCmd(EditorCmdMsg(kind: ecReloadStop))
+        rt.sessionGeneration = supervisor.serverGeneration
         registerRemoteSession(widgetId(canvasKey), session)
         rt.mapDirty = true
         bump(m)
       except CatchableError:
         discard
-    elif rt.session.tryReconnect():
+    elif rt.session.tryReconnect(replacedPeer):
+      rt.sessionGeneration = supervisor.serverGeneration
       registerRemoteSession(widgetId(canvasKey), rt.session)
       rt.mapDirty = true
+  if rt.session != nil and rt.session.connected and supervisor.onBeforeRestart == nil:
+    let session = rt.session
+    supervisor.onBeforeRestart = proc() =
+      if session.connected: session.sendEditorCmd(EditorCmdMsg(kind: ecReloadStop))
   let waitingForFrame = rt.session != nil and not rt.session.closed and
     not rt.session.hasFrame and supervisor.serverRunning()
   if supervisor.needsPoll() or waitingForConnection or waitingForFrame:
     # The update hook runs before beginWidgets advances the frame clock.
-    widgetUi.gui.wakeAt(getMonoTime() + initDuration(milliseconds = 100))
+    let delay = if waitingForConnection: 25 else: 100
+    widgetUi.gui.wakeAt(getMonoTime() + initDuration(milliseconds = delay))
   if rt.session == nil:
     return
   if rt.session.frameSeq() != rt.lastFrameSeq:

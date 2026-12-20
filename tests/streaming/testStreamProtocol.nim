@@ -1,5 +1,5 @@
 import std/[options, os, unittest]
-import ellipse/streaming/[codec, protocol, transport]
+import ellipse/streaming/[codec, pixelFrame, protocol, transport]
 
 suite "stream protocol":
   test "message roundtrip survives split feeds":
@@ -91,3 +91,49 @@ suite "stream transport":
         break
     doAssert got.isSome
     doAssert decodeHello(got.get.payload).title == "Gallery"
+
+suite "stream pixel transactions":
+  test "unchanged overlap is implicit and a single change emits one pixel":
+    var plane: PixelPlane
+    let bounds = DeviceRect(w: 3, h: 2)
+    plane.setExtent(3, 2)
+    var pixels = newSeq[byte](24)
+    var changed: seq[DeviceRect]
+    for (r, offset) in plane.changedRuns([bounds], pixels, 0, 0):
+      changed.add r
+    doAssert changed.len == 2
+    changed.setLen(0)
+    for (r, offset) in plane.changedRuns([bounds], pixels, 3, 2):
+      changed.add r
+    doAssert changed.len == 0
+    pixels[16] = 1
+    for (r, offset) in plane.changedRuns([bounds], pixels, 3, 2):
+      changed.add r
+      doAssert offset == 16
+    doAssert changed == @[DeviceRect(x: 1, y: 1, w: 1, h: 1)]
+    plane.setExtent(2, 1)
+    for (r, offset) in plane.changedRuns([DeviceRect(w: 2, h: 1)], pixels.toOpenArray(0, 7), 2, 1):
+      doAssert false, "shrink emitted a pixel"
+
+  test "client rejects an incomplete frame and a delta with the wrong baseline":
+    var f: FrameAssembler
+    let cfg = ConfigureMsg(logicalW: 2, logicalH: 2, pixelScale: 1,
+      canvasW: 2, canvasH: 2, full: true, revision: 1)
+    f.start(0, cfg)
+    let oneRow = FrameMsg(seq: 0, codec: codecRaw,
+      rects: @[DeviceRect(w: 2, h: 1)], pixels: newSeq[byte](8))
+    discard f.apply(oneRow)
+    discard f.apply(oneRow)
+    expect(StreamError):
+      f.commit(0)
+    discard f.apply(FrameMsg(seq: 0, codec: codecRaw,
+      rects: @[DeviceRect(y: 1, w: 2, h: 1)], pixels: newSeq[byte](8)))
+    f.commit(0)
+    var delta = cfg
+    delta.full = false
+    delta.baseline = 1
+    expect(StreamError):
+      f.start(1, delta)
+    delta.baseline = 0
+    f.start(1, delta)
+    f.commit(1)

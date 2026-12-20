@@ -166,6 +166,8 @@ proc startHarness(): Harness =
     readFile(ellipseRoot / "assets/fonts/inter/Inter-Regular.ttf"),
     [readFile(ellipseRoot / "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")],
     icons = [readFile(ellipseRoot / "assets/fonts/lucide/lucide.ttf")])
+  result.ui.codeFont = result.artist.loadWidgetFontData(
+    readFile(ellipseRoot / "assets/fonts/liberation-mono/LiberationMono-Regular.ttf"))
   result.ui.gui.debug = false
 
 proc accentCount(h: Harness): int =

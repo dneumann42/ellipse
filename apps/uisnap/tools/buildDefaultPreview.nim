@@ -4,6 +4,7 @@
 ## compile when the binary is newer than every ellipse UI source.
 import std/[os, osproc, strutils, times]
 import uisnap/model/project
+import ellipse/streaming/protocol
 
 let appDir = currentSourcePath.parentDir.parentDir
 let outBin = if paramCount() >= 1: absolutePath(paramStr(1))
@@ -24,7 +25,8 @@ when isMainModule:
       if path.endsWith(".nim"):
         newest.newestSource(path)
   newest.newestSource(ellipseRoot / "src" / "ellipse" / "applications.nim")
-  if fileExists(outBin) and getLastModificationTime(outBin) >= newest:
+  if fileExists(outBin) and getLastModificationTime(outBin) >= newest and
+      hasCurrentStreamVersion(outBin):
     echo "default-preview: fresh, skipping build: ", outBin
     quit(0)
   let root = appDir / "bin" / "default-preview-src"
@@ -34,6 +36,9 @@ when isMainModule:
     removeDir(root)
   writeUisnapLayout(root, record, uisnapSources(record), buildDir)
   createDir(outBin.parentDir)
+  # Publish the version only for an executable that built successfully.
+  let stamp = streamVersionStamp(outBin)
+  if fileExists(stamp): removeFile(stamp)
   let buildProc = startProcess("nim", args = ["c", "--incremental:on",
     "-d:release", "-d:ellipseEditorPreview", "-o:" & outBin, record.entry],
     workingDir = root, options = {poParentStreams, poUsePath})
@@ -42,4 +47,5 @@ when isMainModule:
   if code != 0:
     stderr.writeLine("default-preview: build failed, exit ", code)
     quit(1)
+  writeFile(stamp, $protocolVersion)
   echo "default-preview: built ", outBin

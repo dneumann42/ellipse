@@ -58,12 +58,12 @@ Rows with `git_dirty=1` were measured on an uncommitted tree.
 | `width`, `height`, `scale`, `canvas_w/h` | requested logical size vs actual device canvas |
 | `duration_s`, `frames`, `fps` | measured window (after warmup) |
 | `interval_mean/p50/p95/p99/max_ms` | receipt-to-receipt frame interval at the client |
-| `decode_mean/p95/max_ms` | `decodePixels` (raw copy or RLE expand) per frame |
+| `decode_mean/p95/max_ms` | Chunk decode and application, summed over each completed frame |
 | `wire_bytes`, `wire_megabytes_per_sec` | framed bytes received (20 B header + payload per message) |
 | `pixels_received`, `rects_received` | sum of damaged-rect area / rect count |
-| `raw_frames`, `rle_frames` | codec split |
-| `seq_first`, `seq_last`, `seq_gaps` | server frame seqs seen; gaps = produced but never sent (coalesced in the host frame slot) |
-| `config_count` | `mkConfigure` messages in the measured window (resize / reconnect flaps) |
+| `raw_frames`, `rle_frames` | raw and RLE pixel chunks, under the original CSV column names |
+| `seq_first`, `seq_last`, `seq_gaps` | Server frame sequences seen. Gaps include captures with no changed pixels, which the server suppresses. |
+| `config_count` | Viewport revisions first seen in the measured window |
 | `events_hello/configure/cursor/bye/editor_state` | received stateful events in the measured window, by kind |
 | `sent_hello/viewport/focus/ack/quit` | sent stateful events, whole session (acks ~= frames) |
 

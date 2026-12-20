@@ -1,7 +1,7 @@
 ## Embedder-driven host for the Owl ABI; headless mode feeds frames
 ## from the simInputs queue instead of SDL.
 
-import std/[monotimes, options, os]
+import std/[math, monotimes, options, os]
 import sdl3
 import vmath
 import bumpy
@@ -34,6 +34,7 @@ type
     canvas: Canvas
     canvasW*, canvasH*: int
     canvasScale*: float32
+    drawable, paintedExtent: Vec2
     savedLayout: ptr LayoutState
     savedEvents: ptr EventState
     savedUi: WidgetUi
@@ -129,37 +130,33 @@ proc ensureCanvas(h: OwlHost) =
     discard
   if needed == (0, 0):
     needed = (max(1, int(ceil(h.viewportW))), max(1, int(ceil(h.viewportH))))
+  let extent = vec2(float32(needed[0]), float32(needed[1]))
+  if extent != h.drawable:
+    h.drawable = extent
+    h.ui.gui.requestFrame()
   let ratio = drawableScale(needed, h.viewportW, h.viewportH)
-  let drift = h.canvasScale > 0 and
-    abs(ratio - h.canvasScale) > 0.01'f32 * h.canvasScale
-  let outgrown = needed[0] > h.canvasW or needed[1] > h.canvasH
-  if h.canvas == nil or outgrown or drift:
-    let w = max(h.canvasW, canvasTarget(needed[0]))
-    let ht = max(h.canvasH, canvasTarget(needed[1]))
-    if h.canvas == nil:
-      h.canvas = artist.createCanvas(w, ht)
-    else:
-      artist.resize(h.canvas, w, ht)
-    h.canvasW = w
-    h.canvasH = ht
+  let tolerance = 1'f32 / max(1'f32, min(h.viewportW, h.viewportH))
+  if h.canvas == nil or abs(ratio - h.canvasScale) > tolerance:
     h.canvasScale = ratio
     h.ui.gui.runtime.canvasScale = ratio
     h.ui.gui.damageAll()
     h.ui.gui.requestFrame()
+  let w = int(ceil(max(extent.x, h.viewportW * h.canvasScale)))
+  let height = int(ceil(max(extent.y, h.viewportH * h.canvasScale)))
+  if h.canvas == nil or w > h.canvasW or height > h.canvasH:
+    h.canvasW = max(h.canvasW, canvasTarget(w))
+    h.canvasH = max(h.canvasH, canvasTarget(height))
+    if h.canvas == nil:
+      h.canvas = artist.createCanvas(h.canvasW, h.canvasH, Nearest)
+    else:
+      artist.resize(h.canvas, h.canvasW, h.canvasH)
+    h.ui.gui.damageAll()
+    h.ui.gui.requestFrame()
 
 proc presentCanvas(h: OwlHost) =
-  let artist = h.app.artist2D
-  let viewport = rect(0'f32, 0'f32, h.viewportW, h.viewportH)
-  artist.setTarget(nil, none(chroma.Color),
-    some(vec2(h.viewportW, h.viewportH)), some(Stretch))
-  let scale = h.ui.gui.runtime.canvasScale
-  if scale > 0:
-    let region = rect(0'f32, 0'f32,
-      min(h.canvasW.float32, h.viewportW * scale),
-      min(h.canvasH.float32, h.viewportH * scale))
-    artist.draw(h.canvas.texture.sprite(region), viewport)
-  else:
-    artist.draw(h.canvas, viewport)
+  h.app.artist2D.presentPixelCanvas(h.canvas, h.paintedExtent, h.canvasScale,
+    h.ui.theme.background)
+
 proc activateBuild(h: OwlHost) =
   ## Enter the layout ctx gui.build would provide; without it focus
   ## registration silently no-ops.
@@ -227,14 +224,17 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
           if ev.window.windowID == getWindowID(h.app.window):
             cursorPointerLeft()
             discard applySdlEvent(input, ev, getWindowID(h.app.window))
-        of EVENT_WINDOW_EXPOSED, EVENT_WINDOW_RESIZED, EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        of EVENT_WINDOW_EXPOSED:
           if ev.window.windowID == getWindowID(h.app.window):
-            h.ui.gui.damageAll()
+            h.ui.gui.requestFrame()
+        of EVENT_WINDOW_RESIZED, EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+          if ev.window.windowID == getWindowID(h.app.window):
             h.ui.gui.requestFrame()
         of EVENT_USER:
           if ev.user.code == fdWakeCode:
             runReadyFds()
-          h.ui.gui.requestFrame()
+          else:
+            h.ui.gui.requestFrame()
         else:
           discard applySdlEvent(input, ev, getWindowID(h.app.window))
         if not pollEvent(ev): break
@@ -244,7 +244,7 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
     let oldSize = (h.viewportW, h.viewportH)
     h.refreshWindowSize()
     if (h.viewportW, h.viewportH) != oldSize or h.needsDamage:
-      h.ui.gui.damageAll()
+      if h.needsDamage: h.ui.gui.damageAll()
       h.ui.gui.requestFrame()
       h.needsDamage = false
     h.ensureCanvas()
@@ -252,12 +252,13 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
     h.ui.routeInput(input)
     syncCursor(h.ui)
     if timeoutMs >= 0 or overlayChanged or h.ui.gui.frameWanted(): break
-    if h.canvas != nil and h.ui.debugOverlayDue(getMonoTime().ticks):
+    if h.paintedExtent.x > 0 and h.ui.debugOverlayDue(getMonoTime().ticks):
       let artist = h.app.artist2D
       artist.beginFrame()
       h.presentCanvas()
       h.ui.drawDebugOverlay(artist, h.viewportRect)
-      if not artist.endFrame(): h.ui.retryDebugOverlay(getMonoTime().ticks)
+      if not artist.endFrame() or artist.lastFrameStats.windowExtentChanged:
+        h.ui.retryDebugOverlay(getMonoTime().ticks)
     input = h.curInput
   if h.quit: return false
   h.ui.beginWidgets(h.viewportRect, h.viewportRect, input)
@@ -279,7 +280,6 @@ proc presentFrame*(h: OwlHost; root: WidgetNode) =
     return
   let artist = h.app.artist2D
   h.ui.buildWidgetPopups()
-  h.ensureCanvas()
   h.ui.gui.resolveOnly(root)
   let requested = h.ui.gui.takePresent()
   let hasDamage = h.ui.gui.runtime.hasDamage()
@@ -292,6 +292,7 @@ proc presentFrame*(h: OwlHost; root: WidgetNode) =
       if hasDamage:
         discard h.ui.gui.paintResolvedDamage(artist, h.canvas,
           if bg.a >= 1: some(bg) else: none(chroma.Color))
+      h.paintedExtent = h.drawable
       h.presentCanvas()
       h.ui.drawDebugOverlay(artist, h.viewportRect)
     except CatchableError:
@@ -299,7 +300,8 @@ proc presentFrame*(h: OwlHost; root: WidgetNode) =
       raise
     presented = artist.endFrame()
     if presented:
-      if uiPresent: h.ui.recordGuiPresent(artist, getMonoTime().ticks)
+      if uiPresent or artist.lastFrameStats.windowExtentChanged:
+        h.ui.recordGuiPresent(artist, getMonoTime().ticks)
     elif uiPresent:
       if hasDamage: h.ui.gui.runtime.restorePaintDamage()
       h.ui.gui.requestFrame()

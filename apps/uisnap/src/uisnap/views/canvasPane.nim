@@ -4,6 +4,7 @@
 
 import ellipse/ui/widgets
 import ellipse/streaming/remoteView
+from ellipse/streaming/client import viewportMatches
 import ../model/types
 import ../controller/runtime
 
@@ -12,9 +13,14 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
   emits CanvasClickedAt(x: float32, y: float32)
   watches m.version, m.selectedPath
   let canvasId = widgetId(canvasKey)
+  let previousBounds = widgetBounds(canvasId)
+  let canvasScale = currentUi().gui.runtime.canvasScale
+  let ready = rt.session != nil and previousBounds.isSome and
+    rt.session.viewportMatches(vec2(previousBounds.get.w, previousBounds.get.h),
+      if canvasScale > 0: canvasScale else: 1'f32)
   let suppressSelect = st.dragJustEnded
   st.dragJustEnded = false
-  if rt.session != nil and rt.session.connected and not suppressSelect and
+  if ready and not suppressSelect and
       not st.drag.active:
     let press = pressIn(canvasId)
     if press.isSome and not pointerUsed and over(canvasId, press.get):

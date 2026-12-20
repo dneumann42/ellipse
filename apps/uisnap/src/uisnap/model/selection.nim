@@ -44,6 +44,8 @@ proc selectPath*(m: var EditorModel; ui: var EditorUiState; path: seq[int]) =
   m.selectedPath := path
   m.mapDirty = true
   ui.defName = ""
+  ui.defFormOpen := ""
+  ui.defFormAnchor := ""
   refreshFlat(m)
   loadCallFields(m, ui)
 
@@ -53,6 +55,8 @@ proc selectTop*(m: var EditorModel; ui: var EditorUiState; idx: int) =
   m.selectedCall := -1
   m.selectedPath := newSeq[int]()
   ui.defName = ""
+  ui.defFormOpen := ""
+  ui.defFormAnchor := ""
   ui.rawText := ""
   if idx >= 0 and idx < m.doc.tops.len and not m.doc.tops[idx].isWidget:
     ui.rawText := nifToNim(m.doc.tops[idx].nif)

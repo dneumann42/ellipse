@@ -56,6 +56,7 @@ type
     owners: Table[WidgetId, int]
     focusOwner: Table[WidgetId, int]
     pendingIslands: seq[int]
+    hostPlacements: seq[int]
     layerOwners: seq[int]
     floating: seq[int]
     layered: seq[int]
@@ -718,6 +719,12 @@ proc setHostViewport*(rt: var Runtime; slot: int; viewport: Rect;
     rt.measureRegion(slot)
     region.relayout = true
 
+proc observeHostPlacement*(rt: var Runtime; slot: int;
+                           callback: proc(bounds: Rect; scale: float32) {.closure.}) =
+  if slot < 0 or slot >= rt.regions.len: return
+  rt.regions[slot].hostPlacement = callback
+  if slot notin rt.hostPlacements: rt.hostPlacements.add slot
+
 func currentViewport*(rt: Runtime): Rect =
   if rt.current >= 0 and rt.current < rt.regions.len and
       rt.regions[rt.current].hosted:
@@ -990,7 +997,7 @@ proc beginFrame*(rt: var Runtime; viewport: Rect; fontSize: float32) =
     else:
       if viewport.w > oldViewport.w:
         rt.damage.add(rect(oldViewport.x + oldViewport.w, viewport.y,
-          viewport.w - oldViewport.w, max(0'f32, oldViewport.h - 4)))
+          viewport.w - oldViewport.w, min(oldViewport.h, viewport.h)))
       if viewport.h > oldViewport.h:
         rt.damage.add(rect(viewport.x, oldViewport.y + oldViewport.h,
           viewport.w, viewport.h - oldViewport.h))
@@ -1582,6 +1589,16 @@ proc update*(rt: var Runtime) =
   discard rt.layout.placeIncrementalLayers(specs)
   rt.layoutFloating()
   rt.layout.finishIncrementalFrame()
+  var activeHosts = 0
+  for slot in rt.hostPlacements:
+    let callback = rt.regions[slot].hostPlacement
+    if not rt.regions[slot].live or callback == nil: continue
+    rt.hostPlacements[activeHosts] = slot
+    inc activeHosts
+    if rt.regions[slot].placed:
+      let scale = if rt.canvasScale > 0: rt.canvasScale else: 1'f32
+      callback(rt.regions[slot].bounds, scale)
+  rt.hostPlacements.setLen(activeHosts)
   for slot in rt.layerOwners:
     if slot notin rt.gridDirty: rt.gridDirty.add slot
   for slot in rt.gridDirty:
@@ -1694,6 +1711,8 @@ proc replayExternal*(rt: var Runtime; artist: Artist2D; layer: ExternalLayer) =
 proc hasDamage*(rt: Runtime): bool = rt.damage.pending
 
 proc discardDamage*(rt: var Runtime) = rt.damage.clear()
+
+proc damageViewportStrip*(rt: var Runtime; area: Rect) = rt.damage.add(area)
 
 proc damageAll*(rt: var Runtime) = rt.damage.addFull()
 

@@ -1,11 +1,10 @@
-import std/[math, monotimes, options, os]
+import std/[math, monotimes, options]
 import sdl3
 import chroma
 import vmath
 import bumpy
-import ./codec
 import ./[protocol, inputWire]
-import ./transport
+import ./[pixelFrame, transport]
 import ../drawing/artist2d
 import ../ui/gui
 import ../ui/runtime/interest
@@ -15,26 +14,39 @@ import ../ui/widgets/popups
 export artist2d, gui, context, popups
 
 type
+  ViewportRequest = object
+    w, h, scale: float32
+    revision: uint32
+
+  FrameJob = object
+    generation: int
+    seq: uint32
+    cfg: ConfigureMsg
+    rects: seq[DeviceRect]
+    readback: PixelReadback
+
   StreamServerHost* = ref object
     socketPath: string
     listener: cint
     mutex: SdlMutex
     cond: SdlCondition
     stopFlag: bool
+    fdReady: bool
     connFd: cint
     clientConnected: bool
     connGen: int
     inputQueue: seq[InputMsg]
     editorCmdQueue: seq[EditorCmdMsg]
-    viewportReq: Option[tuple[w, h, scale: float32]]
+    viewportReq: Option[ViewportRequest]
+    viewportRevision: uint32
     focusState: FocusMsg
     focusDirty: bool
     quitFlag: bool
     lastAckSeq: uint32
     controlQueue: seq[seq[byte]]
-    frameSlot: seq[byte]
-    frameRects: seq[DeviceRect]
-    unsentRects: seq[DeviceRect]
+    cursorSlot: seq[byte]
+    frameJob: Option[FrameJob]
+    outstanding: seq[uint32]
     readerThread: Thread[StreamServerHost]
     writerThread: Thread[StreamServerHost]
 
@@ -47,8 +59,9 @@ type
     pixelScale*: float32
     frameSeq*: uint32
     pendingRects*: seq[DeviceRect]
-    unsentRects*: seq[DeviceRect]
-    forceFull*: bool
+    viewportRevision: uint32
+    viewportReady, frameReady, configureDirty, snapshot: bool
+    canvasCapacity: Vec2
     seenGen*: int
     lastPointer*: Vec2
     lastCursorKind*: int
@@ -64,6 +77,13 @@ proc unlockHost(h: StreamServerHost) {.inline.} =
 proc signalHost(h: StreamServerHost) {.inline.} =
   # The widget loop and the writer share this condition with different predicates.
   broadcastCondition(h.cond)
+
+proc signalFdReady*(context: pointer) {.gcsafe, raises: [].} =
+  let h {.cursor.} = cast[StreamServerHost](context)
+  lockHost(h)
+  h.fdReady = true
+  signalHost(h)
+  unlockHost(h)
 
 proc stoppedFlag(h: StreamServerHost): bool =
   lockMutex(h.mutex)
@@ -84,11 +104,12 @@ proc mergeDeviceRects*(rects: seq[DeviceRect]): seq[DeviceRect] =
   result = rects
   while result.len > 12:
     var best = (0, 1)
-    var bestGrowth = high(uint64)
+    var bestGrowth = high(int64)
     for i in 0 ..< result.len:
       for j in i + 1 ..< result.len:
         let joined = rectUnionBox(result[i], result[j])
-        let growth = rectArea(joined) - rectArea(result[i]) - rectArea(result[j])
+        let growth = int64(rectArea(joined)) -
+          int64(rectArea(result[i])) - int64(rectArea(result[j]))
         if growth < bestGrowth:
           bestGrowth = growth
           best = (i, j)
@@ -103,8 +124,11 @@ proc handleClientMessage(h: StreamServerHost; msg: WireMessage) =
   of mkViewport:
     let v = decodeViewport(msg.payload)
     lockHost(h)
-    h.viewportReq = some(v)
-    signalHost(h)
+    if msg.seq > h.viewportRevision:
+      h.viewportRevision = msg.seq
+      h.viewportReq = some(ViewportRequest(w: v.w, h: v.h, scale: v.scale,
+        revision: msg.seq))
+      signalHost(h)
     unlockHost(h)
   of mkInput:
     let decoded = decodeInput(msg.payload)
@@ -126,8 +150,13 @@ proc handleClientMessage(h: StreamServerHost; msg: WireMessage) =
     unlockHost(h)
   of mkAck:
     lockHost(h)
-    h.lastAckSeq = msg.seq
+    let valid = h.outstanding.len > 0 and h.outstanding[0] == msg.seq
+    if valid:
+      h.lastAckSeq = msg.seq
+      h.outstanding.delete(0)
+      signalHost(h)
     unlockHost(h)
+    if not valid: raise newException(StreamError, "unexpected stream frame acknowledgement")
   of mkHello:
     discard decodeHello(msg.payload)
   of mkEditorCmd:
@@ -144,98 +173,161 @@ proc readerLoop(h: StreamServerHost) {.thread.} =
     var fd: cint = -1
     try:
       fd = acceptClient(h.listener, 200)
+      if fd < 0: continue
+      setNonBlocking(fd)
     except CatchableError as e:
+      closeFd(fd)
       stderr.writeLine("ellipse-stream: accept: ", e.msg)
-      fd = -1
-    if fd < 0: continue
+      continue
     lockHost(h)
+    if h.stopFlag:
+      unlockHost(h)
+      closeFd(fd)
+      break
     h.connFd = fd
     h.clientConnected = true
     inc h.connGen
     signalHost(h)
     unlockHost(h)
     var decoder = FrameDecoder()
-    var raw: seq[byte]
-    var done = false
-    while not done and not stoppedFlag(h):
-      try:
-        case tryRecv(fd, raw)
+    try:
+      while true:
+        case tryRecv(fd, decoder)
         of rrData:
-          decoder.feed(raw)
-          raw.setLen(0)
           while true:
             let msg = decoder.tryTake()
             if msg.isNone: break
             handleClientMessage(h, msg.get)
         of rrEagain:
-          sleep(1)
+          discard pollFd(fd, pollIn, -1)
         of rrEof:
-          done = true
-      except CatchableError as e:
-        stderr.writeLine("ellipse-stream: client error: ", e.msg)
-        done = true
+          break
+    except CatchableError as e:
+      stderr.writeLine("ellipse-stream: client error: ", e.msg)
+    shutdownFd(fd)
     lockHost(h)
-    if h.connFd == fd:
-      h.connFd = -1
-      h.clientConnected = false
+    h.connFd = -1
+    h.clientConnected = false
     h.controlQueue.setLen(0)
-    if h.frameRects.len > 0:
-      h.unsentRects = unionRects(h.unsentRects, h.frameRects)
-      h.frameRects.setLen(0)
-      h.frameSlot.setLen(0)
+    h.cursorSlot.setLen(0)
+    h.outstanding.setLen(0)
+    h.inputQueue.setLen(0)
+    h.editorCmdQueue.setLen(0)
+    h.viewportReq.reset()
+    h.viewportRevision = 0
+    h.focusState = FocusMsg()
+    h.focusDirty = true
     signalHost(h)
     unlockHost(h)
-    shutdownFd(fd)
     closeFd(fd)
 
-proc writerLoop(h: StreamServerHost) {.thread.} =
-  var localBytes: seq[byte]
-  var localRects: seq[DeviceRect]
-  var isFrame = false
-  while true:
+proc flushControls(h: StreamServerHost; fd: cint; generation: int): bool =
+  var controls: seq[seq[byte]]
+  lockHost(h)
+  let current = h.clientConnected and h.connGen == generation
+  if current:
+    controls = move(h.controlQueue)
+    if h.cursorSlot.len > 0: controls.add move(h.cursorSlot)
+  unlockHost(h)
+  if not current: return false
+  for bytes in controls:
+    if not sendAllBlocking(fd, bytes): return false
+  true
+
+proc sendJob(h: StreamServerHost; fd: cint; job: var FrameJob;
+             baseline: var PixelPlane; last: var ConfigureMsg; lastSeq: var uint32): bool =
+  let pixels = job.readback.finish()
+  if not h.flushControls(fd, job.generation): return false
+  if not job.cfg.full:
+    job.cfg.baseline = lastSeq
+  let overlapW = if job.cfg.full: 0 else: min(baseline.width, int(job.cfg.canvasW))
+  let overlapH = if job.cfg.full: 0 else: min(baseline.height, int(job.cfg.canvasH))
+  baseline.setExtent(int(job.cfg.canvasW), int(job.cfg.canvasH))
+  var rects: seq[DeviceRect]
+  var changed: seq[byte]
+  var started = false
+  template flushChunk() =
+    if not started:
+      if not sendAllBlocking(fd, encodeMessage(mkConfigure, job.seq,
+          encodeConfigure(job.cfg))): return false
+      started = true
+    if changed.len > 0:
+      if not h.flushControls(fd, job.generation): return false
+      if not sendAllBlocking(fd, encodeFrameMessage(job.seq, rects, changed)): return false
+      changed.setLen(0)
+      rects.setLen(0)
+  for (rect, offset) in baseline.changedRuns(job.rects, pixels, overlapW, overlapH):
+    let bytes = int(rect.w) * 4
+    if changed.len + bytes > frameChunkBytes or rects.len >= frameChunkRects:
+      flushChunk()
+    let merged = rects.len > 0 and rects[^1].x == rect.x and rects[^1].w == rect.w and
+      rects[^1].y + rects[^1].h == rect.y
+    if merged: inc rects[^1].h
+    else: rects.add rect
+    let start = changed.len
+    changed.setLen(start + bytes)
+    copyMem(addr changed[start], unsafeAddr pixels[offset], bytes)
+  if not started and changed.len == 0 and not job.cfg.full and
+      last.revision == job.cfg.revision:
+    # No pixel or viewport changes. Retire the reservation locally.
     lockHost(h)
-    while not h.stopFlag and h.controlQueue.len == 0 and
-        (h.connFd < 0 or h.frameSlot.len == 0):
-      discard waitConditionTimeout(h.cond, h.mutex, 100)
-    if h.stopFlag:
-      unlockHost(h)
-      break
-    let fd = h.connFd
-    isFrame = false
-    if h.controlQueue.len > 0:
-      localBytes = h.controlQueue[0]
-      h.controlQueue.delete(0)
-      localRects.setLen(0)
-    elif fd >= 0 and h.frameSlot.len > 0:
-      localBytes = move(h.frameSlot)
-      localRects = h.frameRects
-      h.frameRects.setLen(0)
-      isFrame = true
-    else:
-      unlockHost(h)
-      continue
+    if h.connGen == job.generation:
+      let i = h.outstanding.find(job.seq)
+      if i >= 0: h.outstanding.delete(i)
+      signalHost(h)
     unlockHost(h)
-    if fd < 0:
-      if isFrame and localRects.len > 0:
-        lockHost(h)
-        h.unsentRects = unionRects(h.unsentRects, localRects)
-        unlockHost(h)
-      localBytes.setLen(0)
-      localRects.setLen(0)
-      continue
-    var ok = false
+    return true
+  flushChunk()
+  if not sendAllBlocking(fd, encodeMessage(mkFrameEnd, job.seq, [])): return false
+  last = job.cfg
+  lastSeq = job.seq
+  true
+
+proc writerLoop(h: StreamServerHost) {.thread.} =
+  var generation = -1
+  var baseline: PixelPlane
+  var last: ConfigureMsg
+  var lastSeq: uint32
+  while true:
+    var job: Option[FrameJob]
+    var fd: cint = -1
+    lockHost(h)
+    while not h.stopFlag and h.frameJob.isNone and h.controlQueue.len == 0 and
+        h.cursorSlot.len == 0:
+      waitCondition(h.cond, h.mutex)
+    if h.stopFlag:
+      job = move(h.frameJob)
+      h.frameJob.reset()
+      unlockHost(h)
+      if job.isSome: job.get.readback.close()
+      break
+    let current = h.connGen
+    if h.frameJob.isSome:
+      job = move(h.frameJob)
+      h.frameJob.reset()
+      signalHost(h)
     try:
-      ok = sendAllBlocking(fd, localBytes)
+      if h.connFd >= 0: fd = duplicateFd(h.connFd)
+    except CatchableError as e:
+      stderr.writeLine("ellipse-stream: duplicate: ", e.msg)
+      shutdownFd(h.connFd)
+    unlockHost(h)
+    if generation != current:
+      baseline = PixelPlane()
+      last = ConfigureMsg()
+      generation = current
+    try:
+      if fd >= 0:
+        if not h.flushControls(fd, generation):
+          shutdownFd(fd)
+        elif job.isSome and job.get.generation == generation:
+          if not h.sendJob(fd, job.get, baseline, last, lastSeq): shutdownFd(fd)
     except CatchableError as e:
       stderr.writeLine("ellipse-stream: send: ", e.msg)
-      ok = false
-    if not ok and isFrame and localRects.len > 0:
-      lockHost(h)
-      h.unsentRects = unionRects(h.unsentRects, localRects)
-      signalHost(h)
-      unlockHost(h)
-    localBytes.setLen(0)
-    localRects.setLen(0)
+      shutdownFd(fd)
+    finally:
+      if job.isSome: job.get.readback.close()
+      closeFd(fd)
 
 proc newStreamServerHost*(socketPath: string): StreamServerHost =
   result = StreamServerHost(
@@ -248,16 +340,14 @@ proc newStreamServerHost*(socketPath: string): StreamServerHost =
   createThread(result.writerThread, writerLoop, result)
 
 proc close*(h: StreamServerHost) =
-  if h == nil: return
+  if h == nil or h.mutex == nil: return
   lockHost(h)
   h.stopFlag = true
   signalHost(h)
-  let fd = h.connFd
+  shutdownFd(h.connFd)
   unlockHost(h)
-  if fd >= 0: shutdownFd(fd)
   joinThread(h.readerThread)
   joinThread(h.writerThread)
-  if fd >= 0: closeFd(fd)
   closeFd(h.listener)
   removeSocket(h.socketPath)
   if h.mutex != nil: destroyMutex(h.mutex)
@@ -285,52 +375,49 @@ proc lastAck*(h: StreamServerHost): uint32 =
   result = h.lastAckSeq
   unlockHost(h)
 
-proc hasWorkLocked(h: StreamServerHost; seenGeneration: int): bool {.inline.} =
-  h.inputQueue.len > 0 or h.editorCmdQueue.len > 0 or
-    h.viewportReq.isSome or h.quitFlag or h.focusDirty or
-    (seenGeneration >= 0 and h.connGen != seenGeneration)
-
-proc waitForWork*(h: StreamServerHost; timeoutMs: int; seenGeneration = -1): bool =
+proc unacknowledgedFrames*(h: StreamServerHost): int =
   lockHost(h)
-  result = false
+  result = h.outstanding.len
+  unlockHost(h)
+
+proc canSendLocked(h: StreamServerHost): bool {.inline.} =
+  h.clientConnected and h.frameJob.isNone and h.outstanding.len < 2
+
+proc hasWorkLocked(h: StreamServerHost; seenGeneration: int; wantSend: bool): bool {.inline.} =
+  h.inputQueue.len > 0 or h.editorCmdQueue.len > 0 or
+    (h.viewportReq.isSome and h.canSendLocked()) or h.quitFlag or h.focusDirty or h.fdReady or
+    (seenGeneration >= 0 and h.connGen != seenGeneration) or
+    (wantSend and h.canSendLocked())
+
+proc waitForWork*(h: StreamServerHost; timeoutMs: int; seenGeneration = -1;
+                  wantSend = false): bool =
+  lockHost(h)
+  defer: unlockHost(h)
   if timeoutMs >= 0:
     let deadline = getMonoTime().ticks + int64(timeoutMs) * 1_000_000
-    while not hasWorkLocked(h, seenGeneration) and not h.stopFlag:
+    while not h.hasWorkLocked(seenGeneration, wantSend) and not h.stopFlag:
       let remaining = deadline - getMonoTime().ticks
       if remaining <= 0: break
       let waitMs = cint(min(remaining div 1_000_000 + 1, int64(high(cint))))
       discard waitConditionTimeout(h.cond, h.mutex, waitMs)
   else:
-    while not hasWorkLocked(h, seenGeneration) and not h.stopFlag:
+    while not h.hasWorkLocked(seenGeneration, wantSend) and not h.stopFlag:
       waitCondition(h.cond, h.mutex)
-  result = hasWorkLocked(h, seenGeneration)
+  result = h.hasWorkLocked(seenGeneration, wantSend)
+  h.fdReady = false
+
+proc queueControl*(h: StreamServerHost; framed: sink seq[byte]) =
+  lockHost(h)
+  if h.clientConnected:
+    h.controlQueue.add framed
+    signalHost(h)
   unlockHost(h)
 
-proc queueControl*(h: StreamServerHost; framed: seq[byte]) =
+proc takeViewport(h: StreamServerHost): Option[ViewportRequest] =
   lockHost(h)
-  h.controlQueue.add framed
-  signalHost(h)
-  unlockHost(h)
-
-proc queueFrame*(h: StreamServerHost; framed: sink seq[byte]; rects: seq[DeviceRect]) =
-  lockHost(h)
-  if h.frameSlot.len > 0 and h.frameRects.len > 0:
-    h.unsentRects = unionRects(h.unsentRects, h.frameRects)
-  h.frameSlot = framed
-  h.frameRects = mergeDeviceRects(rects)
-  signalHost(h)
-  unlockHost(h)
-
-proc drainUnsent*(h: StreamServerHost): seq[DeviceRect] =
-  lockHost(h)
-  result = h.unsentRects
-  h.unsentRects.setLen(0)
-  unlockHost(h)
-
-proc takeViewport*(h: StreamServerHost): Option[tuple[w, h, scale: float32]] =
-  lockHost(h)
-  result = h.viewportReq
-  h.viewportReq = none(tuple[w, h, scale: float32])
+  if h.canSendLocked():
+    result = move(h.viewportReq)
+    h.viewportReq.reset()
   unlockHost(h)
 
 proc takeInput*(h: StreamServerHost; into: var WidgetInput): bool =
@@ -370,22 +457,37 @@ proc canvasPixelSize(p: StreamPresenter): tuple[w, h: int] =
   (max(1, int(ceil(p.logicalW * p.pixelScale))),
     max(1, int(ceil(p.logicalH * p.pixelScale))))
 
+proc fullRect(p: StreamPresenter): DeviceRect {.inline.} =
+  DeviceRect(w: uint32(p.canvasW), h: uint32(p.canvasH))
+
 proc ensureCanvas*(p: StreamPresenter; artist: Artist2D; ui: var WidgetUi) =
   let needed = canvasPixelSize(p)
-  if p.canvas == nil:
-    p.canvas = artist.createCanvas(needed.w, needed.h, Nearest)
+  if p.canvas == nil or needed.w > int(p.canvasCapacity.x) or
+      needed.h > int(p.canvasCapacity.y):
+    let w = max(int(p.canvasCapacity.x), ((needed.w * 5 div 4 + 255) div 256) * 256)
+    let h = max(int(p.canvasCapacity.y), ((needed.h * 5 div 4 + 255) div 256) * 256)
+    if p.canvas == nil: p.canvas = artist.createCanvas(w, h, Nearest)
+    else: artist.resize(p.canvas, w, h)
+    p.canvasCapacity = vec2(float32(w), float32(h))
     ui.gui.damageAll()
     ui.gui.requestFrame()
-  elif needed.w != p.canvasW or needed.h != p.canvasH:
-    artist.resize(p.canvas, needed.w, needed.h)
+  if ui.gui.runtime.canvasScale != p.pixelScale:
+    ui.gui.runtime.canvasScale = p.pixelScale
     ui.gui.damageAll()
     ui.gui.requestFrame()
+  # Include the physical edge even when it rounds beyond the logical strip.
+  if needed.w > p.canvasW and p.canvasH > 0:
+    ui.gui.runtime.damageViewportStrip(rect(float32(p.canvasW) / p.pixelScale, 0,
+      float32(needed.w - p.canvasW) / p.pixelScale, p.logicalH))
+    p.pendingRects = unionRects(p.pendingRects, @[DeviceRect(x: uint32(p.canvasW),
+      w: uint32(needed.w - p.canvasW), h: uint32(needed.h))])
+  if needed.h > p.canvasH and p.canvasW > 0:
+    ui.gui.runtime.damageViewportStrip(rect(0, float32(p.canvasH) / p.pixelScale,
+      p.logicalW, float32(needed.h - p.canvasH) / p.pixelScale))
+    p.pendingRects = unionRects(p.pendingRects, @[DeviceRect(y: uint32(p.canvasH),
+      w: uint32(needed.w), h: uint32(needed.h - p.canvasH))])
   p.canvasW = needed.w
   p.canvasH = needed.h
-  ui.gui.runtime.canvasScale = p.pixelScale
-
-proc fullRect(p: StreamPresenter): DeviceRect {.inline.} =
-  DeviceRect(x: 0, y: 0, w: uint32(max(0, p.canvasW)), h: uint32(max(0, p.canvasH)))
 
 proc drainMessages*(p: StreamPresenter; artist: Artist2D;
                     ui: var WidgetUi; input: var WidgetInput): bool =
@@ -399,35 +501,23 @@ proc drainMessages*(p: StreamPresenter; artist: Artist2D;
   let gen = p.host.connGeneration()
   if gen != p.seenGen:
     p.seenGen = gen
-    if p.host.clientConnected():
-      p.forceFull = true
-      result = true
-      ui.gui.requestFrame()
-      let size = canvasPixelSize(p)
-      p.host.queueControl(encodeMessage(mkHello, 0, encodeHello(p.title)))
-      p.host.queueControl(encodeMessage(mkConfigure, 0, encodeConfigure(ConfigureMsg(
-        logicalW: p.logicalW, logicalH: p.logicalH, pixelScale: p.pixelScale,
-        canvasW: uint32(size.w), canvasH: uint32(size.h), full: true))))
+    p.viewportReady = false
+    p.snapshot = true
+    p.lastCursorKind = -1
+    p.pendingRects.setLen(0)
+    p.host.queueControl(encodeMessage(mkHello, 0, encodeHello(p.title)))
   let viewport = p.host.takeViewport()
   if viewport.isSome:
     let v = viewport.get
-    if v.w > 0 and v.h > 0 and v.scale > 0 and
-        (abs(v.w - p.logicalW) > 0.01'f32 or abs(v.h - p.logicalH) > 0.01'f32 or
-          abs(v.scale - p.pixelScale) > 0.001'f32):
-      p.logicalW = v.w
-      p.logicalH = v.h
-      p.pixelScale = v.scale
-      p.pendingRects.setLen(0)
-      result = true
-      ui.gui.damageAll()
-      ui.gui.requestFrame()
-      p.forceFull = true
-      let size = canvasPixelSize(p)
-      if p.host.clientConnected():
-        p.host.queueControl(encodeMessage(mkConfigure, 0, encodeConfigure(ConfigureMsg(
-          logicalW: p.logicalW, logicalH: p.logicalH, pixelScale: p.pixelScale,
-          canvasW: uint32(size.w), canvasH: uint32(size.h), full: true))))
-    p.ensureCanvas(artist, ui)
+    p.logicalW = v.w
+    p.logicalH = v.h
+    p.pixelScale = v.scale
+    p.viewportRevision = v.revision
+    p.viewportReady = true
+    p.configureDirty = true
+    p.frameReady = false
+    result = true
+    ui.gui.requestFrame()
   discard p.host.takeInput(input)
   p.lastPointer = input.pointer
   let focus = p.host.takeFocus()
@@ -466,8 +556,12 @@ proc syncStreamCursor*(p: StreamPresenter; ui: var WidgetUi) =
   if int(cursor) != p.lastCursorKind or visible != p.lastCursorVisible:
     p.lastCursorKind = int(cursor)
     p.lastCursorVisible = visible
-    p.host.queueControl(encodeMessage(mkCursor, 0,
-      encodeCursor(uint8(cursor), visible)))
+    let h = p.host
+    lockHost(h)
+    if h.clientConnected:
+      h.cursorSlot = encodeMessage(mkCursor, 0, encodeCursor(uint8(cursor), visible))
+      signalHost(h)
+    unlockHost(h)
 
 proc paintFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D) =
   if p.canvas == nil: return
@@ -475,15 +569,11 @@ proc paintFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D) =
   let background = if bg.a >= 1: some(bg) else: none(chroma.Color)
   discard ui.gui.paintResolvedDamage(artist, p.canvas, background)
   let rt = ui.gui.runtime
-  let isFull = rt.lastDamageFull or rt.lastPaintFull or p.forceFull
-  var rects = p.toDeviceRects(rt.lastDamage, isFull)
-  rects = unionRects(rects, p.unsentRects)
-  rects = unionRects(rects, p.host.drainUnsent())
-  p.unsentRects.setLen(0)
-  if isFull:
-    rects = @[p.fullRect()]
-  p.pendingRects = rects
-  p.forceFull = false
+  let isFull = rt.lastDamageFull or rt.lastPaintFull or p.snapshot
+  let rects = p.toDeviceRects(rt.lastDamage, isFull)
+  if isFull: p.pendingRects = rects
+  else: p.pendingRects = unionRects(p.pendingRects, rects)
+  p.frameReady = true
   p.syncStreamCursor(ui)
   discard ui.gui.takePresent()
 
@@ -494,21 +584,37 @@ proc render*(p: StreamPresenter; ui: var WidgetUi; root: WidgetNode;
   ui.gui.resolveOnly(root)
   p.paintFrame(ui, artist)
 
+proc wantsSend*(p: StreamPresenter): bool {.inline.} =
+  p.viewportReady and p.frameReady and (p.configureDirty or p.pendingRects.len > 0)
+
 proc sendPending*(p: StreamPresenter; artist: Artist2D) =
-  if p.pendingRects.len == 0 or p.canvas == nil: return
-  if not p.host.clientConnected():
-    p.unsentRects = unionRects(p.unsentRects, p.pendingRects)
-    p.pendingRects.setLen(0)
-    return
+  if not p.wantsSend() or p.canvas == nil: return
+  let h = p.host
+  lockHost(h)
+  let ready = h.connGen == p.seenGen and h.viewportRevision == p.viewportRevision and
+    h.canSendLocked()
+  unlockHost(h)
+  if not ready: return
+  var job = FrameJob(generation: p.seenGen, seq: p.frameSeq,
+    cfg: ConfigureMsg(logicalW: p.logicalW, logicalH: p.logicalH, pixelScale: p.pixelScale,
+      canvasW: uint32(p.canvasW), canvasH: uint32(p.canvasH), full: p.snapshot,
+      revision: p.viewportRevision),
+    rects: disjointRects(p.pendingRects, p.fullRect()))
   var readRects: seq[bumpy.Rect]
-  for rect in p.pendingRects:
-    readRects.add bumpy.rect(float32(rect.x), float32(rect.y),
-                             float32(rect.w), float32(rect.h))
-  let packed = artist.readPixelsRects(p.canvas, readRects)
-  let framed = encodeFrameMessage(p.frameSeq, p.pendingRects, packed)
-  p.host.queueFrame(framed, p.pendingRects)
-  inc p.frameSeq
-  p.pendingRects.setLen(0)
+  for r in job.rects:
+    readRects.add rect(float32(r.x), float32(r.y), float32(r.w), float32(r.h))
+  job.readback = artist.readbackRects(p.canvas, readRects)
+  lockHost(h)
+  if h.connGen == p.seenGen and h.viewportRevision == p.viewportRevision and h.canSendLocked():
+    h.outstanding.add job.seq
+    h.frameJob = some(move(job))
+    inc p.frameSeq
+    p.pendingRects.setLen(0)
+    p.configureDirty = false
+    p.snapshot = false
+    signalHost(h)
+  unlockHost(h)
+  job.readback.close()
 
 proc pollFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D;
                 input: var WidgetInput; timeoutMs: cint): bool =
@@ -522,7 +628,7 @@ proc pollFrame*(p: StreamPresenter; ui: var WidgetUi; artist: Artist2D;
       let remaining = int((wake.get - getMonoTime().ticks + 999_999) div 1_000_000)
       let capped = max(0, remaining)
       waitMs = if waitMs < 0: capped else: min(waitMs, capped)
-  discard p.host.waitForWork(waitMs, p.seenGen)
+  discard p.host.waitForWork(waitMs, p.seenGen, p.wantsSend())
   if p.host.quitRequested(): return false
   discard p.drainMessages(artist, ui, input)
   if p.host.quitRequested(): return false

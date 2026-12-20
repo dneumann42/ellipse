@@ -19,7 +19,7 @@ proc defaultPreviewPath(): string =
   if env.len > 0 and fileExists(env):
     return env
   let beside = parentDir(getAppFilename()) / "uisnap-default-preview"
-  if fileExists(beside): beside else: ""
+  if fileExists(beside) and hasCurrentStreamVersion(beside): beside else: ""
 
 plugin Uisnap:
   var model = initEditorModel()

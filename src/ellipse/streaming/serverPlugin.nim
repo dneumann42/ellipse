@@ -119,6 +119,7 @@ plugin StreamHost:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
     if not app.headless: return
     let host = newStreamServerHost(app.streamPath)
+    setFdWakeCallback(signalFdReady, cast[pointer](host))
     streamPresenter = newStreamPresenter(host, app.streamLogicalSize, app.streamScale)
     if ui.font == nil:
       ui.font = artist.loadWidgetFontData(StreamDefaultFont,
@@ -149,13 +150,13 @@ plugin StreamHost:
       if wake.isSome:
         let remaining = int((wake.get - getMonoTime().ticks + 999_999) div 1_000_000)
         waitMs = max(0, remaining)
-    # The network wait cannot see SDL wakes from a nested stream or file watcher.
+    # Keep the idle update cadence for plugins that own a descriptor.
+    # Readiness itself signals this wait immediately.
     if hasFdWatches():
       waitMs = if waitMs < 0: fdWatchIntervalMs else: min(waitMs, fdWatchIntervalMs)
-    discard presenter.host.waitForWork(waitMs, presenter.seenGen)
+    discard presenter.host.waitForWork(waitMs, presenter.seenGen, presenter.wantsSend())
     runReadyFds(discardWakeEvent = true)
     var changed = presenter.drainMessages(artist, ui, uiInput)
-    presenter.sendPending(artist)
     if presenter.host.quitRequested():
       app.stop()
       changed = true
@@ -172,6 +173,7 @@ plugin StreamHost:
         editorHoverBounds = hoverBounds
         changed = true
     guiActive = changed or ui.gui.frameWanted()
+    if not guiActive: presenter.sendPending(artist)
     if guiActive and not app.stopped:
       root = WidgetNode()
       ui.beginWidgets(presenter.viewportRect, presenter.viewportRect, uiInput)
@@ -199,3 +201,13 @@ plugin StreamHost:
   proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: 100.} =
     if streamPresenter != nil:
       streamPresenter.paintFrame(ui, artist)
+
+  proc afterPresent*(artist: Artist2D) =
+    if streamPresenter != nil:
+      streamPresenter.sendPending(artist)
+
+  proc unload*(app: Application) =
+    if app.headless and streamPresenter != nil:
+      setFdWakeCallback(nil, nil)
+      streamPresenter.host.close()
+      streamPresenter = nil

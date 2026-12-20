@@ -1,4 +1,3 @@
-import std/os
 import ./protocol
 
 type
@@ -54,13 +53,14 @@ const
   sockStream = 1.cint
   sockNonblock = 0o4000.cint
   sockCloexec = 0o2000000.cint
+  fDupfdCloexec = 1030.cint
   fGetfl = 3.cint
   fSetfl = 4.cint
   oNonblock = 0o4000.cint
   solSocket = 1.cint
   soPeerCred = 17.cint
-  pollIn = 1.int16
-  pollOut = 4.int16
+  pollIn* = 1.int16
+  pollOut* = 4.int16
   pollErr = 8.int16
   pollHup = 16.int16
   msgNoSignal = 0x4000.cint
@@ -89,6 +89,10 @@ proc fillAddr(path: string): ptr SockaddrUn =
 
 proc freeAddr(sockAddr: ptr SockaddrUn) {.inline.} =
   dealloc(sockAddr)
+
+proc duplicateFd*(fd: cint): cint =
+  result = cFcntl(fd, fDupfdCloexec, 0)
+  if result < 0: fail("duplicate")
 
 proc closeFd*(fd: cint) =
   if fd >= 0: discard cClose(fd)
@@ -157,14 +161,13 @@ proc acceptClient*(listener: cint; timeoutMs: int): cint =
 proc connectClient*(path: string): cint =
   let sockAddr = fillAddr(path)
   defer: freeAddr(sockAddr)
-  result = cSocket(afUnix, sockStream or sockCloexec, 0)
+  result = cSocket(afUnix, sockStream or sockNonblock or sockCloexec, 0)
   if result < 0: fail("create")
   if cConnect(result, cast[pointer](sockAddr), sockaddrLen) != 0:
     let fd = result
     result = -1
     closeFd(fd)
     fail("connect " & path)
-  setNonBlocking(result)
 
 proc sendAllBlocking*(fd: cint; data: openArray[byte]): bool =
   var sent = 0
@@ -195,16 +198,22 @@ proc trySend*(fd: cint; data: openArray[byte]; sent: var int): bool =
   fail("send")
 
 proc tryRecv*(fd: cint; data: var seq[byte]): RecvResult =
-  var buf = newSeq[byte](65536)
-  let n = cast[int](cRecv(fd, addr buf[0], csize_t(buf.len), 0))
+  const chunk = 65536
+  let start = data.len
+  data.setLenUninit(start + chunk)
+  let n = cast[int](cRecv(fd, addr data[start], chunk.csize_t, 0))
   if n > 0:
-    for i in 0 ..< n: data.add buf[i]
+    data.setLen(start + n)
     return rrData
+  data.setLen(start)
   if n == 0: return rrEof
   let err = errnoVal()
   if err == eagain or err == einter: return rrEagain
   if err == econnReset: return rrEof
   fail("recv")
+
+proc tryRecv*(fd: cint; decoder: var FrameDecoder): RecvResult =
+  tryRecv(fd, decoder.buf)
 
 proc removeSocket*(path: string) =
   discard cUnlink(path.cstring)

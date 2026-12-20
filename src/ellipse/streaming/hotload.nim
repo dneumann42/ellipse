@@ -20,6 +20,7 @@ type
     reuseBinary*: bool ## serve initialBinary only; never invoke nim (test cache)
     binaryPath*: string
     nextBinaryPath*: string
+    serverGeneration*: int
     state*: HotloadState
     output*: string
     lastBuildAt*: string
@@ -235,6 +236,7 @@ proc startServer(s: HotloadSupervisor) =
   if s.serverDataDir.len > 0:
     envTable["XDG_DATA_HOME"] = s.serverDataDir
   s.server = startProcess(s.binaryPath, workingDir = s.projectDir, env = envTable, options = {poParentStreams})
+  inc s.serverGeneration
 
 proc shortSocketPath(path: string): string =
   var h: uint32 = 5381

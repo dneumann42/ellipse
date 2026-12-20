@@ -4,7 +4,7 @@ import ellipse/ui/widgets
 import ellipse/platform/video
 import ellipse/platform/fdwatch
 import ellipse/uisnap/uisnap
-import uisnap/model/[types, editor, selection]
+import uisnap/model/[types, editor, selection, inspector]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession, inspectorEdits]
 import ellipse/streaming/client
@@ -146,6 +146,9 @@ proc startHarness(): Harness =
       "assets/fonts/dejavu/DejaVuSans-Symbols.ttf")],
     icons = [readFile(currentSourcePath.parentDir / ".." / ".." / ".." /
       "assets/fonts/lucide/lucide.ttf")])
+  result.ui.codeFont = result.artist.loadWidgetFontData(
+    readFile(currentSourcePath.parentDir / ".." / ".." / ".." /
+      "assets/fonts/liberation-mono/LiberationMono-Regular.ttf"))
   result.ui.gui.debug = false
 
 proc inView(h: Harness; key: string): bool =
@@ -686,6 +689,10 @@ widget RootView() -> WidgetNode {.Region.}:
     check "New source" in renderDoc(h.m.doc)
     check h.m.selectedPath.value == @[0]
     h.click("uisnap/edit-root")
+    h.settle()
+    ## definition now opens as code-form; switch to raw source to
+    ## exercise the raw definition debounce path
+    h.click("uisnap/defraw")
     h.settle()
     let definition = """
 widget Actions(g: int) -> WidgetNode {.Region.}:
@@ -1393,3 +1400,88 @@ widget RootView() -> WidgetNode {.Region.}:
     h.click("uisnap/projcancel")
     h.settle()
     check not h.st.showNewForm.value
+  test "code-form renders definition and opens inline editors":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    h.st.defName = "Header"
+    loadCallFields(h.m, h.st)
+    h.st.inspTab := 3
+    h.idleFrame()
+    h.settle()
+    ## Header definition as code-form: "(" span and panel exist
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/head0/2")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/panel")).isSome
+    ## click "(" -> inline param editor
+    h.click("uisnap/codeform/head0/2")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/pname/t")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/padd")).isSome
+    ## close params again so the layout is short, then click the
+    ## first body insertion line (lower lines sit below the
+    ## inspector scroll viewport while an editor above is open)
+    h.click("uisnap/codeform/head0/2")
+    h.settle()
+    h.click("uisnap/codeform/ins0/0")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/ins/emits")).isSome
+    h.click("uisnap/codeform/ins/emits")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/insname")).isSome
+    ## click return type -> return/pragma editor (wraps to line 1)
+    h.click("uisnap/codeform/head1/1")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/retopt/bool")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/featlist/Focusable")).isSome
+    ## paint proof: the frame has real content, not a blank panel
+    h.ui.gui.damageAll()
+    h.idleFrame()
+    let pixels = h.artist.readPixels(h.canvas)
+    var raw = newString(pixels.len * 4)
+    for i, p in pixels:
+      raw[i * 4] = char(p.r)
+      raw[i * 4 + 1] = char(p.g)
+      raw[i * 4 + 2] = char(p.b)
+      raw[i * 4 + 3] = char(p.a)
+    writeFile("/tmp/opencode/uisnap-codeform.rgba", raw)
+    var seen: HashSet[ColorRGBX]
+    for p in pixels:
+      seen.incl p
+    check seen.len > 8
+  test "finder new-widget button opens dialog and creates widget":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/newwidget")).isSome
+    h.click("uisnap/newwidget")
+    h.settle()
+    check h.st.showWidgetForm.value
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/new-widget-name")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/newwidget-create")).isSome
+    h.st.newWidgetName := "FancyCard"
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap/newwidget-create")
+    h.settle()
+    check not h.st.showWidgetForm.value
+    check "widget FancyCard" in renderDoc(h.m.doc)
+    check "FancyCard" in h.m.projectWidgets
+    ## creation lands in the Source tab code-form for the new def
+    check h.st.inspTab.value == 3
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/head0/2")).isSome

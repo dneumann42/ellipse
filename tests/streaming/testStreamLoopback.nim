@@ -62,11 +62,9 @@ proc scene(ui: var WidgetUi; state: var SceneState): WidgetNode =
     box(widgetId("swatch"), width = px(120), height = px(60), id = widgetId("swatch")):
       fill(ink)
 
-proc toBytes(pixels: seq[ColorRGBX]): seq[byte] =
-  result = newSeq[byte](pixels.len * 4)
-  let src = cast[ptr UncheckedArray[byte]](unsafeAddr pixels[0])
-  for i in 0 ..< result.len:
-    result[i] = src[i]
+proc visiblePixels(artist: Artist2D; presenter: StreamPresenter): seq[byte] =
+  artist.readPixelsRects(presenter.canvas,
+    [rect(0, 0, float32(presenter.canvasW), float32(presenter.canvasH))])
 
 suite "stream loopback":
   test "server presenter pixels arrive bit-identical at the client":
@@ -97,7 +95,8 @@ suite "stream loopback":
     proc settle(session: RemoteSession; artist: Artist2D; presenter: StreamPresenter) =
       for _ in 0 ..< 200:
         session.poll(artist)
-        if session.hasFrame and session.appliedSeq + 1 >= presenter.frameSeq:
+        presenter.sendPending(artist)
+        if not presenter.wantsSend() and session.hasFrame and session.appliedSeq + 1 >= presenter.frameSeq:
           break
         sleep(2)
     for _ in 0 ..< 3:
@@ -105,14 +104,14 @@ suite "stream loopback":
     settle(session, artist, presenter)
     doAssert session.hasFrame
     doAssert session.canvasW == 400 and session.canvasH == 300
-    doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))
+    doAssert session.canvasPixels() == visiblePixels(artist, presenter)
 
     session.sendViewport(vec2(320, 240), 2'f32)
     for _ in 0 ..< 3:
       step(ui,  artist, presenter, input, state)
     settle(session, artist, presenter)
     doAssert session.canvasW == 640 and session.canvasH == 480
-    doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))
+    doAssert session.canvasPixels() == visiblePixels(artist, presenter)
 
     let press = inputToWire(WidgetInput(
       pointer: vec2(20, 20), pressed: some(vec2(20, 20)),
@@ -128,7 +127,7 @@ suite "stream loopback":
     for _ in 0 ..< 4:
       step(ui,  artist, presenter, input, state)
     settle(session, artist, presenter)
-    doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))
+    doAssert session.canvasPixels() == visiblePixels(artist, presenter)
 
   test "slider hover does not move, wheel moves once, button activates":
     doAssert initEllipseVideo(offscreen = true), $getError()
@@ -324,7 +323,7 @@ suite "stream loopback":
       presenter.presentFrame(ui,  artist, tree)
     for _ in 0 ..< 3:
       stepPg(ui,  artist, presenter, input)
-    let pixelsBefore = toBytes(artist.readPixels(presenter.canvas))
+    let pixelsBefore = visiblePixels(artist, presenter)
     let incBounds = widgetBounds(widgetId("pg/inc")).get
     let incPoint = incBounds.xy + incBounds.wh * 0.5'f32
     session.sendInput(inputToWire(WidgetInput(
@@ -339,10 +338,12 @@ suite "stream loopback":
     doAssert pgCount.value == 1, $pgCount.value
     for _ in 0 ..< 200:
       session.poll(artist)
-      if session.hasFrame and session.appliedSeq + 1 >= presenter.frameSeq:
+      presenter.sendPending(artist)
+      if not presenter.wantsSend() and session.hasFrame and
+          session.appliedSeq + 1 >= presenter.frameSeq:
         break
       sleep(2)
-    doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))
+    doAssert session.canvasPixels() == visiblePixels(artist, presenter)
     block:
       let streamedAfter = session.canvasPixels()
       var labelChanged = false
@@ -353,65 +354,183 @@ suite "stream loopback":
             labelChanged = true
       doAssert labelChanged, "count label did not repaint after increment (stale region)"
 
-  test "resize configure keeps the old mirror until the full frame lands":
+  test "obsolete and interrupted resize transactions preserve the display":
+    doAssert initEllipseVideo(offscreen = true), $getError()
+    defer: sdl3.quit()
+    let artist = createArtist2D(nil)
+    defer: artist.close()
+    let path = getTempDir() / "ellipse-stream-resize.sock"
+    let listener = bindServer(path)
+    defer:
+      closeFd(listener)
+      removeSocket(path)
+    let session = newRemoteSession(path)
+    defer: session.close()
+    var fd = acceptClient(listener, 2000)
+    defer: closeFd(fd)
+    session.sendViewport(vec2(4, 3), 1)
+    proc configure(fd: cint; seq, revision, w, h: uint32; full: bool;
+                   baseline = 0'u32) =
+      let cfg = ConfigureMsg(logicalW: float32(w), logicalH: float32(h), pixelScale: 1,
+        canvasW: w, canvasH: h, full: full, revision: revision, baseline: baseline)
+      doAssert sendAllBlocking(fd, encodeMessage(mkConfigure, seq, encodeConfigure(cfg)))
+    proc finish(fd: cint; seq: uint32) =
+      doAssert sendAllBlocking(fd, encodeMessage(mkFrameEnd, seq, []))
+    configure(fd, 0, 1, 4, 3, true)
+    let pixels = newSeq[byte](4 * 3 * 4)
+    doAssert sendAllBlocking(fd,
+      encodeFrameMessage(0, [DeviceRect(w: 4, h: 3)], pixels))
+    finish(fd, 0)
+    session.poll(artist)
+    doAssert session.hasFrame and session.displayExtent() == vec2(4, 3)
+    let original = session.mirrorTexture()
+
+    session.sendViewport(vec2(2, 2), 1)
+    configure(fd, 1, 2, 2, 2, false, 0)
+    session.poll(artist)
+    doAssert session.hasPendingConfigure
+    doAssert session.canvasPixels() == pixels
+    session.sendViewport(vec2(3, 2), 1)
+    finish(fd, 1)
+    session.poll(artist)
+    doAssert session.appliedSeq == 1 and session.displayExtent() == vec2(4, 3)
+    configure(fd, 2, 3, 3, 2, false, 1)
+    let strip = [255'u8, 0, 0, 255, 255, 0, 0, 255]
+    doAssert sendAllBlocking(fd,
+      encodeFrameMessage(2, [DeviceRect(x: 2, w: 1, h: 2)], strip))
+    session.poll(artist)
+    doAssert session.displayExtent() == vec2(4, 3)
+    finish(fd, 2)
+    session.poll(artist)
+    doAssert session.displayExtent() == vec2(3, 2)
+    doAssert session.mirrorTexture() == original
+    doAssert session.canvasPixels()[8 .. 11] == @strip[0 .. 3]
+
+    let beforeReload = session.canvasPixels()
+    session.sendViewport(vec2(2, 2), 1)
+    configure(fd, 3, 4, 2, 2, true)
+    shutdownFd(fd)
+    closeFd(fd)
+    fd = -1
+    session.poll(artist)
+    doAssert session.closed and session.canvasPixels() == beforeReload
+    doAssert session.tryReconnect()
+    fd = acceptClient(listener, 2000)
+    configure(fd, 0, 1, 2, 2, true)
+    let replacement = newSeq[byte](2 * 2 * 4)
+    doAssert sendAllBlocking(fd,
+      encodeFrameMessage(0, [DeviceRect(w: 2, h: 2)], replacement))
+    finish(fd, 0)
+    session.poll(artist)
+    doAssert session.displayExtent() == vec2(2, 2)
+    doAssert session.canvasPixels() == replacement
+
+  test "unacknowledged frames stay bounded while a resize burst converges":
     doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()
     let artist = createArtist2D(nil)
     defer: artist.close()
     var ui = newWidgetUi()
-    ui.gui.runtime.clock.source = proc(): int64 = clockNs
     ui.theme = darkWidgets()
-    ui.font = artist.loadWidgetFontData(interFont)
-    let path = getTempDir() / "ellipse-stream-resize.sock"
-    removeSocket(path)
+    let path = getTempDir() / "ellipse-stream-backpressure.sock"
     let host = newStreamServerHost(path)
     defer: host.close()
-    let presenter = newStreamPresenter(host, vec2(400, 300), 1'f32, "resize")
+    let presenter = newStreamPresenter(host, vec2(96, 64), 1, "backpressure")
     let session = newRemoteSession(path)
     defer: session.close()
-    session.sendViewport(vec2(400, 300), 1'f32)
-    session.poll(artist)
-    var input = WidgetInput()
-    proc stepR(ui: var WidgetUi; artist: Artist2D; presenter: StreamPresenter;
-               input: var WidgetInput) =
-      clockNs += 16_666_667
-      doAssert presenter.pollFrame(ui, artist, input, 200)
-      let tree = currentUi().gui.build:
-        column([
-          Button(widgetId("rz/inc"), "Increment"),
-          Label("resize probe", size = 14, height = 20)
-        ], gap = 8'px, padding = 12'px)
+    var input: WidgetInput
+    proc step() =
+      doAssert presenter.pollFrame(ui, artist, input, 2)
+      let ink = if int(presenter.logicalW) mod 2 == 0: color(0.1, 0.2, 0.8)
+                else: color(0.8, 0.2, 0.1)
+      let tree = ui.build:
+        box(widgetId("backpressure/swatch"), width = px(100), height = px(40)):
+          fill(ink)
       presenter.presentFrame(ui, artist, tree)
-    proc settleR(session: RemoteSession; artist: Artist2D; presenter: StreamPresenter) =
-      for _ in 0 ..< 200:
-        session.poll(artist)
-        if session.hasFrame and session.appliedSeq + 1 >= presenter.frameSeq:
-          break
-        sleep(2)
-    for _ in 0 ..< 3:
-      stepR(ui, artist, presenter, input)
-    settleR(session, artist, presenter)
-    doAssert session.hasFrame and session.canvasW == 400 and session.canvasH == 300
-    let pixelsBefore = session.canvasPixels()
-    # a configure for a new size with NO frame behind it yet: the client
-    # must keep painting the old mirror, never a blank texture
-    host.queueControl(encodeMessage(mkConfigure, 0, encodeConfigure(ConfigureMsg(
-      logicalW: 320'f32, logicalH: 240'f32, pixelScale: 1'f32,
-      canvasW: 320'u32, canvasH: 240'u32, full: true))))
-    for _ in 0 ..< 200:
+
+    for i in 0 ..< 32:
+      session.sendViewport(vec2(float32(96 + i),
+        if i mod 2 == 0: 64'f32 else: 80'f32), 1)
+      step()
+      doAssert host.unacknowledgedFrames() <= 2
+    let finalSize = vec2(192, 120)
+    session.sendViewport(finalSize, 1)
+    for _ in 0 ..< 4: step()
+    doAssert host.unacknowledgedFrames() in 1 .. 2
+    doAssert not session.hasFrame
+
+    for _ in 0 ..< 300:
       session.poll(artist)
-      if session.canvasW == 320: break
+      step()
+      if presenter.viewportRect().wh == finalSize: break
       sleep(2)
-    doAssert session.canvasW == 320, "configure never arrived"
-    doAssert session.hasPendingConfigure
-    doAssert session.canvasPixels() == pixelsBefore,
-      "mirror wiped by configure before the full frame arrived"
-    doAssert session.mirrorTexture() != nil and
-      session.mirrorTexture().size == vec2(400'f32, 300'f32)
-    session.sendViewport(vec2(320, 240), 1'f32)
-    for _ in 0 ..< 3:
-      stepR(ui, artist, presenter, input)
-    settleR(session, artist, presenter)
-    doAssert not session.hasPendingConfigure
-    doAssert session.canvasW == 320 and session.canvasH == 240
-    doAssert session.canvasPixels() == toBytes(artist.readPixels(presenter.canvas))
+    doAssert presenter.viewportRect().wh == finalSize
+    let expected = visiblePixels(artist, presenter)
+    for _ in 0 ..< 300:
+      session.poll(artist)
+      presenter.sendPending(artist)
+      if session.viewportMatches(finalSize, 1) and session.canvasPixels() == expected:
+        break
+      sleep(2)
+    doAssert session.viewportMatches(finalSize, 1)
+    doAssert session.canvasPixels() == expected
+
+  test "remote pixel drawing crops and leaves the backdrop at fractional positions":
+    doAssert initEllipseVideo(offscreen = true), $getError()
+    defer: sdl3.quit()
+    let artist = createArtist2D(nil)
+    defer: artist.close()
+    let backing = artist.createCanvas(8, 2)
+    let image = artist.createTexture(4, 1,
+      [255'u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255],
+      Nearest)
+    artist.beginCanvasFrame(backing, color(0, 0, 0), vec2(4, 1), vec2(0, 0))
+    artist.drawPixelTexture(image, vec2(4, 1), rect(0.6, 0, 3, 0.5))
+    artist.drawPixelTexture(image, vec2(4, 1), rect(1, 0.5, 1, 0.5))
+    doAssert artist.endFrame()
+    let px = artist.readPixels(backing)
+    doAssert px[0].r == 0 and px[1].r == 255 and px[2].g == 255
+    doAssert px[3].b == 255 and px[4].r == 255 and px[4].g == 255
+    doAssert px[5].r == 0 and px[5].g == 0 and px[5].b == 0
+    doAssert px[10].r == 255 and px[11].g == 255 and px[12].b == 0
+
+  test "a supervised client rejects an old greeting and connects to its replacement":
+    let path = getTempDir() / "ellipse-stream-greeting.sock"
+    let listener = bindServer(path)
+    defer:
+      closeFd(listener)
+      removeSocket(path)
+    let session = newRemoteSession(path, waitForHello = true)
+    defer: session.close()
+    var fd = acceptClient(listener, 2000)
+    defer: closeFd(fd)
+    setNonBlocking(fd)
+    session.sendViewport(vec2(320, 240), 1)
+    var received: seq[byte]
+    doAssert tryRecv(fd, received) == rrEagain
+    var oldHello = encodeMessage(mkHello, 0, encodeHello("old preview"))
+    oldHello[4] = 3
+    doAssert sendAllBlocking(fd, oldHello)
+    session.poll(nil)
+    doAssert session.closed and session.incompatible
+    doAssert not session.tryReconnect()
+    closeFd(fd)
+    fd = -1
+
+    doAssert session.tryReconnect(replacedPeer = true)
+    fd = acceptClient(listener, 2000)
+    setNonBlocking(fd)
+    doAssert tryRecv(fd, received) == rrEagain
+    doAssert sendAllBlocking(fd, encodeMessage(mkHello, 0, encodeHello("new preview")))
+    session.poll(nil)
+    var decoder: FrameDecoder
+    proc receive(): WireMessage =
+      for _ in 0 ..< 20:
+        let message = decoder.tryTake()
+        if message.isSome: return message.get
+        if tryRecv(fd, decoder) == rrEagain: discard pollFd(fd, pollIn, 50)
+      raise newException(StreamError, "client greeting was not forwarded")
+    doAssert receive().kind == mkHello
+    let viewport = receive()
+    doAssert viewport.kind == mkViewport and viewport.seq == 1
+    doAssert decodeViewport(viewport.payload).w == 320

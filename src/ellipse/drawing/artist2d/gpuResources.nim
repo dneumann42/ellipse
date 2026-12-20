@@ -282,13 +282,19 @@ proc readPixels*(artist: Artist2D; canvas: Canvas): seq[ColorRGBX] =
   result = newSeq[ColorRGBX](int(width * height))
   copyMem(addr result[0], mapped, int(byteCount))
 
-proc readPixelsRects*(artist: Artist2D; canvas: Canvas;
-                      rects: openArray[bumpy.Rect]): seq[byte] =
-  ## Read back only the given device-pixel rects of a canvas, tightly
-  ## packed RGBA rows concatenated per rect. One staging buffer and
-  ## one copy pass for all rects, unlike readPixels which copies the
-  ## whole canvas. Rects must lie inside the canvas; empty rects are
-  ## skipped.
+type PixelReadback* = object
+  device: GPUDevice
+  staging: GPUTransferBuffer
+  fence: GPUFence
+  bytes: int
+
+proc close*(readback: var PixelReadback) =
+  if readback.fence != nil: releaseGPUFence(readback.device, readback.fence)
+  if readback.staging != nil: releaseGPUTransferBuffer(readback.device, readback.staging)
+  readback = default(PixelReadback)
+
+proc readbackRects*(artist: Artist2D; canvas: Canvas;
+                    rects: openArray[bumpy.Rect]): PixelReadback =
   artist.requireIdle()
   if canvas == nil or not artist.owned(canvas.texture):
     raise newException(SDLError, "Invalid or foreign canvas")
@@ -304,14 +310,16 @@ proc readPixelsRects*(artist: Artist2D; canvas: Canvas;
     if x < 0 or y < 0 or w < 1 or h < 1 or x + w > canvasW or y + h > canvasH:
       raise newException(SDLError, "Readback rect outside canvas")
     totalBytes += uint64(w) * uint64(h) * 4
-  if totalBytes == 0: return @[]
+  if totalBytes == 0: return
   if totalBytes > high(uint32).uint64:
     raise newException(SDLError, "Canvas is too large to read back")
   var info = GPUTransferBufferCreateInfo(usage: GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
                                          size: uint32(totalBytes))
   let staging = createGPUTransferBuffer(artist.device, addr info)
   if staging == nil: failSDL("Create canvas readback buffer")
-  defer: releaseGPUTransferBuffer(artist.device, staging)
+  var submitted = false
+  defer:
+    if not submitted: releaseGPUTransferBuffer(artist.device, staging)
   let command = artist.newCommand()
   let pass = beginGPUCopyPass(command)
   var offset: uint32 = 0
@@ -329,10 +337,83 @@ proc readPixelsRects*(artist: Artist2D; canvas: Canvas;
   endGPUCopyPass(pass)
   let fence = submitGPUCommandBufferAndAcquireFence(command)
   if fence == nil: failSDL("Submit canvas readback")
-  defer: releaseGPUFence(artist.device, fence)
-  if not waitForGPUFences(artist.device, true, [fence]): failSDL("Wait for canvas readback")
-  let mapped = mapGPUTransferBuffer(artist.device, staging, false)
+  submitted = true
+  result = PixelReadback(device: artist.device, staging: staging,
+    fence: fence, bytes: int(totalBytes))
+
+proc finish*(readback: var PixelReadback): seq[byte] =
+  if readback.fence == nil: return
+  defer: readback.close()
+  if not waitForGPUFences(readback.device, true, [readback.fence]):
+    failSDL("Wait for canvas readback")
+  let mapped = mapGPUTransferBuffer(readback.device, readback.staging, false)
   if mapped == nil: failSDL("Map canvas readback")
-  defer: unmapGPUTransferBuffer(artist.device, staging)
-  result = newSeq[byte](int(totalBytes))
-  copyMem(addr result[0], mapped, int(totalBytes))
+  defer: unmapGPUTransferBuffer(readback.device, readback.staging)
+  result = newSeqUninit[byte](readback.bytes)
+  copyMem(addr result[0], mapped, readback.bytes)
+
+proc readPixelsRects*(artist: Artist2D; canvas: Canvas;
+                      rects: openArray[bumpy.Rect]): seq[byte] =
+  var readback = artist.readbackRects(canvas, rects)
+  readback.finish()
+
+proc updatePixelTexture*(artist: Artist2D; texture: Texture2D; extent: Vec2;
+                         stride: int; pixels: openArray[byte];
+                         rects: openArray[bumpy.Rect]): Texture2D =
+  ## Pixels are already premultiplied. Keep the backing on shrink and copy it
+  ## only on capacity growth. Submit the replacement and all uploads together.
+  artist.requireIdle()
+  if rects.len == 0: return texture
+  let w = int(extent.x)
+  let h = int(extent.y)
+  if texture != nil and not artist.owned(texture):
+    raise newException(SDLError, "Invalid stream texture")
+  result = texture
+  let grow = texture == nil or w > texture.width or h > texture.height
+  if grow:
+    let width = if texture == nil: w else: max(w, texture.width)
+    let height = if texture == nil: h else: max(h, texture.height)
+    result = artist.allocateTexture(((width + 255) div 256) * 256,
+      ((height + 255) div 256) * 256, Nearest, false)
+  var committed = false
+  defer:
+    if grow:
+      if committed:
+        if texture != nil: artist.destroyTexture(texture)
+      else:
+        artist.destroyTexture(result)
+  var total = 0
+  for r in rects: total += int(r.w) * int(r.h) * 4
+  var info = GPUTransferBufferCreateInfo(size: uint32(total))
+  let staging = createGPUTransferBuffer(artist.device, addr info)
+  if staging == nil: failSDL("Create stream texture staging buffer")
+  defer: releaseGPUTransferBuffer(artist.device, staging)
+  let mapped = cast[ptr UncheckedArray[byte]](
+    mapGPUTransferBuffer(artist.device, staging, false))
+  if mapped == nil: failSDL("Map stream texture staging buffer")
+  var offset = 0
+  for r in rects:
+    let rowBytes = int(r.w) * 4
+    for row in 0 ..< int(r.h):
+      let src = ((int(r.y) + row) * stride + int(r.x)) * 4
+      copyMem(addr mapped[offset], unsafeAddr pixels[src], rowBytes)
+      offset += rowBytes
+  unmapGPUTransferBuffer(artist.device, staging)
+  let command = artist.newCommand()
+  let pass = beginGPUCopyPass(command)
+  if grow and texture != nil:
+    var source = GPUTextureLocation(texture: cast[ptr GPUTexture](texture.gpu))
+    var destination = GPUTextureLocation(texture: cast[ptr GPUTexture](result.gpu))
+    copyGPUTextureToTexture(pass, addr source, addr destination,
+      uint32(min(w, texture.width)), uint32(min(h, texture.height)), 1, false)
+  offset = 0
+  for r in rects:
+    var source = GPUTextureTransferInfo(transfer_buffer: cast[ptr GPUTransferBuffer](staging),
+      offset: uint32(offset), pixels_per_row: uint32(r.w), rows_per_layer: uint32(r.h))
+    var destination = GPUTextureRegion(texture: cast[ptr GPUTexture](result.gpu),
+      x: uint32(r.x), y: uint32(r.y), w: uint32(r.w), h: uint32(r.h), d: 1)
+    uploadToGPUTexture(pass, addr source, addr destination, false)
+    offset += int(r.w) * int(r.h) * 4
+  endGPUCopyPass(pass)
+  if not submitGPUCommandBuffer(command): failSDL("Submit stream texture updates")
+  committed = true

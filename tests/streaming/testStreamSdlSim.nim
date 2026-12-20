@@ -112,6 +112,7 @@ suite "sdl-simulated dumbclient (nested)":
     defer: childHost.close()
     let childPresenter = newStreamPresenter(childHost, vec2(1280, 720), 1'f32, "child")
     let childSession = remoteSessionFor(widgetId("remote"), childPath)
+    defer: childSession.close()
     childSession.setArtist(artist)
     var childInput = WidgetInput()
     proc stepChild() =
@@ -135,7 +136,9 @@ suite "sdl-simulated dumbclient (nested)":
         stepChild()
         stepParent()
         stepChild()
-    settleBoth()
+    for _ in 0 ..< 20:
+      settleBoth()
+      if childSession.hasFrame: break
     doAssert childSession.hasFrame
     let incBounds = childUi.gui.widgetBounds(widgetId("pg/inc")).get
     let incPoint = incBounds.xy + incBounds.wh * 0.5'f32
@@ -171,6 +174,7 @@ suite "sdl-simulated dumbclient (nested)":
     defer: childHost.close()
     let childPresenter = newStreamPresenter(childHost, vec2(1280, 720), 1'f32, "nb")
     let childSession = remoteSessionFor(widgetId("nb-remote"), childPath)
+    defer: childSession.close()
     childSession.setArtist(artist)
     var childInput = WidgetInput()
     proc stepNbChild() =
@@ -194,8 +198,13 @@ suite "sdl-simulated dumbclient (nested)":
         stepNbChild()
         stepNbParent()
         stepNbChild()
-    settleNb()
+    for _ in 0 ..< 20:
+      settleNb()
+      if childSession.hasFrame: break
     doAssert childSession.hasFrame
+    # Consume the committed image before measuring input-only invalidation.
+    discard sdl.frame()
+    discard sdl.settle()
     let incBounds = childUi.gui.widgetBounds(widgetId("nb/inc")).get
     let incPt = incBounds.xy + incBounds.wh * 0.5'f32
     let seqBefore = childPresenter.frameSeq

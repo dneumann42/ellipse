@@ -45,10 +45,13 @@ type
     logical: Option[Vec2]
     scaling: Option[ScalingMode]
     origin: Vec2
+    windowPixels: Option[Vec2]
+    deviceScale: float32
   FrameStats* = object
     draws*, uploads*, passes*: int
     acquireNs*, endFrameNs*, uploadNs*, submitNs*: int64
     swapW*, swapH*: uint32
+    windowExtentChanged*: bool
   Artist2D* = ref object
     device: GPUDevice
     window: Window

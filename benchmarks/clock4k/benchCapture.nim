@@ -1,11 +1,13 @@
 import std/[algorithm, math, monotimes, options, os, strformat, strutils, times]
-import ellipse/streaming/[codec, protocol, transport]
+import ellipse/streaming/[codec, pixelFrame, protocol, transport]
 
 const csvHeader = "timestamp_utc,git_sha,git_dirty,host,bench,width,height,scale,duration_s,tick_ms,frames,fps,interval_mean_ms,interval_p50_ms,interval_p95_ms,interval_p99_ms,interval_max_ms,decode_mean_ms,decode_p95_ms,decode_max_ms,wire_bytes,wire_megabytes_per_sec,pixels_received,rects_received,raw_frames,rle_frames,seq_first,seq_last,seq_gaps,config_count,canvas_w,canvas_h,events_hello,events_configure,events_cursor,events_bye,events_editor_state,sent_hello,sent_viewport,sent_focus,sent_ack,sent_quit,perf,resizes,resize_configure_mean_ms,resize_configure_p95_ms,resize_first_frame_mean_ms,resize_first_frame_p95_ms,resize_first_frame_max_ms"
 
 type Capture = object
   fd: cint
   decoder: FrameDecoder
+  assembler: FrameAssembler
+  frameDecodeNs: int64
   measuring: bool
   gotConfigure: bool
   gotFrame: bool
@@ -25,8 +27,8 @@ type Capture = object
   lastReceiptNs: int64
   intervalsNs: seq[int64]
   decodeNs: seq[int64]
-  recvCounts: array[13, int] ## per MessageKind, measured window only
-  sentCounts: array[13, int] ## per MessageKind, whole session
+  recvCounts: array[MessageKind, int] ## per MessageKind, measured window only
+  sentCounts: array[MessageKind, int] ## per MessageKind, whole session
   startNs: int64 ## connect time; event-log timestamps are ms since this
   events: File
   eventsOpen: bool
@@ -48,7 +50,7 @@ proc resetStats(c: var Capture) =
   c.intervalsNs.setLen(0)
   c.decodeNs.setLen(0)
   c.configCount = 0
-  c.recvCounts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  reset(c.recvCounts)
   # sentCounts intentionally survive resetStats: sent_* columns are
   # whole-session totals (hello/viewport/focus handshake + acks + quit),
   # while recvCounts / configCount describe the measured window only.
@@ -71,52 +73,52 @@ proc sendMsg(c: var Capture; kind: MessageKind; seq: uint32;
              payload: openArray[byte]; detail = ""): bool =
   result = sendAllBlocking(c.fd, encodeMessage(kind, seq, payload))
   if result:
-    inc c.sentCounts[ord(kind)]
+    inc c.sentCounts[kind]
     if kind != mkAck:
       c.logEvent("out", $kind, detail)
 
 proc handleMsg(c: var Capture; msg: WireMessage) =
   if c.measuring:
-    inc c.recvCounts[ord(msg.kind)]
+    inc c.recvCounts[msg.kind]
     c.wireBytes += int64(headerSize + msg.payload.len)
   case msg.kind
   of mkConfigure:
     let cfg = decodeConfigure(msg.payload)
+    let distinctViewport = not c.gotConfigure or c.assembler.cfg.revision != cfg.revision
+    c.assembler.start(msg.seq, cfg)
+    c.frameDecodeNs = 0
     c.canvasW = int(cfg.canvasW)
     c.canvasH = int(cfg.canvasH)
     c.gotConfigure = true
-    inc c.configCount
-    c.logEvent("in", "mkConfigure", fmt"logical={int(cfg.logicalW)}x{int(cfg.logicalH)}@{cfg.pixelScale:.2f} canvas={cfg.canvasW}x{cfg.canvasH} full={cfg.full}")
+    if distinctViewport:
+      inc c.configCount
+      c.logEvent("in", "mkConfigure", fmt"logical={int(cfg.logicalW)}x{int(cfg.logicalH)}@{cfg.pixelScale:.2f} canvas={c.canvasW}x{c.canvasH} full={cfg.full}")
   of mkFrame:
-    let receiptNs = nowNs()
-    let frame = decodeFramePayload(msg.seq, msg.payload)
-    var expectedBytes: int64 = 0
-    for r in frame.rects:
-      expectedBytes += int64(r.w) * int64(r.h) * 4
     let decodeStart = nowNs()
-    discard decodePixels(frame.codec, frame.pixels, int(expectedBytes))
-    let decodeElapsed = nowNs() - decodeStart
+    let frame = decodeFramePayload(msg.seq, msg.payload)
+    let expectedBytes = c.assembler.apply(frame)
+    c.frameDecodeNs += nowNs() - decodeStart
+    if c.measuring:
+      c.pixelsReceived += expectedBytes div 4
+      c.rectsReceived += int64(frame.rects.len)
+      if frame.codec == codecRaw: inc c.rawFrames
+      elif frame.codec == codecRle: inc c.rleFrames
+  of mkFrameEnd:
+    let receiptNs = nowNs()
+    c.assembler.commit(msg.seq)
     c.gotFrame = true
     if c.measuring:
       if c.lastReceiptNs > 0:
         c.intervalsNs.add receiptNs - c.lastReceiptNs
       c.lastReceiptNs = receiptNs
-      c.decodeNs.add decodeElapsed
-      c.pixelsReceived += expectedBytes div 4
-      c.rectsReceived += int64(frame.rects.len)
-      if frame.codec == codecRaw:
-        inc c.rawFrames
-      elif frame.codec == codecRle:
-        inc c.rleFrames
-      let seq = int64(frame.seq)
+      c.decodeNs.add c.frameDecodeNs
+      let seq = int64(msg.seq)
       if not c.hasSeq:
         c.seqFirst = seq
-        c.seqLast = seq
         c.hasSeq = true
-      else:
-        if seq > c.seqLast + 1:
-          c.seqGaps += seq - c.seqLast - 1
-        c.seqLast = seq
+      elif seq > c.seqLast + 1:
+        c.seqGaps += seq - c.seqLast - 1
+      c.seqLast = seq
     discard c.sendMsg(mkAck, msg.seq, [])
   of mkHello:
     let hello = decodeHello(msg.payload)
@@ -135,17 +137,14 @@ proc handleMsg(c: var Capture; msg: WireMessage) =
 
 proc pump(c: var Capture; untilNs: int64) =
   ## Receive and handle messages until the deadline or EOF.
-  var raw: seq[byte]
   while nowNs() < untilNs and not c.closed:
     let remainingMs = int((untilNs - nowNs()) div 1_000_000)
     let timeoutMs = max(0, min(remainingMs, 50))
-    let revents = pollFd(c.fd, 1.int16, timeoutMs) # POLLIN (transport.pollIn is private)
+    let revents = pollFd(c.fd, pollIn, timeoutMs)
     if revents == 0:
       continue
-    raw.setLen(0)
-    case tryRecv(c.fd, raw)
+    case tryRecv(c.fd, c.decoder)
     of rrData:
-      c.decoder.feed(raw)
       while true:
         let msg = c.decoder.tryTake()
         if msg.isNone:
@@ -250,7 +249,7 @@ proc main() =
     cap.events.writeLine("t_ms,direction,kind,detail")
     flushFile(cap.events)
   discard cap.sendMsg(mkHello, 0, encodeHello("bench-capture"), "bench-capture")
-  discard cap.sendMsg(mkViewport, 0, encodeViewport(float32(width), float32(height), scale), fmt"{width}x{height}@{scale:.2f}")
+  discard cap.sendMsg(mkViewport, 1, encodeViewport(float32(width), float32(height), scale), fmt"{width}x{height}@{scale:.2f}")
   discard cap.sendMsg(mkFocus, 0, encodeFocus(FocusMsg(windowFocused: true, viewFocused: true, pointerInside: false)), "window=true view=true pointer=false")
 
   # Warmup: wait for the first full frame so startup, font load and the
@@ -329,16 +328,16 @@ proc main() =
     $cap.configCount,
     $cap.canvasW,
     $cap.canvasH,
-    $cap.recvCounts[ord(mkHello)],
-    $cap.recvCounts[ord(mkConfigure)],
-    $cap.recvCounts[ord(mkCursor)],
-    $cap.recvCounts[ord(mkBye)],
-    $cap.recvCounts[ord(mkEditorState)],
-    $cap.sentCounts[ord(mkHello)],
-    $cap.sentCounts[ord(mkViewport)],
-    $cap.sentCounts[ord(mkFocus)],
-    $cap.sentCounts[ord(mkAck)],
-    $cap.sentCounts[ord(mkQuit)],
+    $cap.recvCounts[mkHello],
+    $cap.recvCounts[mkConfigure],
+    $cap.recvCounts[mkCursor],
+    $cap.recvCounts[mkBye],
+    $cap.recvCounts[mkEditorState],
+    $cap.sentCounts[mkHello],
+    $cap.sentCounts[mkViewport],
+    $cap.sentCounts[mkFocus],
+    $cap.sentCounts[mkAck],
+    $cap.sentCounts[mkQuit],
     $perfFlag,
     "0",
     "0.000",
@@ -360,7 +359,7 @@ proc main() =
     f.writeLine(row)
 
   stdout.writeLine(fmt"benchCapture: {frames} frames in {measuredS:.3f}s = {fps:.2f} fps, interval p50/p95 {percentileMs(intervals, 0.50):.3f}/{percentileMs(intervals, 0.95):.3f} ms, decode mean {meanMs(decodes):.3f} ms, wire {mbps:.3f} MB/s, seq gaps {cap.seqGaps}")
-  stdout.writeLine(fmt"benchCapture: stateful events (measured window) in: hello={cap.recvCounts[ord(mkHello)]} configure={cap.recvCounts[ord(mkConfigure)]} cursor={cap.recvCounts[ord(mkCursor)]} bye={cap.recvCounts[ord(mkBye)]} editorState={cap.recvCounts[ord(mkEditorState)]}; out: hello={cap.sentCounts[ord(mkHello)]} viewport={cap.sentCounts[ord(mkViewport)]} focus={cap.sentCounts[ord(mkFocus)]} ack={cap.sentCounts[ord(mkAck)]} quit={cap.sentCounts[ord(mkQuit)]}")
+  stdout.writeLine(fmt"benchCapture: stateful events (measured window) in: hello={cap.recvCounts[mkHello]} configure={cap.recvCounts[mkConfigure]} cursor={cap.recvCounts[mkCursor]} bye={cap.recvCounts[mkBye]} editorState={cap.recvCounts[mkEditorState]}; out: hello={cap.sentCounts[mkHello]} viewport={cap.sentCounts[mkViewport]} focus={cap.sentCounts[mkFocus]} ack={cap.sentCounts[mkAck]} quit={cap.sentCounts[mkQuit]}")
   if eventsPath.len > 0:
     stdout.writeLine("benchCapture: stateful event log: ", eventsPath)
   if csvPath.len > 0:

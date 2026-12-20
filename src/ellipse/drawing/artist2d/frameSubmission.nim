@@ -78,9 +78,17 @@ proc setTarget*(artist: Artist2D; canvas: Canvas; clear = none(chroma.Color);
     raise newException(SDLError, "Artist has no window")
   if clear.isNone and artist.passes[^1].target == canvas and
       artist.passes[^1].logical == logicalSize and
-      artist.passes[^1].scaling == scaling and artist.passes[^1].origin == origin: return
+      artist.passes[^1].scaling == scaling and artist.passes[^1].origin == origin and
+      artist.passes[^1].windowPixels.isNone: return
   artist.passes.add TargetPass(target: canvas, first: artist.batches.len, clear: clear,
     logical: logicalSize, scaling: scaling, origin: origin)
+
+proc setWindowPixelTarget*(artist: Artist2D; pixels: Vec2; scale: float32;
+                           clear: Option[chroma.Color]) =
+  ## Retain the recorded pixel mapping even if acquire returns a new extent.
+  artist.requireFrame()
+  artist.passes.add TargetPass(first: artist.batches.len, clear: clear,
+    windowPixels: some(pixels), deviceScale: scale)
 
 proc beginCanvasFrame*(artist: Artist2D; canvas: Canvas; clear: chroma.Color;
                        logicalSize, origin: Vec2) =
@@ -96,6 +104,7 @@ proc beginCanvasFrame*(artist: Artist2D; canvas: Canvas; clear: chroma.Color;
 proc pixelScale*(artist: Artist2D): float32 =
   artist.requireFrame()
   let pass = artist.passes[^1]
+  if pass.windowPixels.isSome: return pass.deviceScale
   if pass.target == nil:
     if pass.logical.isSome and artist.window != nil:
       var width, height: cint
@@ -111,6 +120,10 @@ proc pixelScale*(artist: Artist2D): float32 =
   min(size.x / logical.x, size.y / logical.y)
 
 proc passTransform(artist: Artist2D; pass: TargetPass; size: Vec2): ScalingTransform =
+  if pass.windowPixels.isSome:
+    let visible = min(size, pass.windowPixels.get)
+    return ScalingTransform(scale: vec2(pass.deviceScale, pass.deviceScale),
+      viewport: bumpy.rect(0, 0, visible.x, visible.y))
   if pass.target == nil:
     if pass.logical.isSome or pass.scaling.isSome:
       scalingTransform(pass.logical.get(artist.logicalSize), size,
@@ -122,20 +135,24 @@ proc passTransform(artist: Artist2D; pass: TargetPass; size: Vec2): ScalingTrans
   else:
     scalingTransform(pass.logical.get(size), size, Stretch)
 
-proc logicalPixelSize*(artist: Artist2D): Vec2 =
-  ## logical units per device pixel, per axis. half of it = AA feather.
+proc currentPixelTransform(artist: Artist2D): ScalingTransform =
   artist.requireFrame()
   let pass = artist.passes[^1]
   let size =
     if pass.target == nil:
-      if artist.window == nil: return vec2(1, 1)
+      if artist.window == nil: return ScalingTransform(scale: vec2(1, 1))
       var width, height: cint
       if not getWindowSizeInPixels(artist.window, width, height) or
-          width <= 0 or height <= 0: return vec2(1, 1)
+          width <= 0 or height <= 0: return ScalingTransform(scale: vec2(1, 1))
       vec2(float32(width), float32(height))
     else:
       pass.target.texture.size
-  let scale = artist.passTransform(pass, size).scale
+  result = artist.passTransform(pass, size)
+  result.offset -= pass.origin * result.scale
+
+proc logicalPixelSize*(artist: Artist2D): Vec2 =
+  ## Logical units per device pixel, per axis.
+  let scale = artist.currentPixelTransform().scale
   vec2(if scale.x > 0: 1 / scale.x else: 1'f32,
        if scale.y > 0: 1 / scale.y else: 1'f32)
 
@@ -314,25 +331,30 @@ proc endFrame*(artist: Artist2D): bool {.discardable.} =
       else: discard submitGPUCommandBuffer(command)
   let acquireStart = getMonoTime().ticks
   var acquired = true
-  var drawsWindow = false
+  var drawsWindow, expectsWindowPixels: bool
   for pass in artist.passes:
-    if pass.target == nil:
-      drawsWindow = true
-      break
-  if drawsWindow and artist.window != nil and
-      (getWindowFlags(artist.window) and (WINDOW_HIDDEN or WINDOW_MINIMIZED)) == 0:
+    drawsWindow = drawsWindow or pass.target == nil
+    expectsWindowPixels = expectsWindowPixels or pass.windowPixels.isSome
+  let windowVisible = drawsWindow and artist.window != nil and
+    (getWindowFlags(artist.window) and (WINDOW_HIDDEN or WINDOW_MINIMIZED)) == 0
+  if windowVisible:
     acquired = acquireSwapchainTexture(command, artist.window, windowTexture,
       width, height)
   artist.frameStats.acquireNs = getMonoTime().ticks - acquireStart
-  if not acquired:
+  if not acquired or (expectsWindowPixels and windowVisible and windowTexture == nil):
     artist.frameStats.endFrameNs = getMonoTime().ticks - frameStart
-    result = false
-    return
+    return false
+  let swapSize = vec2(float32(width), float32(height))
+  if windowTexture != nil:
+    for pass in artist.passes:
+      if pass.windowPixels.isSome and pass.windowPixels.get != swapSize:
+        artist.frameStats.windowExtentChanged = true
+        break
   let uploadStart = getMonoTime().ticks
   if artist.indices.len > 0: artist.uploadGeometry(command)
   artist.frameStats.uploadNs = getMonoTime().ticks - uploadStart
   for index in 0 ..< artist.passes.len:
-    artist.playPass(command, index, windowTexture, vec2(float32(width), float32(height)))
+    artist.playPass(command, index, windowTexture, swapSize)
   artist.frameStats.swapW = width
   artist.frameStats.swapH = height
   submitted = true

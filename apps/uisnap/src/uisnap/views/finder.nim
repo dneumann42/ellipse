@@ -15,9 +15,17 @@ widget FinderFilters(st: var EditorUiState) -> WidgetNode {.Region.}:
   watches st.gallerySearch
   let search = st.gallerySearch.bound(v):
     TextField(widgetId("uisnap/gsearch"), v, "Search library widgets", width = 200)
-  Row(gap = 0'px):
+  var newHit = false
+  let newIcon = IconButton(widgetId("uisnap/newwidget"), iconPlus):
+    event Pressed:
+      newHit = true
+  let newBtn = newIcon.tip("New widget")
+  if newHit:
+    st.showWidgetForm := true
+  Row(gap = 4'px):
     insert search.withSizing(grow = 1, shrink = 1,
       limits = SizeLimits(min: px(0)))
+    insert newBtn
 
 widget FinderList(m: var EditorModel, st: var EditorUiState,
                   available: Rect) -> WidgetNode {.Region.}:
