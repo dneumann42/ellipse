@@ -91,6 +91,7 @@ proc removeElem*(w: var UiWidget; pos: int) =
 
 proc renderDoc*(doc: Doc): string =
   ## untouched tops splice byte-exact original text; dirty tops render
+  result = doc.emptySource
   for t in doc.tops:
     if t.dirty:
       ## wrap in a stmts node: rendering a bare command top makes the

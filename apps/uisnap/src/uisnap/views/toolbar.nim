@@ -9,7 +9,7 @@ import ellipse/ui/widgets
 import ../model/types
 import ../controller/runtime
 
-widget Toolbar(m: var EditorModel,
+widget Toolbar(m: var EditorModel, st: var EditorUiState,
                rt: HotloadRuntime) -> WidgetNode {.Region.}:
   emits SaveRequested()
   emits ShowProjectDialog(tab: int)
@@ -17,7 +17,9 @@ widget Toolbar(m: var EditorModel,
   emits EditWidgetRequested()
   emits DockResetRequested()
   emits HelpDialogRequested(kind: int)
-  watches m.version
+  emits ProjectModelsRequested()
+  emits ProjectSourceRequested()
+  watches m.version, st.playPreview
   var doSave: bool
   let saveLabel = if m.isScratch: "Save project…"
                  elif m.dirty: "Save *"
@@ -60,9 +62,31 @@ widget Toolbar(m: var EditorModel,
     emit HelpDialogRequested(kind: 1)
   elif picked == "About UISnap":
     emit HelpDialogRequested(kind: 2)
+  var modelsHit, sourceHit, playHit: bool
+  let models = Button(widgetId("uisnap/models"), "Models"):
+    event Pressed:
+      modelsHit = true
+  let source = Button(widgetId("uisnap/project-source"), "Project Source"):
+    event Pressed:
+      sourceHit = true
+  let play = Button(widgetId("uisnap/play-preview"),
+      if st.playPreview.value: "Design" else: "Run preview",
+      selected = st.playPreview.value):
+    event Pressed:
+      playHit = true
+  if modelsHit:
+    emit ProjectModelsRequested()
+  if sourceHit:
+    emit ProjectSourceRequested()
+  if playHit:
+    st.playPreview := not st.playPreview.value
+    st.canvasPressActive = false
   currentUi().gui.build:
     Row(gap = 6'px, padding = 6'px, align = AlignCenter):
       insert fileMenu
       insert viewMenu
       insert helpMenu
       insert saveBtn
+      insert models
+      insert source
+      insert play

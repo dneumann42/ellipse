@@ -16,6 +16,7 @@ type
 
   Doc* = object
     tops*: seq[TopNode]
+    emptySource*: string ## whitespace in files without a syntax tree
 
   UiElemKind* = enum ueRaw, ueCall
 
@@ -73,25 +74,36 @@ proc parseDoc*(src: string; filename = "input.nim"):
     tuple[doc: Doc, errors: seq[string]] =
   let (root, errors) = nimToNif(src, filename)
   result.errors = errors
-  var lines = src.splitLines()
-  let endsNl = src.len == 0 or src[^1] == '\n'
-  if endsNl and lines.len > 0 and lines[^1] == "":
-    lines.setLen(lines.len - 1) ## splitLines keeps trailing empty segment
+  var offsets = @[0]
+  for i, ch in src:
+    if ch == '\n':
+      offsets.add i + 1
   let tops = if root.tag == "stmts": root.children else: @[root]
+  if tops.len == 0:
+    result.doc.emptySource = src
+    return
+  var start = 0
   for i, t in tops:
-    var startLine = t.line
-    if startLine < 1: startLine = 1
-    if i == 0: startLine = 1
-    let endLine = if i + 1 < tops.len and tops[i + 1].line > 1:
-                    tops[i + 1].line - 1
-                  elif i + 1 < tops.len: startLine
-                  else: lines.len
-    var text = ""
-    for ln in startLine .. min(endLine, lines.len):
-      text.add lines[ln - 1] & "\n"
-    if i == tops.len - 1 and not endsNl and text.len > 0 and text[^1] == '\n':
-      text.setLen(text.len - 1)
-    result.doc.tops.add TopNode(nif: t, srcText: text)
+    var finish = src.len
+    if i + 1 < tops.len:
+      let next = tops[i + 1]
+      if next.line in 1 .. offsets.len:
+        finish = offsets[next.line - 1]
+        if next.line == t.line:
+          finish += max(0, next.col)
+        elif next.tag in ["typesection", "letsection", "varsection", "constsection"]:
+          # Section positions may start on the first declaration.
+          var line = next.line - 2
+          while line >= 0:
+            let previous = src[offsets[line] ..< offsets[line + 1]].strip()
+            if previous.len > 0 and not previous.startsWith("#"):
+              if previous in ["type", "let", "var", "const"]:
+                finish = offsets[line]
+              break
+            dec line
+    finish = clamp(finish, start, src.len)
+    result.doc.tops.add TopNode(nif: t, srcText: src[start ..< finish])
+    start = finish
 
 proc categoryInPragmas(head: NifNode): string =
   ## first `category = "..."` entry inside any pragmas subtree of head

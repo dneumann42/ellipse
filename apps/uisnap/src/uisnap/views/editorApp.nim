@@ -16,13 +16,13 @@ import ../model/types
 import ../model/editor
 import ../model/editing
 import ../model/selection
-import ../model/widgetForm
+import ../model/[modelForm, projectSource, widgetForm]
 import ../model/inspector
 import ../model/previewHarness
 import ../controller/runtime
 import ../controller/[projectSession, inspectorEdits]
 import ./[toolbar, finder, canvasPane, inspectorPane, problems,
-    projectDialog, helpDialog, widgetTree, widgetDialog, widgetFormDialog]
+    projectDialog, helpDialog, widgetTree, widgetDialog, widgetFormDialog, projectWorkspace]
 
 widget EditorApp(m: var EditorModel, st: var EditorUiState,
                  rt: var HotloadRuntime, artist: Artist2D) -> WidgetNode {.Region.}:
@@ -41,6 +41,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   var saveHit, saveProjectHit, resetHit, createHit, openHit: bool
   var widgetCreateName: string
   var newWidgetHit, editWidgetHit, widgetCreateHit, widgetSaveHit: bool
+  var modelsHit, sourceHit: bool
   var showProjTab = -1
   var helpKindHit = 0
   var finderDropCancelled, childSelected: bool
@@ -65,6 +66,10 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     discard input.held
     updateFinderDrag(m, st, ui)
   handleEvents:
+    event ProjectModelsRequested:
+      modelsHit = true
+    event ProjectSourceRequested:
+      sourceHit = true
     event SaveRequested:
       saveHit = true
     event ShowProjectDialog(e):
@@ -143,10 +148,12 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     rootNode = currentUi().gui.build:
       Column(gap = 6'px, padding = 8'px, grow = 1,
              limits = SizeLimits(min: px(0))):
-        Toolbar(m, rt)
+        Toolbar(m, st, rt)
         insert dockNode
     discard ProjectDialog(m, st)
     discard HelpDialog(st)
+    discard ProjectModelsDialog(m, st)
+    discard ProjectSourceDialog(m, st)
     if st.widgetFormRev.value > 0:
       discard WidgetFormDialog(m, st)
     else:
@@ -167,7 +174,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   st.dragDropKind = dragNone
   # Finish the current field edits before an action changes their target
   # or saves the project.
-  if widgetCreateHit or widgetSaveHit or
+  if modelsHit or sourceHit or widgetCreateHit or widgetSaveHit or
       newWidgetHit or editWidgetHit or
       showProjTab >= 0 or saveHit or saveProjectHit or createHit or openHit or widgetCreateName.len > 0 or
       (st.pickedPath.len > 0 and st.pickFor == fptOpenProject) or
@@ -188,6 +195,10 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     st.showNewForm := true
   if helpKindHit != 0:
     st.helpKind := helpKindHit
+  if modelsHit:
+    openModels(m, st)
+  if sourceHit:
+    openProjectSource(m, st)
   if newWidgetHit:
     openNewWidgetForm(m, st)
   if editWidgetHit:

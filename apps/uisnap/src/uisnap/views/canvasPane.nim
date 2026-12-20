@@ -43,7 +43,7 @@ proc paintOptIndicator(ui: var WidgetUi; canvasId: WidgetId;
 widget CanvasPane(m: var EditorModel, st: var EditorUiState,
                   rt: var HotloadRuntime, artist: Artist2D) -> WidgetNode {.Region.}:
   emits CanvasClickedAt(x: float32, y: float32)
-  watches m.version, m.selectedPath, rt.stageRev
+  watches m.version, m.selectedPath, rt.stageRev, st.playPreview
   let canvasId = widgetId(canvasKey)
   let previousBounds = widgetBounds(canvasId)
   let canvasScale = currentUi().gui.runtime.canvasScale
@@ -53,7 +53,7 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
        if canvasScale > 0: canvasScale else: 1'f32)))
   let suppressSelect = st.dragJustEnded
   st.dragJustEnded = false
-  if ready and not suppressSelect and
+  if ready and not st.playPreview.value and not suppressSelect and
       not st.drag.active:
     let press = pressIn(canvasId)
     if press.isSome and not pointerUsed and over(canvasId, press.get):
@@ -81,7 +81,7 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
   else:
     st.canvasPressActive = false
   var node: WidgetNode
-  if rt.optimistic:
+  if rt.optimistic and not st.playPreview.value:
     node = optimisticNode(m, rt, canvasId)
     if st.drag.active:
       currentUi().gui.paint(canvasId, outline(theme.accent))

@@ -30,6 +30,10 @@ task test, "Headless editor-glue test (open/edit/save via state ops)":
 task renderTest, "Offscreen paint + palette-click proof (writes /tmp/opencode/uisnap.rgba)":
   exec "nim c -r --hints:off -o:bin/testUisnapRender tests/testUisnapRender.nim"
 
+task todoUiTest, "Author and exercise a todo app using UISnap controls":
+  exec "nim c --hints:off -o:bin/testUisnapRender tests/testUisnapRender.nim"
+  exec "bin/testUisnapRender 'build, run and reopen*'"
+
 task widgetTest, "Every finder widget inserts, builds, paints and selects on the canvas (batch binaries cached under /tmp/opencode)":
   exec "nim c -r --hints:off -o:bin/buildDefaultPreview tools/buildDefaultPreview.nim bin/uisnap-default-preview"
   exec "nim c -r --hints:off -o:bin/testUisnapWidgets tests/testUisnapWidgets.nim"

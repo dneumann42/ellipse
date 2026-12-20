@@ -1,4 +1,4 @@
-import std/[unittest, os, strutils]
+import std/[unittest, strutils]
 import ellipse/uisnap/uisnap
 
 proc findCalls(e: UiElem; name: string): seq[UiElem] =
@@ -22,6 +22,31 @@ suite "uisnap doc model":
     var doc = doc0
     classifyDoc(doc)
     check renderDoc(doc) == src
+
+  test "source buffers preserve same-line statements, CRLF and blank files":
+    for source in ["let a = 1; let b = 2\r\n\r\n", " \n\n", ""]:
+      let (doc, errors) = parseDoc(source)
+      check errors.len == 0
+      check renderDoc(doc) == source
+
+  test "editing a widget keeps the following model section intact":
+    let source = """
+widget RootView() -> WidgetNode:
+  Label("before")
+
+type
+  Todo* = object
+    title*: string
+"""
+    var (doc, errors) = parseDoc(source)
+    require errors.len == 0
+    classifyDoc(doc)
+    var root = widgetView(doc, 0, known)
+    check setPropText(root.body[0], "label", "\"after\"").ok
+    commitWidget(doc, root)
+    let output = renderDoc(doc)
+    check "type\n  Todo* = object\n    title*: string\n" in output
+    check parseDoc(output).errors.len == 0
 
   test "widget tops classified with categories":
     let src = readFile("apps/gallery/src/gallery/views.nim")

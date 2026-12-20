@@ -52,7 +52,7 @@ when isMainModule:
 
   stateSource* = """## Application state for __NAME__.
 ## Add fields here; they are saved on unload and restored on reload,
-## so state survives every uisnap rebuild. (Model editor coming later.)
+## so state survives uisnap rebuilds. Edit fields from the Models dialog.
 
 type
   AppState* = object

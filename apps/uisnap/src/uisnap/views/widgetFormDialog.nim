@@ -4,9 +4,9 @@
 ## optional code blocks above/below the definition. Modal pattern
 ## mirrors ProjectDialog (closing latch until DialogClosed).
 
-import std/[algorithm, sequtils, strutils]
+import std/[algorithm, strutils]
 import ellipse/ui/widgets
-import ./enumField
+import ./[enumField, modelTypeField, nimCodeField]
 import ./eventFieldsField
 import ../model/types
 import ../model/widgetForm
@@ -41,7 +41,7 @@ widget WidgetFormDialog(m: var EditorModel,
                         st: var EditorUiState) -> WidgetNode {.Region.}:
   emits WidgetFormCreateRequested()
   emits WidgetSaveRequested()
-  watches st.showWidgetForm, st.widgetFormRev, st.widgetFormTab,
+  watches m.version, st.showWidgetForm, st.widgetFormRev, st.widgetFormTab,
     st.wfName, st.wfCategory, st.wfReturn, st.wfFocusable, st.wfHot,
     st.wfInteractive, st.wfContainer, st.wfRegion, st.wfBody, st.wfAbove,
     st.wfBelow, st.wfError
@@ -57,6 +57,10 @@ widget WidgetFormDialog(m: var EditorModel,
     return WidgetNode()
   let closing = not openNow
   let tab = st.widgetFormTab.value
+  let choices = typeChoices(m.projectTypes, commonTypes)
+  var bindings: seq[CompletionBinding]
+  for param in st.wfParams:
+    bindings.add (param.name.value, param.typ.value)
   var content, footer: seq[WidgetNode]
   var cancelHit, confirmHit, addParamHit, addEmitHit, addHandlerHit: bool
   var remParamIdx = -1
@@ -128,15 +132,8 @@ widget WidgetFormDialog(m: var EditorModel,
         TextField(widgetId("uisnap/wf-param-name/" & $i), v, "name",
           width = 100)
       let typeF = st.wfParams[i].typ.bound(v):
-        TextField(widgetId("uisnap/wf-param-type/" & $i), v, "type",
-          width = 130)
-      var pickedType = -1
-      let typeCombo = handleEvents:
-        event Picked(e):
-          pickedType = e.index
-        ComboBox(widgetId("uisnap/wf-param-typecombo/" & $i),
-          "uisnap/wf-param-typecombo/" & $i, commonTypes,
-          st.wfParams[i].typeIdx, placeholder = "type...", width = 120)
+        ModelTypeField("uisnap/wf-param-type/" & $i, v, choices,
+          pickerKey = "uisnap/wf-param-typecombo/" & $i)
       let defF = st.wfParams[i].defaultText.bound(v):
         TextField(widgetId("uisnap/wf-param-def/" & $i), v, "default",
           width = 130)
@@ -146,13 +143,10 @@ widget WidgetFormDialog(m: var EditorModel,
         Row(gap = 4'px):
           insert nameF
           insert typeF
-          insert typeCombo
           insert defF
           insert varF
           insert remBtn
       content.add rowNode
-      if pickedType >= 0:
-        st.wfParams[i].typ := commonTypes[pickedType]
       if remHit:
         remParamIdx = i
     let addParamBtn = Button(widgetId("uisnap/wf-param-add"),
@@ -192,7 +186,7 @@ widget WidgetFormDialog(m: var EditorModel,
         st.wfEmits[i].name := knownEventNames[pickedName]
       if remHit:
         remEmitIdx = i
-      content.add EventFieldsField(st, i)
+      content.add EventFieldsField(st, i, choices)
     let addEmitBtn = Button(widgetId("uisnap/wf-emit-add"), "Add emits"):
       event Pressed:
         addEmitHit = true
@@ -253,8 +247,8 @@ widget WidgetFormDialog(m: var EditorModel,
           insert remBtn
       content.add headRow
       let bodyF = st.wfHandlers[i].body.bound(v):
-        MultilineField(widgetId("uisnap/wf-handler-body/" & $i), v,
-          "handler nim", width = 460, rows = 3, maxLines = 8)
+        NimCodeField(widgetId("uisnap/wf-handler-body/" & $i), v,
+          m.projectTypes, bindings, width = 460, rows = 3)
       content.add bodyF
       if remHit:
         remHandlerIdx = i
@@ -264,11 +258,10 @@ widget WidgetFormDialog(m: var EditorModel,
         addHandlerHit = true
     content.add addHandlerBtn
   else:
-    content.add Label("Body (Nim statements; emits and event lines come from the Events tab)",
+    content.add Label("Body (Nim statements, F2 for completion)",
       size = 13, muted = true, height = 20)
     let bodyF = st.wfBody.bound(v):
-      MultilineField(widgetId("uisnap/wf-body"), v, "widget nim",
-        width = 560, rows = 7, maxLines = 18)
+      NimCodeField(widgetId("uisnap/wf-body"), v, m.projectTypes, bindings, rows = 7)
     content.add bodyF
     content.add Label("Above the widget (same nim file: imports, helpers, state)",
       size = 13, muted = true, height = 20)

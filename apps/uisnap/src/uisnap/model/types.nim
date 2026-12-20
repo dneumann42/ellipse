@@ -5,7 +5,9 @@
 import std/tables
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./debounce
+import ./[debounce, schema]
+
+export schema
 
 export tables
 
@@ -58,12 +60,14 @@ type
     typ*: Watched[string] ## may carry a var prefix when loaded
     defaultText*: Watched[string]
     isVar*: Watched[bool]
-    typeIdx*: int ## common-types combo selection (dialog-local)
 
   WidgetFormFieldRow* = object
     name*: Watched[string]
     typ*: Watched[string]
-    typeIdx*: int ## common-types combo selection (dialog-local)
+
+  ModelFormFieldRow* = object
+    name*, typ*: Watched[string]
+    exported*: bool
 
   WidgetFormEmitRow* = object
     name*: Watched[string]
@@ -108,6 +112,7 @@ type
     previewDirty*: bool
     projectWidgets*: seq[string]
     defFileOf*: Table[string, int]
+    projectTypes*: seq[ProjectType]
     nextId*: int
     varSlot*: int ## pool slots for generated var-param state (uisnapVar* helpers)
     mapDirty*: bool ## selection map needs resending to the canvas
@@ -204,6 +209,17 @@ type
     wfShown*: bool ## dialog still rendering (exit fade)
     wfWasOpen*: bool
     wfLastTab*: int
+    playPreview*: Watched[bool]
+    showModels*, showProjectSource*: Watched[bool]
+    modelsShown*, projectSourceShown*: bool
+    modelChoice*, modelFile*: int
+    modelEditing*: string
+    modelName*, modelError*: Watched[string]
+    modelRows*: seq[ModelFormFieldRow]
+    modelRevision*: Watched[int]
+    sourceFile*: int
+    sourceText*, sourceName*, sourceError*: Watched[string]
+    sourceBaseline*: string
     pickFor*: FolderPickTarget ## native folder picker in flight
     pickedPath*: string ## picker result, drained by the controller
     pickSeq*: Watched[int] ## bumped per picker result so EditorApp reruns

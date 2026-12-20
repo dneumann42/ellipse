@@ -1089,8 +1089,8 @@ widget Card(title: string, width = 120'f32) -> WidgetNode {.Region.}:
     require m.errors.len == 0
     let (toggleCall, toggleDecls, toggleErr) = previewCallText(m, "Toggle")
     check toggleErr == ""
-    check "var __pv_checked: bool" in toggleDecls
-    check "Toggle(checked = __pv_checked)" == toggleCall
+    check "var uisnapPreviewChecked: bool" in toggleDecls
+    check "Toggle(checked = uisnapPreviewChecked)" == toggleCall
     let (cardCall, _, cardErr) = previewCallText(m, "Card")
     check cardErr == ""
     check "title = \"New Card\"" in cardCall
@@ -1134,7 +1134,7 @@ widget Card(title: string, width = 120'f32) -> WidgetNode {.Region.}:
     check "RootView(appState)" notin entryText
     let viewsText = readFile(rt.previewRoot / "src/harnessapp/views.nim")
     check "widget PreviewWidget" in viewsText
-    check "Toggle(checked = __pv_checked)" in viewsText
+    check "Toggle(checked = uisnapPreviewChecked)" in viewsText
     check "PreviewWidget" notin renderDoc(m.files[2].doc)
     ## back to RootView: plain sync restores entry and views
     setPreviewWidget(m, "RootView")

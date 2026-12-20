@@ -341,7 +341,32 @@ proc varHelperFor(typ: string): string =
   of "TreeDragState": "uisnapVarTreeDragState"
   else: "uisnapVar" & t.replace("[", "").replace("]", "").replace(" ", "")
 
-proc makeInsertElem(m: var EditorModel; name: string): UiElem =
+proc modelArgument(m: EditorModel; params: openArray[UiParam];
+                   name, typ: string): string =
+  var inner = typ.strip()
+  let mutable = inner.startsWith("var ")
+  inner.removePrefix("var ")
+  var known = false
+  for model in m.projectTypes:
+    if model.isModel and normalizedIdent(model.name) == normalizedIdent(inner):
+      known = true
+      break
+  if not known:
+    return ""
+  for param in params:
+    var candidate = param.typeText.strip()
+    if mutable and not candidate.startsWith("var "):
+      continue
+    candidate.removePrefix("var ")
+    if normalizedIdent(candidate) != normalizedIdent(inner):
+      continue
+    if param.name == name:
+      return param.name
+    if result.len == 0 or inner == "AppState" and param.name == "appState":
+      result = param.name
+
+proc makeInsertElem(m: var EditorModel; name: string;
+                    enclosing: openArray[UiParam]): UiElem =
   var args: seq[NifNode]
   var childFromBracket = false
   ## Row/Column generate in block form: the children param is bound
@@ -381,6 +406,10 @@ proc makeInsertElem(m: var EditorModel; name: string): UiElem =
     ## (and ensureChildSlot) keys off a direct bracket child.
     template named(value: NifNode): NifNode =
       treeNode("vv", identNode(info.name), value)
+    let binding = modelArgument(m, enclosing, info.name, info.typ)
+    if binding.len > 0:
+      args.add named(identNode(binding))
+      continue
     if info.isVar:
       args.add named(snippetNode(varHelperFor(info.typ) &
         "(" & $m.varSlot & ")"))
@@ -436,7 +465,7 @@ proc insertWidgetAtPath*(m: var EditorModel; ui: var EditorUiState;
     bump(m)
     return
   var w = w0
-  let newElem = makeInsertElem(m, widgetName)
+  let newElem = makeInsertElem(m, widgetName, w.params)
   var childIndex = 0
   var parentName = w.name
   if parentPath.len == 0:

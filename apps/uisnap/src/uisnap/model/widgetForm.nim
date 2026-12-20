@@ -13,7 +13,7 @@
 import std/[algorithm, os, sets, strutils, tables]
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, catalog, editor]
+import ./[types, catalog, editor, selection]
 import ./project
 
 type
@@ -46,7 +46,7 @@ proc bumpFormRev(st: var EditorUiState) =
 proc paramRow(name = "", typ = "", defaultText = "", isVar = false):
     WidgetFormParamRow =
   WidgetFormParamRow(name: watched(name), typ: watched(typ),
-    defaultText: watched(defaultText), isVar: watched(isVar), typeIdx: -1)
+    defaultText: watched(defaultText), isVar: watched(isVar))
 
 const interactiveEventNames* = ["Pressed", "Released", "HoverEntered",
   "HoverLeft", "FocusGained", "FocusLost"]
@@ -61,7 +61,7 @@ const commonTypes* = ["string", "int", "float", "float32", "bool",
   "openArray[WidgetNode]", "proc(): void"]
 
 proc fieldRow(name = "", typ = ""): WidgetFormFieldRow =
-  WidgetFormFieldRow(name: watched(name), typ: watched(typ), typeIdx: -1)
+  WidgetFormFieldRow(name: watched(name), typ: watched(typ))
 
 proc addWidgetFormParam*(st: var EditorUiState) =
   st.wfParams.add paramRow()
@@ -590,7 +590,15 @@ proc rejectWidgetForm(m: var EditorModel; st: var EditorUiState;
 
 proc parseWidgetFile(m: var EditorModel; st: var EditorUiState;
                      d: WidgetFormData; filename: string): tuple[ok: bool, doc: Doc] =
-  let (doc0, errors) = parseDoc(assembleWidgetFile(d), filename)
+  let source = assembleWidgetFile(d)
+  var expressions: seq[string]
+  for param in d.params:
+    expressions.add param.typ
+  for event in d.emits:
+    expressions.add event.fields
+  expressions.add d.returnType
+  let imports = modelImports(m, filename, source, expressions)
+  let (doc0, errors) = parseDoc(imports & source, filename)
   if errors.len > 0:
     return (false, Doc())
   var doc = doc0
@@ -605,13 +613,13 @@ proc createWidgetFromForm*(m: var EditorModel;
   let problem = validateWidgetForm(m, d, "")
   if problem.len > 0:
     return rejectWidgetForm(m, st, problem)
-  let (ok, doc) = parseWidgetFile(m, st, d, widgetFileStem(d.name) & ".nim")
-  if not ok:
-    return rejectWidgetForm(m, st,
-      "the assembled file does not parse; check body, above and below code")
   syncActiveFile(m)
   let dir = widgetModuleDir(m)
   let path = joinPathOrName(dir, widgetFileStem(d.name) & ".nim")
+  let (ok, doc) = parseWidgetFile(m, st, d, path)
+  if not ok:
+    return rejectWidgetForm(m, st,
+      "the assembled file does not parse; check body, above and below code")
   for f in m.files:
     if f.path == path:
       return rejectWidgetForm(m, st, "file already exists: " & path)
@@ -625,10 +633,9 @@ proc createWidgetFromForm*(m: var EditorModel;
   refreshKnown(m)
   discard refreshCustomWidgetsModule(m)
   ensureViewsImport(m)
-  if m.projectRoot.len > 0:
-    m.dirty = false
-  else:
-    m.previewDirty = m.isScratch
+  m.previewDirty = true
+  if m.isScratch:
+    m.dirty = true
   st.wfEditing = d.name
   ## stay on the current file/selection: creating a widget only
   ## writes its definition, it does not become the active widget
@@ -663,10 +670,6 @@ proc saveWidgetForm*(m: var EditorModel; st: var EditorUiState): bool =
   if dedicated and d.name != editing:
     newPath = joinPathOrName(oldPath.parentDir,
       widgetFileStem(d.name) & ".nim")
-  m.files[fileIdx].doc = doc
-  m.files[fileIdx].path = newPath
-  if fileIdx == m.activeFile:
-    m.doc = doc
   if m.projectRoot.len > 0:
     try:
       saveDoc(doc, newPath)
@@ -675,7 +678,18 @@ proc saveWidgetForm*(m: var EditorModel; st: var EditorUiState): bool =
     except CatchableError as err:
       return rejectWidgetForm(m, st, "write failed: " & err.msg)
   else:
-    m.previewDirty = m.isScratch
+    m.dirty = m.isScratch
+  m.files[fileIdx].doc = doc
+  m.files[fileIdx].path = newPath
+  if fileIdx == m.activeFile:
+    m.doc = doc
+    m.path := newPath
+    for i, top in doc.tops:
+      if top.isWidget and top.widgetName == d.name:
+        selectTop(m, st, i)
+        break
+  m.previewDirty = true
+  m.mapDirty = true
   rebuildDefs(m)
   refreshKnown(m)
   discard refreshCustomWidgetsModule(m)

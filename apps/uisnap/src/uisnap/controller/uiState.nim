@@ -27,4 +27,9 @@ proc initEditorUiState*(): EditorUiState =
     wfFocusable: watched(false), wfHot: watched(false),
     wfInteractive: watched(false), wfContainer: watched(false),
     wfRegion: watched(true), wfBody: watched(""), wfAbove: watched(""),
+    playPreview: watched(false), showModels: watched(false),
+    showProjectSource: watched(false), modelChoice: -1, modelFile: -1,
+    modelName: watched(""), modelError: watched(""), modelRevision: watched(0),
+    sourceFile: -1, sourceText: watched(""), sourceName: watched(""),
+    sourceError: watched(""),
     wfBelow: watched(""), wfError: watched(""))

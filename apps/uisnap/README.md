@@ -2,7 +2,8 @@
 
 Visual builder for Nim UI code in the ellipse widget DSL. You snap
 widgets together on a live canvas; uisnap edits the project's .nim
-source underneath. You rarely need to look at the files.
+source underneath. The editor also opens the project’s Nim modules for
+editing application logic and views.
 
 ## Layout
 
@@ -11,7 +12,8 @@ Docked editor (ellipse dock widget) with a toolbar above the dock:
 - **Toolbar** (above the dock, not a pane) — icon-only **File** menu
   (New/Open project, Save, Reset Layout), icon-only **Help** menu
   (Keyboard Shortcuts, About), and a Save icon button (highlighted
-  when dirty, tooltip names the action). Status and build output
+  when dirty, tooltip names the action). **Models**, **Project Source**,
+  and **Run preview** sit alongside these menus. Status and build output
   live in the Problems pane.
 - **Left** — the Widget Finder tree shows one selected project root.
   Use the picker to change roots and **Source** to edit the active
@@ -72,7 +74,7 @@ Generated projects contain these files.
     <name>/
       ellipse.nif, <name>.nimble, config.nims
       src/<mod>.nim            entry: plugin App -> RootView(state)
-      src/<mod>/state.nim      AppState (empty to start; fields you add
+      src/<mod>/state.nim      AppState and project models (fields you add
                                are saved/restored across rebuilds)
       src/<mod>/views.nim      RootView + BaseContainer widgets
 
@@ -84,6 +86,31 @@ CLI equivalents:
     uisnap --project <dir>
     uisnap --new <name>
     uisnap --new <name> --parent <dir>
+
+## Models, widgets, and logic
+
+1. Open **Models** to edit `AppState` or choose **New model**. Add named,
+   typed fields. You can pick project types and common Nim types or enter
+   a type expression such as `seq[TodoItem]`. New models go in the
+   generated state module when one is present.
+2. Open **New Widget…** or **Edit Widget…** and use **Params** to select a
+   model as a parameter type. Turn on **var** if the widget needs to
+   mutate the model. The form adds imports for unambiguous exported types
+   from other project modules. Inserting the widget from the finder uses
+   a compatible model parameter from the enclosing widget when available.
+3. Write the widget body and handlers in the widget form. Use **Project
+   Source** to open any project Nim module, edit the entry point or views,
+   or create a module for shared procedures. **Save source** checks Nim
+   syntax and sends the changes to the live builder.
+4. Press **F2** in Project Source or a widget body or handler to complete
+   a project type or a field on a known model parameter. Press Enter to
+   insert the first suggestion or click another one.
+5. Choose **Run preview** to type into and click the running app in the
+   canvas. Choose **Design** to return to canvas selection.
+
+The Models form edits plain value and reference objects. Use Project
+Source for generic, inherited, or variant declarations and for code
+inside loops and conditionals.
 
 ## Live rebuild + state
 
@@ -126,15 +153,16 @@ retries the build. Build output lands in the Problems pane.
 ## Tests
 
     nimble test         # headless editor-glue tests
-    nimble renderTest   # offscreen paint + gallery-insert proof
+    nimble renderTest   # offscreen paint and editor interaction tests
+    nimble todoUiTest   # build a todo app through the editor and run it
 
-## Known limits (v1)
+## Known limits
 
 - Only widgets with explicit ids (most Focusable widgets, project
   widgets) can be click-selected/outlined on the canvas; plain
   layout containers select via their nearest id-bearing ancestor or
   the inspector’s Children tab.
-- State model editing (fields beyond the generated empty AppState)
-  and if/loop code blocks in the visual tree come later.
+- Edit loop and conditional bodies in the widget form or Project Source.
+  The visual tree treats those statements as source blocks.
 - Generated projects assume the sibling ../ellipse checkout layout
   (same as ellipse/tool templates).

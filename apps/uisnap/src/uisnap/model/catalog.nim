@@ -9,7 +9,10 @@ import ./[types, lookup]
 proc rebuildDefs*(m: var EditorModel) =
   m.defFileOf = initTable[string, int]()
   m.projectWidgets = @[]
+  m.projectTypes = @[]
   for i, f in m.files:
+    for top in f.doc.tops:
+      m.projectTypes.add projectTypes(NifNode(children: @[top.nif]), i)
     for name in definedWidgetNames(f.doc):
       if name notin m.projectWidgets:
         m.projectWidgets.add name
@@ -20,7 +23,8 @@ const
     "FinderFilters", "FinderList", "CanvasPane", "Inspector",
     "InspectorHeader", "InspectorBody", "PropRowWidget", "EventRowWidget",
     "ChildrenTab", "SourceTab", "ProblemsPane", "ProjectDialog", "HelpDialog",
-    "WidgetFormDialog", "EventFieldsField",
+    "WidgetFormDialog", "ProjectModelsDialog", "ProjectSourceDialog",
+    "ModelTypeField", "NimCodeField", "EventFieldsField",
     "GlyphField",
     "LengthField", "EnumField", "PaddingField", "WidgetTree", "CodeForm",
     "CodeSpan", "CodeTextRun", "CodeLineWidget", "CreateWidgetDialog",
@@ -89,3 +93,25 @@ proc finderGroups*(m: EditorModel; search: string): seq[FinderGroup] =
       items.add (name: entry.name, badge: badge)
     if items.len > 0:
       result.add (heading: cat, items: items)
+
+proc modelImports*(m: EditorModel; destination, source: string;
+                   expressions: openArray[string]): string =
+  for model in m.projectTypes:
+    let origin = m.files[model.file].path
+    if not model.exported or origin == destination:
+      continue
+    var count = 0
+    for other in m.projectTypes:
+      if normalizedIdent(other.name) == normalizedIdent(model.name):
+        inc count
+    if count != 1:
+      continue
+    let relative = relativeModule(destination, origin)
+    let fromLine = moduleImport(destination, origin, model.name)
+    if fromLine in source or "import " & relative & "\n" in source or
+        "import " & relative.escape & "\n" in source:
+      continue
+    for expr in expressions:
+      if typeMentions(expr, model.name):
+        result.add fromLine
+        break

@@ -2032,3 +2032,5 @@ widget RootView() -> WidgetNode {.Region.}:
     step(h)
     let doc = renderDoc(h.m.doc)
     check doc.count("\"a\"") + doc.count("\"b\"") + doc.count("\"tail\"") >= 3
+
+include ./todoUiFlow

@@ -1,5 +1,6 @@
 import std/[strutils, tables, unicode]
 import bumpy
+import sdl3
 import ./context
 
 proc runeString(chars: openArray[Rune]): string =
@@ -61,7 +62,7 @@ func wordEdge(chars: seq[Rune]; at, direction: int): int =
     while result < chars.len and chars[result].space(): inc result
     while result < chars.len and not chars[result].space(): inc result
 
-proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bool):
+proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bool; code = false):
     tuple[changed, committed: bool] =
   let initial = value
   var edit = ui.edits.getOrDefault(id)
@@ -91,22 +92,33 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
     var movement = true
     case stroke.kind
     of Escape:
-      value = edit.original
+      if not code:
+        value = edit.original
       edit.active = false
       edit.cacheValid = false
       edit.linesValid = false
       blur()
       return (value != initial, false)
     of Enter:
-      if multiline: chars.replace(edit, "\n", dirty)
+      if multiline:
+        var newline = "\n"
+        if code:
+          let first = chars.lineStart(caret)
+          var finish = first
+          while finish < caret and chars[finish] == Rune(32):
+            inc finish
+          newline.add repeat(' ', finish - first)
+          if caret > first and chars[caret - 1] in [Rune(58), Rune(61)]:
+            newline.add "  "
+        chars.replace(edit, newline, dirty)
       else:
         result.committed = true
         edit.original = chars.runeString()
       movement = false
     of Left: destination = if ctrl or alt: chars.wordEdge(caret, -1) else: max(0, caret - 1)
     of Right: destination = if ctrl or alt: chars.wordEdge(caret, 1) else: min(chars.len, caret + 1)
-    of Home: destination = chars.lineStart(caret)
-    of End: destination = chars.lineEnd(caret)
+    of Home: destination = if code and ctrl: 0 else: chars.lineStart(caret)
+    of End: destination = if code and ctrl: chars.len else: chars.lineEnd(caret)
     of Up, Down:
       let first = chars.lineStart(caret)
       let last = chars.lineEnd(caret)
@@ -141,7 +153,24 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
           edit.caret = ls
           edit.anchor = ls
       of 'a':
-        if ctrl: destination = chars.lineStart(caret)
+        if ctrl and code:
+          edit.anchor = 0
+          edit.caret = chars.len
+          movement = false
+        elif ctrl:
+          destination = chars.lineStart(caret)
+      of 'c', 'v', 'x':
+        movement = false
+        if ctrl and code:
+          if stroke.ch == 'v' and sdl3.hasClipboardText():
+            let raw = sdl3.getClipboardText()
+            if raw != nil:
+              chars.replace(edit, ($raw).replace("\r\n", "\n"), dirty)
+              sdl3.sdlFree(raw)
+          elif stroke.ch != 'v' and edit.anchor != caret:
+            let selected = chars[min(edit.anchor, caret) ..< max(edit.anchor, caret)]
+            if sdl3.setClipboardText(selected.runeString().cstring) and stroke.ch == 'x':
+              chars.replace(edit, "", dirty)
       of 'e':
         if ctrl: destination = chars.lineEnd(caret)
       of 'b':
@@ -198,7 +227,7 @@ proc widthOf(font: WidgetFont; chars: seq[Rune]; first, last: int;
   font.textWidthRunes(chars.toOpenArray(first, last - 1), size)
 
 proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
-                width: float32; rows, maxLines: int; grow = 0'f32): WidgetNode =
+                width: float32; rows, maxLines: int; grow = 0'f32; code = false): WidgetNode =
   let vst = ui.visualState(id)
   if vst != wsDisabled and not ui.cursorSuppressed():
     ui.noteCursor(id, ckText)
@@ -268,7 +297,7 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     edit.scroll = clamp(edit.scroll, max(0, caretLine - shownRows + 1), caretLine)
   let first = clamp(edit.scroll, 0, max(0, lines.len - shownRows))
   let theme = ui.theme
-  let font = ui.font
+  let font = if code and ui.codeFont != nil: ui.codeFont else: ui.font
   let height = max(controlHeight, lineHeight * heightRows.float32 + 2 * padY)
   let ink = if vst == wsDisabled: theme.muted
             elif value.len > 0: theme.text else: theme.muted
@@ -378,10 +407,10 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     node
 
 # ambient forwards
-proc editField*(id: WidgetId; value: var string; multiline: bool):
+proc editField*(id: WidgetId; value: var string; multiline: bool; code = false):
     tuple[changed, committed: bool] =
-  currentUi().editField(id, value, multiline)
+  currentUi().editField(id, value, multiline, code)
 
 proc fieldNode*(id: WidgetId; value, placeholder: string;
-                width: float32; rows, maxLines: int; grow = 0'f32): WidgetNode =
-  currentUi().fieldNode(id, value, placeholder, width, rows, maxLines, grow)
+                width: float32; rows, maxLines: int; grow = 0'f32; code = false): WidgetNode =
+  currentUi().fieldNode(id, value, placeholder, width, rows, maxLines, grow, code)

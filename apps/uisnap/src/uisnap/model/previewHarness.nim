@@ -6,10 +6,9 @@
 ## controller/runtime.syncPreview), and edits autosave to the real
 ## files and mirror into the copy on every sync.
 
-import std/[sequtils, strutils]
+import std/strutils
 import ellipse/ui/widgets
-import ellipse/uisnap/uisnap
-import ./[types, lookup, project]
+import ./[types, lookup, project, catalog]
 
 proc setPreviewWidget*(m: var EditorModel; name: string) =
   ## point the canvas at `name`; the next preview sync regenerates
@@ -94,12 +93,12 @@ proc previewCallText*(m: EditorModel; name: string):
     if p.hasDefault:
       continue
     let t = p.typ.strip()
-    if t.contains("AppState"):
+    if t in ["AppState", "var AppState"]:
       args.add p.name & " = appState"
       continue
     if t.startsWith("var "):
       let inner = t[4 ..^ 1].strip()
-      let vn = "__pv_" & p.name
+      let vn = "uisnapPreview" & p.name.capitalizeAscii()
       decls.add "var " & vn & ": " & inner
       args.add p.name & " = " & vn
       continue
@@ -123,7 +122,11 @@ proc harnessWidgetSource*(m: EditorModel; name: string):
     return ("", "", "canvas widget '" & name &
       "' has no project file to host the harness")
   let f = m.files[fileIdx]
+  var expressions: seq[string]
+  for p in harnessParams(m, name).params:
+    expressions.add p.typ
   var text = renderDocPreview(f.doc, name, m.knownWidgets)
+  text = modelImports(m, f.path, text, expressions) & text
   if not text.endsWith("\n"):
     text.add "\n"
   text.add "\nwidget PreviewWidget(appState: var AppState) -> WidgetNode {.Region.}:\n"
