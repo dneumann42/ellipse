@@ -165,6 +165,11 @@ func pixels(length: Length; extent, fontSize: float32): float32 =
   of ContainerFraction: length.amount * extent
   of Automatic: 0
 
+func lengthPx*(length: Length; extent, fontSize = 16'f32): float32 =
+  ## resolve a length to pixels against an extent (for non-layout
+  ## consumers like dock splitter sizing)
+  length.pixels(extent, fontSize)
+
 func pixelSize(width, height: Length; metrics: LayoutMetrics): tuple[width, height: float32] =
   result.width = width.pixels(metrics.viewport.w, metrics.fontSize)
   result.height = height.pixels(metrics.viewport.h, metrics.fontSize)

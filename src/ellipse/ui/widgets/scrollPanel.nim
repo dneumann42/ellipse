@@ -15,9 +15,10 @@ widget ScrollPanel(key: string, items: openArray[string],
              else: rect(origin.x, origin.y, origin.w, page)
   let wheel = takeWheel(id, body)
   position.offset -= (if horizontal and wheel.x != 0: wheel.x else: wheel.y) * itemSize
-  scrollbar(trackId, previousTrack.get(rect(0, 0, 0, 0)), content, page, position, horizontal)
-  position.offset = clamp(position.offset, 0'f32, max(0'f32, content - page))
-  let first = int(position.offset / itemSize)
+  let shown = stepScroll(id, trackId, rect(0, 0, 0, 0),
+    previousTrack.get(rect(0, 0, 0, 0)), content, page, 0'f32, position,
+    horizontal = horizontal, wheel = false)
+  let first = int(shown / itemSize)
   let current = position
   let theme = theme
   let bar = CustomDraw(paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =

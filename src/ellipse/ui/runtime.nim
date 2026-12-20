@@ -1515,7 +1515,7 @@ proc replay(rt: var Runtime; slot: int; rank: tuple[layer, part: int];
   if not rt.regions[slot].hasSubtree: return
   if rank.layer > rt.regions[slot].subtreeLayer: return
   if clip.isSome and not rt.regions[slot].subtree.intersects(clip.get): return
-  if rank.layer != 0 or not rt.regions[slot].scrolled or not rt.regions[slot].clipped:
+  if rank.layer != 0 or not rt.regions[slot].clipped:
     rt.replayItems(slot, rank, clip, artist)
     return
   let area = rt.regions[slot].clip

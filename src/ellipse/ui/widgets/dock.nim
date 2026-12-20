@@ -225,18 +225,22 @@ proc splitterDrag(ui: var WidgetUi; st: var DockState; key: string;
       st.dragActive = false
 
 proc splitterNode(ui: var WidgetUi; key: string; zone: DockZone;
-                  horizontal: bool; dragging: bool): WidgetNode =
+                  horizontal: bool; dragging: bool;
+                  size = splitterSize): WidgetNode =
+  ## the splitter carries the full inter-zone spacing
+  ## (max(splitterSize, dock gap)) so every pane gap measures the
+  ## same on both axes
   let id = splitWidgetId(key, zone)
   let active = dragging or ui.hovered(id)
   let ink = if dragging: ui.theme.accent else: ui.theme.border
   if horizontal:
     ui.build:
-      box(id, id = id, width = px(splitterSize), shrink = 0):
+      box(id, id = id, width = px(size), shrink = 0):
         if active:
           fill(ink, 1, insetArea(2, 0, 2, 0))
   else:
     ui.build:
-      box(id, id = id, height = px(splitterSize), shrink = 0):
+      box(id, id = id, height = px(size), shrink = 0):
         if active:
           fill(ink, 1, insetArea(0, 2, 0, 2))
 
@@ -519,31 +523,36 @@ proc renderDock(ui: var WidgetUi; key: string;
   st.ensureActive()
   let eff = effectiveZoneSizes(st, ui.viewport(), hasLeft, hasRight,
     hasTop, hasBottom)
+  ## one balanced spacing: splitters carry max(splitterSize, gap)
+  ## on both axes; container gaps stay 0 so nothing double-counts
+  let vp = ui.viewport()
+  let gapW = max(splitterSize, lengthPx(gap, vp.w))
+  let gapH = max(splitterSize, lengthPx(gap, vp.h))
   var cols: seq[WidgetNode] = @[]
   if hasTop:
     cols.add st.zoneNode(ui, key, dzTop, radius, eff.top)
     cols.add ui.splitterNode(key, dzTop, horizontal = false,
-      dragging = st.dragActive and st.dragZone == dzTop)
+      dragging = st.dragActive and st.dragZone == dzTop, size = gapH)
   var mid: seq[WidgetNode] = @[]
   if hasLeft:
     mid.add st.zoneNode(ui, key, dzLeft, radius, eff.left)
     mid.add ui.splitterNode(key, dzLeft, horizontal = true,
-      dragging = st.dragActive and st.dragZone == dzLeft)
+      dragging = st.dragActive and st.dragZone == dzLeft, size = gapW)
   if hasCenter:
     mid.add st.zoneNode(ui, key, dzCenter, radius, 0'f32)
   else:
     mid.add ui.centerPlaceholder(key, radius)
   if hasRight:
     mid.add ui.splitterNode(key, dzRight, horizontal = true,
-      dragging = st.dragActive and st.dragZone == dzRight)
+      dragging = st.dragActive and st.dragZone == dzRight, size = gapW)
     mid.add st.zoneNode(ui, key, dzRight, radius, eff.right)
   cols.add row(mid, gap = 0'px).withSizing(grow = 1,
     limits = SizeLimits(min: px(0)))
   if hasBottom:
     cols.add ui.splitterNode(key, dzBottom, horizontal = false,
-      dragging = st.dragActive and st.dragZone == dzBottom)
+      dragging = st.dragActive and st.dragZone == dzBottom, size = gapH)
     cols.add st.zoneNode(ui, key, dzBottom, radius, eff.bottom)
-  let root = column(cols, gap = gap).withSizing(grow = 1,
+  let root = column(cols, gap = 0'px).withSizing(grow = 1,
     limits = SizeLimits(min: px(0)))
   var floating: seq[string] = @[]
   for paneId, p in st.panes:

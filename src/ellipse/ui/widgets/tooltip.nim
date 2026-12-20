@@ -105,7 +105,11 @@ proc registerTip(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
   if ui.pointerHeld or ui.popup != WidgetId():
     ui.tips.del(anchor)
     return
-  if not ui.hovered(anchor):
+  ## unnoted: noting HoverBox here dirties the region that
+  ## registers the tip (often a whole dock panel) on hover edges,
+  ## forcing every descendant to rerun. The anchor's own widget
+  ## and tooltipLayer (root scope) still note real hover interest.
+  if not ui.hoveredUnnoted(anchor):
     ui.tips.del(anchor)
     return
   inc ui.tipSeq

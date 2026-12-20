@@ -690,6 +690,15 @@ proc hovered*(ui: var WidgetUi; id: WidgetId): bool =
     return forced.get in {wsHovered, wsDepressed}
   ui.over(id, ui.input.state.pointer)
 
+proc hoveredUnnoted*(ui: var WidgetUi; id: WidgetId): bool =
+  ## hovered() without noting HoverBox into the current region:
+  ## for registration-style probes (tooltip anchors) whose result
+  ## must not dirty the registering region on hover edges - a
+  ## dirty parent forces every descendant region to rerun
+  let forced = ui.activeForced()
+  if forced.isSome: return forced.get in {wsHovered, wsDepressed}
+  ui.covers(id, ui.input.state.pointer)
+
 func cursorSuppressed*(ui: WidgetUi): bool =
   ## forced disabled previews declare no pointer cursor
   ui.activeForced() == some(wsDisabled)

@@ -289,6 +289,25 @@ suite "incremental runtime":
     discard ui.frame(at(390, 290), page)
     check rt.stats.runs == 2
 
+  test "hovering a tooltip anchor does not rerun its panel siblings":
+    var ui = fresh()
+    proc page(): WidgetNode =
+      region(widgetId("panel"), onChange(), deps = 0):
+        inc parentRuns
+        ui.tooltip(widgetId("panel/pop"), "Pop out")
+        row([IconButton(widgetId("panel/pop"), iconX, flat = true),
+             OtherView(Shop())], gap = 8'px, align = AlignStart)
+    discard ui.frame(page)
+    discard ui.frame(page)
+    check parentRuns == 1 and otherRuns == 1
+    let pop = widgetBounds(widgetId("panel/pop")).get
+    discard ui.frame(at(pop.x + 3, pop.y + 3), page)
+    check otherRuns == 1
+    check rt.stats.runs <= 4
+    discard ui.frame(at(pop.x + 4, pop.y + 4), page)
+    discard ui.frame(idle(), page)
+    check otherRuns == 1
+
   test "a handled event refreshes the parent's later children in the same frame":
     var ui = fresh()
     var count = 0

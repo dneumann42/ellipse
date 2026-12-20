@@ -1,4 +1,4 @@
-import std/[options, sequtils, unittest]
+import std/[monotimes, options, sequtils, unittest]
 import ellipse/ui/widgets
 
 const view = rect(0, 0, 1280, 720)
@@ -130,6 +130,52 @@ suite "tree widget":
     h.key(Left)
     check h.selected == "region/a"
 
+  test "wheel scrolling animates through the spring":
+    var leaves: seq[TreeNode]
+    for i in 0 ..< 20:
+      leaves.add treeLeaf("L" & $i, id = "l" & $i)
+    var h = Harness(ui: newWidgetUi(),
+      data: @[treeNode("W", leaves, id = "w")], expanded: @["w"])
+    h.idle()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(childId("tree", "0")).get.h == 24'f32
+    var nowNs = getMonoTime().ticks
+    h.ui.gui.runtime.clock.source = proc(): int64 = nowNs
+    proc stepFrame() =
+      nowNs += 16_666_667
+      h.idle()
+    h.frame(WidgetInput(pointer: vec2(10, 10), wheel: vec2(0, -1)))
+    stepFrame()
+    ## mid-spring: display offset lags the wheel target; the first
+    ## visible row is partially scrolled (shrunk by the fraction)
+    check h.scroll.offset == 24'f32
+    check h.scroll.shownOffset > 0'f32 and h.scroll.shownOffset < 24'f32
+    let mid = h.ui.gui.widgetBounds(childId("tree", "0"))
+    check mid.isSome and mid.get.h < 24'f32 and mid.get.h > 0'f32 and
+      mid.get.y == 0'f32
+    for i in 0 ..< 120:
+      stepFrame()
+    check h.ui.gui.widgetBounds(childId("tree", "0")).isNone
+    check h.ui.gui.widgetBounds(childId("tree", "1")).get.y == 0'f32
+    ## rubber-band: wheeling past the top kicks the spring negative
+    ## and the first row stretches (pull) instead of clamping hard
+    for i in 0 ..< 3:
+      h.frame(WidgetInput(pointer: vec2(10, 10), wheel: vec2(0, 1)))
+      stepFrame()
+    var minShown = 0'f32
+    var maxPullH = 0'f32
+    for i in 0 ..< 60:
+      stepFrame()
+      minShown = min(minShown, h.scroll.shownOffset)
+      let b = h.ui.gui.widgetBounds(childId("tree", "0"))
+      if b.isSome:
+        maxPullH = max(maxPullH, b.get.h)
+    check minShown < 0'f32
+    check maxPullH > 24'f32
+    for i in 0 ..< 120:
+      stepFrame()
+    check abs(h.scroll.shownOffset) < 0.5'f32
+    check h.ui.gui.widgetBounds(childId("tree", "0")).get.h == 24'f32
   test "drop index among siblings":
     let rows = visibleTreeRows(items(), @["world", "region/a"])
     check dragDropIndex(rows, "region/a", "0/0/0", 4) == (0, 1)
