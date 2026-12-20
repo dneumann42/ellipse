@@ -176,6 +176,13 @@ proc invalidateAll*(rt: var Runtime) =
     if rt.regions[slot].live: rt.markDirty(slot)
   rt.wanted = true
 
+proc invalidateLayerOwner*(rt: var Runtime; key: WidgetId) =
+  for slot in rt.layerOwners:
+    for layer in rt.regions[slot].layers:
+      if layer.spec.key == key:
+        rt.markDirty(slot)
+        return
+
 proc requestFrame*(rt: var Runtime) =
   rt.wanted = true
   rt.nextWanted = true

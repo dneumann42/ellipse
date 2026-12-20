@@ -126,7 +126,12 @@ type
     float*: bool ## undocked: rendered as its own external window
     prevZone*: DockZone
     prevIndex*: int
-    floatW*, floatH*: float32
+    floatW*, floatH*: float32 ## floating panel content size (excl. chrome)
+    floatX*, floatY*: float32 ## pane top-left in parent-window coords at undock
+    floatAnchored*: bool ## floatX/floatY captured from a real pane rect
+    floatResizing*: bool ## in-app corner-grip resize drag in flight
+    floatGrabX*, floatGrabY*: float32
+    floatGrabW*, floatGrabH*: float32
     full*: bool ## external fullscreen requested (helper tracks the truth)
 
   DockState* = object
@@ -960,6 +965,17 @@ func overlayMonitor*(ui: WidgetUi; key: WidgetId): OverlayMonitor =
 proc overlayMonitorFor*(ui: var WidgetUi; key: WidgetId;
                        presentation: OverlayPresentation): OverlayMonitor =
   ui.externalOverlays.overlayMonitorFor(key, presentation)
+
+proc workAreaLogical*(ui: var WidgetUi; monitor: OverlayMonitor): tuple[w, h: float32] =
+  ## fullscreen size in logical units: the usable work area (below any
+  ## bar/panel), not the full monitor. Cached per monitor (see
+  ## ExternalOverlayState.workArea), refreshed on display changes.
+  let wa = ui.externalOverlays.workArea(monitor)
+  if monitor.units == overlayPhysicalPixels:
+    let s = max(1'f32, monitor.scale)
+    (wa.w.float32 / s, wa.h.float32 / s)
+  else:
+    (wa.w.float32, wa.h.float32)
 
 func overlayStatus*(ui: WidgetUi; key: WidgetId): OverlayStatus =
   ui.externalOverlays.overlayStatus(key)

@@ -91,6 +91,32 @@ proc swayCompositorAvailable*(): bool =
       result = false
   swayCompositorCache = if result: 1 else: 0
 
+proc swayWorkAreaOf*(tree: JsonNode; monitor: string): SwayGeometry =
+  ## visible workspace rect for an output: the usable area excluding
+  ## bar reservations (swaybar exclusive zones shrink workspace rects)
+  proc visit(node: JsonNode; output: string; found: var SwayGeometry): bool =
+    let mon = if node{"type"}.getStr == "output": node{"name"}.getStr else: output
+    ## every workspace on an output shares its rect (usable area excl.
+    ## bars); no visible field exists on workspace nodes, any will do
+    if mon == monitor and node{"type"}.getStr == "workspace":
+      let r = node{"rect"}
+      found = SwayGeometry(monitor: mon, x: int32(r{"x"}.getInt),
+        y: int32(r{"y"}.getInt), width: int32(r{"width"}.getInt),
+        height: int32(r{"height"}.getInt))
+      return true
+    for group in ["nodes", "floating_nodes"]:
+      let children = node{group}
+      if children != nil and children.kind == JArray:
+        for child in children:
+          if visit(child, mon, found): return true
+    false
+  discard visit(tree, "", result)
+
+proc swayWorkArea*(monitor: string): SwayGeometry =
+  ## one-shot IPC query; callers cache the result (no polling)
+  let tree = swayTreeJson()
+  if tree != nil: result = swayWorkAreaOf(tree, monitor)
+
 proc swayMoveToScratchpad*(pid: int): bool =
   ## Send the window owned by pid to Sway's scratchpad workspace
   ## (the minimize gesture on Sway: hidden until `scratchpad show`).
@@ -102,6 +128,36 @@ proc swayMoveToScratchpad*(pid: int): bool =
       return answer[0]{"success"}.getBool
   except CatchableError:
     discard
+
+proc swayResizeWindow*(pid: int; width, height: int32): bool =
+  ## Resize the floating window owned by pid (logical px). Sway honors
+  ## this where a client's own size request may be ignored.
+  let reply = ipcRequest(0'u32, "[pid=" & $pid & "] resize set width " &
+    $width & " px height " & $height & " px", 65536)
+  if not reply.ok: return false
+  try:
+    let answer = parseJson(reply.payload)
+    if answer.kind == JArray and answer.len > 0:
+      return answer[0]{"success"}.getBool
+  except CatchableError:
+    discard
+
+proc swayRaiseWindow*(pid: int): bool =
+  ## Raise the window owned by pid to the top of the stack: sticky
+  ## (shown above other windows on every workspace), then focus
+  ## (raises it within the floating stack). One-shot, at placement.
+  for cmd in ["[pid=" & $pid & "] sticky enable",
+              "[pid=" & $pid & "] focus"]:
+    let reply = ipcRequest(0'u32, cmd, 65536)
+    if not reply.ok: return false
+    try:
+      let answer = parseJson(reply.payload)
+      if answer.kind != JArray or answer.len == 0 or
+          not answer[0]{"success"}.getBool:
+        return false
+    except CatchableError:
+      return false
+  true
 
 proc swayMoveWindow*(pid: int; x, y: int32): bool =
   ## Move the window owned by pid to an absolute desktop position. The

@@ -1,3 +1,5 @@
+import ../ui/widgetIds
+
 type
   OverlayPlacement* = enum
     overlayInactive, overlayPending, overlayPositioned, overlayLayerAnchored,
@@ -6,6 +8,9 @@ type
   OverlayStatus* = object
     placement*: OverlayPlacement
     detail*: string
+    monitor*: string ## output currently occupied by the native window
+    width*, height*: int32 ## current native window size in logical units
+      ## (reported back after a user resize; 0 = unknown)
 
   OverlayPresentation* = object
     external*: bool
@@ -15,6 +20,12 @@ type
     requireExact*: bool
     windowed*: bool ## persistent regular toplevel window (undocked pane):
       ## not a transient layer surface; no focus-loss dismissal
+    resizable*: bool ## native window may be resized by the user; the new
+      ## size is reported back via OverlayStatus.width/height
+    onTop*: bool ## keep the window above all others (raised on show)
+    dragHandle*: WidgetId ## title region for compositor-managed dragging
+    anchored*: bool ## relative placement: x/y are offsets (logical units)
+      ## from the parent window's origin instead of center/anchor
     fullscreen*: bool ## lay the panel out at fullW x fullH (logical units)
       ## and resize the native window to fill its monitor
     fullW*, fullH*: float32
@@ -29,11 +40,18 @@ type
     scale*: float32
     units*: OverlayMonitorUnits
 
+  OverlayDragArea* = object
+    left*, top*, right*, height*: int32 ## logical title area, with right
+      ## measured from the right edge of the window
+
   OverlayWindowSpec* = object
     monitor*, title*: string
     parentHandle*: string
     x*, y*, width*, height*: int32
     requireExact*, modal*, passThrough*, preferLayer*, windowed*: bool
+    resizable*, onTop*: bool
+    fullscreen*: bool ## application-requested work-area fill
+    drag*: OverlayDragArea
 
 proc logicalSize*(monitor: OverlayMonitor): tuple[w, h: float32] =
   ## monitor size in logical coordinates (the units panels are laid out in)

@@ -202,7 +202,7 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
     if waitEventTimeout(ev, wait):
       while true:
         if ev.isPointerEvent: parentPointerChanged = true
-        if (ev.isDisplayChange or ev.type in [EVENT_WINDOW_MOVED, EVENT_WINDOW_DISPLAY_CHANGED]) and
+        if (ev.isDisplayChange or ev.type == EVENT_WINDOW_DISPLAY_CHANGED) and
             h.ui.externalOverlays.overlayActive:
           h.ui.externalOverlays.displaysChanged = true
         case ev.type

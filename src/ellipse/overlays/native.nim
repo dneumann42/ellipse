@@ -1,11 +1,20 @@
-import std/math
+import std/[math, os]
 import sdl3
 import ../platform/layershell
 import ./types
 
 when defined(linux):
   import ../platform/wayland/[foreignParent, swayGeometry]
-  import std/os
+
+proc overlayDebug*(msg: string) =
+  ## env-gated overlay diagnostics (ELLIPSE_OVERLAY_DEBUG=1)
+  if getEnv("ELLIPSE_OVERLAY_DEBUG") != "1": return
+  try:
+    var f = open("/tmp/ellipse-overlay-debug.log", fmAppend)
+    f.writeLine(msg)
+    f.close()
+  except CatchableError:
+    discard
 
 when defined(windows):
   import std/widestrs
@@ -56,6 +65,7 @@ type
       parentBinding: ptr WlProxy
       swayWindow*: bool  ## modal dialog placed/moved as a regular Sway window
       swayPlaced*: bool  ## verified placement done after first present
+      raised*: bool  ## one-shot raise-to-top (sticky/focus) issued
 
 when defined(linux):
   proc waylandDisplay(): ptr WlDisplay =
@@ -110,7 +120,7 @@ proc overlayMonitors*(): seq[OverlayMonitor] =
         x: output.x, y: output.y, width: output.width, height: output.height,
         scale: scale, units: overlayLogicalCoordinates)
 
-proc selectMonitor*(monitors: openArray[OverlayMonitor]; id: string): OverlayMonitor =
+func selectMonitor*(monitors: openArray[OverlayMonitor]; id: string): OverlayMonitor =
   for monitor in monitors:
     if id.len == 0 or monitor.id == id: return monitor
 
@@ -139,6 +149,36 @@ proc overlayFits*(monitor: OverlayMonitor; spec: OverlayWindowSpec): bool =
   spec.x >= 0 and spec.y >= 0 and spec.width > 0 and spec.height > 0 and
     int64(spec.x) + spec.width <= monitor.width and
     int64(spec.y) + spec.height <= monitor.height
+
+proc workArea*(monitor: OverlayMonitor): tuple[x, y, w, h: int32] =
+  ## usable area (below bars/panels) in monitor units, monitor-relative.
+  ## Sway: IPC workspace rect. Elsewhere: SDL display usable bounds
+  ## (work area on Windows/X11; Wayland compositors without strut
+  ## reporting give the full output, where a plain sized-to-fill
+  ## window still leaves the shell panel drawn above it).
+  result = (0'i32, 0'i32, monitor.width, monitor.height)
+  if monitor.id.len == 0: return
+  when defined(linux):
+    if swayCompositorAvailable():
+      overlayDebug("workArea sway query mon=" & monitor.id)
+      let wa = swayWorkArea(monitor.id)
+      overlayDebug("workArea sway result mon=" & wa.monitor & " " &
+        $wa.x & "," & $wa.y & " " & $wa.width & "x" & $wa.height)
+      if wa.monitor.len > 0 and wa.width > 0 and wa.height > 0:
+        return (wa.x - monitor.x, wa.y - monitor.y, wa.width, wa.height)
+  var count: cint
+  let displays = getDisplays(count)
+  if displays == nil: return
+  defer: sdlFree(displays)
+  for i in 0 ..< count:
+    var b: sdl3.Rect
+    if getDisplayBounds(displays[i], b) and
+        (b.x, b.y, b.w, b.h) ==
+        (monitor.x, monitor.y, monitor.width, monitor.height):
+      var u: sdl3.Rect
+      if getDisplayUsableBounds(displays[i], u) and u.w > 0 and u.h > 0:
+        result = (u.x - monitor.x, u.y - monitor.y, u.w, u.h)
+      break
 
 proc nativeSize*(monitor: OverlayMonitor; w, h: float32): tuple[w, h: int32] =
   let scale = if monitor.units == overlayPhysicalPixels: max(1, monitor.scale) else: 1'f32
@@ -183,7 +223,8 @@ when defined(linux):
         return
       result = next
 
-  proc swayPositionWindow*(native: var NativeOverlay; spec: OverlayWindowSpec; verify = true): bool =
+  proc swayPositionWindow*(native: var NativeOverlay; spec: OverlayWindowSpec;
+                           verify = true; restoreFromFullscreen = false): bool =
     ## Place (and keep placing) this dialog as a regular Sway window:
     ## move by pid, then correct once by the measured content offset
     ## (the move command positions the frame, the spec asks for the
@@ -192,7 +233,16 @@ when defined(linux):
     let gx = native.monitor.x + spec.x
     let gy = native.monitor.y + spec.y
     let pid = getCurrentProcessId()
-    if not swayMoveWindow(pid, gx, gy):
+    if verify and (spec.resizable or spec.fullscreen or restoreFromFullscreen):
+      ## Sway may ignore SDL size requests for existing floating windows;
+      ## the IPC resize set is authoritative for user-resized panes
+      let resized = swayResizeWindow(pid, spec.width, spec.height)
+      overlayDebug("swayResize " & $spec.width & "x" & $spec.height &
+        " -> " & $resized)
+    let moved = swayMoveWindow(pid, gx, gy)
+    overlayDebug("swayMove " & $gx & "," & $gy & " -> " & $moved &
+      " verify=" & $verify)
+    if not moved:
       native.status = OverlayStatus(placement: overlayCompositorPlaced,
         detail: "Sway did not move this dialog to the requested position")
       return true
@@ -207,6 +257,8 @@ when defined(linux):
       if geo.monitor.len == 0 or (geo.x == gx and geo.y == gy): break
       discard swayMoveWindow(pid, gx + (gx - geo.x), gy + (gy - geo.y))
       geo = settledSwayGeo(native.window)
+    overlayDebug("swayGeo x=" & $geo.x & " y=" & $geo.y & " w=" & $geo.width &
+      " h=" & $geo.height & " mon=" & geo.monitor)
     if geo.monitor == native.monitor.id and geo.x == gx and geo.y == gy:
       native.status = OverlayStatus(placement: overlayPositioned)
     elif spec.requireExact:
@@ -216,128 +268,45 @@ when defined(linux):
     else:
       native.status = OverlayStatus(placement: overlayCompositorPlaced,
         detail: "Sway placed this dialog near the requested position")
+    if spec.onTop and not native.raised:
+      let raisedOk = swayRaiseWindow(pid)
+      overlayDebug("swayRaise -> " & $raisedOk)
+      if raisedOk:
+        ## one-shot raise to the top of the stack (window is floating and
+        ## placed by now); retry on a later configure if Sway refused
+        native.raised = true
     true
 
-when defined(linux):
-  var dragSeat: ptr WlProxy
-  var dragPointer: ptr WlProxy
-  var dragSerial: uint32
-  var dragRegistry: ptr WlProxy
-  var dragListener: WlRegistryListener
-  var dragPointerListener: array[12, pointer]
-  var dragSeatListener: array[4, pointer]
-  var dragActive*: bool
-  var dragFrameX, dragFrameY: int32
-  var dragPid: int
+func overlayHitTest*(spec: OverlayWindowSpec; x, y, w, h: cint): HitTestResult =
+  if spec.passThrough or spec.fullscreen or x < 0 or y < 0 or x >= w or y >= h:
+    return HITTEST_NORMAL
+  const resizeBorder = 5
+  if spec.resizable:
+    if y < resizeBorder:
+      if x < resizeBorder: return HITTEST_RESIZE_TOPLEFT
+      if x >= w - resizeBorder: return HITTEST_RESIZE_TOPRIGHT
+      return HITTEST_RESIZE_TOP
+    if y >= h - resizeBorder:
+      if x < resizeBorder: return HITTEST_RESIZE_BOTTOMLEFT
+      if x >= w - resizeBorder: return HITTEST_RESIZE_BOTTOMRIGHT
+      return HITTEST_RESIZE_BOTTOM
+    if x < resizeBorder: return HITTEST_RESIZE_LEFT
+    if x >= w - resizeBorder: return HITTEST_RESIZE_RIGHT
+  if x >= spec.drag.left and x < w - spec.drag.right and
+      y >= spec.drag.top and y - spec.drag.top < spec.drag.height:
+    return HITTEST_DRAGGABLE
+  HITTEST_NORMAL
 
-  proc dragDebug(msg: string) =
-    try:
-      var f = open("/tmp/ellipse-drag-debug.log", fmAppend)
-      f.writeLine(msg)
-      f.close()
-    except CatchableError:
-      discard
+proc nativeOverlayHitTest*(window: Window; point: ptr Point;
+                           data: pointer): HitTestResult {.cdecl.} =
+  var w, h: cint
+  if (getWindowFlags(window) and WINDOW_FULLSCREEN) != 0 or
+      not getWindowSize(window, w, h):
+    return HITTEST_NORMAL
+  cast[ptr OverlayWindowSpec](data)[].overlayHitTest(point.x, point.y, w, h)
 
-  var seatIface {.importc: "wl_seat_interface", header: "<wayland-client.h>".}: WlInterface
-  var pointerIface {.importc: "wl_pointer_interface", header: "<wayland-client.h>".}: WlInterface
-
-  proc noopDrag(data: pointer) {.cdecl.} =
-    discard
-
-  proc onDragButton(data: pointer; pointer: ptr WlProxy; time, button,
-                    state, serial: uint32) {.cdecl.} =
-    if state == 1:  # wl_pointer button_state.pressed
-      dragSerial = serial
-
-  proc onDragSeatCaps(data: pointer; seat: ptr WlProxy; caps: uint32) {.cdecl.} =
-    ## wl_seat.capabilities: create the pointer only once the seat
-    ## advertises one (get_pointer on a pointer-less seat is a fatal
-    ## protocol error on wlroots compositors)
-    if (caps and 2'u32) == 0 or dragPointer != nil: return
-    dragPointer = marshalConstructor(seat, 0, addr pointerIface, [argNewId()])
-    if dragPointer != nil:
-      for i in 0 ..< dragPointerListener.len:
-        dragPointerListener[i] = cast[pointer](noopDrag)
-      cast[ptr UncheckedArray[pointer]](addr dragPointerListener)[3] =
-        cast[pointer](onDragButton)  # wl_pointer listener slot: button
-      discard addListener(dragPointer, unsafeAddr dragPointerListener[0], nil)
-
-  proc onDragSeatGlobal(data: pointer; registry: ptr WlProxy; name: uint32;
-                        iface: cstring; version: uint32) {.cdecl.} =
-    if iface == nil or $iface != "wl_seat" or dragSeat != nil: return
-    dragSeat = bindGlobal(registry, name, addr seatIface, min(version, 5'u32))
-    if dragSeat != nil:
-      for i in 0 ..< dragSeatListener.len:
-        dragSeatListener[i] = cast[pointer](noopDrag)
-      cast[ptr UncheckedArray[pointer]](addr dragSeatListener)[0] =
-        cast[pointer](onDragSeatCaps)  # wl_seat listener slot: capabilities
-      discard addListener(dragSeat, unsafeAddr dragSeatListener[0], nil)
-
-  proc onDragSeatRemove(data: pointer; registry: ptr WlProxy;
-                        name: uint32) {.cdecl.} =
-    discard
-
-  proc beginWindowDrag*(native: var NativeOverlay): bool =
-    ## Begin moving this window by its title bar. On Sway, follow the
-    ## pointer with IPC moves (no serial needed); elsewhere ask the
-    ## compositor for an interactive move (xdg_toplevel.move with the
-    ## last pointer button serial from our own seat listener).
-    if native.window == nil: return false
-    let display = waylandDisplay()
-    if display == nil: return false
-    if swayCompositorAvailable():
-      let geo = swayWindowGeometry(native.window)
-      dragDebug("dragstart sway geo mon=" & geo.monitor & " frame=" &
-        $geo.frameX & "," & $geo.frameY & " content=" & $geo.x & "," & $geo.y)
-      if geo.monitor.len > 0:
-        dragActive = true
-        dragFrameX = geo.frameX
-        dragFrameY = geo.frameY
-        dragPid = getCurrentProcessId()
-        return true
-    if dragSeat == nil:
-      ## Bind lazily WITHOUT a roundtrip: dispatching SDL's display
-      ## outside its event pump can crash the backend (the window
-      ## vanished and the pane redocked on drag). The seat global
-      ## arrives on the next pump; that first drag attempt no-ops.
-      if dragRegistry == nil:
-        dragListener = WlRegistryListener(global: onDragSeatGlobal,
-          globalRemove: onDragSeatRemove)
-        dragRegistry = displayRegistry(display)
-        if dragRegistry == nil: return false
-        if not addListener(dragRegistry, unsafeAddr dragListener, nil):
-          return false
-      discard flushDisplay(display)
-      return false
-    if dragPointer == nil: return false  # seat has no pointer (yet)
-    dragDebug("dragstart toplevel seat=" & $cast[int](dragSeat) &
-      " pointer=" & $cast[int](dragPointer) & " serial=" & $dragSerial)
-    let toplevel = getPointerProperty(getWindowProperties(native.window),
-      PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER, nil)
-    if toplevel == nil: return false
-    marshal(cast[ptr WlProxy](toplevel), 5,
-      [argObject(dragSeat), argUint(dragSerial)])
-    discard flushDisplay(display)
-    true
-proc isDragActive*(): bool = dragActive
-
-proc dragMotion*(dx, dy: float32): bool =
-  ## Advance an IPC-follow drag by a pointer delta (helper motion events)
-  if not dragActive: return false
-  let nx = dragFrameX + int32(round(dx))
-  let ny = dragFrameY + int32(round(dy))
-  if nx == dragFrameX and ny == dragFrameY: return true
-  dragFrameX = nx
-  dragFrameY = ny
-  discard swayMoveWindow(dragPid, nx, ny)
-  true
-
-proc dragEnd*() =
-  if dragActive:
-    dragDebug("drag end frame=" & $dragFrameX & "," & $dragFrameY)
-  dragActive = false
-
-proc updateNativeOverlay*(native: var NativeOverlay; spec: OverlayWindowSpec): bool =
+proc updateNativeOverlay*(native: var NativeOverlay; spec: OverlayWindowSpec;
+                          restoreFromFullscreen = false): bool =
   if not overlayFits(native.monitor, spec):
     native.status = OverlayStatus(placement: overlayFailed, detail: "Overlay is outside the selected monitor")
     return false
@@ -356,7 +325,7 @@ proc updateNativeOverlay*(native: var NativeOverlay; spec: OverlayWindowSpec): b
     discard setWindowSize(native.window, spec.width, spec.height)
     when defined(linux):
       if native.swayWindow:
-        return swayPositionWindow(native, spec)
+        return swayPositionWindow(native, spec, restoreFromFullscreen = restoreFromFullscreen)
     when defined(windows):
       let positioned = positionWindows(native.window, native.monitor, spec)
       native.status = if positioned: OverlayStatus(placement: overlayPositioned)
@@ -364,16 +333,27 @@ proc updateNativeOverlay*(native: var NativeOverlay; spec: OverlayWindowSpec): b
                             detail: "Windows did not apply the requested coordinates")
   native.status.placement != overlayFailed
 
-proc createNativeOverlay*(spec: OverlayWindowSpec): NativeOverlay =
+proc createNativeOverlay*(specIn: OverlayWindowSpec;
+                          monitors: openArray[OverlayMonitor] = overlayMonitors()): NativeOverlay =
+  var spec = specIn
   result.status.placement = overlayFailed
-  result.monitor = selectMonitor(overlayMonitors(), spec.monitor)
+  result.monitor = selectMonitor(monitors, spec.monitor)
   if result.monitor.id.len == 0:
     result.status.detail = "Overlay monitor is unavailable"
     return
+  if spec.windowed:
+    ## anchored popout: clamp an oversized request onto the monitor
+    ## rather than failing the window (parent clamps too; belt and braces)
+    spec.width = min(spec.width, result.monitor.width)
+    spec.height = min(spec.height, result.monitor.height)
+    spec.x = clamp(spec.x, 0'i32, max(0'i32, result.monitor.width - spec.width))
+    spec.y = clamp(spec.y, 0'i32, max(0'i32, result.monitor.height - spec.height))
   if not overlayFits(result.monitor, spec):
     result.status.detail = "Overlay is outside the selected monitor"
     return
   var flags = WINDOW_BORDERLESS or WINDOW_HIGH_PIXEL_DENSITY or WINDOW_UTILITY
+  if spec.resizable: flags = flags or WINDOW_RESIZABLE
+  if spec.onTop: flags = flags or WINDOW_ALWAYS_ON_TOP
   if not spec.modal and not spec.windowed: flags = flags or WINDOW_ALWAYS_ON_TOP
   when defined(linux):
     if getCurrentVideoDriver() == nil or $getCurrentVideoDriver() != "wayland":
@@ -433,6 +413,10 @@ proc createNativeOverlay*(spec: OverlayWindowSpec): NativeOverlay =
       discard result.updateNativeOverlay(spec)
   else:
     result.status.detail = "External overlays require Windows or Linux Wayland"
+  if result.window != nil and spec.resizable:
+    ## floor for user drag-resizes: matches the dock zone minimum, so a
+    ## pane popped out at its UI size is never enlarged by the hint
+    discard setWindowMinimumSize(result.window, 110, 90)
   if result.window == nil and result.status.detail.len == 0:
     result.status.detail = $getError()
 

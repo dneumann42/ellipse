@@ -31,6 +31,29 @@ suite "external overlay placement":
         (1284'i32, 130'i32, 900'i32, 600'i32)
       check swayGeometryOf(tree, 43, "Gallery").monitor == ""
 
+  test "wire spec/status decode tolerates missing and extra keys":
+    ## a stale helper (pre-resizable spec, no status size) must not fail
+    ## placement: unknown keys ignored, missing keys default
+    let oldSpec = WireMessage(kind: mkConfigure, payload: encodeText(
+      """{"monitor":"DP-1","title":"Canvas","x":10,"y":20,"width":300,"height":200,"windowed":true,"futureKey":1}"""))
+    let spec = decodeSpec(oldSpec)
+    check spec.monitor == "DP-1"
+    check spec.width == 300'i32
+    check spec.height == 200'i32
+    check spec.windowed
+    check not spec.resizable
+    let oldStatus = WireMessage(kind: mkConfigure, payload: encodeText(
+      """{"placement":4,"detail":"ok"}"""))
+    let st = decodeStatus(oldStatus)
+    check st.placement == overlayCompositorPlaced
+    check st.detail == "ok"
+    check st.width == 0'i32
+    let newStatus = WireMessage(kind: mkConfigure, payload: encodeText(
+      """{"placement":2,"detail":"","width":640,"height":480,"monitor":"DP-2"}"""))
+    check decodeStatus(newStatus).width == 640'i32
+    check decodeStatus(newStatus).height == 480'i32
+    check decodeStatus(newStatus).monitor == "DP-2"
+
   test "monitor units and exact bounds on a secondary scaled display":
     let monitor = OverlayMonitor(id: "secondary", x: -1920, width: 1920, height: 1080,
       units: overlayPhysicalPixels, scale: 1.5)
@@ -72,7 +95,8 @@ suite "external overlay placement":
 
   test "window configuration and pixels cross the versioned transport":
     let spec = OverlayWindowSpec(monitor: "DP-2", title: "External popover",
-      x: 123, y: 456, width: 2, height: 2, requireExact: true)
+      x: 123, y: 456, width: 2, height: 2, requireExact: true,
+      drag: OverlayDragArea(left: 6, top: 6, right: 60, height: 30))
     var decoder: FrameDecoder
     let packet = command(spec)
     decoder.feed(packet.toOpenArray(0, 5))
@@ -84,6 +108,23 @@ suite "external overlay placement":
     check decoder.tryTake().get.decodePixels().pixels == @pixels
     decoder.feed(framePacket(3, 2, pixels))
     expect StreamError: discard decoder.tryTake().get.decodePixels()
+    let flat = newSeq[byte](640 * 480 * 4)
+    let compressed = framePacket(640, 480, flat)
+    check compressed.len < 1024
+    decoder.feed(compressed)
+    check decoder.tryTake().get.decodePixels().pixels == flat
+
+  test "native dock chrome leaves toolbar buttons clickable beside the drag area":
+    var spec = OverlayWindowSpec(resizable: true,
+      drag: OverlayDragArea(left: 6, top: 6, right: 134, height: 30))
+    check spec.overlayHitTest(20, 20, 430, 310) == HITTEST_DRAGGABLE
+    check spec.overlayHitTest(390, 20, 430, 310) == HITTEST_NORMAL
+    check spec.overlayHitTest(428, 308, 430, 310) == HITTEST_RESIZE_BOTTOMRIGHT
+    check spec.overlayHitTest(25, 309, 430, 310) == HITTEST_RESIZE_BOTTOM
+    check spec.overlayHitTest(20, 20, 110, 90) == HITTEST_NORMAL
+    spec.fullscreen = true
+    check spec.overlayHitTest(20, 20, 430, 310) == HITTEST_NORMAL
+    check spec.overlayHitTest(428, 308, 430, 310) == HITTEST_NORMAL
 
   test "native window actions cross the versioned transport":
     var decoder: FrameDecoder
@@ -345,14 +386,14 @@ suite "external overlay placement":
                 Label("Canvas body")
           result = dockNode
         proc frame(input: WidgetInput; surface = WidgetId()) =
+          var inp = input
+          discard widgets.pollExternalOverlays(inp)
           widgets.externalOverlays.inputSurface = surface
           widgets.externalOverlays.keyboardSurface = surface
           widgets.routeInput(input)
           widgets.beginWidgets(view, view, input)
           let root = widgets.gui.build: body()
           widgets.gui.resolveOnly(root)
-          var inp = input
-          discard widgets.pollExternalOverlays(inp)
           widgets.renderExternalOverlays(artist, parentWindow)
           sleep(3)  # fake-helper pipes flush asynchronously
         proc click(id: WidgetId; surface: WidgetId) =
@@ -366,8 +407,11 @@ suite "external overlay placement":
         frame(WidgetInput())
         click(widgetId("main/undock/explorer"), WidgetId())
         let floatKey = widgetId("main/float/explorer")
-        for i in 0 ..< 12:
+        for i in 0 ..< 60:
           frame(WidgetInput(pointer: vec2(-1, -1)), floatKey)
+          if widgets.gui.layerPanel(floatKey).get.wh == vec2(430, 310): break
+        let resized = widgets.gui.layerPanel(floatKey).get
+        check resized.wh == vec2(430, 310)
         # Simulate the user having dragged the Explorer window to
         # (700, 300) on its monitor: the menu must dock to the button's
         # actual window position, not the requested spec position.
@@ -400,6 +444,11 @@ suite "external overlay placement":
         widgets.externalOverlays.closeOverlays(artist)
         require floatSpecs.len > 0
         require menuSpecs.len > 0
+        for spec in floatSpecs:
+          check spec{"x"}.getInt == floatSpecs[0]{"x"}.getInt
+          check spec{"y"}.getInt == floatSpecs[0]{"y"}.getInt
+          check spec{"width"}.getInt == floatSpecs[0]{"width"}.getInt
+          check spec{"height"}.getInt == floatSpecs[0]{"height"}.getInt
         let floatSpec = floatSpecs[^1]
         for menuSpec in menuSpecs:
           # every spec docks below the docktab button: either at the
@@ -630,24 +679,19 @@ suite "external overlay placement":
           if not spec.hasKey("monitor"): continue
           if spec{"modal"}.getBool: dialogSpecs2.add spec
           else: popSpecs2.add spec
-        click(widgetId("member-dialog/header"), dialogKey)
-        for i in 0 ..< 24:
-          frame(WidgetInput(pointer: vec2(-1, -1)), dialogKey)
         widgets.externalOverlays.closeOverlays(artist)
-        var sawDragstart = false
-        for line in readFile(logPath).splitLines():
-          if line.len == 0: continue
-          if parseJson(line){"windowAction"}.getStr == "dragstart": sawDragstart = true
-        check sawDragstart
+        check dialogSpec{"drag", "height"}.getInt > 0
         check not sawWindowAction
         require dialogSpecs2.len > 0
         require popSpecs2.len > 0
         let dialogSpec2 = dialogSpecs2[^1]
-        check dialogSpec2{"x"}.getInt == 0
-        check dialogSpec2{"y"}.getInt == 0
-        check dialogSpec2{"width"}.getInt == monitors[0].width
-        check dialogSpec2{"height"}.getInt == monitors[0].height
+        check dialogSpec2{"fullscreen"}.getBool
+        let area = monitors[0].workArea()
+        check dialogSpec2{"x"}.getInt == area.x
+        check dialogSpec2{"y"}.getInt == area.y
+        check dialogSpec2{"width"}.getInt == area.w
+        check dialogSpec2{"height"}.getInt == area.h
         for popSpec in popSpecs2:
-          check abs(popSpec{"x"}.getInt - int32(parentPos2.x)) <= 1
-          check abs(popSpec{"y"}.getInt - int32(parentPos2.y)) <= 1
+          check abs(popSpec{"x"}.getInt - (area.x + int32(parentPos2.x))) <= 1
+          check abs(popSpec{"y"}.getInt - (area.y + int32(parentPos2.y))) <= 1
           check abs(popSpec{"width"}.getInt - int32(comboW2)) <= 1

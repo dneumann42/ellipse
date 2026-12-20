@@ -39,6 +39,15 @@ const
   dockGap = 4'px
 const defaultZoneSizes: array[DockZone, float32] = [280, 180, 300, 180, 0]
 
+## floating panel chrome: the column's 6px padding on every side sits
+## outside the explicit floatW/floatH content size, so a popped-out
+## window measures floatW + floatChromeW across
+const
+  floatChromeW = 12'f32
+  minFloatW = 80'f32
+  minFloatH = 60'f32
+  floatGripH = 12'f32
+
 proc zoneName(zone: DockZone): string =
   case zone
   of dzLeft: "left"
@@ -127,13 +136,27 @@ proc undockPane(ui: var WidgetUi; st: var DockState;
                 events: var seq[DockEvent]; key, paneId: string) =
   if paneId notin st.panes: return
   var p = st.panes[paneId]
-  let bounds = ui.gui.widgetBounds(paneWidgetId(key, paneId))
+  ## capture the pane's full panel rect (not the dock bar): the popped-out
+  ## window keeps the size and the exact spot the pane occupied in the UI
+  let bounds = ui.gui.widgetBounds(widgetId(key & "/panel/" & paneId))
   if bounds.isSome:
-    p.floatW = max(bounds.get.w, 340'f32)
-    p.floatH = max(bounds.get.h, 240'f32)
+    let b = bounds.get
+    p.floatW = max(b.w - floatChromeW, 1'f32)
+    p.floatH = max(b.h - floatChromeW, 1'f32)
+    p.floatX = b.x
+    p.floatY = b.y
+    p.floatAnchored = true
+    ## in-app float layers are placed by center offset: seed the placement
+    ## so the panel lands on the pane's old rect (external windows get the
+    ## same rect via the anchored presentation in floatPane)
+    let vp = ui.viewport()
+    ui.dialogs[floatWidgetId(key, paneId)] = DialogPlacement(
+      dx: b.x + b.w / 2 - (vp.x + vp.w / 2),
+      dy: b.y + b.h / 2 - (vp.y + vp.h / 2))
   else:
     p.floatW = 480'f32
     p.floatH = 320'f32
+    p.floatAnchored = false
   p.prevZone = p.decl.zone
   let ids = st.order.getOrDefault(p.decl.zone, @[])
   p.prevIndex = 0
@@ -413,18 +436,53 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
   let floatKey = floatWidgetId(key, paneId)
   let dismiss = ui.externalOverlays.takeOverlayDismissal(floatKey)
   if dismiss == "close":
+    stderr.writeLine("dock: pane " & paneId & " closed by external window")
     st.closePane(events, paneId)
     return
   if dismiss == "external-error" or
       ui.overlayStatus(floatKey).placement == overlayFailed:
+    stderr.writeLine("dock: pane " & paneId & " redocked, external window failed: " &
+      ui.overlayStatus(floatKey).detail)
     st.redockPane(events, paneId, p.prevZone, replace = false)
     return
+  if ui.externalOverlays.enabled and not p.full:
+    ## the user drag-resized the native window: adopt its logical size so
+    ## the panel re-lays out at the new size instead of forcing it back
+    let reported = ui.overlayStatus(floatKey)
+    if reported.width > 0 and reported.height > 0:
+      let newW = max(reported.width.float32 - floatChromeW, minFloatW)
+      let newH = max(reported.height.float32 - floatChromeW, minFloatH)
+      if newW != p.floatW or newH != p.floatH:
+        p.floatW = newW
+        p.floatH = newH
+        st.panes[paneId] = p
+  ## in-app only: corner-grip resize drag (external windows resize natively)
+  let gripId = widgetId(key & "/floatgrip/" & paneId)
+  if not ui.externalOverlays.enabled and not p.full:
+    ui.noteCursor(gripId, ckNwseResize)
+    if p.floatResizing:
+      let cap = ui.capturing(gripId)
+      if cap.isSome:
+        p.floatW = max(p.floatGrabW + cap.get.x - p.floatGrabX, minFloatW)
+        p.floatH = max(p.floatGrabH + cap.get.y - p.floatGrabY, minFloatH)
+        st.panes[paneId] = p
+      else:
+        p.floatResizing = false
+        st.panes[paneId] = p
+    else:
+      let press = ui.pressIn(gripId)
+      if press.isSome and not ui.pointerUsed:
+        ui.pointerUsed = true
+        ui.capture(gripId, ckNwseResize)
+        p.floatResizing = true
+        p.floatGrabX = press.get.x
+        p.floatGrabY = press.get.y
+        p.floatGrabW = p.floatW
+        p.floatGrabH = p.floatH
+        st.panes[paneId] = p
   let handleId = childId(key & "/float/" & paneId, "header")
   var place = ui.dialogs.getOrDefault(floatKey, DialogPlacement())
-  if ui.externalOverlays.enabled:
-    if ui.pressIn(handleId).isSome:
-      ui.requestOverlayWindowAction(floatKey, "dragstart")
-  else:
+  if not ui.externalOverlays.enabled:
     ui.windowDragStep(place, handleId)
   let tabBtnId = widgetId(key & "/docktab/" & paneId)
   if ui.clicked(tabBtnId):
@@ -479,7 +537,16 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
     body = body.withSizing(grow = 1, limits = SizeLimits(min: px(0)))
   let rad = paneRadius(p.decl, radius)
   let panelId = floatKey.panelIdOf
-  let node = column([bar, body], gap = 4'px, padding = 6'px,
+  var children = @[bar, body]
+  if not ui.externalOverlays.enabled and not p.full:
+    let gripBox = ui.build:
+      box(gripId, id = gripId, width = px(22), height = px(floatGripH),
+          shrink = 0):
+        fill(ui.theme.border, 2, insetArea(8, 9, 2, 1))
+        fill(ui.theme.border, 2, insetArea(13, 4, 2, 6))
+    let grip = row([gripBox], justify = JustifyEnd)
+    children.add grip
+  let node = column(children, gap = 4'px, padding = 6'px,
     width = px(if p.full: 0'f32 else: p.floatW),
     height = px(if p.full: 0'f32 else: p.floatH))
   ui.panelPaint(panelId, rad)
@@ -487,11 +554,20 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
   if ui.externalOverlays.enabled:
     presentation = externalOverlay()
     presentation.windowed = true
+    presentation.resizable = true
+    presentation.dragHandle = handleId
+    presentation.onTop = true ## popped out over everything else
+    if p.floatAnchored:
+      ## pop out at the pane's old screen spot (parent-window offset),
+      ## not centered on the monitor
+      presentation.anchored = true
+      presentation.x = int32(round(p.floatX))
+      presentation.y = int32(round(p.floatY))
     if p.full:
       presentation.fullscreen = true
       let mon = ui.overlayMonitorFor(floatKey, presentation)
       if mon.id.len > 0:
-        let sz = mon.logicalSize()
+        let sz = ui.workAreaLogical(mon)
         presentation.fullW = sz.w
         presentation.fullH = sz.h
   ui.dialogs[floatKey] = place

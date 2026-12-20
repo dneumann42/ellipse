@@ -24,7 +24,7 @@ your app (parent)                         ellipse-overlay (helper, one per windo
   Modal / popover declared                  native window on the chosen monitor
         |                                         ^
         |  offscreen canvas -> RGBA frame         | presents texture
-        +---- ellipse-overlay/2 pipe ------------+
+        +---- ellipse-overlay/4 pipe ------------+
         |  normalized pointer/keys/cursor         |
         <-------------------------------------------+
         |  placement status, dismissal reason     |
@@ -32,7 +32,10 @@ your app (parent)                         ellipse-overlay (helper, one per windo
 
 The parent renders the panel into an offscreen canvas exactly as it would
 in-app, then streams pixels to the helper over a versioned pipe
-(`ellipse-overlay/2`). The helper creates the native window, does the
+(`ellipse-overlay/4`). Frames use run-length encoding when it reduces
+the payload. Resizable Wayland windows use shared-memory buffers so the
+helper can keep processing window events while the compositor presents.
+The helper creates the native window, does the
 platform placement, presents the frames, and sends input back normalized to
 `0..1`; the parent maps it into panel coordinates and routes it through the
 normal widget input path. Nested floaters inside an external panel (a menu
@@ -241,23 +244,37 @@ window to minimize or toggle fullscreen:
   become native window requests when the dialog is external; hosts can
   also call `ui.requestOverlayWindowAction(key, "minimize" | "fullscreen")`
   directly (queued if the window has not spawned yet).
+- The fullscreen button fills the usable area of the monitor currently
+  showing the pane or dialog, including after it moves to another monitor.
 - The helper executes them itself: minimize is Sway-aware — under Sway it
   sends its own window to the scratchpad (`[pid=N] move scratchpad` over
   Sway IPC, restore with `scratchpad show` / `$mod+minus`); elsewhere it
   falls back to `SDL_MinimizeWindow`. Fullscreen toggles
   `SDL_SetWindowFullscreen` (best-effort on layer-shell compositors).
-- Wire protocol is `ellipse-overlay/3` for these messages: rebuild the
-  helper with `nimble overlayHelper` after upgrading; a mismatched helper
-  fails the hello handshake instead of misbehaving.
+- The current wire protocol is `ellipse-overlay/4`. After upgrading,
+  rebuild your application and run `nimble overlayHelper` to rebuild its
+  helper. Both sides must use the same version.
 - Undocked dock panes (`Dock` widget) use *windowed* presentations:
   regular persistent toplevel windows rather than transient layer
   surfaces — they stay draggable, scratchpad-able, and do not dismiss on
   focus loss. Their in-window redock/replace buttons run in the parent
   process like all widget state.
+- A popped-out pane is its own OS window (not a float inside the main
+  window), opened at the exact size and screen position the pane
+  occupied in the UI: the pane's rect is captured at undock and the
+  window is anchored at the parent window's origin plus that offset
+  (Sway: parent geometry + placement both go through IPC, and resizes
+  are applied/confirmed with IPC `resize set`; other Wayland
+  compositors choose the position, as with any xdg toplevel). The
+  window is *resizable* — drag a window edge (or use Sway `resize set` /
+  resize mode) reports the new logical size back to the parent, which
+  re-lays the pane out at that size instead of forcing the old size.
+  In-app floats (headless/streaming hosts, where no native window
+  exists) land on the same rect and get an equivalent corner-grip drag.
 
-Limitations, by design: the header's drag control applies only to in-app
-dialogs and is ignored externally (on Sway the window itself is draggable
-with Mod+mouse instead; see the platform table). External dialogs do not
+The compositor handles dragging from the title area of undocked panes
+and external dialogs with a draggable header. On Sway, Mod+mouse also
+moves those windows. External dialogs do not
 play the entrance/exit fade (a `closing = true` external modal reports
 `DialogClosed` immediately); each external window is one helper process;
 popovers are transient layer windows and cannot be dragged — dragging the

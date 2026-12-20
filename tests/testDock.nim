@@ -152,6 +152,83 @@ suite "dock":
     check st.active[dzRight] == "canvas"
     check "inspector" in st.order[dzRight]
 
+  test "undock pops out at the pane's UI size and position, resizable":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let panelBefore = h.ui.gui.widgetBounds(widgetId("main/panel/canvas")).get
+    discard h.click("main/undock/canvas")
+    h.settle()
+    let popped = h.ui.dockSnapshot("main").panes["canvas"]
+    check popped.float
+    check popped.floatAnchored
+    check popped.floatX == panelBefore.x
+    check popped.floatY == panelBefore.y
+    let panel = h.ui.gui.layerPanel(widgetId("main/float/canvas")).get
+    check abs(panel.w - panelBefore.w) < 1.0
+    check abs(panel.h - panelBefore.h) < 1.0
+    var found = false
+    for layer in h.ui.gui.runtime.layout.externalLayers:
+      if layer.key == widgetId("main/float/canvas"):
+        found = true
+        check layer.presentation.windowed
+        check layer.presentation.resizable
+        check layer.presentation.anchored
+        check layer.presentation.x == int32(panelBefore.x)
+        check layer.presentation.y == int32(panelBefore.y)
+        check abs(layer.parentPosition.x - panelBefore.x) < 1.0
+        check abs(layer.parentPosition.y - panelBefore.y) < 1.0
+    check found
+
+  test "reported native resize is adopted as the floating pane size":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/undock/canvas")
+    h.settle()
+    check h.ui.dockSnapshot("main").panes["canvas"].float
+    ## simulate the helper reporting a user drag-resize to 640x480 logical
+    h.ui.externalOverlays.entries[widgetId("main/float/canvas")] =
+      ExternalOverlayEntry(status: OverlayStatus(
+        placement: overlayCompositorPlaced, width: 640, height: 480))
+    discard h.idle()
+    h.settle()
+    let p = h.ui.dockSnapshot("main").panes["canvas"]
+    check abs(p.floatW - 628'f32) < 1.0
+    check abs(p.floatH - 468'f32) < 1.0
+    let panel = h.ui.gui.layerPanel(widgetId("main/float/canvas")).get
+    check abs(panel.w - 640'f32) < 1.0
+    check abs(panel.h - 480'f32) < 1.0
+
+  test "in-app undock lands on the pane rect and the corner grip resizes it":
+    var h = start()
+    h.ui.externalOverlays.enabled = false
+    discard h.idle()
+    h.settle()
+    let before = h.ui.gui.widgetBounds(widgetId("main/panel/explorer")).get
+    discard h.click("main/undock/explorer")
+    h.settle()
+    check h.ui.dockSnapshot("main").panes["explorer"].float
+    let panel = h.ui.gui.layerPanel(widgetId("main/float/explorer")).get
+    check abs(panel.x - before.x) < 1.0
+    check abs(panel.y - before.y) < 1.0
+    check abs(panel.w - before.w) < 1.0
+    check abs(panel.h - before.h) < 1.0
+    let grip = h.ui.gui.widgetBounds(widgetId("main/floatgrip/explorer")).get
+    let c = grip.xy + grip.wh * 0.5'f32
+    h.pointer = c
+    discard h.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
+    for i in 0 ..< 4:
+      discard h.frame(WidgetInput(pointer: c + vec2(60, 40), held: true))
+    discard h.frame(WidgetInput(pointer: c + vec2(60, 40)))
+    h.settle()
+    let p = h.ui.dockSnapshot("main").panes["explorer"]
+    check p.floatW > before.w - 12'f32 + 50'f32
+    check p.floatH > before.h - 12'f32 + 30'f32
+    let grown = h.ui.gui.layerPanel(widgetId("main/float/explorer")).get
+    check abs(grown.w - (before.w + 60'f32)) < 2.0
+    check abs(grown.h - (before.h + 40'f32)) < 2.0
+
   test "redock-replace closes the displaced pane":
     var h = start()
     discard h.idle()
@@ -231,32 +308,29 @@ suite "dock":
           (comboB.y - floatPanel.y + comboB.h + 4.0)) < 1.0
         check abs(layer.panel.w - comboB.w) < 1.0
     check found
-  test "undocked pane fullscreen resizes its panel to the full monitor":
-    let monitors = overlayMonitors()
-    block skipNoMonitors:
-      if monitors.len == 0: break skipNoMonitors
-      var h = start()
-      discard h.idle()
-      h.settle()
-      discard h.click("main/undock/canvas")
-      h.settle()
-      check h.ui.dockSnapshot("main").panes["canvas"].float
-      discard h.click("main/float/canvas/fullscreen")
-      h.settle()
-      check h.ui.dockSnapshot("main").panes["canvas"].full
-      let panel = h.ui.gui.layerPanel(widgetId("main/float/canvas")).get
-      let mon = monitors[0]
-      let expW = if mon.units == overlayPhysicalPixels: mon.width.float32 / mon.scale
-                 else: mon.width.float32
-      let expH = if mon.units == overlayPhysicalPixels: mon.height.float32 / mon.scale
-                 else: mon.height.float32
-      check abs(panel.w - expW) < 1.0
-      check abs(panel.h - expH) < 1.0
-      discard h.click("main/float/canvas/fullscreen")
-      h.settle()
-      check not h.ui.dockSnapshot("main").panes["canvas"].full
-      let restored = h.ui.gui.layerPanel(widgetId("main/float/canvas")).get
-      check abs(restored.w - (h.ui.dockSnapshot("main").panes["canvas"].floatW + 12'f32)) < 1.0
+  test "undocked pane fullscreen uses the work area of the monitor it moved to":
+    var h = start()
+    let original = OverlayMonitor(id: "original", width: 1920, height: 1080, scale: 1)
+    let destination = OverlayMonitor(id: "destination", x: 1920, width: 1600,
+      height: 1200, scale: 1.25, units: overlayPhysicalPixels)
+    h.ui.externalOverlays.monitors = @[original, destination]
+    h.ui.externalOverlays.workAreas[destination.id] = (0'i32, 25'i32, 1600'i32, 1175'i32)
+    discard h.idle()
+    h.settle()
+    discard h.click("main/undock/canvas")
+    h.settle()
+    let pane = widgetId("main/float/canvas")
+    let normalSize = h.ui.gui.layerPanel(pane).get.wh
+    h.ui.externalOverlays.entries[pane] = ExternalOverlayEntry(monitor: original,
+      status: OverlayStatus(placement: overlayPositioned, monitor: destination.id))
+    discard h.click("main/float/canvas/fullscreen")
+    h.settle()
+    check h.ui.dockSnapshot("main").panes["canvas"].full
+    check h.ui.gui.layerPanel(pane).get.wh == vec2(1280, 940)
+    discard h.click("main/float/canvas/fullscreen")
+    h.settle()
+    check not h.ui.dockSnapshot("main").panes["canvas"].full
+    check h.ui.gui.layerPanel(pane).get.wh == normalSize
   test "dragging a docked pane bar pops it out":
     var h = start()
     discard h.idle()
@@ -280,6 +354,7 @@ suite "dock":
     h.settle()
     check h.ui.dockSnapshot("main").panes["canvas"].float
     let headerB = h.ui.gui.widgetBounds(widgetId("main/float/canvas/header")).get
+    let startDx = h.ui.dialogs[widgetId("main/float/canvas")].dx
     let c = headerB.xy + vec2(30, headerB.h * 0.5'f32)
     h.pointer = c
     discard h.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
@@ -287,7 +362,9 @@ suite "dock":
       discard h.frame(WidgetInput(pointer: c + vec2(40, 0), held: true))
     discard h.frame(WidgetInput(pointer: c + vec2(40, 0)))
     h.settle()
-    check h.ui.dialogs[widgetId("main/float/canvas")].dx > 30
+    ## dx started at the pane's old center offset (not 0), so assert the
+    ## drag delta rather than an absolute value
+    check h.ui.dialogs[widgetId("main/float/canvas")].dx > startDx + 30
   test "rounded pane corners are cut, square pane corners are filled":
     doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()

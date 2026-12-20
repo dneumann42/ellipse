@@ -17,8 +17,7 @@ proc fail(entry: ExternalOverlayEntry; detail: string) =
 
 proc surfaceMonitor(state: ExternalOverlayState; surface: WidgetId): OverlayMonitor =
   if surface == WidgetId(): return
-  let entry = state.entries.getOrDefault(surface)
-  if entry != nil: result = entry.monitor
+  state.overlayMonitor(surface)
 
 proc targetMonitor(state: ExternalOverlayState; layer: ExternalLayer; parent: Window;
                    displays: seq[OverlayMonitor]; swayMonitor: string): OverlayMonitor =
@@ -74,16 +73,20 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
       ui.gui.invalidateAll()
   let displaysChanged = ui.externalOverlays.displaysChanged
   ui.externalOverlays.displaysChanged = false
+  if displaysChanged: ui.externalOverlays.workAreas.clear()
   var displays: Option[seq[OverlayMonitor]]
   for layer in layers:
     let presentation = layer.presentation
+    var entry = ui.externalOverlays.entries.getOrDefault(layer.key)
     when defined(linux):
-      let sway = if presentation.relative: ui.externalOverlays.swayPlacement(ui.gui.frameIndex)
+      let needsParentPlacement = entry == nil or not entry.configured or displaysChanged or
+        (not layer.modal and not presentation.windowed and layer.surface == WidgetId())
+      let sway = if presentation.relative and needsParentPlacement:
+                   ui.externalOverlays.swayPlacement(ui.gui.frameIndex)
                  else: SwayGeometry()
       let swayMonitor = sway.monitor
     else:
       let swayMonitor = ""
-    var entry = ui.externalOverlays.entries.getOrDefault(layer.key)
     if entry == nil:
       entry = ExternalOverlayEntry(status: OverlayStatus(placement: overlayPending),
         onStatus: presentation.onStatus, dirty: true, lastPointer: vec2(-1, -1),
@@ -114,7 +117,11 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
     if entry.status.placement in {overlayFailed, overlayClosed}: continue
     if displaysChanged:
       if displays.isNone: displays = some(overlayMonitors())
-      let nextMonitor = targetMonitor(ui.externalOverlays, layer, parent, displays.get, swayMonitor)
+      var nextMonitor = if presentation.windowed:
+                          selectMonitor(displays.get, entry.monitor.id)
+                        else: OverlayMonitor()
+      if nextMonitor.id.len == 0:
+        nextMonitor = targetMonitor(ui.externalOverlays, layer, parent, displays.get, swayMonitor)
       if entry.monitor.id != nextMonitor.id:
         ui.externalOverlays.retire(entry, artist)
         entry.canvas = nil
@@ -126,23 +133,45 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
         ui.gui.requestFrame()
         continue
       entry.dirty = true
+    if displays.isSome:
+      ui.externalOverlays.monitors = displays.get
+    var placementMonitor = entry.monitor
+    if presentation.fullscreen or (entry.configured and entry.spec.fullscreen):
+      placementMonitor = ui.externalOverlays.overlayMonitor(layer.key)
+    elif entry.configured and (layer.modal or presentation.windowed):
+      let previousMonitor = selectMonitor(ui.externalOverlays.monitors, entry.spec.monitor)
+      if previousMonitor.id.len > 0:
+        placementMonitor = previousMonitor
     let bounds = layer.panel
     if not (bounds.w > 0 and bounds.w <= 8192 and bounds.h > 0 and bounds.h <= 8192):
       entry.fail("The external overlay has invalid dimensions")
       ui.gui.requestFrame()
       continue
-    let (w, h) = entry.monitor.nativeSize(bounds.w, bounds.h)
-    var spec = OverlayWindowSpec(monitor: entry.monitor.id, title: layer.nativeTitle,
+    let (w, h) = placementMonitor.nativeSize(bounds.w, bounds.h)
+    var spec = OverlayWindowSpec(monitor: placementMonitor.id, title: layer.nativeTitle,
       x: presentation.x, y: presentation.y, width: w, height: h,
       requireExact: presentation.requireExact, modal: layer.modal, passThrough: layer.passThrough,
-      windowed: presentation.windowed)
+      windowed: presentation.windowed, resizable: presentation.resizable,
+      onTop: presentation.onTop, fullscreen: presentation.fullscreen)
+    if presentation.dragHandle != WidgetId():
+      let handle = ui.gui.widgetBounds(presentation.dragHandle)
+      if handle.isSome and handle.get.w > 0:
+        let title = handle.get
+        spec.drag = OverlayDragArea(left: int32(ceil(title.x - bounds.x)),
+          top: int32(ceil(title.y - bounds.y)),
+          right: int32(ceil(bounds.x + bounds.w - title.x - title.w)),
+          height: int32(floor(title.h)))
     if presentation.fullscreen:
-      spec.x = 0
-      spec.y = 0
-      spec.width = entry.monitor.width
-      spec.height = entry.monitor.height
+      ## fill the usable work area, not the whole output: a top bar /
+      ## panel (Sway bar, GNOME panel) must stay visible. Query is
+      ## cached per monitor (no polling); Sway workspace rect via IPC.
+      let wa = ui.externalOverlays.workArea(placementMonitor)
+      spec.x = wa.x
+      spec.y = wa.y
+      spec.width = wa.w
+      spec.height = wa.h
     elif presentation.relative:
-      let monitor = entry.monitor
+      let monitor = placementMonitor
       # A compositor without a cross-client parent relationship can still
       # center a layer on the parent's output.
       spec.x = (monitor.width - w) div 2
@@ -164,7 +193,8 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
         # that surface window's origin plus the anchor offset within it.
         # The surface is a different client, so xdg-foreign parenting does
         # not apply; layer-shell (or the platform window manager) places it.
-        let surfaceMonitor = surfaceEntry.monitor
+        var surfaceMonitor = selectMonitor(ui.externalOverlays.monitors, surfaceEntry.spec.monitor)
+        if surfaceMonitor.id.len == 0: surfaceMonitor = surfaceEntry.monitor
         let factor = if surfaceMonitor.units == overlayPhysicalPixels:
                        max(1'f32, surfaceMonitor.scale)
                      else: 1'f32
@@ -199,24 +229,42 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
         when defined(windows):
           var x, y, width, height: cint
           if getWindowPosition(parent, x, y) and getWindowSize(parent, width, height):
+            let factor = if monitor.units == overlayPhysicalPixels:
+                           max(1'f32, monitor.scale) else: 1'f32
             let offset = if layer.modal: vec2((width - w).float32 / 2, (height - h).float32 / 2)
+                         elif presentation.anchored: layer.parentPosition * factor
                          else: layer.parentPosition
             spec.x = clamp(x - monitor.x + int32(round(offset.x)), 0'i32, max(0'i32, monitor.width - w))
             spec.y = clamp(y - monitor.y + int32(round(offset.y)), 0'i32, max(0'i32, monitor.height - h))
-    if not overlayFits(entry.monitor, spec):
+    if presentation.windowed and presentation.resizable and not presentation.fullscreen and
+        entry.configured and not entry.spec.fullscreen:
+      # The spec is a placement request. Native user resizes only change
+      # the panel and texture size, even if the window moved since opening.
+      spec.x = entry.spec.x
+      spec.y = entry.spec.y
+      spec.width = entry.spec.width
+      spec.height = entry.spec.height
+    if not presentation.fullscreen and
+        (presentation.anchored or (entry.configured and placementMonitor.id != entry.monitor.id)):
+      # Fit the normal window when restoring on a different display, which
+      # may be smaller than the monitor the original geometry came from.
+      spec.width = min(spec.width, placementMonitor.width)
+      spec.height = min(spec.height, placementMonitor.height)
+      spec.x = clamp(spec.x, 0'i32, max(0'i32, placementMonitor.width - spec.width))
+      spec.y = clamp(spec.y, 0'i32, max(0'i32, placementMonitor.height - spec.height))
+    if not overlayFits(placementMonitor, spec):
       entry.fail("The external overlay does not fit at the requested monitor coordinates")
       ui.gui.requestFrame()
       continue
-    if displays.isSome:
-      ui.externalOverlays.monitors = displays.get
-    let scale = max(1'f32, entry.monitor.scale)
+    let scale = max(1'f32, ui.externalOverlays.overlayMonitor(layer.key).scale)
     let pw = int(ceil(bounds.w * scale))
     let ph = int(ceil(bounds.h * scale))
     if pw <= 0 or ph <= 0 or ph > maxOverlayPixels div pw:
       entry.fail("The external overlay frame exceeds the supported size")
       ui.gui.requestFrame()
       continue
-    let configure = not entry.configured or entry.spec != spec or displaysChanged
+    let configure = not entry.configured or entry.spec != spec or
+      (displaysChanged and not presentation.windowed)
     entry.dirty = entry.dirty or configure or ui.gui.runtime.externalNeedsPaint(bounds)
     if entry.process == nil:
       entry.process = launchOverlay()
@@ -306,21 +354,33 @@ proc pollExternalOverlays*(ui: var WidgetUi; input: var WidgetInput;
       if entry.dirty and not process.frameQueued and process.alive: result = true
     if entry.status != entry.reported:
       result = true
-      ui.gui.invalidateAll()
+      if entry.status.monitor != entry.reported.monitor:
+        entry.dirty = true
+      if entry.onStatus == nil and entry.status.placement == entry.reported.placement and
+          entry.status.detail == entry.reported.detail:
+        ui.gui.runtime.invalidateLayerOwner(key)
+      else:
+        ui.gui.invalidateAll()
       entry.reported = entry.status
       if entry.onStatus != nil: callbacks.add (entry.onStatus, entry.status)
   if selected != WidgetId():
     let entry = ui.externalOverlays.entries[selected]
-    let batch = entry.process.inputs.popFirst()
     let panel = ui.gui.runtime.layout.surfaceBounds(selected)
     if panel.w > 0 and panel.h > 0:
+      ## drain every queued batch this frame (wheel bursts, fast drags):
+      ## one-batch-per-frame starved input whenever presenting lagged
       var local: WidgetInput
-      local.mergeInput(batch)
+      var keyBatch = false
+      while entry.process.inputs.len > 0:
+        let batch = entry.process.inputs.popFirst()
+        local.mergeInput(batch)
+        if batch.keys.len > 0 or batch.released.len > 0 or batch.hasPressed:
+          keyBatch = true
       local.pointer = panel.xy + local.pointer * panel.wh
       if local.pressed.isSome: local.pressed = some(panel.xy + local.pressed.get * panel.wh)
       if local.pointerReleased.isSome:
         local.pointerReleased = some(panel.xy + local.pointerReleased.get * panel.wh)
-      if batch.keys.len > 0 or batch.released.len > 0 or batch.hasPressed:
+      if keyBatch:
         ui.externalOverlays.keyboardSurface = selected
       elif ui.externalOverlays.keyboardSurface != selected:
         local.keys.setLen(0)

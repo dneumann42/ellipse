@@ -60,8 +60,17 @@ proc findOverlayHelper*(): string =
     return envPath
   let exe = addFileExt("ellipse-overlay", ExeExt)
   let exeDir = getAppDir()
-  for cand in [exeDir / exe, exeDir / ".." / ".." / "bin" / exe,
-               getCurrentDir() / "bin" / exe, getCurrentDir() / exe]:
+  ## walk up from the exe dir: covers exe beside helper, apps/<app>/bin
+  ## (repo bin is three levels up), and repo bin/ layouts generally
+  var dir = exeDir
+  for _ in 0 ..< 5:
+    for cand in [dir / exe, dir / "bin" / exe]:
+      if fileExists(cand):
+        return cand
+    let parent = dir / ".."
+    if parent == dir: break
+    dir = parent
+  for cand in [getCurrentDir() / "bin" / exe, getCurrentDir() / exe]:
     if fileExists(cand):
       return cand
   exeDir / exe

@@ -1,7 +1,7 @@
 import std/tables
 import sdl3
 import ../drawing/artist2d
-import ../overlays/[types, host]
+import ../overlays/[native, types, host]
 import ./widgetIds
 when defined(linux):
   import std/json
@@ -30,6 +30,7 @@ type
     retired*: seq[OverlayProcess]
     queuedActions*: Table[WidgetId, seq[string]] ## actions requested before entry exists
     monitors*: seq[OverlayMonitor] ## last enumeration (fullscreen sizing before entry exists)
+    workAreas*: Table[string, tuple[x, y, w, h: int32]] ## usable-area cache per monitor id (cleared on display change)
     inputSurface*, keyboardSurface*: WidgetId
     enabled*, displaysChanged*: bool
     parentWindow*: Window
@@ -59,7 +60,11 @@ when defined(linux):
 
 func overlayMonitor*(state: ExternalOverlayState; key: WidgetId): OverlayMonitor =
   let entry = state.entries.getOrDefault(key)
-  if entry != nil: result = entry.monitor
+  if entry != nil:
+    if entry.status.monitor.len > 0:
+      result = selectMonitor(state.monitors, entry.status.monitor)
+    if result.id.len == 0:
+      result = entry.monitor
 
 proc overlayMonitorFor*(state: ExternalOverlayState; key: WidgetId;
                         presentation: OverlayPresentation): OverlayMonitor =
@@ -68,6 +73,16 @@ proc overlayMonitorFor*(state: ExternalOverlayState; key: WidgetId;
     for m in state.monitors:
       if presentation.monitor.len == 0 or m.id == presentation.monitor:
         return m
+
+proc workArea*(state: var ExternalOverlayState; monitor: OverlayMonitor): tuple[x, y, w, h: int32] =
+  ## usable area in monitor units (monitor-relative), queried once per
+  ## monitor and cached until displays change (no per-frame polling)
+  if monitor.id.len == 0:
+    return (0'i32, 0'i32, monitor.width, monitor.height)
+  if state.workAreas.hasKey(monitor.id):
+    return state.workAreas[monitor.id]
+  result = monitor.workArea()
+  state.workAreas[monitor.id] = result
 
 func overlayStatus*(state: ExternalOverlayState; key: WidgetId): OverlayStatus =
   let entry = state.entries.getOrDefault(key)

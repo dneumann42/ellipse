@@ -415,7 +415,8 @@ plugin GUI:
         changed = true
       if event.type in [EVENT_WINDOW_MOVED, EVENT_WINDOW_DISPLAY_CHANGED] and
           ui.externalOverlays.overlayActive:
-        ui.externalOverlays.displaysChanged = true
+        if event.type == EVENT_WINDOW_DISPLAY_CHANGED:
+          ui.externalOverlays.displaysChanged = true
         changed = true
       if guiDiagnostics.enabled():
         guiDiagnostics.noteEvent(event)

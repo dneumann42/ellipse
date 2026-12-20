@@ -115,10 +115,6 @@ widget Modal(key: string, title: string,
       place.dragging = false
     if header.draggable and not external and not full and top:
       windowDragStep(place, handleId)
-    if external and header.draggable and not closing:
-      ## toolbar as drag point: compositor moves the native window
-      if pressIn(handleId).isSome:
-        requestOverlayWindowAction(id, "dragstart")
   elif title.len > 0:
     inner.add Label( title, size = 24, height = 40)
   if not full and not external: clampOffset(currentUi(), place, id)
@@ -143,11 +139,13 @@ widget Modal(key: string, title: string,
     paint(id, PaintRect(fill: color(0, 0, 0, 0.45'f32 * fade)))
   panelPaint(panelId, if full: 0'f32 else: 12'f32)  ## panel stays opaque; fade only drives backdrop + slide
   var pres = presentation
+  if external and header.enabled and header.draggable and not closing:
+    pres.dragHandle = childId(key, "header")
   if external and full:
     pres.fullscreen = true
     let mon = overlayMonitorFor(id, presentation)
     if mon.id.len > 0:
-      let sz = mon.logicalSize()
+      let sz = currentUi().workAreaLogical(mon)
       pres.fullW = sz.w
       pres.fullH = sz.h
   floatLayer(LayerSpec[WidgetId](key: id, panelId: panelId, node: panel,

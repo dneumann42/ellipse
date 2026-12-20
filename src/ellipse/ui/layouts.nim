@@ -1288,7 +1288,12 @@ proc placeLayers[Widget](state: var LayoutState; specs: openArray[LayerSpec[Widg
       var parentPanel: Rect
       var anchorSurface = WidgetId()
       if spec.presentation.relative:
-        if spec.modal:
+        if spec.presentation.anchored:
+          # x/y are offsets from the parent window's origin: the pane
+          # keeps the screen spot it occupied in the UI when it pops out
+          parentPanel = rect(spec.presentation.x.float32,
+            spec.presentation.y.float32, panel.w, panel.h)
+        elif spec.modal:
           parentPanel = rect(viewport.x + (viewport.w - panel.w) / 2,
             viewport.y + (viewport.h - panel.h) / 2, panel.w, panel.h)
         elif state.resolved.hasKey(spec.anchor):
