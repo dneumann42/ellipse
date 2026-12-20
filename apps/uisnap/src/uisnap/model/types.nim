@@ -42,6 +42,29 @@ type
     name*: string
     body*: Watched[string]
 
+  WidgetFormParamRow* = object
+    name*: Watched[string]
+    typ*: Watched[string] ## may carry a var prefix when loaded
+    defaultText*: Watched[string]
+    isVar*: Watched[bool]
+    typeIdx*: int ## common-types combo selection (dialog-local)
+
+  WidgetFormFieldRow* = object
+    name*: Watched[string]
+    typ*: Watched[string]
+    typeIdx*: int ## common-types combo selection (dialog-local)
+
+  WidgetFormEmitRow* = object
+    name*: Watched[string]
+    nameIdx*: int ## known-events combo selection (dialog-local)
+    fields*: seq[WidgetFormFieldRow] ## empty = reference only
+
+  WidgetFormHandlerRow* = object
+    name*: Watched[string]
+    nameIdx*: int ## event-name combo selection (dialog-local)
+    binding*: Watched[string]
+    body*: Watched[string]
+
   DragState* = object
     active*: bool
     name*: string
@@ -125,6 +148,32 @@ type
     helpKind*: Watched[int] ## 0 = none, 1 = shortcuts, 2 = about
     helpDialogShown*: bool ## help dialog still rendering (exit fade)
     helpLastKind*: int ## last non-zero helpKind (title while closing)
+    ## widget form dialog state (views/widgetFormDialog.nim)
+    showWidgetForm*: Watched[bool]
+    widgetFormRev*: Watched[int] ## bumped on param/emit/handler row changes
+    widgetFormTab*: Watched[int]
+    wfName*: Watched[string]
+    wfCategory*: Watched[string]
+    wfReturn*: Watched[string]
+    wfFocusable*: Watched[bool]
+    wfHot*: Watched[bool]
+    wfInteractive*: Watched[bool]
+    wfContainer*: Watched[bool]
+    wfRegion*: Watched[bool]
+    wfParams*: seq[WidgetFormParamRow]
+    wfEmits*: seq[WidgetFormEmitRow]
+    wfHandlers*: seq[WidgetFormHandlerRow]
+    wfBody*: Watched[string]
+    wfAbove*: Watched[string]
+    wfBelow*: Watched[string]
+    wfError*: Watched[string]
+    wfEditing*: string ## widget being edited; empty = creating
+    wfTabMaxH*: float32 ## tallest tab content seen (equal tab heights)
+    wfBoxSeenH*: float32 ## last measured natural panel height
+    wfSpacerH*: float32 ## spacer height applied last frame
+    wfShown*: bool ## dialog still rendering (exit fade)
+    wfWasOpen*: bool
+    wfLastTab*: int
     pickFor*: FolderPickTarget ## native folder picker in flight
     pickedPath*: string ## picker result, drained by the controller
     pickSeq*: Watched[int] ## bumped per picker result so EditorApp reruns

@@ -13,6 +13,8 @@ widget Toolbar(m: var EditorModel,
                rt: HotloadRuntime) -> WidgetNode {.Region.}:
   emits SaveRequested()
   emits ShowProjectDialog(tab: int)
+  emits NewWidgetRequested()
+  emits EditWidgetRequested()
   emits DockResetRequested()
   emits HelpDialogRequested(kind: int)
   watches m.version
@@ -36,6 +38,7 @@ widget Toolbar(m: var EditorModel,
       picked = e.label
     fileMenu = MenuTree("uisnap/menu/file", "File", [
       menuItem("New Project…"), menuItem("Open Project…"),
+      menuItem("New Widget…"), menuItem("Edit Widget…"),
       menuSeparator(), menuItem(saveLabel), menuSeparator(),
       menuItem("Reset Layout")], height = 28'px, icon = iconFile)
     helpMenu = MenuTree("uisnap/menu/help", "Help", [
@@ -47,6 +50,10 @@ widget Toolbar(m: var EditorModel,
     emit ShowProjectDialog(tab: 0)
   elif picked == "Open Project…":
     emit ShowProjectDialog(tab: 1)
+  elif picked == "New Widget…":
+    emit NewWidgetRequested()
+  elif picked == "Edit Widget…":
+    emit EditWidgetRequested()
   elif picked == "Reset Layout":
     emit DockResetRequested()
   elif picked == "Keyboard Shortcuts…":

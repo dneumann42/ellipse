@@ -163,3 +163,123 @@ widget Counter(g: var Gallery, step = 2) -> WidgetNode {.category = "input", Reg
     check w.params[1].hasDefault
     check w.body[0].kind == ueRaw ## watches stmt stays raw
     check w.body[1].kind == ueCall and w.body[1].callName == "Badge"
+suite "uisnap Row/Column block generation":
+  test "bracket rows and columns render as blocks when edited":
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Row([Label("hi"), Button(widgetId("a/b"), "Go")], gap = 4'px), Label("tail")], gap = 8'px)
+"""
+    var (doc, errors) = parseDoc(src, "views.nim")
+    check errors.len == 0
+    classifyDoc(doc)
+    var w = widgetView(doc, 0, @["Label", "Button", "Row", "Column"])
+    let (ok, _) = setPropText(w.body[0], "gap", "12'px")
+    check ok
+    commitWidget(doc, w)
+    let rendered = renderDoc(doc)
+    check "Column(gap = 12'px):" in rendered
+    check "Row(gap = 4'px):" in rendered
+    check "Column([" notin rendered
+    check "Row([" notin rendered
+    check rendered.find("Label(\"hi\")") < rendered.find("Button(")
+    check rendered.find("Button(") < rendered.find("Label(\"tail\")")
+    let (_, errors2) = parseDoc(rendered, "views2.nim")
+    check errors2.len == 0
+
+  test "block rows stay blocks when edited":
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column(gap = 8'px):
+    Row(gap = 4'px):
+      Label("hi")
+"""
+    var (doc, errors) = parseDoc(src, "views.nim")
+    check errors.len == 0
+    classifyDoc(doc)
+    var w = widgetView(doc, 0, @["Label", "Row", "Column"])
+    let (ok, _) = setPropText(w.body[0].children[0], "gap", "9'px")
+    check ok
+    commitWidget(doc, w)
+    let rendered = renderDoc(doc)
+    check "Row(gap = 9'px):" in rendered
+    let (_, errors2) = parseDoc(rendered, "views2.nim")
+    check errors2.len == 0
+
+  test "deleting the last Row child leaves a plain call":
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Row([Label("only")])])
+"""
+    var (doc, errors) = parseDoc(src, "views.nim")
+    check errors.len == 0
+    classifyDoc(doc)
+    var w = widgetView(doc, 0, @["Label", "Row", "Column"])
+    w.body[0].children[0].children.delete(0)
+    commitWidget(doc, w)
+    let rendered = renderDoc(doc)
+    check "Row()" in rendered
+    check "Row:" notin rendered
+    let (_, errors2) = parseDoc(rendered, "views2.nim")
+    check errors2.len == 0
+
+suite "uisnap widget form view":
+  test "features may sit on the head or the return type":
+    let src = """
+widget Solo() -> WidgetNode {.Container, Region.}:
+  Column:
+    Label("x")
+"""
+    var (doc, errors) = parseDoc(src, "s.nim")
+    check errors.len == 0
+    classifyDoc(doc)
+    let w = widgetFormView(doc, 0, @["Label", "Column"])
+    check w.features == @["Container", "Region"]
+    check w.returnType == "WidgetNode"
+
+  test "params, emits, handlers, body, above and below extract":
+    let src = """
+import ellipse/ui/widgets
+
+const helperPad = 4
+
+widget Counter(count: var int, label = "Count", render: proc(): void) -> WidgetNode {.category = "input", Focusable, Region.}:
+  emits Changed
+  emits Toggled(id: WidgetId, on: bool)
+  event Changed:
+    echo count
+  watches count
+  Column(gap = 4'px):
+    Label(label)
+
+proc belowHelper(): int = 1
+"""
+    var (doc, errors) = parseDoc(src, "s.nim")
+    check errors.len == 0
+    classifyDoc(doc)
+    var counterIdx = -1
+    for i, t in doc.tops:
+      if t.widgetName == "Counter": counterIdx = i
+    check counterIdx >= 0
+    let w = widgetFormView(doc, counterIdx, @["Label", "Column"])
+    check w.name == "Counter"
+    check w.category == "input"
+    check w.features == @["Focusable", "Region"]
+    check w.params.len == 3
+    check w.params[0].name == "count"
+    check w.params[0].typeText == "var int"
+    check w.params[1].hasDefault
+    check w.params[1].defaultText == "\"Count\""
+    check "proc" in w.params[2].typeText
+    check w.emits.len == 2
+    check w.emits[0].name == "Changed"
+    check w.emits[0].fieldsText == ""
+    check w.emits[1].name == "Toggled"
+    check w.emits[1].fieldsText == "id: WidgetId, on: bool"
+    check w.handlers.len == 1
+    check w.handlers[0].name == "Changed"
+    check "echo count" in w.handlers[0].bodyText
+    check "watches count" in w.bodyText
+    check "emits" notin w.bodyText
+    check "helperPad" in w.aboveText
+    check "belowHelper" in w.belowText
+
