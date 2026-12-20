@@ -1,0 +1,6 @@
+(nifkit\2Ddata 2
+  (object "ProjectManifest"
+    (field "name" "playground")
+    (field "kind" "nim")
+    (field "entry" "src/playground.nim")
+    (field "binDir" "bin")))
