@@ -3,7 +3,7 @@
 
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup, inspector, catalog]
+import ./[types, lookup, inspector, catalog, previewHarness]
 
 proc flattenInto(e: UiElem; path: seq[int]; depth: int; dest: var seq[FlatCall]) =
   if e.kind == ueCall:
@@ -44,6 +44,8 @@ proc selectPath*(m: var EditorModel; ui: var EditorUiState; path: seq[int]) =
   m.selectedPath := path
   m.mapDirty = true
   ui.defName = ""
+  ui.defFormOpen := ""
+  ui.defFormAnchor := ""
   refreshFlat(m)
   loadCallFields(m, ui)
 
@@ -53,6 +55,8 @@ proc selectTop*(m: var EditorModel; ui: var EditorUiState; idx: int) =
   m.selectedCall := -1
   m.selectedPath := newSeq[int]()
   ui.defName = ""
+  ui.defFormOpen := ""
+  ui.defFormAnchor := ""
   ui.rawText := ""
   if idx >= 0 and idx < m.doc.tops.len and not m.doc.tops[idx].isWidget:
     ui.rawText := nifToNim(m.doc.tops[idx].nif)
@@ -92,9 +96,11 @@ proc switchToFile*(m: var EditorModel; ui: var EditorUiState; fileIdx: int;
   selectTop(m, ui, topIdx)
 
 proc selectRoot*(m: var EditorModel; ui: var EditorUiState; name: string) =
+  ## the finder root picker: edit this widget and put it on the canvas
   let fileIdx = m.defFileOf.getOrDefault(name, -1)
   if fileIdx >= 0:
     switchToFile(m, ui, fileIdx, name)
+    setPreviewWidget(m, name)
     bump(m)
 
 proc childRows*(m: EditorModel): seq[tuple[name: string, path: seq[int]]] =

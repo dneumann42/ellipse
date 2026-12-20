@@ -5,7 +5,7 @@
 import std/strutils
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup, inspector, catalog, selection, properties, project]
+import ./[types, lookup, inspector, catalog, selection, properties, project, widgetDef, previewHarness]
 
 proc commitDoc*(m: var EditorModel): bool =
   ## sync the working doc into the project file table. In project
@@ -15,8 +15,9 @@ proc commitDoc*(m: var EditorModel): bool =
     m.files[m.activeFile].doc = m.doc
   m.dirty = true
   m.mapDirty = true
-  if m.isScratch:
-    m.previewDirty = true
+  ## every commit mirrors into the preview copy when one is live
+  ## (syncPreview no-ops without a preview root)
+  m.previewDirty = true
   if m.projectRoot.len > 0:
     try:
       saveDoc(m.doc, m.path.value)
@@ -24,6 +25,127 @@ proc commitDoc*(m: var EditorModel): bool =
     except CatchableError as err:
       m.status = "autosave failed: " & err.msg
   true
+
+proc commitDefCandidate*(m: var EditorModel; defName: string;
+                         candidate: NifNode): string =
+  ## write a validated widget-definition candidate into its file's
+  ## doc (active file commits through commitDoc; other files save
+  ## directly in project mode). Shared by raw-text definition edits
+  ## and structural code-form edits.
+  let fileIdx = m.defFileOf.getOrDefault(defName, -1)
+  if fileIdx < 0:
+    return "definition of " & defName & " is read-only"
+  var doc = if fileIdx == m.activeFile: m.doc else: m.files[fileIdx].doc
+  for top in doc.tops.mitems:
+    if top.isWidget and top.widgetName == defName:
+      top.nif = candidate
+      top.dirty = true
+      classifyDoc(doc)
+      if fileIdx == m.activeFile:
+        m.doc = doc
+        discard commitDoc(m)
+      else:
+        if m.projectRoot.len > 0:
+          try:
+            saveDoc(doc, m.files[fileIdx].path)
+          except CatchableError as err:
+            return "autosave failed: " & err.msg
+        else:
+          m.dirty = true
+          m.previewDirty = m.isScratch
+        m.files[fileIdx].doc = doc
+      return ""
+  "definition not found: " & defName
+
+proc defTopNif*(m: EditorModel; defName: string): tuple[found: bool, top: NifNode] =
+  let fileIdx = m.defFileOf.getOrDefault(defName, -1)
+  if fileIdx < 0: return
+  let doc = if fileIdx == m.activeFile: m.doc else: m.files[fileIdx].doc
+  for t in doc.tops:
+    if t.isWidget and t.widgetName == defName:
+      return (true, t.nif)
+
+const defFragmentKinds* = {ifDefParamName, ifDefParamType, ifDefParamDefault,
+  ifDefReturn, ifDefCategory, ifDefEmits, ifDefHandlerBody}
+
+proc defFieldEdit(m: var EditorModel; ui: var EditorUiState;
+                  edit: InspectorEdit): string =
+  ## one structural fragment edit from the code-form (debounced field)
+  let (found, top0) = defTopNif(m, ui.defName)
+  if not found:
+    return "definition not found: " & ui.defName
+  var cand = top0
+  let v = widgetDefView(top0)
+  var err = ""
+  case edit.key.kind
+  of ifDefParamName, ifDefParamType, ifDefParamDefault:
+    var idx = -1
+    for i, p in v.params:
+      if p.name == edit.key.name: idx = i
+    if idx < 0:
+      return "parameter " & edit.key.name & " not found"
+    case edit.key.kind
+    of ifDefParamName: err = setDefParamName(cand, idx, edit.value)
+    of ifDefParamType: err = setDefParamType(cand, idx, edit.value)
+    else: err = setDefParamDefault(cand, idx, edit.value)
+  of ifDefReturn:
+    err = setDefReturn(cand, edit.value)
+  of ifDefCategory:
+    err = setDefFeatures(cand, v.features, edit.value)
+  of ifDefEmits:
+    var stmtIdx = -1
+    try: stmtIdx = parseInt(edit.key.name)
+    except ValueError: discard
+    err = setDefEmitsText(cand, stmtIdx, edit.value)
+  of ifDefHandlerBody:
+    err = setDefHandlerBody(cand, edit.key.name, edit.value)
+  else:
+    err = "unsupported definition field"
+  if err.len > 0: return err
+  let verr = validateDefCandidate(cand, ui.defName)
+  if verr.len > 0: return verr
+  commitDefCandidate(m, ui.defName, cand)
+
+proc applyDefCandidate*(m: var EditorModel; ui: var EditorUiState;
+                        candidate: NifNode): string =
+  ## validate + commit a structural definition edit made by a button
+  ## (add/remove param, feature toggle, insert emits/handler/stmt);
+  ## "" on success, error text otherwise (doc untouched)
+  let verr = validateDefCandidate(candidate, ui.defName)
+  if verr.len > 0: return verr
+  let cerr = commitDefCandidate(m, ui.defName, candidate)
+  if cerr.len > 0: return cerr
+  refreshFlat(m)
+  loadCallFields(m, ui, preserveRejected = true)
+  bump(m)
+  ""
+proc createWidgetDef*(m: var EditorModel; ui: var EditorUiState;
+                      name: string): string =
+  ## append a skeleton widget definition to the active document,
+  ## select it, and open its Source tab (code-form). Empty string on success.
+  let nm = name.strip()
+  if nm.len == 0:
+    return "widget name is required"
+  if nm in m.projectWidgets:
+    return "a widget named " & nm & " already exists in this project"
+  let (node, err) = makeWidgetDef(nm)
+  if err.len > 0:
+    return err
+  m.doc.tops.add TopNode(nif: node, dirty: true)
+  classifyDoc(m.doc)
+  let idx = m.doc.tops.len - 1
+  discard commitDoc(m)
+  rebuildDefs(m)
+  refreshKnown(m)
+  selectTop(m, ui, idx)
+  setPreviewWidget(m, nm)
+  ui.inspTab := 3
+  ui.defRaw := false
+  ui.defFormOpen := ""
+  ui.defFormAnchor := ""
+  m.status = "created widget " & nm
+  bump(m)
+  ""
 
 proc editCall(m: EditorModel; el: var UiElem; edit: InspectorEdit): string =
   let (key, text) = edit
@@ -51,8 +173,9 @@ proc editCall(m: EditorModel; el: var UiElem; edit: InspectorEdit): string =
       return "call source rejected: expected a widget call"
     el = replacement
     ""
-  of ifDefinition:
-    doAssert false
+  of ifDefinition, ifDefParamName, ifDefParamType, ifDefParamDefault,
+      ifDefReturn, ifDefCategory, ifDefEmits, ifDefHandlerBody:
+    doAssert false ## definition fragments dispatch in defFieldEdit
     ""
 
 proc editDefinition(m: var EditorModel; edit: InspectorEdit): string =
@@ -68,27 +191,7 @@ proc editDefinition(m: var EditorModel; edit: InspectorEdit): string =
   let info = widgetHeadInfo(root.children[0])
   if not info.isWidget or info.name != defName:
     return "definition rejected: must define widget " & defName
-  var doc = if fileIdx == m.activeFile: m.doc else: m.files[fileIdx].doc
-  for top in doc.tops.mitems:
-    if top.isWidget and top.widgetName == defName:
-      top.nif = root.children[0]
-      top.dirty = true
-      classifyDoc(doc)
-      if fileIdx == m.activeFile:
-        m.doc = doc
-        discard commitDoc(m)
-      else:
-        if m.projectRoot.len > 0:
-          try:
-            saveDoc(doc, m.files[fileIdx].path)
-          except CatchableError as err:
-            return "autosave failed: " & err.msg
-        else:
-          m.dirty = true
-          m.previewDirty = m.isScratch
-        m.files[fileIdx].doc = doc
-      return ""
-  "definition not found: " & defName
+  commitDefCandidate(m, defName, root.children[0])
 
 proc ensurePoolBoolInit(m: var EditorModel) =
   ## pool-bool checkbox edits rewrite calls to uisnapVarBoolInit(...);
@@ -149,9 +252,12 @@ proc applyInspectorEdits*(m: var EditorModel; ui: var EditorUiState;
       callChanged = false
   for edit in edits:
     var error: string
-    if edit.key.kind == ifDefinition:
+    if edit.key.kind == ifDefinition or edit.key.kind in defFragmentKinds:
       commitCall()
-      error = editDefinition(m, edit)
+      if edit.key.kind == ifDefinition:
+        error = editDefinition(m, edit)
+      else:
+        error = defFieldEdit(m, ui, edit)
       (hasWidget, w) = selectedWidget(m)
     elif hasWidget:
       let el = selectedElem(m, w)

@@ -4,7 +4,7 @@
 import std/[os, strutils]
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup, properties]
+import ./[types, lookup, properties, widgetDef]
 
 proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
   ui.propRows = @[]
@@ -15,6 +15,7 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
     ui.defSource := ""
     ui.defEditable = false
     ui.defOrigin = ""
+    ui.defParamRows = @[]
     return
   var w = w0
   let el = selectedElem(m, w)
@@ -48,6 +49,8 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
   if ui.defName.len == 0:
     ui.defName = callName
   let defName = ui.defName
+  var defTop: NifNode
+  var defFound = false
   let fileIdx = m.defFileOf.getOrDefault(defName, -1)
   if fileIdx >= 0 and fileIdx < m.files.len:
     ui.defEditable = true
@@ -63,12 +66,32 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
                         nifToNim(NifNode(tag: "stmts", children: @[t.nif]))
                       else: t.srcText
         ui.defSource := defText
+        defTop = t.nif
+        defFound = true
         break
   else:
     ui.defEditable = false
     let (hasEntry, ent) = findWidget(defName)
     ui.defOrigin = if hasEntry: "stdlib \u00b7 " & ent.module else: "unknown"
     ui.defSource := ""
+  ## code-form buffers from the same top (rebuilt every load; rejected
+  ## drafts overlay back on in loadCallFields)
+  ui.defParamRows = @[]
+  if defFound:
+    let dv = widgetDefView(defTop)
+    for p in dv.params:
+      ui.defParamRows.add DefParamRow(name: p.name,
+        kind: (if p.kind == dpTyped: "typed" else: "default"),
+        nameCell: watched(p.name), typeCell: watched(p.typeText),
+        defaultCell: watched(p.defaultText))
+    var sel: Selection
+    for f in dv.features:
+      let fi = defFeatures.find(f)
+      if fi >= 0 and fi < 64: sel.incl fi
+    ui.defFeatSel := sel
+    ui.defRetIdx := ["WidgetNode", "bool", "void"].find(dv.returnText)
+    ui.defCategoryText := dv.category
+    ui.defReturnText := dv.returnText
 
 proc loadCallFields*(m: var EditorModel; ui: var EditorUiState;
                      preserveRejected = false) =
@@ -99,6 +122,17 @@ proc loadCallFields*(m: var EditorModel; ui: var EditorUiState;
       row.value := ui.rejectedEdits.getOrDefault((ifProp, row.name), row.value.value)
   for row in ui.eventRows.mitems:
     row.body := ui.rejectedEdits.getOrDefault((ifEvent, row.name), row.body.value)
+  for row in ui.defParamRows.mitems:
+    row.nameCell := ui.rejectedEdits.getOrDefault(
+      (ifDefParamName, row.name), row.nameCell.value)
+    row.typeCell := ui.rejectedEdits.getOrDefault(
+      (ifDefParamType, row.name), row.typeCell.value)
+    row.defaultCell := ui.rejectedEdits.getOrDefault(
+      (ifDefParamDefault, row.name), row.defaultCell.value)
+  ui.defCategoryText := ui.rejectedEdits.getOrDefault(
+    (ifDefCategory, ""), ui.defCategoryText.value)
+  ui.defReturnText := ui.rejectedEdits.getOrDefault(
+    (ifDefReturn, ""), ui.defReturnText.value)
   ui.callSource := ui.rejectedEdits.getOrDefault((ifCall, ""), ui.callSource.value)
   if ui.defEditable:
     ui.defSource := ui.rejectedEdits.getOrDefault((ifDefinition, ui.defName),

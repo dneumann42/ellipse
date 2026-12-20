@@ -1,8 +1,8 @@
-import std/[unittest, os, strutils]
+import std/[unittest, os, strutils, tempfiles]
 import ellipse/ui/widgets
 import ellipse/streaming/protocol
 import ellipse/uisnap/uisnap
-import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog]
+import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef, previewHarness]
 import uisnap/views/[lengthField, widgetTree]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession]
@@ -583,3 +583,189 @@ suite "uisnap length text":
     applyPropNamed(m, st, "width", "garbage!!")
     check renderDoc(m.doc) == before
     check "rejected" in m.status
+suite "uisnap widget definition code-form":
+  const defSample = """
+widget Toggle(label = "On", checked: var bool) -> WidgetNode {.category = "input", Region.}:
+  emits Toggled(on: bool)
+  box(WidgetId()):
+    textPaint("x", 16, theme.text)
+"""
+
+  test "decompose and fragment edits rewrite the definition":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, defSample, "sample.nim")
+    require m.errors.len == 0
+    st.defName = "Toggle"
+    loadCallFields(m, st)
+    check st.defEditable
+    require st.defParamRows.len == 2
+    check st.defParamRows[0].kind == "default"
+    check st.defParamRows[1].kind == "typed"
+    applyInspectorEdits(m, st, [((ifDefParamName, "label"), "title")])
+    check "title = \"On\"" in renderDoc(m.doc)
+    applyInspectorEdits(m, st, [((ifDefParamDefault, "title"), "\"Off\"")])
+    check "title = \"Off\"" in renderDoc(m.doc)
+    applyInspectorEdits(m, st, [((ifDefParamType, "checked"), "var string")])
+    check "checked: var string" in renderDoc(m.doc)
+    applyInspectorEdits(m, st, [((ifDefReturn, ""), "bool")])
+    check "bool {" in renderDoc(m.doc)
+    applyInspectorEdits(m, st, [((ifDefCategory, ""), "controls")])
+    check "category = \"controls\"" in renderDoc(m.doc)
+    applyInspectorEdits(m, st,
+      [((ifDefEmits, "0"), "emits Toggled(on: bool, by: string)")])
+    check "emits Toggled(on: bool, by: string)" in renderDoc(m.doc)
+    ## immediate candidate ops (buttons)
+    let (foundTop, top0) = defTopNif(m, st.defName)
+    require foundTop
+    var cand = top0
+    check addDefParam(cand, "width", "float32") == ""
+    check applyDefCandidate(m, st, cand) == ""
+    check "width: float32" in renderDoc(m.doc)
+    let (foundTop2, top1) = defTopNif(m, st.defName)
+    require foundTop2
+    var cand2 = top1
+    check insertDefHandler(cand2, 1, "Pressed", "echo 1") == ""
+    check applyDefCandidate(m, st, cand2) == ""
+    check "handleEvents" in renderDoc(m.doc)
+    check "event Pressed" in renderDoc(m.doc)
+    applyInspectorEdits(m, st, [((ifDefHandlerBody, "Pressed"), "discard")])
+    check "echo 1" notin renderDoc(m.doc)
+    ## feature rebuild preserves nothing stale
+    let (foundTop3, top2) = defTopNif(m, st.defName)
+    require foundTop3
+    var cand3 = top2
+    check setDefFeatures(cand3, @["Focusable", "Interactive"], "demo") == ""
+    check applyDefCandidate(m, st, cand3) == ""
+    let text = renderDoc(m.doc)
+    check "Focusable" in text
+    check "Interactive" in text
+    check "category = \"demo\"" in text
+    check "Region" notin text.splitLines[0]
+
+  test "bad fragment rejected, definition unchanged":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, defSample, "sample.nim")
+    require m.errors.len == 0
+    st.defName = "Toggle"
+    loadCallFields(m, st)
+    let before = renderDoc(m.doc)
+    applyInspectorEdits(m, st, [((ifDefParamType, "checked"), "var :")])
+    check renderDoc(m.doc) == before
+    check "invalid type" in m.status
+
+  test "grouped params are unrecognized (raw fallback)":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, "widget G(a, b: int):\n  discard\n", "s.nim")
+    require m.errors.len == 0
+    let (foundTop, top0) = defTopNif(m, "G")
+    require foundTop
+    let v = widgetDefView(top0)
+    check not v.ok
+    check "grouped" in v.reason
+suite "uisnap create widget":
+  test "createWidgetDef appends skeleton and opens it in source tab":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, sample, "sample.nim")
+    require m.errors.len == 0
+    let topsBefore = m.doc.tops.len
+    check createWidgetDef(m, st, "FancyCard") == ""
+    check m.doc.tops.len == topsBefore + 1
+    check "widget FancyCard" in renderDoc(m.doc)
+    check m.doc.tops[^1].isWidget
+    check m.doc.tops[^1].widgetName == "FancyCard"
+    check "FancyCard" in m.projectWidgets
+    check st.inspTab.value == 3
+    check st.defEditable
+    check st.defName == "FancyCard"
+    check m.previewWidget.value == "FancyCard"
+    require st.defParamRows.len == 1
+    check st.defParamRows[0].name == "title"
+
+  test "duplicate and invalid names rejected without touching doc":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, sample, "sample.nim")
+    require createWidgetDef(m, st, "FancyCard") == ""
+    let before = renderDoc(m.doc)
+    check "already exists" in createWidgetDef(m, st, "FancyCard")
+    check createWidgetDef(m, st, "bad name!").len > 0
+    check createWidgetDef(m, st, "").len > 0
+    check renderDoc(m.doc) == before
+suite "uisnap canvas preview harness":
+  const harnessViews = """
+widget RootView(appState: var AppState) -> WidgetNode {.Region.}:
+  column(Label("root"))
+
+widget Toggle(label = "On", checked: var bool) -> WidgetNode {.Region.}:
+  box(WidgetId()):
+    textPaint(label, 16, theme.text)
+
+widget Card(title: string, width = 120'f32) -> WidgetNode {.Region.}:
+  box(WidgetId(), width = px(width)):
+    textPaint(title, 16, theme.text)
+"""
+
+  test "preview call text samples args and declares var locals":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, harnessViews, "views.nim")
+    require m.errors.len == 0
+    let (toggleCall, toggleDecls, toggleErr) = previewCallText(m, "Toggle")
+    check toggleErr == ""
+    check "var __pv_checked: bool" in toggleDecls
+    check "Toggle(checked = __pv_checked)" == toggleCall
+    let (cardCall, _, cardErr) = previewCallText(m, "Card")
+    check cardErr == ""
+    check "title = \"New Card\"" in cardCall
+    let (rootCall, _, rootErr) = previewCallText(m, "RootView")
+    check rootErr == ""
+    check rootCall == "RootView(appState = appState)"
+    let (_, _, unknownErr) = previewCallText(m, "NoSuchWidget")
+    check unknownErr.len > 0
+    check m.previewWidget.value == "RootView"
+    setPreviewWidget(m, "Toggle")
+    check m.previewWidget.value == "Toggle"
+    check m.previewDirty
+
+  test "syncPreview writes harness entry and views, model untouched":
+    var record = uisnapRecord("harnessapp")
+    var sources = uisnapSources(record)
+    for i, src in sources:
+      if src.path.endsWith("views.nim"):
+        sources[i].source = harnessViews
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    for file in sources:
+      let (doc, errors) = parseDoc(file.source, file.path)
+      require errors.len == 0
+      var d = doc
+      classifyDoc(d)
+      m.files.add ProjectFile(path: file.path, doc: d)
+    m.projectEntry = record.entry
+    m.activeFile = 2
+    m.doc = m.files[2].doc
+    rebuildDefs(m)
+    m.previewWidget := "RootView"
+    var rt = HotloadRuntime()
+    rt.previewRoot = createTempDir("uisnap-harness-test-", "")
+    defer: removeDir(rt.previewRoot)
+    writeUisnapLayout(rt.previewRoot, record, sources, "")
+    setPreviewWidget(m, "Toggle")
+    syncPreview(rt, m)
+    let entryText = readFile(rt.previewRoot / record.entry)
+    check "PreviewWidget(appState)" in entryText
+    check "RootView(appState)" notin entryText
+    let viewsText = readFile(rt.previewRoot / "src/harnessapp/views.nim")
+    check "widget PreviewWidget" in viewsText
+    check "Toggle(checked = __pv_checked)" in viewsText
+    check "PreviewWidget" notin renderDoc(m.files[2].doc)
+    ## back to RootView: plain sync restores entry and views
+    setPreviewWidget(m, "RootView")
+    syncPreview(rt, m)
+    check "RootView(appState)" in readFile(rt.previewRoot / record.entry)
+    check "widget PreviewWidget" notin
+      readFile(rt.previewRoot / "src/harnessapp/views.nim")

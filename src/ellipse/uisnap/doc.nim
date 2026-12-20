@@ -264,7 +264,7 @@ proc collectIdents(n: NifNode; acc: var seq[string]) =
   for c in n.children:
     collectIdents(c, acc)
 
-proc buildWrapStmts(n: NifNode): NifNode =
+proc buildWrapStmts*(n: NifNode): NifNode =
   ## if n is a currentUi().gui.build wrapper call, its inner stmts
   var empty: NifNode
   empty.tag = "empty"

@@ -21,11 +21,12 @@ const
     "InspectorHeader", "InspectorBody", "PropRowWidget", "EventRowWidget",
     "ChildrenTab", "SourceTab", "ProblemsPane", "ProjectDialog", "HelpDialog",
     "GlyphField",
-    "LengthField", "EnumField", "PaddingField", "WidgetTree",
+    "LengthField", "EnumField", "PaddingField", "WidgetTree", "CodeForm",
+    "CodeSpan", "CodeTextRun", "CodeLineWidget", "CreateWidgetDialog",
     "TreePaneBody", "PropsForm"]
   editorModules = ["editorapp", "toolbar", "finder", "canvaspane",
     "inspectorPane", "problems", "projectdialog", "helpdialog", "lengthfield",
-    "glyphfield",
+    "glyphfield", "codeform", "codetext", "widgetdialog",
     "enumfield", "paddingfield", "widgettree"]
 
 proc isEditorWidget*(entry: WidgetCatalogEntry): bool =

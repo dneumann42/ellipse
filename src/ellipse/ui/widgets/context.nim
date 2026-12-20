@@ -183,6 +183,8 @@ type
     gui*: Gui
     externalOverlays*: ExternalOverlayState
     font*: WidgetFont
+    codeFont*: WidgetFont ## monospace face for code-form views; nil falls
+                          ## back to font (proportional) in codeText
     theme*: WidgetTheme
     visible*: bumpy.Rect
     input*: TrackedInput
@@ -270,6 +272,7 @@ template build*(ui: var WidgetUi; body: untyped): untyped =
 
 # ambient field accessors: `ui.theme` -> `theme`, `ui.visible` -> `visible`
 template theme*(): var WidgetTheme = currentUi().theme
+template codeFont*(): var WidgetFont = currentUi().codeFont
 template visible*(): var bumpy.Rect = currentUi().visible
 template input*(): var TrackedInput = currentUi().input
 template edits*(): var Table[WidgetId, EditState] = currentUi().edits
@@ -408,6 +411,28 @@ func darkWidgets*(): WidgetTheme =
       variable: color(0.78, 0.86, 0.96), typ: color(0.45, 0.9, 0.85),
       comment: color(0.66, 0.72, 0.81),
       punctuation: color(0.62, 0.68, 0.78), operator: color(0.85, 0.8, 0.95)))
+
+proc syntaxColor*(theme: WidgetTheme; capture: string): Color =
+  ## tree-sitter capture -> theme syntax ink; zero theme entry takes the
+  ## built-in dark default (heading/comment -> accent/muted), so themes
+  ## w/o syntax colors still highlight. Shared by TreeEditor + code-form.
+  proc pick(c: Color; fallback: Color): Color =
+    if c.r == 0 and c.g == 0 and c.b == 0 and c.a == 0: fallback else: c
+  let syn = theme.syntax
+  case capture
+  of "@string": pick(syn.string, color(0.9, 0.78, 0.42))
+  of "@number": pick(syn.number, color(0.55, 0.85, 0.6))
+  of "@constant": pick(syn.constant, color(0.72, 0.62, 1.0))
+  of "@keyword": pick(syn.keyword, color(0.42, 0.74, 1.0))
+  of "@property": pick(syn.property, color(0.96, 0.62, 0.45))
+  of "@function": pick(syn.function, color(0.65, 0.78, 1.0))
+  of "@variable": pick(syn.variable, color(0.78, 0.86, 0.96))
+  of "@type": pick(syn.typ, color(0.45, 0.9, 0.85))
+  of "@punctuation": pick(syn.punctuation, color(0.62, 0.68, 0.78))
+  of "@operator": pick(syn.operator, color(0.85, 0.8, 0.95))
+  of "@heading": pick(syn.heading, theme.accent)
+  of "@comment": pick(syn.comment, theme.muted)
+  else: theme.text
 
 func contains*(area: bumpy.Rect; point: Vec2): bool =
   point.x >= area.x and point.x < area.x + area.w and

@@ -3,7 +3,8 @@
 import std/[hashes, sequtils, strutils]
 import ellipse/ui/widgets
 import ./[lengthField, enumField, paddingField, glyphField]
-import ../model/[types, properties]
+import ../model/[types, properties, editing, widgetDef]
+import ./codeForm
 import ../model/selection
 import ../controller/inspectorEdits
 
@@ -115,6 +116,34 @@ widget ChildrenTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Re
         insert downBtn
         insert delBtn
 widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
+  watches st.defRaw, m.version
+  let (foundTop, topNif) = defTopNif(m, st.defName)
+  let dv = if foundTop: widgetDefView(topNif) else:
+    WidgetDefView(ok: false, reason: "definition unavailable")
+  let showForm = st.defEditable and dv.ok and not st.defRaw.value
+  var cfNode: WidgetNode
+  var rawBtn: WidgetNode
+  var formBtn: WidgetNode
+  var defF: WidgetNode
+  if showForm:
+    cfNode = CodeForm(m, st)
+    var rawToggled = false
+    rawBtn = Button(widgetId("uisnap/defraw"), "Raw source"):
+      event Pressed:
+        rawToggled = true
+    if rawToggled:
+      st.defRaw := true
+  elif st.defEditable:
+    defF = st.debouncedField(st.defSource, (ifDefinition, st.defName), v):
+      MultilineField(widgetId("uisnap/defsrc"), v, "widget definition nim",
+        width = 200, rows = 8, maxLines = 20)
+    if dv.ok:
+      var formToggled = false
+      formBtn = Button(widgetId("uisnap/deffrom"), "Code form"):
+        event Pressed:
+          formToggled = true
+      if formToggled:
+        st.defRaw := false
   Column(gap = 4'px):
     if m.selectedCall.value >= 0:
       let callF = st.debouncedField(st.callSource, (ifCall, ""), v):
@@ -127,12 +156,18 @@ widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regi
     Label("Definition: " & st.defName, size = 13, height = 20)
     Label(st.defOrigin, size = 12, muted = true, height = 18)
     if st.defEditable:
-      let defF = st.debouncedField(st.defSource, (ifDefinition, st.defName), v):
-        MultilineField(widgetId("uisnap/defsrc"), v, "widget definition nim",
-          width = 200, rows = 8, maxLines = 20)
-      Row(gap = 0'px):
-        insert defF.withSizing(grow = 1, shrink = 1,
+      if showForm:
+        Row(gap = 4'px):
+          insert rawBtn
+        insert cfNode.withSizing(grow = 1, shrink = 1,
           limits = SizeLimits(min: px(0)))
+      else:
+        if dv.ok:
+          Row(gap = 4'px):
+            insert formBtn
+        Row(gap = 0'px):
+          insert defF.withSizing(grow = 1, shrink = 1,
+            limits = SizeLimits(min: px(0)))
     else:
       let (hasEnt, ent) = findWidget(st.defName)
       if hasEnt:

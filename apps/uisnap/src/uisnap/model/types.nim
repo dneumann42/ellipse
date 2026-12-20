@@ -24,7 +24,9 @@ type
     pkJustify, pkAlign, pkOverflow, pkPadding, pkGlyph
 
   InspectorFieldKind* = enum
-    ifProp, ifEvent, ifCall, ifDefinition
+    ifProp, ifEvent, ifCall, ifDefinition, ifDefParamName, ifDefParamType,
+    ifDefParamDefault, ifDefReturn, ifDefCategory, ifDefEmits,
+    ifDefHandlerBody
 
   InspectorField* = tuple[kind: InspectorFieldKind, name: string]
   InspectorEdit* = tuple[key: InspectorField, value: string]
@@ -42,6 +44,14 @@ type
   EventRow* = object
     name*: string
     body*: Watched[string]
+
+  DefParamRow* = object
+    ## one code-form parameter row buffer (name/type/default cells)
+    name*: string
+    kind*: string ## "typed" (kv) or "default" (vv)
+    nameCell*: Watched[string]
+    typeCell*: Watched[string]
+    defaultCell*: Watched[string]
 
   DragState* = object
     active*: bool
@@ -64,6 +74,7 @@ type
     selectedTop*: Watched[int]
     selectedCall*: Watched[int]
     selectedPath*: Watched[seq[int]]
+    previewWidget*: Watched[string] ## widget rendered on the canvas
     knownWidgets*: seq[string]
     flatCalls*: seq[FlatCall]
     files*: seq[ProjectFile]
@@ -115,6 +126,23 @@ type
     defName*: string
     defEditable*: bool
     defOrigin*: string
+    defFormOpen*: Watched[string] ## code-form hotspot key, "" = closed
+    defFormAnchor*: Watched[string] ## widgetIdLabel of the span anchoring the editor popover
+    defFormParam*: Watched[int] ## focused param row in the inline editor
+    defParamRows*: seq[DefParamRow]
+    defFeatSel*: Watched[Selection] ## feature bits into defFeatures order
+    defRetIdx*: Watched[int] ## return-type combo index, -1 = custom/none
+    defInsertKind*: Watched[string] ## "emits" | "handler" | "stmt" | ""
+    defInsertName*: Watched[string]
+    defInsertFields*: Watched[string]
+    defInsertBody*: Watched[string]
+    defRaw*: Watched[bool] ## show raw definition source instead of code-form
+    showWidgetForm*: Watched[bool] ## create-widget dialog open
+    newWidgetName*: Watched[string]
+    widgetFormShown*: bool ## dialog exit-fade latch (see ProjectDialog)
+    defCategoryText*: Watched[string]
+    defReturnText*: Watched[string]
+    defEmitsText*: Watched[string]
     gallerySearch*: Watched[string]
     showNewForm*: Watched[bool] ## new/open project dialog open
     projDialogTab*: Watched[int] ## 0 = new, 1 = open

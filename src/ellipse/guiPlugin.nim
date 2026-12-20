@@ -77,6 +77,7 @@ proc processEvents*(app: var Application) =
 const
   GuiFallbackSize = vec2(1280.0'f32, 720.0'f32)
   GuiDefaultFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
+  GuiCodeFont = staticRead("../../assets/fonts/liberation-mono/LiberationMono-Regular.ttf")
   GuiSymbolFont = staticRead("../../assets/fonts/dejavu/DejaVuSans-Symbols.ttf")
   GuiIconFont = staticRead("../../assets/fonts/lucide/lucide.ttf")
 
@@ -361,6 +362,9 @@ plugin GUI:
     if ui.font == nil:
       ui.font = artist.loadWidgetFontData(GuiDefaultFont,
         fallbacks = [GuiSymbolFont], icons = [GuiIconFont])
+    if ui.codeFont.isNil:
+      ui.codeFont = artist.loadWidgetFontData(GuiCodeFont,
+        fallbacks = [GuiSymbolFont])
     if ui.theme == WidgetTheme():
       ui.theme = darkWidgets()
     if ui.tipDelay == initDuration(milliseconds = 0):

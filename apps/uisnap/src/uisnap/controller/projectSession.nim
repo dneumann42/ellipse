@@ -29,6 +29,7 @@ proc loadProject(m: var EditorModel; ui: var EditorUiState;
   let defaultRoot = if "RootView" in m.projectWidgets: "RootView"
                     elif m.projectWidgets.len > 0: m.projectWidgets[0]
                     else: ""
+  m.previewWidget := defaultRoot
   let viewsIdx = m.defFileOf.getOrDefault(defaultRoot, 0)
   m.activeFile = viewsIdx
   m.doc = m.files[viewsIdx].doc
@@ -53,12 +54,38 @@ proc loadProject(m: var EditorModel; ui: var EditorUiState;
   ui.canvasPressActive = false
   m.mapDirty = true
 
-proc startProjectRuntime(m: var EditorModel; rt: var HotloadRuntime) =
+proc setupPreviewCopy(m: var EditorModel; rt: var HotloadRuntime;
+                      record: ProjectRecord) =
+  ## run the canvas preview from a private copy of the sources so
+  ## the harness can point the canvas at any single widget without
+  ## touching project files; edits autosave to the real files and
+  ## syncPreview mirrors them (plus the harness) into the copy
   try:
-    startRuntime(rt, m.projectRoot, m.projectEntry)
+    rt.previewBuild = createTempDir("uisnap-build-", "")
+    # Keep the preview source on tmpfs where available. Executables
+    # live separately because /dev/shm is often mounted noexec.
+    when defined(linux):
+      try:
+        rt.previewRoot = createTempDir("uisnap-preview-", "", "/dev/shm")
+      except OSError:
+        discard
+    if rt.previewRoot.len == 0:
+      rt.previewRoot = createTempDir("uisnap-preview-", "")
+    var sources: seq[ProjectSource]
+    for f in m.files:
+      sources.add (previewRelPath(m, f.path), renderDoc(f.doc))
+    writeUisnapLayout(rt.previewRoot, record, sources, rt.previewBuild)
+    m.previewDirty = true
+    syncPreview(rt, m)
+    startRuntime(rt, rt.previewRoot, record.entry)
   except CatchableError as err:
     stopRuntime(rt)
-    m.status &= " — preview unavailable: " & err.msg
+    m.status &= " \u2014 preview unavailable: " & err.msg
+
+proc startProjectRuntime(m: var EditorModel; rt: var HotloadRuntime) =
+  var record = uisnapRecord(m.projectName)
+  record.entry = m.projectEntry
+  setupPreviewCopy(m, rt, record)
 
 proc openProject*(m: var EditorModel; ui: var EditorUiState;
                   rt: var HotloadRuntime; dir: string): bool =
@@ -107,22 +134,7 @@ proc openScratchProject*(m: var EditorModel; ui: var EditorUiState;
   let sources = uisnapSources(record)
   loadProject(m, ui, record, sources)
   m.status = "Drag widgets onto the canvas or click one in the finder."
-  try:
-    rt.previewBuild = createTempDir("uisnap-build-", "")
-    # Keep the preview source on tmpfs where available. Executables
-    # live separately because /dev/shm is often mounted noexec.
-    when defined(linux):
-      try:
-        rt.previewRoot = createTempDir("uisnap-preview-", "", "/dev/shm")
-      except OSError:
-        discard
-    if rt.previewRoot.len == 0:
-      rt.previewRoot = createTempDir("uisnap-preview-", "")
-    writeUisnapLayout(rt.previewRoot, record, sources, rt.previewBuild)
-    startRuntime(rt, rt.previewRoot, record.entry)
-  except CatchableError as err:
-    stopRuntime(rt)
-    m.status = "preview unavailable: " & err.msg
+  setupPreviewCopy(m, rt, record)
   ui.showNewForm := false
   bump(m)
 
