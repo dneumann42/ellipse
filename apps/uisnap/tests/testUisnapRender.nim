@@ -921,6 +921,33 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     h.settle()
     check h.st.helpKind.value == 0
 
+  test "toolbar View menu restores an undocked pane":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/menu/view")).isSome
+    ## undock the inspector pane, then restore it through
+    ## View > Not docked > Inspector (floating)
+    h.click("uisnap-dock/undock/inspector")
+    h.settle()
+    check h.ui.dockSnapshot("uisnap-dock").panes["inspector"].float
+    h.click("uisnap/menu/view")
+    h.settle()
+    for i in 0 ..< 12:
+      h.idleFrame()
+    h.settle()
+    h.pointer = h.center("uisnap/menu/view/2") ## "Not docked" row
+    h.idleFrame()
+    h.idleFrame()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/menu/view/2/0")).isSome
+    h.click("uisnap/menu/view/2/0")
+    h.settle()
+    check not h.ui.dockSnapshot("uisnap-dock").panes["inspector"].float
+
   test "glyph field picks from grid and by name":
     var h = startHarness()
     defer:

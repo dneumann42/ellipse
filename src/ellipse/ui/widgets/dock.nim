@@ -15,13 +15,23 @@
 ## A second pane in the same zone becomes a tab. Declarations seed the
 ## dock state once; runtime placement (undock/redock/close/splitter
 ## sizes) lives in DockState and survives re-declaration.
+##
+## DockViewMenu adds a "View" menu for a dock: layout presets, a
+## Not-docked submenu restoring floating/closed panes, and
+## save/load of named layouts as NIF files (captureDockLayout /
+## applyDockLayout / saveDockLayoutTo / loadDockLayoutFrom).
 
-import std/[macros, tables]
-import ./[context, button, icon, icons, label, popover, regions, tooltip, windowDecoration]
+import std/[algorithm, macros, os, strutils, tables]
+import ../../serialization/serialization
+import ../watched
+import ./[context, button, icon, icons, label, menu, popover, regions, textField, tooltip, windowDecoration]
 
 defineEvent DockPaneClosed(id: string)
 defineEvent DockPaneUndocked(id: string)
 defineEvent DockPaneDocked(id: string, zone: DockZone)
+defineEvent DockLayoutSaved(name: string)
+defineEvent DockLayoutLoaded(name: string)
+defineEvent DockPresetApplied(preset: string)
 
 type
   DockEventKind = enum dekClosed, dekUndocked, dekDocked
@@ -35,6 +45,9 @@ const minZoneSize = 110'f32
 const
   splitterSize = 6'f32
   dockHeaderHeight = 26'f32
+  folderTabInsetH = 4'f32 ## inactive folder tabs sit this far below the active tab
+  folderTabMaxRadius = 6'f32
+  folderTabTextSize = 14'f32
   dockRadius = 5'f32
   dockGap = 4'px
 const defaultZoneSizes: array[DockZone, float32] = [280, 180, 300, 180, 0]
@@ -112,11 +125,22 @@ proc appendToOrder(st: var DockState; paneId: string; zone: DockZone) =
   if paneId notin st.order[zone]:
     st.order[zone].add paneId
 
+proc queuePanelInvalidate(st: var DockState; paneId: string) =
+  ## A pane returning from float/close must recapture its zone-panel
+  ## segment on a later frame: the segment captured on the placement-
+  ## change frame itself (float layer still resolving) loses the pane
+  ## body, and region replay then keeps it missing. renderDock
+  ## invalidates queued panels at its end, so the next visit reruns.
+  if paneId notin st.pendingInvalidate:
+    st.pendingInvalidate.add paneId
+
 proc closePane(st: var DockState; events: var seq[DockEvent]; paneId: string) =
   if paneId notin st.panes: return
   var p = st.panes[paneId]
   p.float = false
+  inc p.gen
   st.panes[paneId] = p
+  st.queuePanelInvalidate(paneId)
   if paneId notin st.closed:
     st.closed.add paneId
   st.removeFromOrder(paneId)
@@ -140,7 +164,9 @@ proc undockPane(ui: var WidgetUi; st: var DockState;
   for i, pid in ids:
     if pid == paneId: p.prevIndex = i
   p.float = true
+  inc p.gen
   st.panes[paneId] = p
+  st.queuePanelInvalidate(paneId)
   st.removeFromOrder(paneId)
   if st.menuFor == paneId: st.menuFor = ""
   events.add DockEvent(kind: dekUndocked, pane: paneId)
@@ -157,7 +183,9 @@ proc redockPane(st: var DockState; events: var seq[DockEvent];
   var p = st.panes[paneId]
   p.float = false
   p.decl.zone = zone
+  inc p.gen
   st.panes[paneId] = p
+  st.queuePanelInvalidate(paneId)
   for i, cid in st.closed:
     if cid == paneId: st.closed.delete(i)
   st.appendToOrder(paneId, zone)
@@ -253,6 +281,20 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
     for pid in ids:
       if ui.clicked(tabWidgetId(key, pid)):
         st.active[zone] = pid
+    ## folder tabs are hand-rolled boxes: Enter/Space on the focused
+    ## tab activates it, like the Button they replaced
+    for pid in ids:
+      let tabId = tabWidgetId(key, pid)
+      if ui.focused(tabId):
+        var kept: typeof(ui.input.keys)
+        for stroke in ui.input.keys:
+          if stroke.kind == Enter or
+              (stroke.kind == Text and stroke.text == " "):
+            st.active[zone] = pid
+          else:
+            kept.add stroke
+        ui.input.keys = kept
+        break
     let activeId = st.active.getOrDefault(zone, ids[0])
     if activeId == "" or activeId notin st.panes: continue
     let undockId = widgetId(key & "/undock/" & activeId)
@@ -285,15 +327,35 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
         st.barDragArmed = false
         st.barDragPane = ""
 
+proc folderTabWidth(ui: WidgetUi; title: string): float32 =
+  ui.font.textWidth(title, folderTabTextSize) + 24
+
 proc dockedBar(ui: var WidgetUi; key: string; st: DockState;
-               zone: DockZone): WidgetNode =
+               zone: DockZone; rises: openArray[float32]): WidgetNode =
   var bar: seq[WidgetNode] = @[]
   let ids = st.order.getOrDefault(zone, @[])
   let activeId = st.active.getOrDefault(zone, "")
-  for pid in ids:
-    bar.add Button(tabWidgetId(key, pid), st.panes[pid].decl.title,
-      selected = ids.len > 1 and pid == activeId, height = px(dockHeaderHeight),
-      flat = true).withSizing(shrink = 1, limits = SizeLimits(min: px(0)))
+  for i, pid in ids:
+    ## folder tab: hand-rolled box (paints live in zoneNode, behind /
+    ## merged with the panel body); focus + Enter/Space handled like
+    ## the Button it replaces (see paneInteractions). All boxes are
+    ## full height; the rise animation sinks paint + text instead.
+    let tabId = tabWidgetId(key, pid)
+    registerFocus(tabId)
+    ui.noteCursor(tabId, ckPointer)
+    let isActive = pid == activeId
+    let title = st.panes[pid].decl.title
+    let tabW = folderTabWidth(ui, title)
+    let ink = if isActive or ui.hovered(tabId): ui.theme.text
+              else: ui.theme.muted
+    let sink = (1 - rises[i]) * folderTabInsetH
+    let textX = (tabW - ui.font.textWidth(title, folderTabTextSize)) / 2
+    let tabNode = ui.build:
+      box(tabId, id = tabId, width = px(tabW), height = px(dockHeaderHeight),
+          shrink = 0):
+        textPaint(title, folderTabTextSize, ink,
+          DrawArea(offsetX: textX, offsetY: sink, offsetHeight: -sink))
+    bar.add tabNode
   let spacerId = if activeId != "": paneWidgetId(key, activeId)
                  else: widgetId(key & "/barspacer/" & zoneName(zone))
   if activeId != "": ui.noteCursor(spacerId, ckMove)
@@ -309,7 +371,9 @@ proc dockedBar(ui: var WidgetUi; key: string; st: DockState;
       let closeId = widgetId(key & "/close/" & activeId)
       ui.tooltip(closeId, "Close pane")
       bar.add IconButton(closeId, iconX, width = 24'px, height = px(dockHeaderHeight), padding = 6, flat = true)
-  row(bar, gap = 2'px, padding = (0'px, 4'px)).withSizing(shrink = 0)
+  ## no left padding: the first tab sits flush with the panel's left
+  ## edge so the border runs continuous into it
+  row(bar, gap = 2'px, padding = Insets(right: 4'px)).withSizing(shrink = 0)
 
 proc paneRadius(decl: DockPaneDecl; dockRadius: float32): float32 =
   if decl.radius >= 0: decl.radius else: dockRadius
@@ -368,15 +432,99 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
   # frameIndex deps here previously reran every panel subtree on
   # every frame the dock was visited (any hover/scroll anywhere).
   let panelDeps = (activeId, int(zone), int(effSize * 16), pane.full,
-                   pane.decl.title)
+                   pane.decl.title, pane.gen)
   region(panelId, onChange(), panelDeps):
-    ui.gui.paint(panelId, fill(ui.theme.panel, rad))
+    ## folder tabs, paint order: inactive tabs first (recessed, their
+    ## bases buried under the panel body), panel body next (its top
+    ## edge crosses behind the inactive tabs), active tab last in
+    ## panel color merging into the body (its fill covers the panel
+    ## top edge under it; sides/top outlined open at the bottom)
+    let tabRad = min(folderTabMaxRadius, rad)
+    let panelTopY = dockHeaderHeight - 2'f32
+    ## rise animation: 1 = active (flush with panel top), 0 = recessed
+    ## by folderTabInsetH. Boxes stay full height (layout-stable);
+    ## only paints + text sink, so activation animates without
+    ## reflowing the zone
+    var rises: seq[float32] = @[]
+    var activeIdx = 0
+    for i, pid in ids:
+      if pid == activeId: activeIdx = i
+      let tabId = tabWidgetId(key, pid)
+      rises.add ui.animFloat(tabId,
+        if pid == activeId: 1'f32 else: 0'f32,
+        mode = amDamp, rate = 24'f32, parent = tabId)
+    for i, pid in ids:
+      if pid == activeId: continue
+      let tabId = tabWidgetId(key, pid)
+      let sink = (1 - rises[i]) * folderTabInsetH
+      let outlineInk = if ui.focused(tabId):
+                         withAlpha(ui.theme.accent, 0.85'f32)
+                       else: ui.theme.border
+      let fillTarget = if ui.hovered(tabId) or ui.focused(tabId):
+                         ui.theme.border
+                       else: ui.theme.field
+      let fillInk = ui.animColor(
+        widgetId(tabId.widgetIdLabel & "/fill"), fillTarget,
+        rate = 32'f32, parent = tabId)
+      ui.gui.paint(tabId, fill(fillInk, tabRad,
+        DrawArea(offsetY: sink,
+          offsetHeight: folderTabInsetH + 2 - sink)))
+      ui.gui.paint(tabId, OutlineRoundedRect(roundedStroke: outlineInk,
+        cornerRadius: tabRad,
+        area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
+          offsetHeight: folderTabInsetH + 1 - sink)))
+    ui.gui.paint(panelId, fill(ui.theme.panel, rad,
+      DrawArea(offsetY: panelTopY, offsetHeight: -panelTopY)))
     ui.gui.paint(panelId, OutlineRoundedRect(roundedStroke: ui.theme.border,
-      cornerRadius: rad, area: insetArea(0.5, 0.5, 0.5, 0.5)))
-    ui.gui.paint(panelId, PaintRect(fill: withAlpha(ui.theme.border, 0.65),
-      area: DrawArea(width: 1, height: 0, offsetX: 1, offsetY: dockHeaderHeight,
-        offsetWidth: -2, offsetHeight: 1)))
-    let bar = dockedBar(ui, key, st, zone)
+      cornerRadius: rad,
+      area: DrawArea(offsetX: 0.5, offsetY: panelTopY + 0.5,
+        offsetWidth: -1, offsetHeight: -(panelTopY + 1))))
+    if rad > 0:
+      ## straighten the top-left corner: the first folder tab sits
+      ## flush with the left edge, so the border must run straight
+      ## up into it instead of arcing away underneath (disconnect).
+      ## Erase the arc, redraw square corner segments meeting it.
+      ui.gui.paint(panelId, fill(ui.theme.panel, 0,
+        DrawArea(width: 0, height: 0, offsetX: 0, offsetY: panelTopY,
+          offsetWidth: rad + 1, offsetHeight: rad + 1)))
+      ui.gui.paint(panelId, PaintRect(fill: ui.theme.border,
+        area: DrawArea(width: 0, height: 0, offsetX: 0, offsetY: panelTopY,
+          offsetWidth: 1, offsetHeight: rad + 0.5)))
+      ui.gui.paint(panelId, PaintRect(fill: ui.theme.border,
+        area: DrawArea(width: 0, height: 0, offsetX: 0, offsetY: panelTopY,
+          offsetWidth: rad + 0.5, offsetHeight: 1)))
+    block:
+      let tabId = tabWidgetId(key, activeId)
+      let tabW = folderTabWidth(ui, pane.decl.title)
+      let sink = (1 - rises[activeIdx]) * folderTabInsetH
+      let outlineInk = if ui.focused(tabId):
+                         withAlpha(ui.theme.accent, 0.85'f32)
+                       else: ui.theme.border
+      let fillInk = ui.animColor(
+        widgetId(tabId.widgetIdLabel & "/fill"), ui.theme.panel,
+        rate = 32'f32, parent = tabId)
+      ui.gui.paint(tabId, fill(fillInk, tabRad,
+        DrawArea(offsetY: sink, offsetHeight: 2 - sink)))
+      let fx = 0.5'f32 / tabW
+      let fy = (sink + 0.5'f32) / dockHeaderHeight
+      let rx = tabRad / tabW
+      let ry = tabRad / dockHeaderHeight
+      ## side lines end at the panel top edge, not past it — except
+      ## the first tab's left line, which extends down the panel's
+      ## left edge to the corner arc start: the tab fill covers the
+      ## straightened corner segment beneath it, so the outline must
+      ## bridge over its own fill to stay connected
+      let rightEnd = (panelTopY + 0.5'f32) / dockHeaderHeight
+      let leftEnd = if activeIdx == 0:
+        max(panelTopY + rad + 0.5'f32, dockHeaderHeight + 2'f32) /
+          dockHeaderHeight
+      else: rightEnd
+      ui.gui.paint(tabId, PaintPolyline(
+        points: @[vec2(fx, leftEnd), vec2(fx, fy + ry), vec2(fx + rx, fy),
+          vec2(1 - fx - rx, fy), vec2(1 - fx, fy + ry),
+          vec2(1 - fx, rightEnd)],
+        pathColor: outlineInk, pathThickness: 1))
+    let bar = dockedBar(ui, key, st, zone, rises)
     var body = if pane.decl.body != nil: pane.decl.body() else: WidgetNode()
     if not body.isEmpty:
       body = body.withSizing(grow = 1, limits = SizeLimits(min: px(0)))
@@ -560,6 +708,9 @@ proc renderDock(ui: var WidgetUi; key: string;
       floating.add paneId
   for paneId in floating:
     st.floatPane(ui, key, events, paneId, radius)
+  for paneId in st.pendingInvalidate:
+    ui.invalidate(widgetId(key & "/panel/" & paneId))
+  st.pendingInvalidate.setLen(0)
   if events.len > 0: ui.dockChanged()
   ui.docks[dockId] = st
   (node: root, events: events)
@@ -595,7 +746,9 @@ proc resetDock*(ui: var WidgetUi; key: string) =
     if paneId in st.panes:
       var p = st.panes[paneId]
       p.float = false
+      inc p.gen
       st.panes[paneId] = p
+      st.queuePanelInvalidate(paneId)
       st.appendToOrder(paneId, p.decl.zone)
   st.ensureActive()
   ui.docks[dockId] = st
@@ -611,7 +764,9 @@ proc openDockPane*(ui: var WidgetUi; key, paneId: string) =
     if cid == paneId: st.closed.delete(i)
   var p = st.panes[paneId]
   p.float = false
+  inc p.gen
   st.panes[paneId] = p
+  st.queuePanelInvalidate(paneId)
   st.appendToOrder(paneId, p.decl.zone)
   st.active[p.decl.zone] = paneId
   ui.docks[dockId] = st
@@ -636,6 +791,400 @@ proc openDockMenu*(ui: var WidgetUi; key, paneId: string) =
   st.menuFresh = true
   ui.docks[dockId] = st
   ui.dockChanged()
+
+
+## --- saved layouts, presets, and the View menu ----------------------------
+
+type
+  DockPaneLayout* = object
+    id*: string
+    zone*: string ## effective zone name; a floating pane's return zone
+    float*: bool
+    full*: bool
+    floatW*, floatH*: float64
+    closed*: bool
+
+  DockZoneLayout* = object
+    zone*: string
+    panes*: seq[string]
+    active*: string
+
+  DockLayout* = object
+    ## serializable (NIF via ellipse/serialization) snapshot of one dock:
+    ## zone sizes, per-pane placement, tab order and active panes
+    name*: string
+    leftW*, rightW*, topH*, bottomH*: float64
+    panes*: seq[DockPaneLayout]
+    zones*: seq[DockZoneLayout]
+
+  DockPreset* = enum
+    dpDefault, dpFocus, dpSides, dpFloating
+
+const dockLayoutSection = "dockLayout"
+const dockLayoutVersion = 1
+
+proc parseZone(name: string): DockZone =
+  case name
+  of "left": dzLeft
+  of "top": dzTop
+  of "right": dzRight
+  of "bottom": dzBottom
+  else: dzCenter
+
+proc paneLayout(st: DockState; paneId: string): DockPaneLayout =
+  let p = st.panes[paneId]
+  let zone = if p.float: p.prevZone else: p.decl.zone
+  DockPaneLayout(id: paneId, zone: zoneName(zone), float: p.float,
+    full: p.full, floatW: p.floatW.float64, floatH: p.floatH.float64,
+    closed: paneId in st.closed)
+
+proc captureDockLayout*(ui: var WidgetUi; key: string; name = ""): DockLayout =
+  ## snapshot the dock's current placement as a serializable layout
+  let st = ui.dockSnapshot(key)
+  result = DockLayout(name: name, leftW: st.leftW.float64,
+    rightW: st.rightW.float64, topH: st.topH.float64,
+    bottomH: st.bottomH.float64)
+  for paneId in st.declOrder:
+    if paneId in st.panes:
+      result.panes.add st.paneLayout(paneId)
+  for zone in allZones:
+    let ids = st.order.getOrDefault(zone, @[])
+    let active = st.active.getOrDefault(zone, "")
+    if ids.len > 0 or active.len > 0:
+      result.zones.add DockZoneLayout(zone: zoneName(zone), panes: ids,
+        active: active)
+
+proc rebuildZoneOrder(layout: var DockLayout) =
+  ## drop zone order/active, rebuild from pane flags in pane order
+  ## (declaration order in captures, so the first docked pane per
+  ## zone becomes active)
+  layout.zones.setLen(0)
+  for p in layout.panes:
+    if p.closed or p.float: continue
+    var entry = -1
+    for i, z in layout.zones:
+      if z.zone == p.zone: entry = i; break
+    if entry < 0:
+      layout.zones.add DockZoneLayout(zone: p.zone)
+      entry = layout.zones.len - 1
+    layout.zones[entry].panes.add p.id
+    if layout.zones[entry].active.len == 0:
+      layout.zones[entry].active = p.id
+
+proc applyDockLayout*(ui: var WidgetUi; key: string; layout: DockLayout) =
+  ## restore a captured layout: zone sizes, pane placement (floating
+  ## panes float again, closed panes stay closed), tab order and
+  ## actives. Panes the layout does not mention return open and docked
+  ## in their declared zone; unknown pane ids are ignored.
+  let dockId = widgetId(key)
+  if dockId notin ui.docks: return
+  var st = ui.docks[dockId]
+  st.leftW = saneZoneSize(layout.leftW.float32, defaultZoneSizes[dzLeft])
+  st.rightW = saneZoneSize(layout.rightW.float32, defaultZoneSizes[dzRight])
+  st.topH = saneZoneSize(layout.topH.float32, defaultZoneSizes[dzTop])
+  st.bottomH = saneZoneSize(layout.bottomH.float32, defaultZoneSizes[dzBottom])
+  st.closed.setLen(0)
+  st.order = initTable[DockZone, seq[string]]()
+  st.active = initTable[DockZone, string]()
+  st.menuFor = ""
+  for paneId in st.declOrder:
+    if paneId notin st.panes: continue
+    var p = st.panes[paneId]
+    p.float = false
+    p.full = false
+    inc p.gen
+    st.panes[paneId] = p
+    st.queuePanelInvalidate(paneId)
+  for pl in layout.panes:
+    if pl.id notin st.panes: continue
+    var p = st.panes[pl.id]
+    p.decl.zone = parseZone(pl.zone)
+    p.prevZone = parseZone(pl.zone)
+    p.float = pl.float and not pl.closed
+    p.full = pl.full and p.float
+    if pl.floatW > 0: p.floatW = pl.floatW.float32
+    if pl.floatH > 0: p.floatH = pl.floatH.float32
+    st.panes[pl.id] = p
+    if pl.closed and pl.id notin st.closed:
+      st.closed.add pl.id
+  for zl in layout.zones:
+    let zone = parseZone(zl.zone)
+    for paneId in zl.panes:
+      if paneId notin st.panes: continue
+      let p = st.panes[paneId]
+      if p.float or paneId in st.closed: continue
+      if p.decl.zone != zone:
+        var pp = p
+        pp.decl.zone = zone
+        st.panes[paneId] = pp
+      st.appendToOrder(paneId, zone)
+    if zl.active.len > 0 and zl.active in st.panes and
+        zl.active in st.order.getOrDefault(zone, @[]):
+      st.active[zone] = zl.active
+  for paneId in st.declOrder:
+    if paneId notin st.panes: continue
+    let p = st.panes[paneId]
+    if p.float or paneId in st.closed: continue
+    var placed = false
+    for ids in st.order.values:
+      if paneId in ids: placed = true; break
+    if not placed:
+      st.appendToOrder(paneId, p.decl.zone)
+  st.ensureSizes()
+  st.ensureActive()
+  ui.docks[dockId] = st
+  ui.dockChanged()
+
+proc dockPresetLayout*(ui: var WidgetUi; key: string; preset: DockPreset): DockLayout =
+  ## the layout a preset would apply to this dock, without applying it:
+  ## dpDefault reopens/redocks everything in place, dpFocus closes
+  ## every non-center pane, dpSides closes top/bottom, dpFloating
+  ## floats every non-center pane
+  result = captureDockLayout(ui, key, $preset)
+  for i in 0 ..< result.panes.len:
+    let zone = parseZone(result.panes[i].zone)
+    result.panes[i].full = false
+    case preset
+    of dpDefault:
+      result.panes[i].closed = false
+      result.panes[i].float = false
+    of dpFocus:
+      result.panes[i].closed = zone != dzCenter
+      result.panes[i].float = false
+    of dpSides:
+      result.panes[i].closed = zone in {dzTop, dzBottom}
+      result.panes[i].float = false
+    of dpFloating:
+      result.panes[i].closed = false
+      result.panes[i].float = zone != dzCenter
+  result.rebuildZoneOrder()
+
+proc applyDockPreset*(ui: var WidgetUi; key: string; preset: DockPreset) =
+  ## apply one of the dockPresetLayout presets to the dock
+  ui.applyDockLayout(key, ui.dockPresetLayout(key, preset))
+
+proc dockLayoutPath(dir: string; name: string): string {.raises: [SerializationError].} =
+  dir / (encodeSegment(name) & ".nif")
+
+proc saveDockLayoutTo*(ui: var WidgetUi; key: string; dir: string;
+                       name: string): bool =
+  ## save the dock's current layout as <dir>/<name>.nif: serialization
+  ## framework bundle, NIF format, section "dockLayout" v1 written
+  ## atomically. False on any encode/name/IO failure
+  try:
+    ensureDirectory(dir)
+    var bundle = SerializedBundle.init(Nif)
+    discard registerSchema[DockLayout](bundle.schemas(), dockLayoutSection,
+      dockLayoutVersion)
+    bundle.add(dockLayoutSection, captureDockLayout(ui, key, name))
+    writeFileAtomic(dockLayoutPath(dir, name),
+      bundle.sectionPayload(dockLayoutSection))
+    true
+  except SerializationError:
+    false
+
+proc loadDockLayoutFrom*(ui: var WidgetUi; key: string; dir: string;
+                         name: string): bool =
+  ## restore a layout saved by saveDockLayoutTo; false when the file is
+  ## missing, corrupt, or from an unsupported schema version
+  try:
+    let path = dockLayoutPath(dir, name)
+    if not fileExists(path): return false
+    var bundle = SerializedBundle.init(Nif)
+    discard registerSchema[DockLayout](bundle.schemas(), dockLayoutSection,
+      dockLayoutVersion)
+    bundle.storeSectionPayload(dockLayoutSection,
+      readWrapped(path, "Failed to read dock layout"))
+    applyDockLayout(ui, key, bundle.get(dockLayoutSection, DockLayout))
+    true
+  except SerializationError:
+    false
+
+proc listDockLayoutNames*(dir: string): seq[string] =
+  ## names of layouts saved in dir (see saveDockLayoutTo), sorted
+  if not dirExists(dir): return @[]
+  try:
+    for kind, path in walkDir(dir):
+      if kind notin {pcFile, pcLinkToFile}: continue
+      let fileName = extractFileName(path)
+      if not fileName.endsWith(".nif"): continue
+      try:
+        result.add decodeSegment(fileName[0 ..< fileName.len - 4])
+      except SerializationError:
+        continue
+  except CatchableError:
+    discard
+  sort(result)
+
+proc deleteDockLayout*(dir: string; name: string): bool =
+  ## delete a saved layout file; false when missing or undeletable
+  try:
+    let path = dockLayoutPath(dir, name)
+    if not fileExists(path): return false
+    removeFile(path)
+    true
+  except CatchableError:
+    false
+
+proc restoreDockPane*(ui: var WidgetUi; key: string; paneId: string): bool =
+  ## return one pane to the dock: a floating pane redocks as a tab in
+  ## the zone it floated from, a closed pane reopens in its declared
+  ## zone. False when the pane is unknown or already docked
+  let dockId = widgetId(key)
+  if dockId notin ui.docks: return false
+  var st = ui.docks[dockId]
+  if paneId notin st.panes: return false
+  let p = st.panes[paneId]
+  if not p.float and paneId notin st.closed: return false
+  var events: seq[DockEvent] = @[]
+  if p.float:
+    st.redockPane(events, paneId, p.prevZone, replace = false)
+  else:
+    for i, cid in st.closed:
+      if cid == paneId: st.closed.delete(i); break
+    var pp = st.panes[paneId]
+    inc pp.gen
+    st.panes[paneId] = pp
+    st.queuePanelInvalidate(paneId)
+    st.appendToOrder(paneId, p.decl.zone)
+    st.active[p.decl.zone] = paneId
+  ui.docks[dockId] = st
+  ui.dockChanged()
+  true
+
+proc notDockedPanes*(ui: var WidgetUi; key: string): seq[DockPaneLayout] =
+  ## panes currently not in the dock - floating (undocked) or closed -
+  ## in declaration order; restore each with restoreDockPane
+  let st = ui.dockSnapshot(key)
+  for paneId in st.declOrder:
+    if paneId notin st.panes: continue
+    let p = st.panes[paneId]
+    if (p.float and paneId notin st.closed) or paneId in st.closed:
+      result.add st.paneLayout(paneId)
+
+proc DockViewMenu*(ui: var WidgetUi; key: string; dockKey: string;
+                   layoutsDir = "layouts"; height = 36'px;
+                   icon = IconGlyph(Rune(0))): WidgetNode =
+  ## "View" menu for the dock named dockKey: layout presets, a
+  ## Not-docked submenu restoring floating/closed panes, layout reset,
+  ## and save/load/delete of named layouts in layoutsDir (NIF files
+  ## via the serialization framework). Emits DockPresetApplied,
+  ## DockLayoutSaved, DockLayoutLoaded and DockPaneDocked (restore).
+  let dockId = widgetId(dockKey)
+  if dockId notin ui.docks:
+    ui.docks[dockId] = DockState()
+  let triggerId = widgetId(key)
+  let snap = ui.dockSnapshot(dockKey)
+  var restoreItems: seq[MenuItem] = @[]
+  for paneId in snap.declOrder:
+    if paneId notin snap.panes: continue
+    let p = snap.panes[paneId]
+    if p.float and paneId notin snap.closed:
+      restoreItems.add menuItem(p.decl.title & " (floating)",
+        id = "restore:" & paneId)
+    elif paneId in snap.closed:
+      restoreItems.add menuItem(p.decl.title & " (closed)",
+        id = "restore:" & paneId)
+  if restoreItems.len == 0:
+    restoreItems.add menuItem("All panes docked", enabled = false)
+  var loadItems: seq[MenuItem] = @[]
+  var deleteItems: seq[MenuItem] = @[]
+  for name in listDockLayoutNames(layoutsDir):
+    loadItems.add menuItem(name, id = "load:" & name)
+    deleteItems.add menuItem(name, id = "delete:" & name)
+  if loadItems.len == 0:
+    loadItems.add menuItem("No saved layouts", enabled = false)
+    deleteItems.add menuItem("No saved layouts", enabled = false)
+  let items = @[
+    subMenu("Presets", [
+      menuItem("Default", id = "preset:default"),
+      menuItem("Focus center", id = "preset:focus"),
+      menuItem("Side panels", id = "preset:sides"),
+      menuItem("Floating panels", id = "preset:floating")]),
+    menuSeparator(),
+    subMenu("Not docked", restoreItems),
+    menuSeparator(),
+    menuItem("Reset layout", id = "reset"),
+    menuSeparator(),
+    menuItem("Save layout\u2026", id = "save"),
+    subMenu("Load layout", loadItems),
+    subMenu("Delete layout", deleteItems)]
+  var picked = ""
+  var menu: WidgetNode
+  handleEvents:
+    event MenuPicked(e):
+      picked = e.label
+    menu = MenuTree(key, "View", items, height = height, icon = icon)
+  if picked.len > 0:
+    if picked == "reset":
+      resetDock(ui, dockKey)
+    elif picked.startsWith("preset:"):
+      let presetName = picked[7 ..^ 1]
+      let preset = case presetName
+        of "focus": dpFocus
+        of "sides": dpSides
+        of "floating": dpFloating
+        else: dpDefault
+      applyDockPreset(ui, dockKey, preset)
+      emit DockPresetApplied(preset: presetName)
+    elif picked.startsWith("restore:"):
+      let paneId = picked[8 ..^ 1]
+      if restoreDockPane(ui, dockKey, paneId):
+        let after = ui.dockSnapshot(dockKey)
+        if paneId in after.panes:
+          emit DockPaneDocked(id: paneId, zone: after.panes[paneId].decl.zone)
+    elif picked == "save":
+      ui.docks[dockId].viewSaveOpen = true
+      ui.docks[dockId].viewSaveFresh = true
+      ui.docks[dockId].viewSaveError = ""
+      ui.dockChanged()
+    elif picked.startsWith("load:"):
+      let name = picked[5 ..^ 1]
+      if loadDockLayoutFrom(ui, dockKey, layoutsDir, name):
+        emit DockLayoutLoaded(name: name)
+    elif picked.startsWith("delete:"):
+      discard deleteDockLayout(layoutsDir, picked[7 ..^ 1])
+  ## save-name popover, anchored under the View trigger
+  let popId = widgetId(key & "/save-pop")
+  if ui.docks[dockId].viewSaveOpen:
+    if ui.docks[dockId].viewSaveFresh:
+      ui.docks[dockId].viewSaveFresh = false
+    elif ui.pressedOutside(popId, triggerId):
+      ui.docks[dockId].viewSaveOpen = false
+      ui.dockChanged()
+  if ui.docks[dockId].viewSaveOpen:
+    let saveBtnId = widgetId(key & "/save-btn")
+    let cancelBtnId = widgetId(key & "/cancel-btn")
+    if ui.clicked(saveBtnId):
+      let name = $ui.docks[dockId].viewSaveText
+      if saveDockLayoutTo(ui, dockKey, layoutsDir, name.strip):
+        ui.docks[dockId].viewSaveOpen = false
+        ui.docks[dockId].viewSaveError = ""
+        ui.dockChanged()
+        emit DockLayoutSaved(name: name.strip)
+      else:
+        ui.docks[dockId].viewSaveError =
+          if name.strip.len == 0: "Enter a layout name."
+          else: "Could not save layout '" & name.strip & "'."
+        ui.dockChanged()
+    elif ui.clicked(cancelBtnId):
+      ui.docks[dockId].viewSaveOpen = false
+      ui.dockChanged()
+  if ui.docks[dockId].viewSaveOpen:
+    let nameField = ui.docks[dockId].viewSaveText.bound(text):
+      TextField(widgetId(key & "/save-name"), text, "Layout name", width = 220)
+    var rows = @[
+      Label( "Save layout as", size = 13, muted = true, height = 20),
+      nameField,
+      row([Button(widgetId(key & "/save-btn"), "Save", height = px(32)),
+           Button(widgetId(key & "/cancel-btn"), "Cancel", height = px(32))],
+          gap = 4'px)]
+    let err = ui.docks[dockId].viewSaveError
+    if err.len > 0:
+      rows.add Label(err, size = 13, muted = true, height = 20)
+    ui.popover(popId, triggerId, column(rows, gap = 6'px, padding = 8'px),
+      point = AttachTopLeft, anchorPoint = AttachBottomLeft, offsetY = 4)
+  menu
 
 macro Dock*(args: varargs[untyped]): untyped =
   ## Dock("main", gap = 8'px, radius = 12'f32): with pane lines

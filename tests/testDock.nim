@@ -311,9 +311,34 @@ suite "dock":
       d(ink.r, c.r) > 14 or d(ink.g, c.g) > 14 or d(ink.b, c.b) > 14
     let rounded = h.ui.gui.widgetBounds(widgetId("main/panel/explorer")).get
     let square = h.ui.gui.widgetBounds(widgetId("main/panel/inspector")).get
-    check pixelAt(rounded.x + 1, rounded.y + 1) ==
+    ## folder tabs sit above the panel body (fill starts 24px into the
+    ## panel bounds): the rounded body corner is cut just below the
+    ## tab row, the square (radius 0) pane's corner is filled
+    ## top-left is squared by the folder-tab junction; top-right
+    ## keeps the rounded cut
+    check pixelAt(rounded.x + rounded.w - 1, rounded.y + 28) ==
       pixelAt(rounded.x + rounded.w + 3, rounded.y + 50)
-    check not far(pixelAt(square.x + 1, square.y + 1), h.ui.theme.panel)
+    check not far(pixelAt(square.x + 1, square.y + 30), h.ui.theme.panel)
+    ## active tab outline ends at the panel top edge: no border stub
+    ## hanging below it inside the panel (tab right edge, 3px under the
+    ## junction, is plain panel fill)
+    let expTab = h.ui.gui.widgetBounds(widgetId("main/tab/explorer")).get
+    check not far(pixelAt(expTab.x + expTab.w - 1, expTab.y + 27),
+      h.ui.theme.panel)
+    ## left border runs straight up into the flush first tab: at the
+    ## old arc's cut zone the pixel is border line, not background
+    let leftEdge = pixelAt(rounded.x, rounded.y + 30)
+    check far(leftEdge, h.ui.theme.background)
+    check not far(leftEdge, h.ui.theme.border)
+    ## bridged over the tab fill: border line continues through the
+    ## junction zone (24..28) instead of breaking under the fill
+    check not far(pixelAt(rounded.x, rounded.y + 26), h.ui.theme.border)
+    ## the corner straightening must not erase the rest of the border:
+    ## top edge far from the corner and left edge near the bottom
+    check not far(pixelAt(rounded.x + rounded.w - 20, rounded.y + 24),
+      h.ui.theme.border)
+    check not far(pixelAt(rounded.x, rounded.y + rounded.h - 20),
+      h.ui.theme.border)
 
     # On the initial frame the body fill reaches the bottom outline
     # without another horizontal stroke inside the panel.
