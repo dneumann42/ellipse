@@ -16,3 +16,10 @@ when not dirExists(thisDir() & "/../niftree/src"):
   let vendored = thisDir() & "/third_party/niftree/src"
   if dirExists(vendored):
     switch("path", vendored)
+
+# The Nim source bridge uses the active compiler's parser and AST.
+import std/os
+
+let nimToolchainRoot = getCurrentCompilerExe().parentDir.parentDir
+if dirExists(nimToolchainRoot / "compiler"):
+  switch("path", nimToolchainRoot)

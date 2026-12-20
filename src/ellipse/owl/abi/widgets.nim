@@ -773,8 +773,8 @@ proc ellipse_scroll_track*(app: pointer; key: cstring; height: cfloat;
     checkBuild(h)
     let k = cs(key)
     var pos = s.scrolls.getOrDefault(k)
-    let stepF = if step == 0: 48'f32 else: float32(step)
-    let node = ScrollTrack( k, pos, float32(height), stepF)
+    # Keep the ABI argument for existing callers. All tracks use the runtime wheel distance.
+    let node = ScrollTrack(k, pos, float32(height))
     s.scrolls[k] = pos
     result = h.addNode(node)
 

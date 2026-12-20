@@ -1,5 +1,5 @@
 ## The ONLY nimnif module that imports Nim compiler internals
-## (compiler/[ast, parser, renderer, ...] from the pinned toolchain,
+## (compiler/[ast, parser, renderer, ...] from the active toolchain,
 ## which config.nims puts on the path). Everything above this layer
 ## sees plain NifNode trees. Compiler API drift is contained here:
 ## to port, adjust the two tag tables and this file only.

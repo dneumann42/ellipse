@@ -9,7 +9,7 @@ srcDir        = "src"
 
 # Dependencies
 
-requires "nim >= 2.4.3"
+requires "nim >= 2.4.4"
 requires "sdl3 >= 1.1"
 requires "vmath >= 3.0.0"
 requires "chroma >= 1.0.0"
@@ -80,10 +80,10 @@ task widgetCatalogTest, "Check widget macro catalog registration and categories 
   exec "nim c -r -o:bin/testWidgetCatalog tests/testWidgetCatalog.nim"
 
 task nimnifTest, "Check nimnif parse-only Nim<->NIF roundtrip over corpus (headless)":
-  exec "nim c -r --hints:off --path:src --path:$HOME/.choosenim/toolchains/nim-#devel -o:bin/testNimNif tests/testNimNif.nim"
+  exec "nim c -r --hints:off --path:src -o:bin/testNimNif tests/testNimNif.nim"
 
 task uisnapDocTest, "Check uisnap doc classify/edit/span-preserved save (headless)":
-  exec "nim c -r --hints:off --path:src --path:$HOME/.choosenim/toolchains/nim-#devel -o:bin/testUisnapDoc tests/testUisnapDoc.nim"
+  exec "nim c -r --hints:off --path:src -o:bin/testUisnapDoc tests/testUisnapDoc.nim"
 
 task lifecycleTest, "Run multi-process unload/reload lifecycle phases":
   when defined(linux): exec "sh tests/withWayland.sh bash tests/runLifecycle.sh"

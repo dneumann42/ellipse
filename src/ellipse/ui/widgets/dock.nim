@@ -682,9 +682,9 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
   for i, pid in ids:
     if pid == activeId: activeIdx = i
     let tabId = tabWidgetId(key, pid)
-    rises.add ui.animFloat(tabId,
+    rises.add ui.animate(tabId,
       if pid == activeId: 1'f32 else: 0'f32,
-      mode = amDamp, rate = 24'f32, parent = tabId)
+      damp(24), parent = tabId)
   for i, pid in ids:
     if pid == activeId: continue
     let tabId = tabWidgetId(key, pid)
@@ -706,6 +706,7 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
       area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
         offsetHeight: folderTabInsetH + 1 - sink)))
   let panelNode = region(panelId, onChange(), panelDeps):
+
     ui.gui.paint(panelId, fill(ui.theme.panel, rad,
       DrawArea(offsetY: panelTopY - dockHeaderHeight,
         offsetHeight: dockHeaderHeight - panelTopY)))

@@ -73,7 +73,9 @@ proc scrollTo(h: var Harness; key: string) =
     let y = h.center(key).y
     if y >= 100 and y < 700: break
     let dir = if y < 100: 2'f32 else: -2'f32
-    discard h.frame(WidgetInput(pointer: vec2(600, 300), wheel: vec2(0, dir)))
+    # Wheel over the page track so scrollable tables on the page keep
+    # their own wheel input and elastic bounds.
+    discard h.frame(WidgetInput(pointer: vec2(view.w - 24, 300), wheel: vec2(0, dir)))
     h.settle()
 
 proc start(withGpu = false): Harness =

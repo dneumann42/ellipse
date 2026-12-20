@@ -1,6 +1,6 @@
 import std/hashes
-import ../[animation, drawQueue]
-import ./[refresh, interest]
+import ../drawQueue
+import ./[refresh, interest, scrolling]
 
 type
   DirtyReason* = enum
@@ -83,16 +83,15 @@ type
     hostWidth*, hostHeight*: Length
     hostGrow*, hostShrink*: float32
     hostLimits*: SizeLimits
-    scrollSpring*: ScrollSpring ## display = spring value; may overscroll past bounds
-    scrollStep*: float32 ## wheel px per notch for this region; 0 = default 48
+    scrollAxes*: array[bool, ScrollAxis]
+    windowOffset*: Vec2
+    windowed*: bool
     scrollShown*: tuple[offset, content, page: float32]
     clipped*: bool
     clip*: Rect
     ovModeY*: OverflowMode
     filling*: bool
     barShown*: bool
-    barHeld*: bool
-    barGrab*: float32
     barState*: BarState
 
 func scopeOf*(id: WidgetId): string =

@@ -12,8 +12,8 @@ widget Checkbox(label: string, checked: var bool) -> WidgetNode {.category = "in
                     else: trackBase
   let track = animColor(widgetId(id.widgetIdLabel & "/track"),
     trackTarget, parent = id)
-  let checkA = animFloat(widgetId(id.widgetIdLabel & "/check"),
-    if checked: 1'f32 else: 0'f32, mode = amDamp, rate = 16, parent = id)
+  let checkA = animate(widgetId(id.widgetIdLabel & "/check"),
+    if checked: 1'f32 else: 0'f32, damp(16), parent = id)
   let ink = if vst == wsDisabled: theme.muted else: theme.text
   let isFocused = isFocused(id)
   box(id, id = id, width = px(textWidth(label, 16) + 38), height = 34'px):

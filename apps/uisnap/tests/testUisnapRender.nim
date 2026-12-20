@@ -1,4 +1,4 @@
-import std/[unittest, hashes, monotimes, os, options, osproc, sets, strutils, tempfiles]
+import std/[unittest, hashes, monotimes, os, options, osproc, sequtils, sets, strutils, tempfiles]
 import sdl3
 import ellipse/ui/widgets
 import ellipse/platform/video
@@ -33,11 +33,12 @@ type Harness = object
 
 var nowNs: int64
 
-proc frame(h: var Harness; input: WidgetInput) =
+proc frame(h: var Harness; input: WidgetInput; pollDrag = false) =
   nowNs += 16_666_667
   pollInspectorEdits(h.m, h.st, h.ui.gui, nowNs)
   h.ui.gui.runtime.flashes.setLen(0)
   h.ui.beginWidgets(h.view, h.view, input)
+  if pollDrag: pollRuntime(h.rt, h.m, h.st, h.ui, h.artist)
   let tree = h.ui.build:
     EditorApp(h.m, h.st, h.rt, h.artist)
   if h.artist != nil:
@@ -352,15 +353,14 @@ widget RootView() -> WidgetNode {.Region.}:
         widthText = row.value.value
     check "222" in widthText
 
-  test "dragging from the finder onto a tree row inserts into it":
+  test "dragging a Finder Button onto a Row inserts at the release point":
     var h = startHarness()
     defer:
       h.artist.close()
       sdl3.quit()
     let src = """
 widget RootView() -> WidgetNode {.Region.}:
-  Column([Row([Label("hi"), Button(widgetId("a/b"), "Go", width = 120)]),
-    Label("tail")], gap = 8'px)
+  Column([Row([Label("hi")]), Label("tail")], gap = 8'px)
 """
     openSource(h.m, h.st, src, "sample.nim")
     selectPath(h.m, h.st, @[0])
@@ -370,27 +370,63 @@ widget RootView() -> WidgetNode {.Region.}:
     h.settle()
     h.click("uisnap/tree/0")
     h.settle()
-    h.st.gallerySearch := "label"
+    h.st.gallerySearch := "button"
     h.idleFrame()
     h.settle()
     let target = h.center("uisnap/tree/0/0")
-    let fromP = h.center("uisnap/finder-tree/pal/Label")
+    let fromP = h.center("uisnap/finder-tree/pal/Button")
     h.pointer = fromP
     h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
     check h.st.drag.active
-    for i in 1 .. 6:
-      let p = fromP + (target - fromP) * (i.float32 / 6'f32)
-      h.pointer = p
-      h.frame(WidgetInput(pointer: p, held: true))
-    h.frame(WidgetInput(pointer: target))
+    let canvasPoint = h.center(canvasKey)
+    h.frame(WidgetInput(pointer: canvasPoint, held: true))
+    let preview = widgetId("uisnap/finder-drag")
+    let first = h.ui.gui.layerPanel(preview)
+    require first.isSome
+    h.frame(WidgetInput(pointer: canvasPoint, held: true))
+    let next = h.ui.gui.layerPanel(preview)
+    require next.isSome
+    check next.get.x > first.get.x
+    # The release lands on the Row even though the last held event was over the canvas.
+    h.pointer = target
+    h.frame(WidgetInput(pointer: target, pointerReleased: some(target)), pollDrag = true)
     h.settle()
     check not h.st.drag.active
-    check h.m.selectedPath.value == @[0, 0, 2]
-    var labels = 0
-    for fc in h.m.flatCalls:
-      if fc.name == "Label" and fc.path == @[0, 0, 2]:
-        inc labels
-    check labels == 1
+    check h.ui.gui.layerPanel(preview).isNone
+    check h.m.selectedPath.value == @[0, 0, 1]
+    check h.m.flatCalls.anyIt(it.name == "Button" and it.path == @[0, 0, 1])
+
+  test "dragging an existing Button onto a Row reparents it":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Button(widgetId("existing"), "Move me"), Row([])])
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    selectPath(h.m, h.st, @[0])
+    h.idleFrame()
+    h.settle()
+    h.click("uisnap-dock/tab/tree")
+    h.settle()
+    h.click("uisnap/tree/0")
+    h.settle()
+    let fromP = h.center("uisnap/tree/0/0")
+    let target = h.center("uisnap/tree/0/1")
+    h.pointer = fromP
+    h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
+    check h.st.widgetTreeDrag.active
+    h.pointer = target
+    h.frame(WidgetInput(pointer: target, held: true))
+    check h.ui.gui.layerPanel(widgetId("uisnap/tree/drag-preview")).isSome
+    h.frame(WidgetInput(pointer: target, pointerReleased: some(target)))
+    h.settle()
+    check h.m.selectedPath.value == @[0, 0, 0]
+    check h.m.flatCalls.anyIt(it.name == "Row" and it.path == @[0, 0])
+    check h.m.flatCalls.anyIt(it.name == "Button" and it.path == @[0, 0, 0])
+    check not h.st.widgetTreeDrag.active
 
   test "dragging a tree row reorders siblings":
     var h = startHarness()
@@ -775,6 +811,34 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
         inserted = true
     check inserted
 
+  test "the inspector scrollbar is visible and moves with the form":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    h.st.propRows.setLen(0)
+    for i in 0 ..< 50:
+      h.st.propRows.add PropRow(name: "Property " & $i, kind: pkBool,
+        onVal: watched(false))
+    h.ui.gui.debug = true
+    h.idleFrame()
+    var area: bumpy.Rect
+    for flash in h.ui.gui.runtime.flashes:
+      if flash.name == "InspectorBody":
+        area = flash.area
+    require area.w > 0 and area.h > 0
+    h.ui.gui.debug = false
+    h.settle()
+    let row = widgetId("uisnap/propbool/Property 0")
+    let firstRow = h.ui.gui.widgetBounds(row).get
+    let pixel = int(area.y + 10) * int(h.canvas.size.x) + int(area.x + area.w - 4)
+    let before = h.artist.readPixels(h.canvas)[pixel]
+    h.pointer = area.xy + area.wh * 0.5'f32
+    h.frame(WidgetInput(pointer: h.pointer, wheel: vec2(0, -20)))
+    check h.ui.gui.widgetBounds(row).get.y < firstRow.y
+    h.settle()
+    check h.artist.readPixels(h.canvas)[pixel] != before
+
   test "the finder and problems scrollbar thumbs repaint on wheel input":
     var h = startHarness()
     defer:
@@ -1000,6 +1064,23 @@ widget RootView() -> WidgetNode {.Region.}:
       widgetId("uisnap/prop/glyph/g/zap")).isNone
     let wheelPt = h.center("uisnap/prop/glyph/search")
     h.pointer = wheelPt
+    let grid = h.ui.gui.widgetBounds(widgetId("uisnap/prop/glyph/grid")).get
+    h.frame(WidgetInput(pointer: wheelPt, wheel: vec2(0, 1)))
+    require h.st.glyphScroll.shownOffset < 0
+    check h.st.glyphScroll.offset == 0
+    h.settle()
+    check h.st.glyphScroll.shownOffset == 0
+    h.frame(WidgetInput(pointer: wheelPt, wheel: vec2(0, -1)))
+    check h.st.glyphScroll.shownOffset > 0
+    check h.st.glyphScroll.shownOffset < 48
+    var firstGlyph: WidgetId
+    for glyph in allIcons:
+      if "a" in glyph.name:
+        firstGlyph = widgetId("uisnap/prop/glyph/g/" & glyph.name)
+        break
+    let cell = h.ui.gui.widgetBounds(firstGlyph).get
+    check cell.y < grid.y and cell.h == 36
+    check h.ui.gui.runtime.layout.occluded(firstGlyph, cell.x + 1, cell.y + 1)
     h.frame(WidgetInput(pointer: wheelPt, wheel: vec2(0, -300)))
     h.settle()
     for i in 0 ..< 12:

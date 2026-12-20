@@ -497,6 +497,18 @@ widget RootView() -> WidgetNode {.Region.}:
     let doc = renderDoc(m.doc)
     check doc.find("Label(\"tail\")") < doc.find("Row(")
     check "moved" in m.status
+  test "moving a container into its own subtree or into a leaf is ignored":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Row([Column([Label("nested")])]), Label("leaf")])
+""", "sample.nim")
+    let before = renderDoc(m.doc)
+    moveOntoTreeRow(m, st, @[0, 0], @[0, 0, 0])
+    moveOntoTreeRow(m, st, @[0, 0], @[0, 1])
+    check renderDoc(m.doc) == before
+
   test "insertOntoTreeRow adopts into containers, siblings after leaves":
     var m = initEditorModel()
     var st = initEditorUiState()

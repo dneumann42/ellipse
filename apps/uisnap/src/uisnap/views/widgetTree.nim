@@ -5,10 +5,10 @@
 ## directly below the tree. Clicking or keyboard-picking a row selects the
 ## call (routed through the editor app like other selections).
 
-import std/strutils
+import std/[sets, strutils]
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ../model/[types, lookup]
+import ../model/[types, lookup, catalog]
 import ./inspectorPane
 
 proc treePathKey*(path: seq[int]): string =
@@ -55,14 +55,17 @@ proc addExpanded(set: var seq[string]; key: string) =
   if key notin set:
     set.add key
 
-proc treeRowPathAt*(m: EditorModel; widgetUi: var WidgetUi;
+func hitsDropTarget*(ui: WidgetUi; id: WidgetId; point: Vec2): bool =
+  let bounds = ui.gui.widgetBounds(id)
+  bounds.isSome and bounds.get.contains(point) and
+    ui.gui.runtime.layout.surfaceOf(id) == ui.externalOverlays.inputSurface and
+    not ui.gui.occluded(id, point)
+
+proc treeRowPathAt*(m: EditorModel; widgetUi: WidgetUi;
                     point: Vec2): seq[int] =
-  ## the rendered tree row under a point (drop target), [] when none;
-  ## only rows in the tree's current page have bounds
+  ## Resolve against the last drawn layout, including its viewport clip.
   for fc in m.flatCalls:
-    let b = widgetUi.gui.widgetBounds(
-      widgetId("uisnap/tree/" & treePathKey(fc.path)))
-    if b.isSome and b.get.contains(point):
+    if widgetUi.hitsDropTarget(childId("uisnap/tree", treePathKey(fc.path)), point):
       return fc.path
   @[]
 
@@ -75,6 +78,7 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
   emits WidgetTreeSelectRequested(path: seq[int])
   emits WidgetTreeReorderRequested(parentPath: seq[int], fromIndex: int,
     toIndex: int)
+  emits WidgetTreeMoveRequested(source: seq[int], target: seq[int])
   watches m.selectedTop, m.selectedPath, m.version, st.dragSeq
   let (okw, w) = selectedWidget(m)
   if not okw or w.body.len == 0:
@@ -100,12 +104,20 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
         propsEst += 100'f32
   let visibleRows = clamp(int((available.h - propsEst) / treeRowHeight),
     6, 1000)
-  ## a drag whose release edge was missed (region did not rerun
-  ## that frame) would block every later drag: clear it once the
-  ## pointer is up and no release edge is pending this frame
-  if st.widgetTreeDrag.active and not input.held and
-      input.pointerReleased().isNone:
-    st.widgetTreeDrag.active = false
+  let dragPoint = vec2(st.drag.x, st.drag.y)
+  let dropTarget = if st.drag.active and dragMoved(vec2(st.drag.fromX, st.drag.fromY), dragPoint):
+                     treePathKey(treeRowPathAt(m, currentUi(), dragPoint))
+                   else: ""
+  var callIds, containers: HashSet[string]
+  for call in m.flatCalls:
+    let nodeId = treePathKey(call.path)
+    callIds.incl nodeId
+    if isContainerName(m, call.name): containers.incl nodeId
+  let protectsBase = w.name == "RootView"
+  proc canDrop(source, target: string): bool =
+    source in callIds and target in containers and
+      (not protectsBase or source != "0") and not target.startsWith(source & "/")
+  var moveSource, moveTarget: seq[int]
   var pending: seq[int]
   var pendingHit = false
   var reorderParent: seq[int]
@@ -129,11 +141,14 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
         reorderFrom = e.fromIndex
         reorderTo = e.toIndex
         reorderHit = true
+    event TreeDroppedOn(e):
+      moveSource = parseTreePathKey(e.nodeId)
+      moveTarget = parseTreePathKey(e.targetId)
     Tree(widgetId("uisnap/tree"), "uisnap/tree", items,
       st.widgetTreeExpanded, st.widgetTreeSelected, st.widgetTreeScroll,
       treeNodeDraggable, st.widgetTreeDrag, visibleRows = visibleRows,
       width = max(0, available.w - treeScrollbarSpace),
-      stableRowIds = true)
+      stableRowIds = true, dropTarget = dropTarget, acceptDrop = canDrop)
   if pendingHit:
     ## a pick also opens the node itself, so its props form follows
     for i in 1 .. pending.len:
@@ -142,14 +157,8 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
   if reorderHit:
     emit WidgetTreeReorderRequested(parentPath: reorderParent,
       fromIndex: reorderFrom, toIndex: reorderTo)
-  if st.drag.active:
-    ## palette drag hover: outline the row a drop would land on
-    let target = treeRowPathAt(m, currentUi(),
-      vec2(st.drag.x, st.drag.y))
-    if target.len > 0:
-      currentUi().gui.paint(
-        widgetId("uisnap/tree/" & treePathKey(target)),
-        outline(theme.accent))
+  if moveSource.len > 0 and moveTarget.len > 0:
+    emit WidgetTreeMoveRequested(source: moveSource, target: moveTarget)
   ## outer scroll reaches prop rows the est-sized tree page pushed
   ## past the pane bottom (largest widgets); the tree keeps its own
   ## wheel handling over its rect

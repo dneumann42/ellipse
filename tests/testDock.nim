@@ -376,6 +376,33 @@ suite "dock":
     ## dx started at the pane's old center offset (not 0), so assert the
     ## drag delta rather than an absolute value
     check h.ui.dialogs[widgetId("main/float/canvas")].dx > startDx + 30
+  test "dock tabs animate after a long idle and settle without input":
+    doAssert initEllipseVideo(offscreen = true), $getError()
+    defer: sdl3.quit()
+    var h = start()
+    h.artist = createArtist2D(nil, vec2(1280, 720))
+    defer: h.artist.close()
+    h.canvas = h.artist.createCanvas(1280, 720)
+    h.ui.gui.debug = false
+    h.ui.gui.setAnimationSpeed(1)
+    discard h.idle()
+    h.settle()
+
+    let tab = h.ui.gui.widgetBounds(widgetId("main/tab/preview")).get
+    let point = tab.xy + tab.wh * 0.5'f32
+    let at = int(tab.y + 2) * 1280 + int(point.x)
+    let recessed = h.artist.readPixels(h.canvas)[at]
+    nowNs += 5_000_000_000'i64
+    discard h.frame(WidgetInput(pointer: point, pressed: some(point), held: true))
+    check h.ui.dockSnapshot("main").active[dzCenter] == "preview"
+    check h.artist.readPixels(h.canvas)[at] == recessed
+    check h.ui.gui.nextWake().isSome
+
+    discard h.frame(WidgetInput(pointer: point, pointerReleased: some(point)))
+    h.settle()
+    check h.artist.readPixels(h.canvas)[at] != recessed
+    check h.ui.gui.nextWake().isNone
+
   test "rounded pane corners are cut, square pane corners are filled":
     doAssert initEllipseVideo(offscreen = true), $getError()
     defer: sdl3.quit()

@@ -42,10 +42,10 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   var finderDroppedName, finderEditName: string
   var treeSelectPath: seq[int]
   var treeSelectHit: bool
-  var reorderParent: seq[int]
+  var reorderParent, moveSource, moveTarget: seq[int]
   var reorderFrom, reorderTo: int
   var reorderHit: bool
-  var finderDropX, finderDropY: float32
+  var finderDropPath: seq[int]
   var canvasClick: bool
   var canvasClickX, canvasClickY: float32
   var rootSelection: string
@@ -54,6 +54,10 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   var closedId, undockedId, dockedId: string
   var dockedZone = dzCenter
   var rootNode: WidgetNode
+  var ui = currentUi()
+  if st.drag.active:
+    discard input.held
+    updateFinderDrag(m, st, ui)
   handleEvents:
     event SaveRequested:
       saveHit = true
@@ -63,12 +67,6 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       helpKindHit = e.kind
     event DockResetRequested:
       resetHit = true
-    event FinderDropped(e):
-      finderDroppedName = e.name
-      finderDropX = e.x
-      finderDropY = e.y
-    event FinderDropCancelled(e):
-      finderDropCancelled = true
     event FinderEditRequested(e):
       finderEditName = e.name
     event WidgetTreeSelectRequested(e):
@@ -79,6 +77,9 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       reorderFrom = e.fromIndex
       reorderTo = e.toIndex
       reorderHit = true
+    event WidgetTreeMoveRequested(e):
+      moveSource = e.source
+      moveTarget = e.target
     event CanvasClickedAt(e):
       canvasClick = true
       canvasClickX = e.x
@@ -129,24 +130,27 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
         insert dockNode
     discard ProjectDialog(m, st)
     discard HelpDialog(st)
-  ## route recorded intents to the model, after the tree is built
-  if st.dragDropKind != dragNone:
-    ## drop finalized by runtime poll (FinderItem missed the release)
-    case st.dragDropKind
-    of dragDropped:
-      finderDroppedName = st.dragDropName
-      finderDropX = st.dragDropX
-      finderDropY = st.dragDropY
-    of dragCancelled, dragNone:
-      finderDropCancelled = true
-    st.dragDropKind = dragNone
+  let dragOrigin = vec2(st.drag.fromX, st.drag.fromY)
+  let dragPoint = vec2(st.drag.x, st.drag.y)
+  ui.drawDragPreview("uisnap/finder-drag", st.dragPreview, st.drag.name,
+    dragOrigin, dragPoint, st.drag.active and dragMoved(dragOrigin, dragPoint))
+  ## Route recorded intents to the model after the tree is built.
+  case st.dragDropKind
+  of dragDropped:
+    finderDroppedName = st.dragDropName
+    finderDropPath = st.dragDropPath
+  of dragCancelled:
+    finderDropCancelled = true
+  of dragNone:
+    discard
+  st.dragDropKind = dragNone
   # Finish the current field edits before an action changes their target
   # or saves the project.
   if showProjTab >= 0 or saveHit or saveProjectHit or createHit or openHit or
       (st.pickedPath.len > 0 and st.pickFor == fptOpenProject) or
       finderDroppedName.len > 0 or
       finderEditName.len > 0 or rootSelection.len > 0 or childSelected or treeSelectHit or reorderHit or
-      childMovePath.len > 0 or childDelPath.len > 0:
+      moveSource.len > 0 or childMovePath.len > 0 or childDelPath.len > 0:
     flushInspectorEdits(m, st)
   if saveHit:
     if m.isScratch:
@@ -164,19 +168,12 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   if resetHit:
     resetDock(currentUi(), "uisnap-dock")
   if finderDroppedName.len > 0:
-    ## a tree row drop wins over the canvas (the panes never overlap)
-    let treeTarget = treeRowPathAt(m, currentUi(),
-      vec2(finderDropX, finderDropY))
-    let b = widgetBounds(widgetId(canvasKey))
-    if treeTarget.len > 0:
-      insertOntoTreeRow(m, st, finderDroppedName, treeTarget)
-    elif b.isSome and b.get.contains(vec2(finderDropX, finderDropY)):
-      insertChild(m, st, finderDroppedName)
+    if finderDropPath.len > 0:
+      insertOntoTreeRow(m, st, finderDroppedName, finderDropPath)
     else:
-      m.status = "drop cancelled (outside canvas)"
-      bump(m)
+      insertChild(m, st, finderDroppedName)
   if finderDropCancelled:
-    m.status = "drop cancelled (outside canvas)"
+    m.status = "drop cancelled (outside canvas and tree)"
     bump(m)
   if finderEditName.len > 0:
     st.defName = finderEditName
@@ -192,6 +189,8 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     selectPath(m, st, treeSelectPath)
   if reorderHit:
     moveChildTo(m, st, reorderParent, reorderFrom, reorderTo)
+  if moveSource.len > 0:
+    moveOntoTreeRow(m, st, moveSource, moveTarget)
   if childSelected:
     selectPath(m, st, childSelPath)
   if childMovePath.len > 0:

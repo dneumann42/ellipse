@@ -6,7 +6,7 @@ description   = "Ellipse playground: counter and typography, hotload-ready"
 license       = "LGPL-3.0-or-later"
 srcDir        = "."
 
-requires "nim >= 2.4.3"
+requires "nim >= 2.4.4"
 
 task run, "Run the playground in its own window":
   exec "nim c -r -d:release -o:bin/playground playground.nim"

@@ -19,7 +19,7 @@ jobs:
           curl https://nim-lang.org/choosenim/init.sh -sSf | sh -s -- -y
           echo "$HOME/.nimble/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.nimble/bin:$PATH"
-          choosenim update stable
+          choosenim 2.4.4
 
       - name: Install dependencies
         run: |

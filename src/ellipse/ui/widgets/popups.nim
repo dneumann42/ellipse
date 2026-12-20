@@ -100,21 +100,30 @@ proc toastLayer(ui: var WidgetUi) =
     if note.until > now: live.add note
   ui.toasts = live
   if live.len == 0: return
-  var soonest = live[0].until
-  for note in live: soonest = min(soonest, note.until)
-  ui.gui.wakeAt(soonest)
+  var next = live[0].until
+  var fading = false
   let animated = ui.gui.animationsEnabled()
+  let speed = ui.gui.animationSpeed()
+  const fadeInSeconds = 0.18'f32
+  const fadeOutSeconds = 0.3'f32
+  const entrance = tween(fadeInSeconds)
+  const exit = tween(fadeOutSeconds)
+  let exitSpan = initDuration(nanoseconds = int64(fadeOutSeconds / speed * 1e9'f32))
   var notes: seq[WidgetNode]
   for i, note in live:
+    next = min(next, note.until)
     let noteId = widgetId("ellipse/toast/" & $i)
     let theme = ui.theme
     var alpha = 1'f32
     if animated:
-      let age = (now.ticks - note.born.ticks).float32 / 1e9'f32
-      let remain = (note.until.ticks - now.ticks).float32 / 1e9'f32
-      alpha = min(applyCurve(EaseOutCubic, clamp(age / 0.18'f32, 0'f32, 1'f32)),
-                  applyCurve(EaseOutCubic, clamp(remain / 0.3'f32, 0'f32, 1'f32)))
-      if alpha < 1: ui.gui.wakeNextFrame()
+      let age = (now - note.born).inNanoseconds.float32 * speed / 1e9'f32
+      let remaining = (note.until - now).inNanoseconds.float32 * speed / 1e9'f32
+      let exitAt = note.until - exitSpan
+      alpha = fadeEnvelope(age, remaining, entrance, exit)
+      if age < fadeInSeconds or now >= exitAt:
+        fading = true
+      else:
+        next = min(next, exitAt)
     let node = ui.build:
       box(noteId, id = noteId, width = px(ui.font.textWidth(note.message, 16) + 32),
           height = 42'px):
@@ -122,6 +131,8 @@ proc toastLayer(ui: var WidgetUi) =
         ui.textPaint(note.message, 16, withAlpha(theme.onAccent, alpha),
                      insetArea(16, 0, 8, 0))
     notes.add node
+  ui.gui.wakeAt(next)
+  if fading: ui.keepAnimating()
   ui.gui.floatLayer(LayerSpec[WidgetId](key: widgetId("ellipse/toasts"),
     node: column(notes, gap = 8'px, align = AlignCenter),
     point: AttachBottom, anchorPoint: AttachBottom, offsetY: -28,

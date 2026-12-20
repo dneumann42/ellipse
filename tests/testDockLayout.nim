@@ -313,7 +313,7 @@ suite "tabstrip paint":
     check abs(seg0.w - seg2.w) < 0.5'f32
     check abs(seg1.w - seg2.w) < 0.5'f32
     check abs(seg0.w - 157.5'f32) < 1'f32
-    let pixels = artist.readPixels(canvas)
+    var pixels = artist.readPixels(canvas)
     proc pixelAt(x, y: float32): ColorRGBX =
       pixels[int(y) * 640 + int(x)]
     proc far(c: ColorRGBX; ink: chroma.Color): bool =
@@ -336,3 +336,31 @@ suite "tabstrip paint":
     check abs(track.h - 24'f32) < 0.5'f32
     check not far(pixelAt(seg0.x - 1, midY), ui.theme.field)
     check not far(pixelAt(seg1.x + seg1.w * 0.5'f32, seg1.y - 1), ui.theme.field)
+
+    # The same accent crosses the gap as a continuous shape, then lands.
+    let seg2Center = seg2.xy + seg2.wh * 0.5'f32
+    frame(WidgetInput(pointer: seg2Center, pressed: some(seg2Center), held: true))
+    check sel == 2
+    check ui.gui.nextWake().isSome
+    frame(WidgetInput(pointer: seg2Center, pointerReleased: some(seg2Center)))
+    for _ in 2 .. 5:
+      frame(WidgetInput(pointer: vec2(-1, -1)))
+    pixels = artist.readPixels(canvas)
+    check not far(pixelAt(seg1.x + seg1.w + 1, midY), ui.theme.accent)
+    check far(pixelAt(seg1.x + 3, seg1.y + 3), ui.theme.accent)
+    check far(pixelAt(seg2.x + seg2.w - 3, seg2.y + 3), ui.theme.accent)
+    for _ in 1 .. 20:
+      frame(WidgetInput(pointer: vec2(-1, -1)))
+    pixels = artist.readPixels(canvas)
+    check far(pixelAt(seg1.x + 3, seg1.y + 3), ui.theme.accent)
+    check not far(pixelAt(seg2.x + 3, seg2.y + 3), ui.theme.accent)
+    check ui.gui.nextWake().isNone
+
+    ui.gui.setAnimationsEnabled(false)
+    frame(WidgetInput(pointer: vec2(-1, -1), keys: @[KeyEvent(kind: Tab, shift: true)]))
+    frame(WidgetInput(pointer: vec2(-1, -1), keys: @[KeyEvent(kind: Enter)]))
+    check sel == 1
+    pixels = artist.readPixels(canvas)
+    check not far(pixelAt(seg1.x + 3, seg1.y + 3), ui.theme.accent)
+    check far(pixelAt(seg2.x + 3, seg2.y + 3), ui.theme.accent)
+    check ui.gui.nextWake().isNone

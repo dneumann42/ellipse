@@ -1,9 +1,9 @@
-import std/[algorithm, hashes, monotimes, options, os, sequtils, sets, strutils, tables, times]
+import std/[algorithm, hashes, monotimes, options, sequtils, sets, tables, times]
 import ./animation
 import ./drawQueue
-import ./runtime/[clock, damage, interest, refresh, regions, schedule, spatial]
+import ./runtime/[clock, damage, interest, refresh, regions, schedule, spatial, scrolling]
 
-export drawQueue, clock, refresh, regions, interest
+export drawQueue, clock, refresh, regions, interest, scrolling
 export damage.Damage, damage.intersects
 
 type
@@ -36,6 +36,8 @@ type
     held*: bool
     wheel*: bool
     wheelDelta*: Vec2
+    shiftWheel*: bool
+    surface*: WidgetId
     keys*: int
     text*: bool
     focusBefore*: WidgetId
@@ -74,6 +76,8 @@ type
     hasPointer: bool
     heldCursor: CursorKind
     cursorHeld: bool
+    scrollSteppedAt: int
+    scrollGrab: tuple[id: WidgetId, slot: int, horizontal: bool, offset: float32]
     held: bool
     rootBounds: Rect
     metricsKey: tuple[viewport: Rect, fontSize: float32]
@@ -81,7 +85,7 @@ type
     fontChanged: bool
     canvasScale*: float32
     barPanel*, barBorder*: Color
-    wheelEaten*: bool
+    wheelEaten*, scrollPressEaten*: bool
     lastPaintFull*: bool
     lastDamage*: seq[Rect]
     lastDamageFull*: bool
@@ -94,9 +98,7 @@ type
     records*: seq[FrameRecord]
     ranNow: seq[tuple[slot: int, reason: DirtyReason, solo: bool]]
     workStart: int64
-    animSpeedSetting: float32
-    animDisabled: bool
-    animReady: bool
+    animationSettings: AnimationSettings
 
   RuntimeStats* = object
     runs*, skips*, solo*, relayouts*, replaced*, freed*: int
@@ -227,48 +229,23 @@ proc wakeIn*(rt: var Runtime; delay: Duration) =
   rt.clock.start()
   rt.wakeAt(rt.clock.now + delay.inNanoseconds)
 
-proc ensureAnimConfig(rt: var Runtime) =
-  ## env defaults (ELLIPSE_ANIM_SPEED / ELLIPSE_NO_ANIMATION), read once on
-  ## first use - zero Runtime = speed 1, animations on
-  if rt.animReady: return
-  rt.animReady = true
-  if getEnv("ELLIPSE_NO_ANIMATION") in ["1", "true", "yes", "on"]:
-    rt.animDisabled = true
-  let raw = getEnv("ELLIPSE_ANIM_SPEED")
-  if raw.len > 0:
-    try:
-      let v = parseFloat(raw)
-      if v <= 0: rt.animDisabled = true
-      else: rt.animSpeedSetting = clamp(v.float32, 0.05'f32, 8'f32)
-    except ValueError:
-      discard
-
 proc animationSpeed*(rt: var Runtime): float32 =
-  rt.ensureAnimConfig()
-  if rt.animSpeedSetting > 0: rt.animSpeedSetting else: 1'f32
+  rt.animationSettings.animationSpeed()
 
 proc animationsEnabled*(rt: var Runtime): bool =
-  rt.ensureAnimConfig()
-  not rt.animDisabled
+  rt.animationSettings.animationsEnabled()
 
 proc setAnimationSpeed*(rt: var Runtime; speed: float32) =
-  ## 2 = twice as fast. 0 or less disables - values snap to target
-  rt.ensureAnimConfig()
-  if speed <= 0:
-    rt.animDisabled = true
-  else:
-    rt.animDisabled = false
-    rt.animSpeedSetting = clamp(speed, 0.05'f32, 8'f32)
+  ## 2 = twice as fast. 0 or less disables motion and snaps to the target.
+  rt.animationSettings.setAnimationSpeed(speed)
 
 proc setAnimationsEnabled*(rt: var Runtime; on: bool) =
-  rt.ensureAnimConfig()
-  rt.animDisabled = not on
+  rt.animationSettings.setAnimationsEnabled(on)
 
-proc animationDt*(rt: var Runtime): float32 =
-  ## 0 when disabled - values snap instead
-  rt.ensureAnimConfig()
-  if rt.animDisabled: return 0
-  rt.animationSpeed * (rt.clock.delta.float32 / 1e9'f32)
+proc animationFrame*(rt: var Runtime): AnimationFrame =
+  rt.animationSettings.animationFrame(rt.clock.delta, rt.clock.now)
+
+proc animationDt*(rt: var Runtime): float32 = rt.animationFrame().dt
 
 proc wakeNextFrame*(rt: var Runtime) =
   ## one more run next tick, then sleep again - how animating widgets get
@@ -479,7 +456,7 @@ proc measureRegion(rt: var Runtime; slot: int) =
     region.size = size
     region.placeholder = placeholder
     return
-  if region.scrolled and not region.filling:
+  if (region.scrolled or region.windowed) and not region.filling:
     let width = if region.viewport.w > 0: region.viewport.w else: size.width
     let limits = if shape.limits.min.isAutomatic:
                    SizeLimits(min: px(0), max: shape.limits.max)
@@ -510,6 +487,12 @@ proc measureRegion(rt: var Runtime; slot: int) =
     region.size = size
     region.placeholder = placeholder
     return
+  if region.filling:
+    region.filling = false
+    region.scrolled = false
+    region.barShown = false
+    region.barState = nil
+    region.scrollAxes[false] = ScrollAxis()
   region.boxContent = shape.isBox
   region.inset = if shape.isBox: (0'f32, 0'f32, 0'f32, 0'f32)
                  else: shape.padding.insetPixels(viewport, rt.layout.fontSize)
@@ -521,23 +504,6 @@ proc measureRegion(rt: var Runtime; slot: int) =
     placeholder.nodeShape != region.placeholder.nodeShape
   region.size = size
   region.placeholder = placeholder
-
-func fillTrack(bounds: Rect): Rect =
-  rect(bounds.x + bounds.w - 9, bounds.y, 9'f32, bounds.h)
-
-proc paintFillBar(artist: Artist2D; bounds: Rect; state: BarState) =
-  if state.page <= 0 or bounds.w <= 9 or bounds.h <= 0: return
-  let track = fillTrack(bounds)
-  if state.content <= state.page:
-    if state.scrollAlways:
-      artist.fillRoundedRect(track, 4, state.border)
-    return
-  artist.fillRoundedRect(track, 4, state.panel)
-  let thumb = min(bounds.h, max(20'f32, bounds.h * state.page / state.content))
-  let offset = (bounds.h - thumb) *
-    clamp(state.offset / (state.content - state.page), 0'f32, 1'f32)
-  artist.fillRoundedRect(rect(track.x, track.y + offset, track.w, thumb), 4,
-    state.border)
 
 proc finishRun(rt: var Runtime; slot: int; content: sink LayoutNode[WidgetId]) =
   rt.drain()
@@ -578,18 +544,14 @@ proc finishRun(rt: var Runtime; slot: int; content: sink LayoutNode[WidgetId]) =
     state.panel = rt.barPanel
     state.border = rt.barBorder
     state.scrollAlways = region.ovModeY == OvScroll
-    state.offset = region.scrollSpring.shownOffset
+    state.offset = region.scrollAxes[false].spring.shownOffset
     state.content = region.size.height
     state.page = region.bounds.h
     let bar = CustomDraw(signature: hash(0),
       paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
-        paintFillBar(artist, bounds, state))
+        paintScrollbar(artist, scrollbarTrack(bounds, false), state.content, state.page,
+          state.offset, state.panel, state.border, always = state.scrollAlways))
     region.segment.enqueue(region.id, bar)
-    # the bar is drawn into this region's own bounds, not a box of its
-    # own: declare its cursor here (finishRun runs outside a build, so
-    # note() would hit the parent region)
-    var barInterest = (kind: CursorBox, id: region.id, key: ord(ckNsResize))
-    if barInterest notin region.interests: region.interests.add barInterest
   if region.changedShape and region.returnTo != region.parent:
     rt.patchParent(slot, previousAnchor)
 
@@ -641,11 +603,21 @@ proc patchParent(rt: var Runtime; slot: int; previousAnchor: WidgetId) =
     if not rt.regions[parent].changedShape: return
     child = parent
 
+proc invalidateScrollReaders(rt: var Runtime; slot: int) =
+  let id = rt.regions[slot].id
+  for other in 0 ..< rt.regions.len:
+    if not rt.regions[other].live or other == rt.current: continue
+    for entry in rt.regions[other].interests:
+      if entry.kind == ScrollRead and entry.id == id:
+        rt.markDirty(other, Invalidated)
+        break
+
 proc noteScroll(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
   let shown: tuple[offset, content, page: float32] =
-    (region.scrollSpring.shownOffset, region.size.height, region.bounds.h)
+    (region.scrollAxes[false].spring.shownOffset, region.size.height, region.bounds.h)
   if shown == region.scrollShown: return
+  let resized = shown.content != region.scrollShown.content or shown.page != region.scrollShown.page
   region.scrollShown = shown
   if region.barState != nil:
     region.barState.offset = shown.offset
@@ -653,14 +625,10 @@ proc noteScroll(rt: var Runtime; slot: int) =
     region.barState.page = shown.page
     # The cached draw command reads mutable bar state, so its placement
     # comparison won't detect a moving thumb.
-    let track = fillTrack(region.bounds)
+    let track = scrollbarTrack(region.bounds, false)
     rt.damage.add(if region.clipped: intersect(track, region.clip) else: track)
-  for other in 0 ..< rt.regions.len:
-    if not rt.regions[other].live or other == rt.current: continue
-    for entry in rt.regions[other].interests:
-      if entry.kind == ScrollRead and entry.id == region.id:
-        rt.markDirty(other, Invalidated)
-        break
+  if resized and region.scrollAxes[false].track != WidgetId():
+    rt.invalidateScrollReaders(slot)
 
 proc setViewport*(rt: var Runtime; slot: int; size: tuple[w, h: float32]) =
   template region: untyped = rt.regions[slot]
@@ -702,75 +670,100 @@ func currentViewport*(rt: Runtime): Rect =
   else:
     rt.layout.viewport
 
-func scrollLimitOf(region: Region): float32 =
-  if region.placed: max(0'f32, region.size.height - region.bounds.h)
-  else: high(float32)
+proc setScrollWindow*(rt: var Runtime; slot: int; size: tuple[w, h: float32];
+                      offset: Vec2) =
+  template region: untyped = rt.regions[slot]
+  let changedSize = not region.windowed or region.viewport != size
+  if not changedSize and region.windowOffset == offset: return
+  region.windowed = true
+  region.viewport = size
+  region.windowOffset = offset
+  if not region.running and region.measured:
+    if changedSize: rt.measureRegion(slot)
+    region.relayout = true
+    rt.markLayoutPath(slot)
 
-proc setScrollStep*(rt: var Runtime; id: WidgetId; step: float32) =
-  let slot = rt.slotOf(id)
-  if slot >= 0: rt.regions[slot].scrollStep = step
+proc scrollChanged(rt: var Runtime; slot: int; horizontal: bool; targetOnly = false) =
+  template region: untyped = rt.regions[slot]
+  if region.scrollAxes[horizontal].windowed:
+    rt.markDirty(slot)
+  else:
+    if region.scrollAxes[horizontal].track != WidgetId():
+      rt.invalidateScrollReaders(slot)
+    if not targetOnly:
+      region.relayout = true
+      rt.markLayoutPath(slot)
+  rt.wanted = true
 
-func hasScrollSpring*(rt: Runtime; id: WidgetId): bool =
+proc configureScrollTrack*(rt: var Runtime; id, track: WidgetId) =
   let slot = rt.slotOf(id)
-  slot >= 0 and rt.regions[slot].scrollSpring.anim.initialized
-
-func scrollTargetOf*(rt: Runtime; id: WidgetId): float32 =
-  let slot = rt.slotOf(id)
-  if slot < 0: 0'f32 else: rt.regions[slot].scrollSpring.target
+  if slot >= 0: rt.regions[slot].scrollAxes[false].track = track
 
 func scrollSpringOf*(rt: Runtime; id: WidgetId): ScrollSpring =
   let slot = rt.slotOf(id)
-  if slot < 0: ScrollSpring() else: rt.regions[slot].scrollSpring
+  if slot < 0: ScrollSpring() else: rt.regions[slot].scrollAxes[false].spring
 
 proc scrollMetrics*(rt: Runtime; id: WidgetId): tuple[offset, content, page: float32] =
-  ## offset is the live display offset (may overscroll past either end)
   let slot = rt.slotOf(id)
-  if slot < 0 or not rt.regions[slot].scrolled: return
-  let region = rt.regions[slot]
-  (region.scrollSpring.shownOffset, region.size.height, region.bounds.h)
+  if slot < 0: return
+  let axis = rt.regions[slot].scrollAxes[false]
+  (axis.spring.shownOffset, axis.content, axis.page)
+
+func scrollTargetOf*(rt: Runtime; id: WidgetId): float32 =
+  rt.scrollSpringOf(id).target
 
 proc scrollTo*(rt: var Runtime; id: WidgetId; offset: float32) =
-  ## snap display+destination (scrollbar drags, programmatic parking);
-  ## wheel motion goes through the spring in routeFillBars instead
   let slot = rt.slotOf(id)
   if slot < 0 or not rt.regions[slot].scrolled: return
-  template region: untyped = rt.regions[slot]
-  region.scrollSpring.scrollSpringInit(region.scrollSpring.shownOffset)
-  let limit = region.scrollLimitOf
-  if region.scrollSpring.shownOffset == offset and
-      region.scrollSpring.target == clamp(offset, 0'f32, limit):
-    return
-  region.scrollSpring.scrollSpringSnap(offset, limit)
-  region.relayout = true
-  rt.markLayoutPath(slot)
-  rt.wanted = true
+  template axis: untyped = rt.regions[slot].scrollAxes[false]
+  let limit = axis.scrollLimit
+  axis.spring.scrollSpringSnap(clamp(offset, 0'f32, limit), limit)
+  rt.scrollChanged(slot, false)
 
-proc scrollWheelSlot(rt: var Runtime; slot: int; delta: float32): bool =
-  template region: untyped = rt.regions[slot]
-  region.scrollSpring.scrollSpringInit(region.scrollSpring.shownOffset)
-  result = region.scrollSpring.scrollSpringWheel(delta, region.scrollLimitOf)
-  if result: rt.wanted = true
+proc syncScroll(rt: var Runtime; slot: int; horizontal: bool;
+                position: var ScrollPosition) =
+  template axis: untyped = rt.regions[slot].scrollAxes[horizontal]
+  if not axis.spring.anim.initialized or position.requestedOffset:
+    let limit = axis.scrollLimit
+    let offset = if axis.page > 0: clamp(position.offset, 0'f32, limit)
+                 else: max(0'f32, position.offset)
+    if not axis.spring.anim.initialized or offset != axis.spring.shownOffset or
+        offset != axis.spring.target or axis.spring.bouncing:
+      axis.spring.scrollSpringSnap(offset, max(limit, offset))
+      if not axis.windowed: rt.scrollChanged(slot, horizontal)
+  position.syncPosition(axis.spring)
 
-proc stepScrolls(rt: var Runtime) =
-  ## advance every live scroll spring one frame (in update, before
-  ## layout, so boxes move this frame); wake again while any is moving
-  var moving = false
-  let enabled = rt.animationsEnabled()
-  let dt = rt.animationDt()
+proc syncScroll*(rt: var Runtime; id: WidgetId; position: var ScrollPosition) =
+  let slot = rt.slotOf(id)
+  if slot >= 0: rt.syncScroll(slot, false, position)
+
+proc windowScroll*(rt: var Runtime; hit, track: WidgetId; content, page: float32;
+                   position: var ScrollPosition; horizontal: bool) =
+  let slot = rt.current
+  template axis: untyped = rt.regions[slot].scrollAxes[horizontal]
+  axis.windowed = true
+  axis.track = track
+  axis.hit = hit
+  axis.resizeScrollAxis(content, page)
+  rt.syncScroll(slot, horizontal, position)
+
+proc stepScrolls*(rt: var Runtime) =
+  if rt.scrollSteppedAt == rt.frame: return
+  rt.scrollSteppedAt = rt.frame
+  let motion = rt.animationFrame()
   for slot in 1 ..< rt.regions.len:
-    template region: untyped = rt.regions[slot]
-    if not region.live or not region.scrolled: continue
-    if not region.scrollSpring.anim.initialized: continue
-    let limit = region.scrollLimitOf
-    let was = region.scrollSpring.shownOffset
-    if enabled:
-      if region.scrollSpring.scrollSpringStep(dt, limit): moving = true
-    else:
-      region.scrollSpring.scrollSpringSnap(region.scrollSpring.target, limit)
-    if region.scrollSpring.shownOffset != was:
-      region.relayout = true
-      rt.markLayoutPath(slot)
-  if moving: rt.wakeNextFrame()
+    if not rt.regions[slot].live: continue
+    for horizontal in [false, true]:
+      template axis: untyped = rt.regions[slot].scrollAxes[horizontal]
+      if not axis.spring.anim.initialized: continue
+      let limit = if axis.page > 0: axis.scrollLimit else: max(0'f32, axis.spring.target)
+      let was = axis.spring.shownOffset
+      if motion.enabled:
+        if axis.spring.scrollSpringStep(motion.dt, limit): rt.wakeNextFrame()
+      else:
+        axis.spring.scrollSpringSnap(clamp(axis.spring.target, 0'f32, limit), limit)
+      if axis.spring.shownOffset != was:
+        rt.scrollChanged(slot, horizontal)
 
 proc enterRegion*(rt: var Runtime; id: WidgetId; policy: Refresh; deps: Hash;
                   hasDeps: bool; island = false): RegionEntry =
@@ -899,7 +892,7 @@ proc remeasureLayout(rt: var Runtime) =
 
 proc beginFrame*(rt: var Runtime; viewport: Rect; fontSize: float32) =
   rt.ensureRoot()
-  rt.ensureAnimConfig()
+  discard rt.animationsEnabled()
   rt.clock.tick()
   rt.layout.beginFrame(viewport, fontSize)
   let key = (viewport, fontSize)
@@ -1065,10 +1058,16 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
     if region.scrolled:
       ## display may overscroll past either bound (spring); hard-cap the
       ## placement shift so a wild kick can't fling content off-screen
-      let shown = clamp(region.scrollSpring.shownOffset, -bounds.h, region.size.height)
-      let reserve = if region.filling and region.barShown: 13'f32 else: 0'f32
+      region.scrollAxes[false].resizeScrollAxis(region.size.height, bounds.h)
+      let shown = scrollDisplayOffset(region.scrollAxes[false].spring.shownOffset,
+        region.size.height, bounds.h)
+      let reserve = if region.filling and region.barShown: scrollbarWidth + scrollbarGap else: 0'f32
       let area = rect(bounds.x, bounds.y - shown,
         max(0'f32, bounds.w - reserve), max(region.size.height, bounds.h))
+      placement = region.memo.placeInto(region.content, area)
+    elif region.windowed:
+      let area = rect(bounds.x + region.windowOffset.x, bounds.y + region.windowOffset.y,
+        max(region.size.width, bounds.w), max(region.size.height, bounds.h))
       placement = region.memo.placeInto(region.content, area)
     else:
       placement = region.memo.placeInto(region.content, bounds)
@@ -1115,10 +1114,12 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
       rt.layout.dropResolved(entry.id)
   region.boxes.setLen(placed.len)
   let clip = if region.clipped: some(region.clip) else: none(Rect)
+  let layer = rt.layout.layerOf(region.anchor)
   for i, box in placed:
     region.boxes[i] = (box.id, box.bounds)
     rt.owners[box.id] = slot
     rt.layout.setResolved(box.id, box.bounds)
+    rt.layout.setLayerOf(box.id, layer)
     rt.layout.setClip(box.id, clip)
   region.bounds = bounds
   if region.scrolled: rt.noteScroll(slot)
@@ -1171,13 +1172,15 @@ proc layoutChildren(rt: var Runtime; slot: int; all: bool) =
 
 proc clipFor(rt: Runtime; slot: int; bounds: Rect): tuple[on: bool, area: Rect] =
   let host = rt.owners.getOrDefault(rt.regions[slot].anchor, rt.regions[slot].parent)
-  if host >= 0 and host != slot and not rt.regions[slot].floating and rt.regions[host].clipped:
+  if host >= 0 and host != slot and rt.regions[host].clipped and
+      (not rt.regions[slot].floating or (rt.regions[host].placed and
+        rt.layout.layerOf(rt.regions[slot].anchor) == rt.layout.layerOf(rt.regions[host].anchor))):
     result = (true, rt.regions[host].clip)
   if rt.regions[slot].ovModeY notin {OvVisible, OvInherit}:
     result = (true, if result.on: intersect(result.area, bounds) else: bounds)
   if rt.regions[slot].hosted:
     result = (true, if result.on: intersect(result.area, bounds) else: bounds)
-  if rt.regions[slot].scrolled:
+  if rt.regions[slot].scrolled or rt.regions[slot].windowed:
     result = (true, if result.on: intersect(result.area, bounds) else: bounds)
 
 proc needsPlaced(rt: Runtime; slot: int; bounds: Rect): bool =
@@ -1218,6 +1221,11 @@ proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect) =
         region.containers.add bounds
     if rt.needsPlaced(slot, bounds):
       let moved = not region.placed or region.bounds != bounds
+      let vertical = region.scrollAxes[false]
+      if vertical.windowed and vertical.track == WidgetId() and
+          vertical.hit == region.anchor and (not region.placed or region.bounds.h != bounds.h):
+        rt.markDirty(slot, Resized)
+        rt.wakeNextFrame()
       region.bounds = bounds
       region.placed = true
       region.relayout = false
@@ -1369,7 +1377,7 @@ proc placeDrawing(rt: var Runtime; slot: int) =
   if not region.recorded:
     region.previous = region.segment.takePlacements()
   region.segment.place(rt.layout)
-  if region.clipped: region.segment.clipPlacements(region.clip)
+  if region.clipped: region.segment.clipPlacements(region.clip, rt.layout.layerOf(region.anchor))
   rt.diff(region.previous, region.segment)
   region.previous.setLen(0)
   region.recorded = false
@@ -1377,6 +1385,17 @@ proc placeDrawing(rt: var Runtime; slot: int) =
   rt.refreshExtent(slot)
   rt.layered.toggle(slot, region.maxLayer > 0)
   inc rt.stats.replaced
+
+func scrollTrackBounds(rt: Runtime; slot: int; horizontal: bool): Option[Rect] =
+  let region = rt.regions[slot]
+  let axis = region.scrollAxes[horizontal]
+  if axis.track != WidgetId():
+    return rt.layout.widgetBounds(axis.track)
+  if axis.windowed:
+    let bounds = rt.layout.widgetBounds(axis.hit)
+    if bounds.isSome: return some(scrollbarTrack(bounds.get, horizontal))
+  elif region.barShown:
+    return some(scrollbarTrack(region.bounds, horizontal))
 
 proc refreshGrid(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
@@ -1390,17 +1409,10 @@ proc refreshGrid(rt: var Runtime; slot: int) =
   for entry in region.interests:
     case entry.kind
     of HoverBox, PressBox, WheelBox, CursorBox:
-      var area = rect(0, 0, 0, 0)
-      if entry.kind == CursorBox and entry.id == region.id and
-          region.filling and region.barShown:
-        # fill scrollbar: the painted strip, not the whole region
-        area = fillTrack(region.bounds)
-        if region.clipped: area = intersect(area, region.clip)
-      else:
-        let bounds = rt.layout.widgetBounds(entry.id)
-        if bounds.isSome:
-          let clip = rt.layout.clipOf(entry.id)
-          area = if clip.isSome: intersect(bounds.get, clip.get) else: bounds.get
+      let bounds = rt.layout.widgetBounds(entry.id)
+      let clip = rt.layout.clipOf(entry.id)
+      let area = if clip.isSome: intersect(bounds.get(rect(0, 0, 0, 0)), clip.get)
+                 else: bounds.get(rect(0, 0, 0, 0))
       if area.w > 0 and area.h > 0:
         entries.add SpatialEntry(owner: slot, area: area, kind: ord(entry.kind),
           layer: rt.layout.layerOf(entry.id), depth: region.depth,
@@ -1413,6 +1425,20 @@ proc refreshGrid(rt: var Runtime; slot: int) =
           entries.add SpatialEntry(owner: slot, area: area, kind: ord(entry.kind),
             layer: rt.layout.layerOf(region.id), depth: region.depth)
     else: discard
+  for horizontal in [false, true]:
+    let axis = region.scrollAxes[horizontal]
+    if axis.scrollLimit <= 0: continue
+    let track = rt.scrollTrackBounds(slot, horizontal)
+    if track.isNone: continue
+    let id = if axis.track != WidgetId(): axis.track
+             elif axis.windowed: axis.hit else: region.anchor
+    let clip = rt.layout.clipOf(id)
+    var area = track.get
+    if clip.isSome: area = intersect(area, clip.get)
+    if area.w > 0 and area.h > 0:
+      entries.add SpatialEntry(owner: slot, area: area, kind: ord(CursorBox),
+        layer: rt.layout.layerOf(id), depth: region.depth + 1,
+        cursor: if horizontal: ckEwResize else: ckNsResize, id: id)
   rt.grid.set(slot, entries)
 
 proc cursorAt*(rt: Runtime; point: Vec2): CursorKind =
@@ -1522,7 +1548,7 @@ proc replay(rt: var Runtime; slot: int; rank: tuple[layer, part: int];
   if not rt.regions[slot].hasSubtree: return
   if rank.layer > rt.regions[slot].subtreeLayer: return
   if clip.isSome and not rt.regions[slot].subtree.intersects(clip.get): return
-  if rank.layer != 0 or not rt.regions[slot].clipped:
+  if not rt.regions[slot].clipped or rank.layer != rt.layout.layerOf(rt.regions[slot].anchor):
     rt.replayItems(slot, rank, clip, artist)
     return
   let area = rt.regions[slot].clip
@@ -1611,72 +1637,103 @@ func inside(bounds: Rect; point: Vec2): bool =
   point.x >= bounds.x and point.x < bounds.x + bounds.w and
     point.y >= bounds.y and point.y < bounds.y + bounds.h
 
-proc routeFillBars(rt: var Runtime; input: RouteInput) =
+proc dragScroll(rt: var Runtime; slot: int; horizontal: bool;
+                at, grab, slide: float32) =
+  template axis: untyped = rt.regions[slot].scrollAxes[horizontal]
+  let offset = clamp((at - grab) / slide, 0'f32, 1'f32) * axis.scrollLimit
+  if axis.spring.shownOffset != offset or axis.spring.target != offset or axis.spring.bouncing:
+    axis.spring.scrollSpringSnap(offset, axis.scrollLimit)
+    rt.scrollChanged(slot, horizontal)
+
+func scrollHit(rt: Runtime; slot: int; horizontal: bool; point: Vec2;
+               surface: WidgetId; trackOnly = false): bool =
+  let region = rt.regions[slot]
+  let axis = region.scrollAxes[horizontal]
+  let anchor = if axis.windowed: axis.hit else: region.anchor
+  let track = rt.scrollTrackBounds(slot, horizontal)
+  let hit = if axis.windowed and anchor != region.id: rt.layout.widgetBounds(anchor)
+            else: some(region.bounds)
+  let onTrack = track.isSome and track.get.inside(point)
+  let id = if onTrack and axis.track != WidgetId(): axis.track else: anchor
+  if id == WidgetId() or rt.layout.widgetBounds(id).isNone or
+      rt.layout.surfaceOf(id) != surface or
+      rt.layout.occluded(id, point.x, point.y): return false
+  if onTrack: return true
+  not trackOnly and hit.isSome and hit.get.inside(point) and
+    (not region.clipped or region.clip.inside(point) or axis.windowed)
+
+proc routeScrolls(rt: var Runtime; input: RouteInput) =
   rt.cursorHeld = false
-  for slot in 1 ..< rt.regions.len:
-    if not rt.regions[slot].live or not rt.regions[slot].filling or
-        not rt.regions[slot].scrolled or not rt.regions[slot].placed:
-      continue
-    let bounds = rt.regions[slot].bounds
-    let scrollable = rt.regions[slot].size.height - bounds.h
-    if scrollable <= 0: continue
-    let thumb = min(bounds.h, max(20'f32, bounds.h * bounds.h /
-      rt.regions[slot].size.height))
-    let slide = bounds.h - thumb
-    if slide <= 0: continue
-    let track = fillTrack(bounds)
-    if rt.regions[slot].barHeld:
-      rt.cursorHeld = true
-      rt.heldCursor = ckNsResize
-      if rt.layout.occluded(rt.regions[slot].id, input.pointer.x, input.pointer.y):
-        rt.regions[slot].barHeld = false
-        rt.cursorHeld = false
-      elif input.pointerReleased.isSome or not input.held:
-        rt.regions[slot].barHeld = false
-        rt.cursorHeld = false
-      else:
-        let at = input.pointer.y - track.y
-        rt.scrollTo(rt.regions[slot].id,
-          clamp((at - rt.regions[slot].barGrab) / slide, 0'f32, 1'f32) * scrollable)
-      continue
-    if input.pressed.isSome and track.inside(input.pressed.get) and
-        not rt.layout.occluded(rt.regions[slot].id,
-          input.pressed.get.x, input.pressed.get.y):
-      let at = input.pressed.get.y - track.y
-      let current = slide * clamp(rt.regions[slot].scrollSpring.shownOffset,
-        0'f32, scrollable) / scrollable
-      rt.regions[slot].barGrab = if at >= current and at < current + thumb:
-        at - current else: thumb / 2
-      rt.regions[slot].barHeld = true
-      rt.cursorHeld = true
-      rt.heldCursor = ckNsResize
-      rt.scrollTo(rt.regions[slot].id,
-        clamp((at - rt.regions[slot].barGrab) / slide, 0'f32, 1'f32) * scrollable)
-      rt.wanted = true
-  if input.wheelDelta == vec2(0, 0): return
+  if rt.scrollGrab.id != WidgetId():
+    let (id, slot, horizontal, grab) = rt.scrollGrab
+    if input.held and input.pointerReleased.isNone and
+        slot < rt.regions.len and rt.regions[slot].live and rt.regions[slot].id == id:
+      template axis: untyped = rt.regions[slot].scrollAxes[horizontal]
+      let track = rt.scrollTrackBounds(slot, horizontal)
+      if track.isSome:
+        let b = track.get
+        let geom = scrollbarGeometry(if horizontal: b.w else: b.h,
+          axis.content, axis.page, axis.spring.shownOffset)
+        if geom.slide > 0:
+          let at = if horizontal: input.pointer.x - b.x else: input.pointer.y - b.y
+          rt.dragScroll(slot, horizontal, at, grab, geom.slide)
+          rt.cursorHeld = true
+          rt.heldCursor = if horizontal: ckEwResize else: ckNsResize
+    if not rt.cursorHeld: rt.scrollGrab.id = WidgetId()
+  if input.pressed.isNone and input.wheelDelta == vec2(0, 0): return
   var candidates: seq[int]
   for slot in 1 ..< rt.regions.len:
     let region = rt.regions[slot]
-    if not region.live or not region.scrolled or not region.placed or
-        region.floating:
-      continue
-    if not region.bounds.inside(input.pointer): continue
-    if region.clipped and not region.clip.inside(input.pointer): continue
-    ## a layer above (modal/popover) masks the wheel exactly like clicks
-    if rt.layout.occluded(region.id, input.pointer.x, input.pointer.y): continue
-    candidates.add slot
-  ## deepest scrolled region under the pointer takes the wheel (filling
-  ## CSS scrollers and scrollArea views alike - one spring machine)
-  for slot in rt.byDepth(candidates, deepest = true):
-    let stepPx = if rt.regions[slot].scrollStep > 0: rt.regions[slot].scrollStep
-                 else: 48'f32
-    if rt.scrollWheelSlot(slot, -input.wheelDelta.y * stepPx):
+    if region.live and region.placed and
+        (region.scrolled or region.scrollAxes[false].windowed or region.scrollAxes[true].windowed):
+      candidates.add slot
+  let order = rt.byDepth(candidates, deepest = true)
+  if input.pressed.isSome and not rt.cursorHeld:
+    let point = input.pressed.get
+    block press:
+      for slot in order:
+        for horizontal in [false, true]:
+          template axis: untyped = rt.regions[slot].scrollAxes[horizontal]
+          if axis.scrollLimit <= 0 or not rt.scrollHit(slot, horizontal, point, input.surface, true):
+            continue
+          let b = rt.scrollTrackBounds(slot, horizontal).get
+          let geom = scrollbarGeometry(if horizontal: b.w else: b.h,
+            axis.content, axis.page, axis.spring.shownOffset)
+          if geom.slide <= 0: continue
+          let at = if horizontal: point.x - b.x else: point.y - b.y
+          let grab = if at >= geom.start and at < geom.start + geom.thumb:
+                       at - geom.start else: geom.thumb / 2
+          rt.scrollGrab = (rt.regions[slot].id, slot, horizontal, grab)
+          rt.scrollPressEaten = true
+          rt.cursorHeld = true
+          rt.heldCursor = if horizontal: ckEwResize else: ckNsResize
+          rt.dragScroll(slot, horizontal, at, grab, geom.slide)
+          break press
+  if input.wheelDelta == vec2(0, 0): return
+  for slot in order:
+    var consumed = false
+    let horizontalOnly = input.shiftWheel and rt.regions[slot].scrollAxes[true].scrollLimit > 0
+    for horizontal in [false, true]:
+      template axis: untyped = rt.regions[slot].scrollAxes[horizontal]
+      let delta = if horizontal:
+                    if input.wheelDelta.x != 0: input.wheelDelta.x
+                    elif input.shiftWheel: -input.wheelDelta.y
+                    else: 0'f32
+                  elif horizontalOnly: 0'f32
+                  else: -input.wheelDelta.y
+      if delta == 0 or axis.scrollLimit <= 0 or
+          not rt.scrollHit(slot, horizontal, input.pointer, input.surface):
+        continue
+      if axis.spring.scrollSpringWheel(delta * scrollWheelPixels, axis.scrollLimit):
+        rt.scrollChanged(slot, horizontal, targetOnly = true)
+        consumed = true
+    if consumed:
       rt.wheelEaten = true
       break
 
 proc route*(rt: var Runtime; input: RouteInput) =
   rt.ensureRoot()
-  rt.routeFillBars(input)
+  rt.routeScrolls(input)
   let previous = rt.pointer
   let moved = not rt.hasPointer or input.pointer != rt.pointer
   if moved:

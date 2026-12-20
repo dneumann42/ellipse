@@ -25,6 +25,7 @@ widget GlyphField(value: var string, scroll: var ScrollPosition,
   let nameId = childId(key, "name")
   let searchId = childId(key, "search")
   let trackId = childId(key, "scrolltrack")
+  let viewId = childId(key, "grid")
   let popKey = childId(key, "pop")
   var kebab = glyphKebabFor(value.strip())
   if kebab.len == 0 and hasIcon(value.strip()):
@@ -45,7 +46,7 @@ widget GlyphField(value: var string, scroll: var ScrollPosition,
     setCurrentPopup(if opening: toggleId else: WidgetId())
     if opening:
       numberValues[searchId] = kebab
-      scroll.offset = 0
+      scroll = ScrollPosition()
   elif currentPopup() == toggleId and pressedOutside(popKey, toggleId):
     setCurrentPopup(WidgetId())
   if currentPopup() == toggleId and takeKey(Escape):
@@ -59,7 +60,7 @@ widget GlyphField(value: var string, scroll: var ScrollPosition,
       width = 315'f32)
     if query != queryBefore:
       numberValues[searchId] = query
-      scroll.offset = 0
+      scroll = ScrollPosition()
     let q = query.strip().toLowerAscii()
     var names: seq[string]
     for entry in allIcons:
@@ -67,49 +68,39 @@ widget GlyphField(value: var string, scroll: var ScrollPosition,
         names.add entry.name
     let rowCount = (names.len + gridCols - 1) div gridCols
     let contentH = rowCount.float32 * rowHeight
-    let panel = currentUi().gui.layerPanel(popKey).get(rect(0, 0, 0, 0))
-    let prevTrack = widgetBounds(trackId).get(rect(0, 0, 0, 0))
-    let shownOff = stepScroll(popKey, trackId, panel, prevTrack,
-      contentH, pageHeight, rowHeight, scroll)
-    let firstRow = int(shownOff / rowHeight)
+    let shown = scrollWindowOffset(popKey, trackId, contentH, pageHeight, scroll)
+    let window = visibleItems(shown, pageHeight, rowHeight, rowCount)
+    let gridWidth = gridCols.float32 * cellSize + (gridCols - 1).float32 * cellGap
     var picked = ""
-    var rows: seq[seq[WidgetNode]]
-    for r in firstRow ..< min(firstRow + pageRows, rowCount):
-      var rowCells: seq[WidgetNode]
-      for c in 0 ..< gridCols:
-        let idx = r * gridCols + c
-        if idx >= names.len: break
-        let nm = names[idx]
-        let cell = IconButton(childId(key, "g/" & nm), iconByName(nm),
-          width = px(cellSize), height = px(cellSize)):
-          event Pressed:
-            picked = nm
-        rowCells.add cell
-      rows.add rowCells
+    let cells = scrollWindow(viewId, gridWidth, pageHeight,
+        vec2(0, window.a.float32 * rowHeight - shown)):
+      var rows: seq[WidgetNode]
+      if rowCount == 0:
+        rows.add Label("no matches", size = 13, height = 22)
+      for r in window:
+        var rowCells: seq[WidgetNode]
+        for c in 0 ..< gridCols:
+          let idx = r * gridCols + c
+          if idx >= names.len: break
+          let nm = names[idx]
+          let cell = IconButton(childId(key, "g/" & nm), iconByName(nm),
+            width = px(cellSize), height = px(cellSize)):
+            event Pressed:
+              picked = nm
+          rowCells.add cell
+        rows.add row(rowCells, gap = px(cellGap), height = px(cellSize), align = AlignStart)
+      column(rows, gap = px(cellGap), align = AlignStart)
     if picked.len > 0:
       value = glyphIdentFor(picked)
       draft = picked
       numberValues[id] = picked
       setCurrentPopup(WidgetId())
     else:
-      let shownScroll = scroll
-      let trackPaint = CustomDraw(paint: proc(artist: Artist2D; bounds: Rect;
-          options: DrawOptions) =
-        artist.scrollbarPaint(bounds, contentH, pageHeight, shownScroll, theme, false))
+      let track = scrollBarNode(trackId, contentH, pageHeight, scroll)
       let grid = currentUi().gui.build:
         Column(gap = 4'px, padding = 4'px):
           insert searchField
-          Row(gap = 4'px):
-            Column(gap = 2'px):
-              if rows.len == 0:
-                Label("no matches", size = 13, height = 22)
-              for cells in rows:
-                Row(gap = 2'px):
-                  for cell in cells:
-                    insert cell
-            box(trackId, id = trackId, width = px(9), height = px(pageHeight),
-                shrink = 0):
-              trackPaint
+          insert row([cells, track], gap = px(scrollbarGap), align = AlignStart)
       popover(popKey, toggleId, grid, offsetY = 4)
   Row(gap = 4'px):
     insert toggleBtn

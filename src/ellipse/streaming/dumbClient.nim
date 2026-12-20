@@ -86,8 +86,6 @@ proc buildOutputScreen(ui: var WidgetUi; title, subtitle, output: string;
   let bodyH = float32(lines.len) * lineH + 28
   if autoScroll:
     errorScroll.offset = bodyH
-    errorScroll.spring = ScrollSpring()
-    errorScroll.smooth = false
   let copied = copiedAtTicks > 0 and
     getMonoTime().ticks - copiedAtTicks < 2_000_000_000
   let command = errorOutputCommand(ui, output, lines)

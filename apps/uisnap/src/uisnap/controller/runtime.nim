@@ -112,6 +112,32 @@ proc sendMapAndSelection*(rt: HotloadRuntime; m: EditorModel) =
   rt.session.sendEditorCmd(EditorCmdMsg(kind: ecSetSelection,
     path: m.selectedPath.value))
 
+proc updateFinderDrag*(m: EditorModel; ui: var EditorUiState; widgetUi: var WidgetUi) =
+  ## The editor and runtime share one release path, even if the finder
+  ## region was skipped. The release edge can be the only motion event.
+  if not ui.drag.active: return
+  let input = widgetUi.inputSnapshot()
+  let previous = vec2(ui.drag.x, ui.drag.y)
+  if input.held and input.pointerReleased.isNone:
+    if input.pointer != previous:
+      ui.drag.x = input.pointer.x
+      ui.drag.y = input.pointer.y
+      ui.dragSeq := ui.dragSeq.value + 1
+    return
+
+  let point = input.pointerReleased.get(previous)
+  ui.dragDropPath.setLen(0)
+  ui.dragDropKind = dragNone
+  if dragMoved(vec2(ui.drag.fromX, ui.drag.fromY), point):
+    ui.dragDropPath = treeRowPathAt(m, widgetUi, point)
+    ui.dragDropKind = if ui.dragDropPath.len > 0 or
+        widgetUi.hitsDropTarget(widgetId(canvasKey), point): dragDropped
+      else: dragCancelled
+  ui.dragDropName = ui.drag.name
+  ui.drag = DragState()
+  ui.dragJustEnded = true
+  ui.dragSeq := ui.dragSeq.value + 1
+
 proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
                   ui: var EditorUiState; widgetUi: var WidgetUi;
                   artist: Artist2D) =
@@ -132,26 +158,7 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
       m.status = "folder dialog failed: " & picked.get.message
       bump(m)
   if ui.drag.active and not widgetUi.pointerHeld():
-    ## capture ended but FinderItem never finalized the drop (its
-    ## region didn't rerun on the release frame): finish it here,
-    ## the controller routes the outcome when dragSeq dirties it
-    let moved = abs(ui.drag.x - ui.drag.fromX) +
-      abs(ui.drag.y - ui.drag.fromY)
-    let b = widgetUi.gui.widgetBounds(widgetId(canvasKey))
-    ui.dragDropKind = if moved < 6.0'f32: dragNone ## a click: never inserts
-      elif (b.isSome and b.get.contains(vec2(ui.drag.x, ui.drag.y))) or
-          treeRowPathAt(m, widgetUi, vec2(ui.drag.x, ui.drag.y)).len > 0:
-        dragDropped
-      else:
-        dragCancelled
-    ui.dragDropName = ui.drag.name
-    ui.dragDropX = ui.drag.x
-    ui.dragDropY = ui.drag.y
-    ui.drag.active = false
-    ui.drag.wasHeld = false
-    ui.dragJustEnded = true
-    ui.drag.name = ""
-    ui.dragSeq := ui.dragSeq.value + 1
+    updateFinderDrag(m, ui, widgetUi)
   pollInspectorEdits(m, ui, widgetUi.gui, widgetUi.gui.runtime.clock.read())
   let supervisor = rt.supervisor
   if supervisor == nil: return

@@ -46,7 +46,9 @@ proc loadProject(m: var EditorModel; ui: var EditorUiState;
         break
   selectTop(m, ui, topIdx)
   ui.drag = DragState()
+  ui.dragPreview = DragPreview()
   ui.dragDropKind = dragNone
+  ui.dragDropPath.setLen(0)
   ui.canvasPressActive = false
   m.mapDirty = true
 

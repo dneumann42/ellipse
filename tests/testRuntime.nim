@@ -536,6 +536,35 @@ suite "overflow scrollers":
     discard ui.frame(rect(0, 0, 400, 200), scrollerRoot)
     check rt.scrollMetrics(widgetId("page")).page == 200
 
+  test "filling and windowed views follow the same scroll trajectory":
+    clockNs = second
+    var filling = fresh()
+    var windowed = fresh()
+    var position: ScrollPosition
+    let items = newSeqWith(20, "Item")
+    proc filledPage(): WidgetNode =
+      region(widgetId("matching-scroll")):
+        currentUi().gui.build:
+          column(grow = 1, overflowY = OvAuto):
+            fixed("matching-scroll/content", 280, 600)
+    proc windowedPage(): WidgetNode =
+      ScrollPanel("matching-list", items, position, visible = 10)
+    discard filling.frame(filledPage)
+    discard windowed.frame(windowedPage)
+    for i in 0 .. 150:
+      clockNs += 16_666_667
+      let wheel = case i
+        of 0: 2'f32
+        of 6: -2'f32
+        of 50: -8'f32
+        else: 0'f32
+      let input = WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, wheel))
+      discard filling.frame(input, filledPage)
+      discard windowed.frame(input, windowedPage)
+      check filling.gui.runtime.scrollMetrics(widgetId("matching-scroll")).offset ==
+        position.shownOffset
+    check position.shownOffset == 300
+
   test "overflow-y hidden scrolls without a bar":
     var ui = fresh()
     scrollMode = OvHidden

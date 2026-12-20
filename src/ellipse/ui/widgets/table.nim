@@ -17,9 +17,8 @@ type
   TableCellBody* = proc(row, col: int;
                         shift, width: float32): WidgetNode {.closure.}
     ## builds one <td> for (row, col) inside the row's region, so the row
-    ## background paints underneath it. `shift` is how many px of this
-    ## column are scrolled off the left edge (first visible column only);
-    ## `width` is the layout width to build at (clamped to the viewport)
+    ## background paints underneath it. Cells are passed their full
+    ## column width. The viewport applies the shift during placement.
   TableHeaderBody* = proc(col: int;
                           shift, width: float32): WidgetNode {.closure.}
   TableRowBody* = proc(col: int;
@@ -277,6 +276,7 @@ widget Table(key: string, widths: openArray[float32],
   ## caller's to update.
   emits Picked
   let id = widgetId(key)
+  let hit = rt.currentRegion()
   let vTrackId = childId(key, "scrollbar")
   let hTrackId = childId(key, "scrollbar-x")
   let theme = theme
@@ -293,110 +293,71 @@ widget Table(key: string, widths: openArray[float32],
   let pitch = rowHeight + 1
   let hasHead = not headerCell.isNil
   let headH = if hasHead: headerHeight + 1 else: 0'f32
-  let rootH = headH + (if vScroll: pageH else: max(contentH, 28'f32)) +
-              (if hScroll: 9'f32 else: 0)
-  let enough = widgetBounds(id).get(rect(0, 0, 0, 0))
-  if vScroll or hScroll:
-    let wheel = takeWheel(id, rect(enough.x, enough.y, enough.w, rootH))
-    if vScroll:
-      scrollY.offset -= wheel.y * (rowHeight + 1)
-    if hScroll:
-      ## SDL wheel.x is positive scrolling right; shift+wheel folds the
-      ## vertical wheel (down = negative y) into horizontal too
-      var dx = wheel.x
-      if dx == 0 and (keyHeld(LShift) or keyHeld(RShift)):
-        dx = -wheel.y
-      scrollX.offset += dx * 48'f32
-  let priorV = widgetBounds(vTrackId).get(rect(0, 0, 0, 0))
-  let priorH = widgetBounds(hTrackId).get(rect(0, 0, 0, 0))
-  ## wheel already accumulated above; stepScroll springs + clamps and
-  ## returns the display offset both axes slice by
-  let shownY = if vScroll:
-    stepScroll(id, vTrackId, rect(0, 0, 0, 0), priorV, contentH, pageH,
-      pitch, scrollY, wheel = false)
-  else: 0'f32
-  let shownX = if hScroll:
-    stepScroll(id, hTrackId, rect(0, 0, 0, 0), priorH, totalW, pageW,
-      0'f32, scrollX, horizontal = true, wheel = false)
-  else: 0'f32
-  ## column window: first column containing the offset, partial shift on
-  ## its left, layout widths clamped to the viewport on the right
+  let bodyHeight = if vScroll: pageH else: max(contentH, 28'f32)
+  let rootH = 1 + headH + bodyHeight + (if hScroll: scrollbarWidth else: 0)
+  let shownY = scrollWindowOffset(hit, vTrackId, contentH,
+    (if vScroll: pageH else: contentH), scrollY)
+  let shownX = scrollWindowOffset(hit, hTrackId, totalW, pageW, scrollX, horizontal = true)
+  let clampedX = clamp(shownX, 0'f32, totalW - pageW)
+  ## Select the columns intersecting the viewport, then move full-size cells.
   var firstCol = 0
   if hScroll:
-    while firstCol + 1 < widths.len and cum[firstCol + 1] <= shownX:
+    while firstCol + 1 < widths.len and cum[firstCol + 1] <= clampedX:
       inc firstCol
-  let shiftX = if hScroll: shownX - cum[firstCol] else: 0'f32
   var lastCol = firstCol
-  while lastCol < widths.len and cum[lastCol] - shownX < pageW:
+  while lastCol < widths.len and cum[lastCol] - clampedX < pageW:
     inc lastCol
-  var layoutShift: seq[float32]
-  var layoutWidth: seq[float32]
-  var cursor = 0'f32
+  let shiftX = cum[firstCol] - shownX
+  var layoutWidths: seq[float32]
   for c in firstCol ..< lastCol:
-    let cShift = if c == firstCol: shiftX else: 0'f32
-    let cWidth = min(widths[c] - cShift, pageW - cursor)
-    layoutShift.add cShift
-    layoutWidth.add max(0'f32, cWidth)
-    cursor += max(0'f32, cWidth)
-  let sliceW = cursor
-  let firstRow = if vScroll: int(shownY / pitch) else: 0
-  let lastRow = min(firstRow + pageRows, rowCount)
+    layoutWidths.add widths[c]
+  let shifts = newSeq[float32](layoutWidths.len)
+  let sliceW = cum[lastCol] - cum[firstCol]
+  let window = visibleItems(shownY, (if vScroll: pageH else: contentH), pitch, rowCount)
   var pickedRow = -1
-  var bodyRows: seq[WidgetNode]
-  for i in firstRow ..< lastRow:
-    let choice = i
-    let shade = if (i - firstRow) mod 2 == 0: theme.panel else: theme.field
-    let rowBody: TableRowBody =
-      proc( col: int; shift, width: float32): WidgetNode {.closure.} =
-        cell(choice, firstCol + col, shift, width)
-    var rowNode: WidgetNode
-    handleEvents:
-      event Pressed:
-        pickedRow = choice
-      rowNode = TableRow(childId(key, "row" & $i), rowBody,
-                         cols = lastCol - firstCol, width = sliceW,
-                         height = rowHeight, selected = selected == i,
-                         shade = shade, shifts = layoutShift,
-                         widths = layoutWidth)
-    bodyRows.add rowNode
-  if bodyRows.len == 0:
-    bodyRows.add Label( "No rows to display.", muted = true)
+  let bodyNode = scrollWindow(childId(key, "body-viewport"), pageW, bodyHeight,
+      vec2(shiftX, window.a.float32 * pitch - shownY)):
+    var bodyRows: seq[WidgetNode]
+    for i in window:
+      let choice = i
+      let shade = if i mod 2 == 0: theme.panel else: theme.field
+      let rowBody: TableRowBody =
+        proc(col: int; shift, width: float32): WidgetNode {.closure.} =
+          cell(choice, firstCol + col, shift, width)
+      var rowNode: WidgetNode
+      handleEvents:
+        event Pressed:
+          pickedRow = choice
+        rowNode = TableRow(childId(key, "row" & $i), rowBody,
+                           cols = lastCol - firstCol, width = sliceW,
+                           height = rowHeight, selected = selected == i,
+                           shade = shade, shifts = shifts,
+                           widths = layoutWidths)
+      bodyRows.add rowNode
+    if rowCount == 0:
+      bodyRows.add Label("No rows to display.", muted = true)
+    TableBody(bodyRows)
   if pickedRow >= 0:
     emit Picked(id: id, index: pickedRow)
-  let bodyNode = TableBody( bodyRows)
-  let extraW = if vScroll: 13'f32 else: 0
+  let extraW = if vScroll: scrollbarWidth + scrollbarGap else: 0'f32
   let rootW = pageW + extraW
-  ## 1px box carrying the table id at its origin (bounds for wheel
-  ## routing); the frame paints extend over the parts behind it
-  let bgBox = currentUi().gui.build:
-    box(id, id = id, width = px(rootW), height = px(1), shrink = 0)
-  var parts: seq[WidgetNode] = @[bgBox]
+  let top = currentUi().gui.build:
+    box(id, id = id, width = px(rootW), height = 1'px, shrink = 0)
+  var parts = @[top]
   if hasHead:
-    var headCells: seq[WidgetNode]
-    for c in firstCol ..< lastCol:
-      headCells.add headerCell(c, layoutShift[c - firstCol],
-                               layoutWidth[c - firstCol])
-    parts.add TableHead( [row(headCells, gap = 0'px, align = AlignStart)])
+    let headNode = scrollWindow(childId(key, "head-viewport"), pageW, headH, vec2(shiftX, 0)):
+      var headCells: seq[WidgetNode]
+      for c in firstCol ..< lastCol:
+        headCells.add headerCell(c, 0, layoutWidths[c - firstCol])
+      TableHead([row(headCells, gap = 0'px, align = AlignStart)])
+    parts.add headNode
   if vScroll:
-    let curY = scrollY
-    let bar = CustomDraw(paint: proc(artist: Artist2D; bounds: Rect;
-                                     options: DrawOptions) =
-      artist.scrollbarPaint(bounds, contentH, pageH, curY, theme))
-    let track = currentUi().gui.build:
-      box(vTrackId, id = vTrackId, width = 9'px, height = px(pageH), shrink = 0):
-        bar
-    parts.add row([bodyNode, track], gap = 4'px, align = AlignStart)
+    let track = scrollBarNode(vTrackId, contentH, pageH, scrollY)
+    parts.add row([bodyNode, track], gap = px(scrollbarGap), align = AlignStart)
   else:
     parts.add bodyNode
   if hScroll:
-    let curX = scrollX
-    let barX = CustomDraw(paint: proc(artist: Artist2D; bounds: Rect;
-                                      options: DrawOptions) =
-      artist.scrollbarPaint(bounds, totalW, pageW, curX, theme, horizontal = true))
-    let trackX = currentUi().gui.build:
-      box(hTrackId, id = hTrackId, width = px(pageW), height = px(9), shrink = 0):
-        barX
-    parts.add trackX
+    parts.add scrollBarNode(hTrackId, totalW, pageW, scrollX, horizontal = true)
   ## fill goes under everything; the outline is appended last so it
   ## replays over the row fills at the edges instead of under them
   paintAt(0, id, fill(theme.field, 0, DrawArea(offsetHeight: rootH - 1)))

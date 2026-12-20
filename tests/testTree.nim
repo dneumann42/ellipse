@@ -54,7 +54,7 @@ proc rowPoint(h: Harness; index: int; twisty = false; depth = 0): Vec2 =
   let bounds = h.ui.gui.widgetBounds(childId("tree", $index))
   doAssert bounds.isSome, "no bounds for tree row " & $index
   if twisty:
-    vec2(bounds.get.x + 10'f32 + depth.float32 * 18'f32 + 11'f32,
+    vec2(bounds.get.x + 4'f32 + depth.float32 * 14'f32 + 8'f32,
          bounds.get.y + bounds.get.h * 0.5'f32)
   else:
     bounds.get.xy + bounds.get.wh * 0.5'f32
@@ -146,36 +146,31 @@ suite "tree widget":
       h.idle()
     h.frame(WidgetInput(pointer: vec2(10, 10), wheel: vec2(0, -1)))
     stepFrame()
-    ## mid-spring: display offset lags the wheel target; the first
-    ## visible row is partially scrolled (shrunk by the fraction)
-    check h.scroll.offset == 24'f32
-    check h.scroll.shownOffset > 0'f32 and h.scroll.shownOffset < 24'f32
-    let mid = h.ui.gui.widgetBounds(childId("tree", "0"))
-    check mid.isSome and mid.get.h < 24'f32 and mid.get.h > 0'f32 and
-      mid.get.y == 0'f32
+    # The spring translates the first row partially above the viewport.
+    check h.scroll.offset == 48'f32
+    check h.scroll.shownOffset > 0 and h.scroll.shownOffset < 48
+    let mid = h.ui.gui.widgetBounds(childId("tree", "0")).get
+    check mid.h == treeRowHeight
+    check mid.y == -h.scroll.shownOffset
+    check h.ui.gui.runtime.layout.occluded(childId("tree", "0"), mid.x + 1, mid.y + 1)
     for i in 0 ..< 120:
       stepFrame()
     check h.ui.gui.widgetBounds(childId("tree", "0")).isNone
-    check h.ui.gui.widgetBounds(childId("tree", "1")).get.y == 0'f32
-    ## rubber-band: wheeling past the top kicks the spring negative
-    ## and the first row stretches (pull) instead of clamping hard
+    check h.ui.gui.widgetBounds(childId("tree", "2")).get.y == 0
+    # Elastic travel past the top moves the row down at its natural height.
     for i in 0 ..< 3:
       h.frame(WidgetInput(pointer: vec2(10, 10), wheel: vec2(0, 1)))
       stepFrame()
-    var minShown = 0'f32
-    var maxPullH = 0'f32
-    for i in 0 ..< 60:
+    var deepest = 0'f32
+    for i in 0 ..< 150:
       stepFrame()
-      minShown = min(minShown, h.scroll.shownOffset)
-      let b = h.ui.gui.widgetBounds(childId("tree", "0"))
-      if b.isSome:
-        maxPullH = max(maxPullH, b.get.h)
-    check minShown < 0'f32
-    check maxPullH > 24'f32
-    for i in 0 ..< 120:
-      stepFrame()
-    check abs(h.scroll.shownOffset) < 0.5'f32
-    check h.ui.gui.widgetBounds(childId("tree", "0")).get.h == 24'f32
+      deepest = min(deepest, h.scroll.shownOffset)
+      let row = h.ui.gui.widgetBounds(childId("tree", "0")).get
+      check row.h == treeRowHeight
+      check row.y == -h.scroll.shownOffset
+    check deepest < 0
+    check h.scroll.shownOffset == 0
+
   test "drop index among siblings":
     let rows = visibleTreeRows(items(), @["world", "region/a"])
     check dragDropIndex(rows, "region/a", "0/0/0", 4) == (0, 1)
@@ -200,6 +195,22 @@ suite "tree widget":
     let labels = visibleTreeRows(h.data, @["world", "region/a"]).mapIt(it.label)
     check labels[2] == "Layer 2"
     check labels[3] == "Layer 1"
+
+  test "release uses the final pointer and a drop outside the tree cancels":
+    let h = start(@["world", "region/a"])
+    let source = h.rowPoint(2)
+    let target = h.rowPoint(3) + vec2(0, 10)
+    h.frame(WidgetInput(pointer: source, pressed: some(source), held: true))
+    h.frame(WidgetInput(pointer: target, held: true))
+    let outside = vec2(view.w - 5, target.y)
+    h.frame(WidgetInput(pointer: outside, pointerReleased: some(outside)))
+    check not h.drag.active
+    check h.reordered.len == 0
+
+    h.frame(WidgetInput(pointer: source, pressed: some(source), held: true))
+    h.frame(WidgetInput(pointer: target, pointerReleased: some(target)))
+    check not h.drag.active
+    check h.reordered == @[("0/0/0", 0, 1)]
 
   test "stale ids are pruned":
     var h = start(@["world", "gone"])
