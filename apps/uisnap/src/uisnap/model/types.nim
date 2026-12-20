@@ -21,7 +21,7 @@ type
 
   PropKind* = enum
     pkSource, pkText, pkBool, pkInt, pkFloat, pkFloat32, pkLength,
-    pkJustify, pkAlign, pkOverflow, pkPadding
+    pkJustify, pkAlign, pkOverflow, pkPadding, pkGlyph
 
   InspectorFieldKind* = enum
     ifProp, ifEvent, ifCall, ifDefinition
@@ -103,6 +103,7 @@ type
     finderSelected*: string
     finderRootChoice*: int
     finderScroll*: ScrollPosition
+    glyphScroll*: ScrollPosition ## glyph popover grid scroll (inspector)
     finderTreeDrag*: TreeDragState
     finderBuilt*: bool
     finderQuery*: string
@@ -121,6 +122,9 @@ type
     projDialogShown*: bool ## dialog still rendering (exit fade)
     projDialogWasOpen*: bool
     projDialogLastTab*: int
+    helpKind*: Watched[int] ## 0 = none, 1 = shortcuts, 2 = about
+    helpDialogShown*: bool ## help dialog still rendering (exit fade)
+    helpLastKind*: int ## last non-zero helpKind (title while closing)
     pickFor*: FolderPickTarget ## native folder picker in flight
     pickedPath*: string ## picker result, drained by the controller
     pickSeq*: Watched[int] ## bumped per picker result so EditorApp reruns

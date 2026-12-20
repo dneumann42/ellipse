@@ -19,14 +19,14 @@ import ../model/inspector
 import ../controller/runtime
 import ../controller/[projectSession, inspectorEdits]
 import ./[toolbar, finder, canvasPane, inspectorPane, problems,
-  projectDialog, widgetTree]
+  projectDialog, helpDialog, widgetTree]
 
 widget EditorApp(m: var EditorModel, st: var EditorUiState,
                  rt: var HotloadRuntime, artist: Artist2D) -> WidgetNode {.Region.}:
   watches m.version, m.selectedTop, m.selectedCall, m.selectedPath, m.path,
     st.inspTab, st.callSource, st.defSource, st.gallerySearch, st.showNewForm,
     st.newName, st.newParent, st.projDialogTab, st.pickSeq, st.dragSeq, st.propName, st.propValue, st.eventName,
-    st.eventBody, st.rawText
+    st.eventBody, st.rawText, st.helpKind
   if theme != darkWidgets():
     theme = darkWidgets()
   ## dock pane bodies are closures stored in DockState; capture the
@@ -34,7 +34,9 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   let mp = addr m
   let sp = addr st
   let rp = addr rt
-  var saveHit, saveProjectHit, newHit, resetHit, createHit, openHit: bool
+  var saveHit, saveProjectHit, resetHit, createHit, openHit: bool
+  var showProjTab = -1
+  var helpKindHit = 0
   var finderDropCancelled, childSelected: bool
   var browseNewHit, browseOpenHit, browseSaveHit: bool
   var finderDroppedName, finderEditName: string
@@ -55,8 +57,10 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   handleEvents:
     event SaveRequested:
       saveHit = true
-    event NewProjectToggled:
-      newHit = true
+    event ShowProjectDialog(e):
+      showProjTab = e.tab
+    event HelpDialogRequested(e):
+      helpKindHit = e.kind
     event DockResetRequested:
       resetHit = true
     event FinderDropped(e):
@@ -119,9 +123,12 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
         ProblemsPane(mp[], rp[])
       center "canvas", "Canvas":
         CanvasPane(mp[], sp[], rp[], artist)
-    rootNode = Column([Toolbar(m, rt), dockNode], gap = 0'px).withSizing(
-      grow = 1, limits = SizeLimits(min: px(0)))
+    rootNode = currentUi().gui.build:
+      Column(gap = 0'px, grow = 1, limits = SizeLimits(min: px(0))):
+        Toolbar(m, rt)
+        insert dockNode
     discard ProjectDialog(m, st)
+    discard HelpDialog(st)
   ## route recorded intents to the model, after the tree is built
   if st.dragDropKind != dragNone:
     ## drop finalized by runtime poll (FinderItem missed the release)
@@ -135,7 +142,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     st.dragDropKind = dragNone
   # Finish the current field edits before an action changes their target
   # or saves the project.
-  if newHit or saveHit or saveProjectHit or createHit or openHit or
+  if showProjTab >= 0 or saveHit or saveProjectHit or createHit or openHit or
       (st.pickedPath.len > 0 and st.pickFor == fptOpenProject) or
       finderDroppedName.len > 0 or
       finderEditName.len > 0 or rootSelection.len > 0 or childSelected or treeSelectHit or reorderHit or
@@ -148,9 +155,12 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       st.showNewForm := true
     else:
       saveCurrent(m)
-  if newHit:
-    st.showNewForm := not st.showNewForm.value
+  if showProjTab >= 0:
+    st.projDialogTab := showProjTab
     st.savingProject := false
+    st.showNewForm := true
+  if helpKindHit != 0:
+    st.helpKind := helpKindHit
   if resetHit:
     resetDock(currentUi(), "uisnap-dock")
   if finderDroppedName.len > 0:

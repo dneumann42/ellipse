@@ -11,5 +11,6 @@ proc initEditorUiState*(): EditorUiState =
     callSource: watched(""), defSource: watched(""),
     gallerySearch: watched(""), showNewForm: watched(false),
     savingProject: watched(false), savePath: watched(""),
-    projDialogTab: watched(0), pickSeq: watched(0), dragSeq: watched(0),
+    projDialogTab: watched(0), helpKind: watched(0), pickSeq: watched(0),
+    dragSeq: watched(0),
     newName: watched(""), newParent: watched(""))

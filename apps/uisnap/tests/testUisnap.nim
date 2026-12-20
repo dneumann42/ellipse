@@ -444,6 +444,36 @@ widget RootView() -> WidgetNode {.Region.}:
     check renderDoc(m.doc) == before
     check "rejected" in m.status
 
+  test "glyph props load and validate as icon idents":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, """
+widget RootView() -> WidgetNode {.Region.}:
+  Row([IconButton(widgetId("a/i"), iconStar)])
+""", "sample.nim")
+    check m.errors.len == 0
+    selectPath(m, st, @[0, 0])
+    var found = false
+    for row in st.propRows:
+      if row.name == "glyph":
+        found = true
+        check row.kind == pkGlyph
+        check row.value.value == "iconStar"
+    check found
+    check glyphIdentFor("circle-help") == "iconCircleHelp"
+    check glyphKebabFor("iconCircleHelp") == "circle-help"
+    check glyphKebabFor("iconBogus") == ""
+    check propertyValue(pkGlyph, "iconSave").atom == "iconSave"
+    check propertyValue(pkGlyph, "save").atom == "iconSave"
+    check propertyValue(pkGlyph, "bogus").tag == "empty"
+    check propertyValue(pkGlyph, "iconBogus").tag == "empty"
+    applyPropNamed(m, st, "glyph", "folder-open")
+    check "iconFolderOpen" in renderDoc(m.doc)
+    check "iconStar" notin renderDoc(m.doc)
+    let before = renderDoc(m.doc)
+    applyPropNamed(m, st, "glyph", "bogus-name")
+    check renderDoc(m.doc) == before
+    check "rejected" in m.status
 suite "uisnap tree edits":
   const nestedSample = """
 widget RootView() -> WidgetNode {.Region.}:

@@ -96,6 +96,20 @@ proc click(h: var Harness; key: string) =
   h.frame(WidgetInput(pointer: point, pressed: some(point), held: true))
   h.frame(WidgetInput(pointer: point))
 
+proc pickToolbarMenuItem(h: var Harness; menu, index: string) =
+  ## open a toolbar menu, then click item `index` in its popover.
+  ## Idle frames first: the popover layer's bounds lag a frame, and
+  ## a press before they register reads as a click outside.
+  h.click(menu)
+  h.settle()
+  for i in 0 ..< 12:
+    h.idleFrame()
+  h.settle()
+  doAssert h.ui.gui.widgetBounds(
+    widgetId(menu & "/" & index)).isSome, menu & "/" & index
+  h.click(menu & "/" & index)
+  h.settle()
+
 proc dragToCanvas(h: var Harness; key: string) =
   ## press on a finder row, travel in held steps, release over the
   ## canvas: the only path that inserts from the palette
@@ -166,8 +180,10 @@ suite "uisnap render":
     check miniColors.len > 3
     h.idleFrame()
     h.settle()
-    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/newproj")).isSome
-    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/resetdock")).isSome
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/menu/file")).isSome
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/menu/help")).isSome
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/newproj")).isNone
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/resetdock")).isNone
     h.st.gallerySearch := "label"
     h.idleFrame()
     h.settle()
@@ -213,7 +229,7 @@ suite "uisnap render":
       h.settle()
       h.idleFrame()
       h.settle()
-      for key in ["uisnap/newproj", "uisnap/resetdock", "uisnap/save",
+      for key in ["uisnap/menu/file", "uisnap/menu/help", "uisnap/save",
                   "uisnap/gsearch", "uisnap-dock/pane/canvas",
                   "uisnap-dock/pane/gallery", "uisnap-dock/pane/inspector",
                   "uisnap-dock/pane/problems"]:
@@ -816,6 +832,139 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
         inc buttons
     check buttons == 1
 
+  test "toolbar File and Help menus open rows and help dialogs":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    h.idleFrame()
+    h.settle()
+    ## icon-only menu titles: square boxes, no title text width
+    check abs(h.ui.gui.widgetBounds(
+      widgetId("uisnap/menu/file")).get.w - 28'f32) < 0.5'f32
+    check abs(h.ui.gui.widgetBounds(
+      widgetId("uisnap/menu/help")).get.w - 28'f32) < 0.5'f32
+    ## File menu: New/Open/Save rows and Reset Layout exist once open
+    h.click("uisnap/menu/file")
+    h.settle()
+    for i in 0 ..< 12:
+      h.idleFrame()
+    h.settle()
+    for row in ["0", "1", "3", "5"]:
+      doAssert h.ui.gui.widgetBounds(
+        widgetId("uisnap/menu/file/" & row)).isSome, "file row " & row
+    h.click("uisnap/menu/file/5")
+    h.settle()
+    check h.st.showNewForm.value == false
+    check h.st.helpKind.value == 0
+    ## Help menu: About opens its dialog, OK closes it
+    h.click("uisnap/menu/help")
+    h.settle()
+    for i in 0 ..< 12:
+      h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/menu/help/0")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/menu/help/1")).isSome
+    h.click("uisnap/menu/help/1")
+    h.settle()
+    check h.st.helpKind.value == 2
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/help-ok")).isSome
+    h.click("uisnap/help-ok")
+    h.settle()
+    check h.st.helpKind.value == 0
+    var guard = 0
+    while h.st.helpDialogShown and guard < 240:
+      h.idleFrame()
+      inc guard
+    h.settle()
+    ## Keyboard Shortcuts opens its dialog, Escape dismisses it
+    h.pickToolbarMenuItem("uisnap/menu/help", "0")
+    check h.st.helpKind.value == 1
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/help-ok")).isSome
+    h.frame(WidgetInput(pointer: h.pointer,
+      keys: @[KeyEvent(kind: Escape)]))
+    h.settle()
+    check h.st.helpKind.value == 0
+
+  test "glyph field picks from grid and by name":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    openSource(h.m, h.st, """
+widget RootView() -> WidgetNode {.Region.}:
+  Row([IconButton(widgetId("a/icon"), iconStar)])
+""", "sample.nim")
+    selectPath(h.m, h.st, @[0, 0])
+    h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/glyph/name")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/glyph/toggle")).isSome
+    ## open the popover: search on top, grid filtered by current name
+    h.click("uisnap/prop/glyph/toggle")
+    h.settle()
+    for i in 0 ..< 12:
+      h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/glyph/search")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/glyph/g/star-half")).isSome
+    ## search filters the grid
+    h.click("uisnap/prop/glyph/search")
+    h.frame(WidgetInput(pointer: h.pointer,
+      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+              KeyEvent(kind: Text, text: "save")]))
+    h.settle()
+    for i in 0 ..< 12:
+      h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/glyph/g/save")).isSome
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/glyph/g/star-half")).isNone
+    ## widen the search and wheel to the last glyph (grid is windowed)
+    h.click("uisnap/prop/glyph/search")
+    h.frame(WidgetInput(pointer: h.pointer,
+      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+              KeyEvent(kind: Text, text: "a")]))
+    h.settle()
+    for i in 0 ..< 12:
+      h.idleFrame()
+    h.settle()
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/glyph/g/zap")).isNone
+    let wheelPt = h.center("uisnap/prop/glyph/search")
+    h.pointer = wheelPt
+    h.frame(WidgetInput(pointer: wheelPt, wheel: vec2(0, -300)))
+    h.settle()
+    for i in 0 ..< 12:
+      h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/glyph/g/zap")).isSome
+    h.click("uisnap/prop/glyph/g/zap")
+    h.settle()
+    check currentPopup() == WidgetId()
+    nowNs += 500_000_000
+    h.idleFrame()
+    h.settle()
+    check "iconZap" in renderDoc(h.m.doc)
+    ## typing a valid kebab name in the name field writes the ident
+    h.click("uisnap/prop/glyph/name")
+    h.frame(WidgetInput(pointer: h.pointer,
+      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+              KeyEvent(kind: Text, text: "save")]))
+    h.settle()
+    nowNs += 500_000_000
+    h.idleFrame()
+    h.settle()
+    check "iconSave" in renderDoc(h.m.doc)
+    check "iconZap" notin renderDoc(h.m.doc)
   test "open project through dialog and picked-path flow":
     var h = startHarness()
     defer:
@@ -828,8 +977,8 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     check error.len == 0
     h.idleFrame()
     h.settle()
-    h.click("uisnap/newproj")
-    h.settle()
+    h.pickToolbarMenuItem("uisnap/menu/file", "1")
+    check h.st.projDialogTab.value == 1
     h.click("uisnap/projtab/1")
     h.settle()
     h.st.newParent := root
@@ -941,8 +1090,8 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
       sdl3.quit()
     h.idleFrame()
     h.settle()
-    h.click("uisnap/newproj")
-    h.settle()
+    h.pickToolbarMenuItem("uisnap/menu/file", "0")
+    check h.st.projDialogTab.value == 0
     check h.st.showNewForm.value
     doAssert h.ui.gui.widgetBounds(widgetId("uisnap/newname")).isSome
     check h.inView("uisnap/newname")
@@ -1056,8 +1205,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     check h.rt.session.frameSeq() > thirdFrame
     check hash(session.canvasPixels()) != thirdImage
     ## reopen and cancel via the footer button
-    h.click("uisnap/newproj")
-    h.settle()
+    h.pickToolbarMenuItem("uisnap/menu/file", "0")
     check h.st.showNewForm.value
     h.click("uisnap/projcancel")
     h.settle()

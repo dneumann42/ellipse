@@ -886,6 +886,12 @@ proc pressIn*(ui: var WidgetUi; id: WidgetId): Option[Vec2] =
   if bounds.isNone:
     ui.gui.runtime.note(PressBox, id)
     return none(Vec2)
+  let press = ui.input.state.pressed
+  if press.isSome and ui.gui.occluded(id, press.get):
+    ## a popover/modal above covers this widget: the press belongs
+    ## to the layer above, not to the widget underneath
+    ui.gui.runtime.note(PressBox, id)
+    return none(Vec2)
   ui.pressIn(id, bounds.get)
 
 proc capture*(ui: var WidgetUi; id: WidgetId; cursor = ckPointer) =

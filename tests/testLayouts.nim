@@ -335,6 +335,30 @@ suite "declarative layouts":
     check placed[1].bounds == rect(0, 40, 100, 120)
     check placed[2].bounds == rect(108, 40, 192, 120)
 
+  test "dynamic blocks: for loops, insert, conditionals, statements":
+    var names = @["a", "bb", "ccc"]
+    let extra = box("extra", width = 5, height = 5)
+    let tree = ui:
+      column(gap = 2):
+        box("head", width = 10, height = 10)
+        for n in names:
+          let w = float32(n.len) * 10
+          box(n, width = w, height = 10)
+        insert extra
+        if names.len > 9:
+          box("never", width = 1, height = 1)
+    let placed = tree.layout(rect(0, 0, 100, 100))
+    check placed.len == 5
+    check placed[0].widget == "head"
+    check placed[1].widget == "a"
+    check placed[3].widget == "ccc"
+    check placed[4].widget == "extra"
+    ## bare variable-bound nodes insert as plain lines too
+    let list = ui:
+      row(gap = 1):
+        box("x", width = 7, height = 7)
+        extra
+    check list.layout(rect(0, 0, 100, 100)).len == 2
   test "immediate blocks preserve explicit and automatic IDs":
     proc frame(state: var LayoutState; viewport: Rect):
         OrderedTable[WidgetId, PlacedBox[string]] =

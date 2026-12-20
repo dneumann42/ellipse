@@ -1,5 +1,5 @@
-## project toolbar: sits above the dock (not a dock pane). Emits
-## semantic events; EditorApp (controller) handles them.
+## project toolbar: sits above the dock (not a dock pane). File and
+## Help menus emit semantic events; EditorApp (controller) handles them.
 
 import ellipse/ui/widgets
 import ../model/types
@@ -8,40 +8,45 @@ import ../controller/runtime
 widget Toolbar(m: var EditorModel,
                rt: HotloadRuntime) -> WidgetNode {.Region.}:
   emits SaveRequested()
-  emits NewProjectToggled()
+  emits ShowProjectDialog(tab: int)
   emits DockResetRequested()
+  emits HelpDialogRequested(kind: int)
   watches m.version
-  var doNew, doReset, doSave: bool
-  let newBtn = Button(widgetId("uisnap/newproj"), "File", flat = true):
-    event Pressed:
-      doNew = true
-  let resetBtn = Button(widgetId("uisnap/resetdock"), "Reset layout", flat = true):
-    event Pressed:
-      doReset = true
+  var doSave: bool
   let saveLabel = if m.isScratch: "Save project…"
                  elif m.dirty: "Save *"
                  else: "Save"
-  let saveBtn = Button(widgetId("uisnap/save"), saveLabel):
+  var saveBtn = IconButton(widgetId("uisnap/save"), iconSave,
+    selected = m.dirty):
     event Pressed:
       doSave = true
-  if doNew:
-    emit NewProjectToggled()
-  if doReset:
-    emit DockResetRequested()
-  if doSave:
+  saveBtn = saveBtn.tip(saveLabel)
+  var picked = ""
+  var fileMenu, helpMenu: WidgetNode
+  handleEvents:
+    event MenuPicked(e):
+      picked = e.label
+    fileMenu = MenuTree("uisnap/menu/file", "File", [
+      menuItem("New Project…"), menuItem("Open Project…"),
+      menuSeparator(), menuItem(saveLabel), menuSeparator(),
+      menuItem("Reset Layout")], height = 28'px, icon = iconFile)
+    helpMenu = MenuTree("uisnap/menu/help", "Help", [
+      menuItem("Keyboard Shortcuts…"),
+      menuItem("About UISnap")], height = 28'px, icon = iconCircleHelp)
+  if doSave or picked == saveLabel:
     emit SaveRequested()
-  let title = if m.isScratch:
-      m.projectName & (if m.dirty: " (unsaved changes)" else: " (scratch)")
-    elif m.projectName.len > 0:
-      m.projectName & "  -  " & m.projectRoot
-    else:
-      "No project open"
-  let build = if rt.supervisor != nil: rt.supervisor.statusText() else: ""
-  Row([newBtn, resetBtn, saveBtn,
-       Label(title, size = 14, height = 26).withSizing(
-         grow = 1, shrink = 1, limits = SizeLimits(min: px(0))),
-       Label(build, size = 13, muted = true, height = 26).withSizing(
-         shrink = 1, limits = SizeLimits(min: px(0))),
-       Label(m.status, size = 13, muted = true, height = 26).withSizing(
-         grow = 1, shrink = 1, limits = SizeLimits(min: px(0)))],
-      gap = 6'px, padding = (3'px, 6'px), align = AlignCenter)
+  elif picked == "New Project…":
+    emit ShowProjectDialog(tab: 0)
+  elif picked == "Open Project…":
+    emit ShowProjectDialog(tab: 1)
+  elif picked == "Reset Layout":
+    emit DockResetRequested()
+  elif picked == "Keyboard Shortcuts…":
+    emit HelpDialogRequested(kind: 1)
+  elif picked == "About UISnap":
+    emit HelpDialogRequested(kind: 2)
+  currentUi().gui.build:
+    Row(gap = 6'px, padding = (3'px, 6'px), align = AlignCenter):
+      insert fileMenu
+      insert helpMenu
+      insert saveBtn

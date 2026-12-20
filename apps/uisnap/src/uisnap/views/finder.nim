@@ -18,8 +18,9 @@ widget FinderFilters(st: var EditorUiState) -> WidgetNode {.Region.}:
   watches st.gallerySearch
   let search = st.gallerySearch.bound(v):
     TextField(widgetId("uisnap/gsearch"), v, "Search library widgets", width = 200)
-  Row([search.withSizing(grow = 1, shrink = 1,
-    limits = SizeLimits(min: px(0)))], gap = 0'px)
+  Row(gap = 0'px):
+    insert search.withSizing(grow = 1, shrink = 1,
+      limits = SizeLimits(min: px(0)))
 
 widget FinderList(m: var EditorModel, st: var EditorUiState,
                   available: Rect) -> WidgetNode {.Region.}:
@@ -59,24 +60,23 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
     st.finderScroll.offset = 0
     st.finderSearchExpanded = expandedTreeNodes(items)
 
-  var nodes: seq[WidgetNode]
+  var picker, source: WidgetNode
   let pickerHeight = if m.projectWidgets.len > 0: controlHeight + 4 else: 0'f32
   if m.projectWidgets.len > 0:
     st.finderRootChoice = m.projectWidgets.find(rootName)
     var pickedRoot = -1
-    let picker = handleEvents:
+    picker = handleEvents:
       event Picked(e):
         pickedRoot = e.index
       ComboBox(widgetId("uisnap/project-root"), "uisnap/project-root",
         m.projectWidgets, st.finderRootChoice, "Project root",
         width = available.w).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
-    let source = Button(widgetId("uisnap/edit-root"), "Source",
+    source = Button(widgetId("uisnap/edit-root"), "Source",
         enabled = rootName.len > 0):
       event Pressed:
         emit FinderEditRequested(name: rootName)
     if pickedRoot >= 0:
       emit RootSelectRequested(name: m.projectWidgets[pickedRoot])
-    nodes.add Row([picker, source], gap = 4'px)
 
   st.finderSelected = if rootName.len > 0: projectNode else: ""
   var pressedName: string
@@ -100,7 +100,6 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
       visibleRows = max(1, int((available.h - pickerHeight) / treeRowHeight)),
       width = max(0, available.w - treeScrollbarSpace), stableRowIds = true,
       fixedSelection = true)
-  nodes.add hierarchy
 
   if rootActivated:
     emit RootSelectRequested(name: rootName)
@@ -128,11 +127,18 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
           emit FinderDropCancelled(name: st.drag.name)
       st.drag = DragState()
       st.dragJustEnded = true
-  Column(nodes, gap = 4'px).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
+  Column(gap = 4'px, grow = 1, limits = SizeLimits(min: px(0))):
+    if m.projectWidgets.len > 0:
+      Row(gap = 4'px):
+        insert picker
+        insert source
+    insert hierarchy
 
 widget WidgetFinder(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   let filters = FinderFilters(st)
   let list = SceneCanvas(currentUi(), "uisnap/finder-list", backdrop = false,
       limits = SizeLimits(min: px(0)), body = FinderList(m, st, viewport()))
-  Column([filters, list], gap = 4'px,
-    padding = 4'px).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
+  Column(gap = 4'px, padding = 4'px, grow = 1,
+    limits = SizeLimits(min: px(0))):
+    insert filters
+    insert list

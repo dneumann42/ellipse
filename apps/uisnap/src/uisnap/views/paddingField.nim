@@ -9,9 +9,11 @@ import ./lengthField
 import ../model/properties
 
 proc sideRow(tag: string; field: WidgetNode): WidgetNode =
-  Row([Label(tag, size = 12, height = controlHeight, muted = true)
-         .withSizing(limits = SizeLimits(min: px(64), max: px(64))),
-       field], gap = 4'px)
+  currentUi().gui.build:
+    Row(gap = 4'px):
+      Label(tag, size = 12, height = controlHeight, muted = true)
+        .withSizing(limits = SizeLimits(min: px(64), max: px(64)))
+      insert field
 
 widget PaddingField(value: var string) -> WidgetNode {.Focusable, Region.}:
   let parsed = parsePaddingText(value)
@@ -29,6 +31,8 @@ widget PaddingField(value: var string) -> WidgetNode {.Focusable, Region.}:
   let now = [top, right, bottom, left]
   if now != entry:
     value = formatPaddingText(now)
-  Column([sideRow("Top", topF), sideRow("Right", rightF),
-          sideRow("Bottom", bottomF), sideRow("Left", leftF)],
-    gap = 4'px)
+  Column(gap = 4'px):
+    sideRow("Top", topF)
+    sideRow("Right", rightF)
+    sideRow("Bottom", bottomF)
+    sideRow("Left", leftF)

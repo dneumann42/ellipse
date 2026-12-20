@@ -64,7 +64,9 @@ import ./state
 widget BaseContainer(id: WidgetId,
                      children: openArray[WidgetNode]) -> WidgetNode {.category = "project", Container, Region.}:
   currentUi().gui.build:
-    Column(children, gap = 8'px, padding = 20'px)
+    Column(gap = 8'px, padding = 20'px):
+      for child in children:
+        insert child
 
 widget RootView(appState: var AppState) -> WidgetNode {.category = "project", Region.}:
   BaseContainer(widgetId("uisnap/0-base")):

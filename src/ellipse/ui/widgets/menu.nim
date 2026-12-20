@@ -3,8 +3,8 @@
 ## click off or focus leaving closes; hover a sibling trigger to switch.
 ## submenus open on row hover, and stay open while the pointer is in them.
 
-import std/[macros, strutils]
-import ./[context, popover]
+import std/[hashes, macros, strutils]
+import ./[context, popover, tooltip]
 
 type
   MenuItem* = object
@@ -171,7 +171,10 @@ proc closeMenu(ui: var WidgetUi) =
   ui.subMenu = WidgetId()
 
 widget MenuTree(key: string, title: string,
-                items: openArray[MenuItem], height = 36'px) -> WidgetNode {.category = "navigation", Container, Region.}:
+                items: openArray[MenuItem], height = 36'px,
+                icon = IconGlyph(Rune(0))) -> WidgetNode {.category = "navigation", Container, Region.}:
+  ## icon set: square title box painting the glyph instead of the
+  ## title text (title becomes the tooltip)
   emits MenuPicked
   let id = widgetId(key)
   let popKey = childId(key, "pop")
@@ -260,13 +263,31 @@ widget MenuTree(key: string, title: string,
     else: theme.field, parent = id)
   let ink = if vst == wsDisabled: theme.muted
             elif open: theme.onAccent else: theme.text
-  box(id, id = id, width = px(textWidth(title, 16) + 24), height = height,
-      shrink = 0):
-    fill(bg)
-    outline(controlBorder(id))
-    textPaint(title, 16, ink)
+  let hasIcon = icon != IconGlyph(Rune(0))
+  let font = currentUi().font
+  let iconCmd = CustomDraw(
+    signature: hash((Rune(icon), ink.r, ink.g, ink.b, ink.a)),
+    paint: proc(artist: Artist2D; bounds: bumpy.Rect; options: DrawOptions) =
+      let inner = bumpy.rect(bounds.x + 6'f32, bounds.y + 6'f32,
+        max(bounds.w - 12'f32, 0'f32), max(bounds.h - 12'f32, 0'f32))
+      font.drawIcon(artist, icon, inner, ink))
+  let node = currentUi().gui.build:
+    box(id, id = id,
+      width = if hasIcon: height else: px(textWidth(title, 16) + 24),
+      height = height, shrink = 0):
+      fill(bg)
+      outline(controlBorder(id))
+      if hasIcon:
+        iconCmd
+      else:
+        textPaint(title, 16, ink)
+  if hasIcon:
+    node.tip(title)
+  else:
+    node
 
 widget Menu(key: string, title: string,
-            items: openArray[string], height = 36'px) -> WidgetNode {.category = "navigation", Container, Region.}:
+            items: openArray[string], height = 36'px,
+            icon = IconGlyph(Rune(0))) -> WidgetNode {.category = "navigation", Container, Region.}:
   emits MenuPicked
-  MenuTree( key, title, menuItems(items), height = height)
+  MenuTree( key, title, menuItems(items), height = height, icon = icon)

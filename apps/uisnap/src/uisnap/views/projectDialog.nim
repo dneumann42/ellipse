@@ -54,9 +54,12 @@ widget ProjectDialog(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
     let browseBtn = Button(widgetId("uisnap/browse-saveparent"), "Browse…"):
       event Pressed:
         browseSaveHit = true
-    body.add Labeled("New project folder",
-      Row([pathF.withSizing(grow = 1, shrink = 1,
-        limits = SizeLimits(min: px(0))), browseBtn], gap = 6'px))
+    let folderRow = currentUi().gui.build:
+      Row(gap = 6'px):
+        insert pathF.withSizing(grow = 1, shrink = 1,
+          limits = SizeLimits(min: px(0)))
+        insert browseBtn
+    body.add Labeled("New project folder", folderRow)
     if m.status.startsWith("save failed:"):
       body.add Label(m.status, size = 13, muted = true, height = 20)
   elif tab == 0:
@@ -67,12 +70,17 @@ widget ProjectDialog(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
     let browseBtn = Button(widgetId("uisnap/browse-newparent"), "Browse..."):
       event Pressed:
         browseNewHit = true
-    body.add Labeled("Project name",
-      Row([nameF.withSizing(grow = 1, shrink = 1,
-        limits = SizeLimits(min: px(0)))], gap = 0'px))
-    body.add Labeled("Parent folder (optional)",
-      Row([parentF.withSizing(grow = 1, shrink = 1,
-        limits = SizeLimits(min: px(0))), browseBtn], gap = 6'px))
+    let nameRow = currentUi().gui.build:
+      Row(gap = 0'px):
+        insert nameF.withSizing(grow = 1, shrink = 1,
+          limits = SizeLimits(min: px(0)))
+    body.add Labeled("Project name", nameRow)
+    let parentRow = currentUi().gui.build:
+      Row(gap = 6'px):
+        insert parentF.withSizing(grow = 1, shrink = 1,
+          limits = SizeLimits(min: px(0)))
+        insert browseBtn
+    body.add Labeled("Parent folder (optional)", parentRow)
     let name = st.newName.value.strip()
     let parent = st.newParent.value.strip()
     if name.len > 0 and parent.len > 0:
@@ -89,9 +97,12 @@ widget ProjectDialog(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.
     let browseBtn = Button(widgetId("uisnap/browse-open"), "Browse..."):
       event Pressed:
         browseOpenHit = true
-    body.add Labeled("Project folder",
-      Row([pathF.withSizing(grow = 1, shrink = 1,
-        limits = SizeLimits(min: px(0))), browseBtn], gap = 6'px))
+    let folderRow = currentUi().gui.build:
+      Row(gap = 6'px):
+        insert pathF.withSizing(grow = 1, shrink = 1,
+          limits = SizeLimits(min: px(0)))
+        insert browseBtn
+    body.add Labeled("Project folder", folderRow)
     let path = st.newParent.value.strip()
     if path.len > 0:
       let (ok, record, err) = detectProject(path)

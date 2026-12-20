@@ -826,12 +826,101 @@ proc requireSingleRoot(body: NimNode): NimNode =
       "the node into a `var` under a statement-level `handleEvents` first.",
       result)
 
+
+proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode
+
+proc isLayoutInsert(node: NimNode): bool =
+  ## `insert expr[, expr...]` inside a row/column block
+  node.kind in {nnkCall, nnkCommand} and node.len > 1 and
+    node[0].kind in {nnkIdent, nnkSym} and node[0].eqIdent("insert")
+
+proc isLayoutEmit(node: NimNode): bool =
+  node.kind in {nnkCall, nnkCommand} and node.len > 0 and
+    node[0].kind in {nnkIdent, nnkSym} and node[0].eqIdent("emit")
+
+proc layoutBlockDynamic(node: NimNode): bool =
+  ## statements a static bracket cannot express: loops, conditionals,
+  ## case, declarations/assignments, `insert expr`
+  case node.kind
+  of nnkCommentStmt: false
+  of nnkForStmt, nnkWhileStmt, nnkCaseStmt, nnkStmtList, nnkDiscardStmt,
+      nnkLetSection, nnkVarSection, nnkConstSection, nnkAsgn: true
+  of nnkIfStmt, nnkWhenStmt: not yieldsLayoutValue(node)
+  else: isLayoutInsert(node)
+
+proc layoutBlockStmts(node: NimNode): seq[NimNode] =
+  if node.kind == nnkStmtList:
+    for stmt in node: result.add stmt
+  else:
+    result.add node
+
+proc expandLayoutBlockStmt(stmt, children, state: NimNode;
+                           painter = newEmptyNode()): NimNode =
+  ## one row/column-block statement -> statements that add layout
+  ## values to `children` (loops/ifs recurse, decls/assigns pass)
+  result = newStmtList()
+  template addChild(expr: NimNode) =
+    result.add newCall(newDotExpr(children, ident("add")), expr)
+  case stmt.kind
+  of nnkCommentStmt:
+    discard
+  of nnkForStmt, nnkWhileStmt:
+    let loop = stmt.copyNimTree()
+    loop[^1] = newStmtList()
+    for s in layoutBlockStmts(stmt[^1]):
+      loop[^1].add expandLayoutBlockStmt(s, children, state, painter)
+    result.add loop
+  of nnkIfStmt, nnkWhenStmt, nnkCaseStmt:
+    let branchy = stmt.copyNimTree()
+    for i in 0 ..< stmt.len:
+      if stmt.kind == nnkCaseStmt and i == 0: continue
+      branchy[i][^1] = newStmtList()
+      for s in layoutBlockStmts(stmt[i][^1]):
+        branchy[i][^1].add expandLayoutBlockStmt(s, children, state, painter)
+    result.add branchy
+  of nnkStmtList:
+    for s in stmt:
+      result.add expandLayoutBlockStmt(s, children, state, painter)
+  of nnkLetSection, nnkVarSection, nnkConstSection:
+    let decl = stmt.copyNimTree()
+    for def in decl:
+      if def.kind == nnkIdentDefs and def.len > 0 and
+          def[^1].kind != nnkEmpty:
+        def[^1] = expandUi(def[^1], state, painter)
+    result.add decl
+  of nnkAsgn:
+    let assign = stmt.copyNimTree()
+    assign[1] = expandUi(assign[1], state, painter)
+    result.add assign
+  of nnkBreakStmt, nnkContinueStmt:
+    result.add stmt.copyNimTree()
+  of nnkDiscardStmt:
+    let disc = stmt.copyNimTree()
+    if disc.len > 0:
+      disc[0] = expandUi(disc[0], state, painter)
+    result.add disc
+  else:
+    if isLayoutEmit(stmt):
+      result.add stmt.copyNimTree()
+    elif isLayoutInsert(stmt):
+      for i in 1 ..< stmt.len:
+        addChild(expandUi(stmt[i], state, painter))
+    elif yieldsLayoutValue(stmt):
+      addChild(expandUi(stmt, state, painter))
+    else:
+      error("`" & layoutStatementDescription(stmt) &
+        "` cannot appear in a layout block: use a bare layout " &
+        "expression, `insert expr`, a `for` loop or an `if` to add " &
+        "children; declarations and assignments run as statements. " &
+        "Anything else belongs above the `ui`/`gui.build` call " &
+        "(build the node into a `var` first).", stmt)
 proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
   if node.kind notin {nnkCall, nnkCommand} or
       node[0].kind notin {nnkIdent, nnkSym}:
     return node
 
-  let isContainer = node[0].eqIdent("row") or node[0].eqIdent("column")
+  let isContainer = node[0].eqIdent("row") or node[0].eqIdent("column") or
+    node[0].eqIdent("Row") or node[0].eqIdent("Column")
   let isBox = node[0].eqIdent("box")
   let hasChildren = node.len > 1 and node[^1].kind == nnkStmtList
   if hasChildren and node[0].eqIdent("handleEvents"):
@@ -912,27 +1001,40 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
 
   result = newCall(node[0])
   result.copyLineInfo(node)
+  var dynamicBody = newEmptyNode()
+  var dynamicChildren: NimNode
   if hasChildren and isContainer:
-    let children = newNimNode(nnkBracket, node[^1])
+    var dynamic = false
     for child in node[^1]:
-      if child.kind == nnkCommentStmt:
-        continue
-      if not yieldsLayoutValue(child):
-        error("`" & node[0].strVal &
-          "` block holds one layout expression per line, not " &
-          layoutStatementDescription(child) &
-          ". A layout block cannot run statements between children: move " &
-          "declarations, assignments and side effects above the " &
-          "`ui`/`gui.build` call -- e.g. build the node into a `var` under " &
-          "a statement-level `handleEvents`, react to the handler's " &
-          "results, then use the var here -- or build a `seq` for dynamic " &
-          "children and pass it explicitly (`row(children)`).", child)
-      children.add expandUi(child, state, painter)
-    let seqChildren = newNimNode(nnkPrefix, node[^1])
-    seqChildren.add newIdentNode("@")
-    seqChildren.add children
-    result.add seqChildren
-  elif isBox and state.kind != nnkEmpty:
+      if layoutBlockDynamic(child):
+        dynamic = true
+        break
+    if dynamic:
+      ## loops/conditionals/inserts: collect into a generated seq at
+      ## statement level, then call row/column with it
+      dynamicChildren = genSym(nskVar, "layoutChildren")
+      dynamicBody = newStmtList()
+      for child in node[^1]:
+        dynamicBody.add expandLayoutBlockStmt(child, dynamicChildren,
+          state, painter)
+      result.add dynamicChildren
+    else:
+      let children = newNimNode(nnkBracket, node[^1])
+      for child in node[^1]:
+        if child.kind == nnkCommentStmt:
+          continue
+        if not yieldsLayoutValue(child):
+          error("`" & node[0].strVal &
+            "` block holds one layout expression per line, not " &
+            layoutStatementDescription(child) &
+            ". Use a bare layout expression or `insert expr` per " &
+            "child, `for` loops and `if`s for dynamic children; " &
+            "anything else belongs above the `ui`/`gui.build` call.", child)
+        children.add expandUi(child, state, painter)
+      let seqChildren = newNimNode(nnkPrefix, node[^1])
+      seqChildren.add newIdentNode("@")
+      seqChildren.add children
+      result.add seqChildren  elif isBox and state.kind != nnkEmpty:
     result.add state
 
   let sizing = newCall(bindSym"withSizing")
@@ -955,6 +1057,27 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
   if sizing.len > 1:
     sizing.insert(1, result)
     result = sizing
+  if dynamicBody.kind != nnkEmpty:
+    ## seq element type from the first static child (typeof needs no
+    ## evaluation); all-dynamic blocks fall back to WidgetNode
+    var seqType = newTree(nnkBracketExpr, ident("seq"),
+      ident("WidgetNode"))
+    for child in node[^1]:
+      if child.kind == nnkCommentStmt or layoutBlockDynamic(child) or
+          child.kind in {nnkIfStmt, nnkWhenStmt, nnkCaseStmt, nnkForStmt,
+            nnkWhileStmt, nnkStmtList}:
+        continue
+      let expr = expandUi(if isLayoutInsert(child): child[1] else: child,
+        state, painter)
+      seqType = newTree(nnkBracketExpr, ident("seq"),
+        newCall(ident("typeof"), expr))
+      break
+    let callExpr = result
+    result = quote do:
+      block:
+        var `dynamicChildren`: `seqType`
+        `dynamicBody`
+        `callExpr`
   if hasChildren and isBox:
     let widget = genSym(nskLet, "widget")
     let commands = expandPaint(node[^1], painter, widget)

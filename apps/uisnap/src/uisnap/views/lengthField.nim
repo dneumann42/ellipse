@@ -91,4 +91,6 @@ widget LengthField(value: var string, width = 170'f32) -> WidgetNode {.Focusable
       let applied = parseLengthText(value)
       draft = if applied.ok: applied.amountText else: ""
       numberValues[id] = draft
-  row([amountNode, unitButton], gap = 4'px)
+  Row(gap = 4'px):
+    insert amountNode
+    insert unitButton

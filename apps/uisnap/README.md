@@ -8,8 +8,11 @@ source underneath. You rarely need to look at the files.
 
 Docked editor (ellipse dock widget) with a toolbar above the dock:
 
-- **Toolbar** (above the dock, not a pane) — project name/path,
-  New/Open project, dock reset, build status
+- **Toolbar** (above the dock, not a pane) — icon-only **File** menu
+  (New/Open project, Save, Reset Layout), icon-only **Help** menu
+  (Keyboard Shortcuts, About), and a Save icon button (highlighted
+  when dirty, tooltip names the action). Status and build output
+  live in the Problems pane.
 - **Left** — the Widget Finder tree shows one selected project root.
   Use the picker to change roots and **Source** to edit the active
   definition. Expand **Project components** for reusable definitions
@@ -61,7 +64,8 @@ can add widgets immediately while the live preview builds. **Save
 project…** lets you choose a new folder and writes the entire project.
 Scratch changes are discarded when you close UISnap without saving.
 
-Use **New / Open** to open an existing project or create another one.
+Use the **File** menu (**New Project…** / **Open Project…**) to open
+an existing project or create another one.
 Leave the parent folder blank to create a named scratch project.
 Generated projects contain these files.
 

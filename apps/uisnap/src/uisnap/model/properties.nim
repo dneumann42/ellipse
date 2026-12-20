@@ -251,9 +251,24 @@ proc paddingFieldText(node: NifNode): string =
   let all = lengthFieldText(node)
   formatPaddingText([all, all, all, all])
 
+proc glyphIdentFor*(kebab: string): string =
+  ## lucide kebab name -> source ident ("circle-help" -> "iconCircleHelp")
+  result = "icon"
+  for part in kebab.split('-'):
+    if part.len == 0: continue
+    result.add toUpperAscii(part[0])
+    if part.len > 1: result.add part[1 ..< part.len]
+
+proc glyphKebabFor*(ident: string): string =
+  ## source ident -> lucide kebab name ("" when not a known glyph ident)
+  for entry in allIcons:
+    if glyphIdentFor(entry.name) == ident:
+      return entry.name
+
 proc propKind(typ: string; default: NifNode): PropKind =
   case typ
   of "string": pkText
+  of "IconGlyph": pkGlyph
   of "bool": pkBool
   of "int": pkInt
   of "float", "float64": pkFloat
@@ -353,7 +368,7 @@ proc fieldText*(prop: Property): string =
     return lengthFieldText(node)
   if prop.kind == pkPadding:
     return paddingFieldText(node)
-  if prop.kind in {pkJustify, pkAlign, pkOverflow} and node.tag == "ident":
+  if prop.kind in {pkJustify, pkAlign, pkOverflow, pkGlyph} and node.tag == "ident":
     return node.atom
   nifToNim(node)
 
@@ -399,6 +414,16 @@ proc propertyValue*(kind: PropKind; text: string): NifNode =
     enumValueNode(text, alignNames)
   of pkOverflow:
     enumValueNode(text, overflowNames)
+  of pkGlyph:
+    ## bound text is the source glyph ident ("iconSave"); a bare kebab
+    ## name ("save") is accepted and normalised to the ident
+    let name = text.strip()
+    if glyphKebabFor(name).len > 0:
+      identNode(name)
+    elif hasIcon(name):
+      identNode(glyphIdentFor(name))
+    else:
+      emptyNode()
   of pkPadding:
     let parsed = parsePaddingText(text)
     if not parsed.ok:

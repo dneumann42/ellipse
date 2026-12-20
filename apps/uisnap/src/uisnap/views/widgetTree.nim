@@ -150,22 +150,22 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
       currentUi().gui.paint(
         widgetId("uisnap/tree/" & treePathKey(target)),
         outline(theme.accent))
-  var nodes: seq[WidgetNode] = @[treeNode]
-  if propsForSel:
-    var selName = ""
-    for fc in m.flatCalls:
-      if fc.path == sel:
-        selName = fc.name
-        break
-    nodes.add Column([
-      Label(if selName.len > 0: selName & " props" else: "Props",
-        size = 13, muted = true, height = 20),
-      PropsForm(st, "uisnap/treeprop")], gap = 4'px)
   ## outer scroll reaches prop rows the est-sized tree page pushed
   ## past the pane bottom (largest widgets); the tree keeps its own
   ## wheel handling over its rect
-  Column(nodes, gap = 6'px, overflowY = OvAuto)
-    .withSizing(grow = 1, limits = SizeLimits(min: px(0)))
+  Column(gap = 6'px, overflowY = OvAuto, grow = 1,
+    limits = SizeLimits(min: px(0))):
+    insert treeNode
+    if propsForSel:
+      var selName = ""
+      for fc in m.flatCalls:
+        if fc.path == sel:
+          selName = fc.name
+          break
+      Column(gap = 4'px):
+        Label(if selName.len > 0: selName & " props" else: "Props",
+          size = 13, muted = true, height = 20)
+        PropsForm(st, "uisnap/treeprop")
 
 widget WidgetTree(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   ## no emits here: TreePaneBody declares WidgetTreeSelectRequested
@@ -173,5 +173,5 @@ widget WidgetTree(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Reg
   watches m.selectedTop, m.selectedPath, m.version
   let list = SceneCanvas(currentUi(), "uisnap/tree-list", backdrop = false,
       limits = SizeLimits(min: px(0)), body = TreePaneBody(m, st, viewport()))
-  Column([list], padding = 4'px).withSizing(grow = 1,
-    limits = SizeLimits(min: px(0)))
+  Column(padding = 4'px, grow = 1, limits = SizeLimits(min: px(0))):
+    insert list
