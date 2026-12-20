@@ -12,8 +12,8 @@ widget Switch(label: string, on: var bool) -> WidgetNode {.category = "input", F
                     else: trackBase
   let track = animColor(widgetId(id.widgetIdLabel & "/track"),
     trackTarget, parent = id)
-  let knobX = animFloat(widgetId(id.widgetIdLabel & "/knob"),
-    if on: 26'f32 else: 10'f32, stiffness = 300, damping = 34, parent = id)
+  let knobX = animate(widgetId(id.widgetIdLabel & "/knob"),
+    if on: 26'f32 else: 10'f32, spring(300, 34), parent = id)
   let knobBase = if on: theme.onAccent else: theme.muted
   let knobTarget = if vst == wsDisabled: withAlpha(knobBase, 0.45'f32)
                    elif vst == wsDepressed: shade(knobBase, 0.8'f32)

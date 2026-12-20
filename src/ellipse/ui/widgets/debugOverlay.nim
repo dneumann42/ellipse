@@ -28,9 +28,6 @@ func reasonLabel(reason: DirtyReason): string =
   of Settled: "settle"
   of Descendant: "path"
 
-func faded(ink: chroma.Color; alpha: float32): chroma.Color =
-  color(ink.r, ink.g, ink.b, ink.a * alpha)
-
 proc debugOverlayLive*(ui: var WidgetUi): bool =
   ui.gui.debug and ui.gui.runtime.flashes.len > 0
 
@@ -41,21 +38,21 @@ proc drawDebugOverlay*(ui: var WidgetUi; artist: Artist2D; viewport: bumpy.Rect)
   let font = ui.font
   for flash in ui.gui.runtime.flashes:
     if not (flash.area.w > 0 and flash.area.h > 0): continue
-    let life = 1'f32 - float32(now - flash.at) / float32(FlashLife)
+    let life = 1'f32 - timedProgress(float32(now - flash.at), float32(FlashLife))
     let ink = reasonColor(flash.reason)
     if flash.reason == Descendant:
-      artist.strokeRect(flash.area, ink.faded(0.35 * life), 1)
+      artist.strokeRect(flash.area, ink.withAlpha(0.35 * life), 1)
       continue
-    artist.fillRect(flash.area, ink.faded(0.16 * life))
-    artist.strokeRect(flash.area, ink.faded(life), if flash.solo: 3'f32 else: 1.5'f32)
+    artist.fillRect(flash.area, ink.withAlpha(0.16 * life))
+    artist.strokeRect(flash.area, ink.withAlpha(life), if flash.solo: 3'f32 else: 1.5'f32)
     if flash.area.h >= 14 and flash.area.w >= 40:
       font.drawWidgetText(artist, reasonLabel(flash.reason) & (if flash.solo: " solo" else: ""),
-        rect(flash.area.x + 3, flash.area.y + 1, flash.area.w - 6, 13), 11, ink.faded(life))
+        rect(flash.area.x + 3, flash.area.y + 1, flash.area.w - 6, 13), 11, ink.withAlpha(life))
   let records = ui.gui.runtime.records
   if records.len > 0:
     let last = records[^1]
     if now - last.at < FlashLife:
-      let life = 1'f32 - float32(now - last.at) / float32(FlashLife)
+      let life = 1'f32 - timedProgress(float32(now - last.at), float32(FlashLife))
       for area in last.damage:
         artist.strokeRect(area, color(1, 0.2, 0.3, life), 1)
   let panel = rect(viewport.x + viewport.w - 330, viewport.y + viewport.h - 150, 318, 138)
@@ -94,6 +91,6 @@ proc drawDebugOverlay*(ui: var WidgetUi; artist: Artist2D; viewport: bumpy.Rect)
       if reason in record.reasons:
         ink = reasonColor(reason)
         break
-    if record.damage.len == 0 and not record.full: ink = ink.faded(0.35)
+    if record.damage.len == 0 and not record.full: ink = ink.withAlpha(0.35)
     artist.fillRect(rect(graph.x + i.float32 * barWidth + 0.5, graph.y + graph.h - height,
       max(1, barWidth - 1), height), ink)

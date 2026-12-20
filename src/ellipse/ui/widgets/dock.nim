@@ -473,9 +473,9 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
     for i, pid in ids:
       if pid == activeId: activeIdx = i
       let tabId = tabWidgetId(key, pid)
-      rises.add ui.animFloat(tabId,
+      rises.add ui.animate(tabId,
         if pid == activeId: 1'f32 else: 0'f32,
-        mode = amDamp, rate = 24'f32, parent = tabId)
+        damp(24), parent = tabId)
     for i, pid in ids:
       if pid == activeId: continue
       let tabId = tabWidgetId(key, pid)

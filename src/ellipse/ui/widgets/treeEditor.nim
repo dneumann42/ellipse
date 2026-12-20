@@ -3940,8 +3940,7 @@ widget TreeEditor(state: var TreeEditorState,
     s.pillFromRects = pillTargetRects
     s.pillToRects = pillTargetRects
     s.pillCurRects = pillTargetRects
-    s.pillMorph = initAnimated(1'f32, amDamp, rate = 18,
-      epsilon = 0.005'f32)
+    s.pillMorph = initAnimated(1'f32, damp(18, epsilon = 0.005'f32))
     s.pillMorphInit = true
   elif pillTargetRects != s.pillToRects:
     var pureScroll = pillTargetRects.len == s.pillToRects.len and
@@ -3985,10 +3984,8 @@ widget TreeEditor(state: var TreeEditorState,
   var snapCaretGrow = 1'f32
   if caretTargetValid:
     if not s.caretAnimInit:
-      s.caretPosAnim = initAnimated(caretTargetPos, amDamp, rate = 24,
-        rateB = 48, epsilon = 0.25'f32)
-      s.caretGrowAnim = initAnimated(0'f32, amSpring, stiffness = 320,
-        damping = 36)
+      s.caretPosAnim = initAnimated(caretTargetPos, caretGlide)
+      s.caretGrowAnim = initAnimated(0'f32, caretGrowIn)
       s.caretAnimInit = true
     snapCaretPos = animStep(s.caretPosAnim, caretTargetPos)
     snapCaretGrow = animStep(s.caretGrowAnim, 1'f32)

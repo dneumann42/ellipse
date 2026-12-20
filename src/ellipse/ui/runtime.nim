@@ -1,4 +1,4 @@
-import std/[algorithm, hashes, monotimes, options, os, sequtils, sets, strutils, tables, times]
+import std/[algorithm, hashes, monotimes, options, sequtils, sets, tables, times]
 import ./animation
 import ./drawQueue
 import ./runtime/[clock, damage, interest, refresh, regions, schedule, spatial, scrolling]
@@ -98,9 +98,7 @@ type
     records*: seq[FrameRecord]
     ranNow: seq[tuple[slot: int, reason: DirtyReason, solo: bool]]
     workStart: int64
-    animSpeedSetting: float32
-    animDisabled: bool
-    animReady: bool
+    animationSettings: AnimationSettings
 
   RuntimeStats* = object
     runs*, skips*, solo*, relayouts*, replaced*, freed*: int
@@ -231,48 +229,23 @@ proc wakeIn*(rt: var Runtime; delay: Duration) =
   rt.clock.start()
   rt.wakeAt(rt.clock.now + delay.inNanoseconds)
 
-proc ensureAnimConfig(rt: var Runtime) =
-  ## env defaults (ELLIPSE_ANIM_SPEED / ELLIPSE_NO_ANIMATION), read once on
-  ## first use - zero Runtime = speed 1, animations on
-  if rt.animReady: return
-  rt.animReady = true
-  if getEnv("ELLIPSE_NO_ANIMATION") in ["1", "true", "yes", "on"]:
-    rt.animDisabled = true
-  let raw = getEnv("ELLIPSE_ANIM_SPEED")
-  if raw.len > 0:
-    try:
-      let v = parseFloat(raw)
-      if v <= 0: rt.animDisabled = true
-      else: rt.animSpeedSetting = clamp(v.float32, 0.05'f32, 8'f32)
-    except ValueError:
-      discard
-
 proc animationSpeed*(rt: var Runtime): float32 =
-  rt.ensureAnimConfig()
-  if rt.animSpeedSetting > 0: rt.animSpeedSetting else: 1'f32
+  rt.animationSettings.animationSpeed()
 
 proc animationsEnabled*(rt: var Runtime): bool =
-  rt.ensureAnimConfig()
-  not rt.animDisabled
+  rt.animationSettings.animationsEnabled()
 
 proc setAnimationSpeed*(rt: var Runtime; speed: float32) =
-  ## 2 = twice as fast. 0 or less disables - values snap to target
-  rt.ensureAnimConfig()
-  if speed <= 0:
-    rt.animDisabled = true
-  else:
-    rt.animDisabled = false
-    rt.animSpeedSetting = clamp(speed, 0.05'f32, 8'f32)
+  ## 2 = twice as fast. 0 or less disables motion and snaps to the target.
+  rt.animationSettings.setAnimationSpeed(speed)
 
 proc setAnimationsEnabled*(rt: var Runtime; on: bool) =
-  rt.ensureAnimConfig()
-  rt.animDisabled = not on
+  rt.animationSettings.setAnimationsEnabled(on)
 
-proc animationDt*(rt: var Runtime): float32 =
-  ## 0 when disabled - values snap instead
-  rt.ensureAnimConfig()
-  if rt.animDisabled: return 0
-  rt.animationSpeed * (rt.clock.delta.float32 / 1e9'f32)
+proc animationFrame*(rt: var Runtime): AnimationFrame =
+  rt.animationSettings.animationFrame(rt.clock.delta, rt.clock.now)
+
+proc animationDt*(rt: var Runtime): float32 = rt.animationFrame().dt
 
 proc wakeNextFrame*(rt: var Runtime) =
   ## one more run next tick, then sleep again - how animating widgets get
@@ -777,8 +750,7 @@ proc windowScroll*(rt: var Runtime; hit, track: WidgetId; content, page: float32
 proc stepScrolls*(rt: var Runtime) =
   if rt.scrollSteppedAt == rt.frame: return
   rt.scrollSteppedAt = rt.frame
-  let enabled = rt.animationsEnabled()
-  let dt = rt.animationDt()
+  let motion = rt.animationFrame()
   for slot in 1 ..< rt.regions.len:
     if not rt.regions[slot].live: continue
     for horizontal in [false, true]:
@@ -786,8 +758,8 @@ proc stepScrolls*(rt: var Runtime) =
       if not axis.spring.anim.initialized: continue
       let limit = if axis.page > 0: axis.scrollLimit else: max(0'f32, axis.spring.target)
       let was = axis.spring.shownOffset
-      if enabled:
-        if axis.spring.scrollSpringStep(dt, limit): rt.wakeNextFrame()
+      if motion.enabled:
+        if axis.spring.scrollSpringStep(motion.dt, limit): rt.wakeNextFrame()
       else:
         axis.spring.scrollSpringSnap(clamp(axis.spring.target, 0'f32, limit), limit)
       if axis.spring.shownOffset != was:
@@ -920,7 +892,7 @@ proc remeasureLayout(rt: var Runtime) =
 
 proc beginFrame*(rt: var Runtime; viewport: Rect; fontSize: float32) =
   rt.ensureRoot()
-  rt.ensureAnimConfig()
+  discard rt.animationsEnabled()
   rt.clock.tick()
   rt.layout.beginFrame(viewport, fontSize)
   let key = (viewport, fontSize)

@@ -1,7 +1,7 @@
 ## Animation system: curves, tween/damp/spring drivers, runtime
 ## speed + wake scheduling, and the animated text/tree carets.
 
-import std/[math, options, os, strutils, tables, unittest]
+import std/[math, monotimes, options, os, strutils, tables, times, unittest]
 import bumpy, chroma
 import ellipse/ui/widgets
 import ellipse/drivers
@@ -326,6 +326,10 @@ proc animPage(): WidgetNode =
       PaintCircle(fill: theme.accent,
                   area: localArea(rect(animSeen, 8, 28, 28)))
 
+proc cachedAnimPage(): WidgetNode =
+  region(widgetId("anim/cached"), onChange(), animTarget):
+    animPage()
+
 proc framesToReach(ui: var WidgetUi; cap = 60): int =
   result = 0
   while animSeen != animTarget and result < cap:
@@ -377,6 +381,20 @@ suite "runtime animation":
     let fastFrames = fast.framesToReach()
     check fastFrames < slowFrames
     check slowFrames >= 10 and slowFrames <= 16
+
+  test "a cached animation accounts for frames where its region did not run":
+    var ui = fresh()
+    discard ui.frame(cachedAnimPage)
+    animTarget = 100
+    discard ui.frame(cachedAnimPage)
+    for _ in 1 .. 16:
+      # Another part of the UI gets a frame just before the animation wakes.
+      clockNs += stepNs - 1_000
+      discard ui.frame(cachedAnimPage)
+      clockNs += 1_000
+      discard ui.frame(cachedAnimPage)
+    check animSeen == 100
+    check ui.gui.nextWake().isNone
 
   test "disabled animations snap":
     var ui = fresh()
@@ -649,3 +667,48 @@ suite "tree editor pill and caret":
     let expectedRight = 10'f32 + textWidth(lastLine, 16) + 6'f32
     let box = rectsBox(treeState.pillToRects)
     check abs((box.x + box.w + 6'f32) - expectedRight) < 0.6'f32
+suite "layout anchored transitions":
+  test "the highlight resizes, retargets from the visible rectangle, and settles":
+    var layout: LayoutState
+    let track = widgetId("track")
+    let a = widgetId("track/a")
+    let b = widgetId("track/b")
+    let c = widgetId("track/c")
+    layout.setResolved(track, rect(25, 10, 250, 24))
+    layout.setResolved(a, rect(25, 10, 50, 24))
+    layout.setResolved(b, rect(77, 10, 100, 24))
+    layout.setResolved(c, rect(179, 10, 60, 24))
+    var channels: AnimationChannels
+    let tick = AnimationFrame(enabled: true, dt: 0.1)
+    let slide = tween(0.2, EaseLinear)
+    check channels.sampleBounds(track, a, layout, slide, tick).isNone
+    check channels.sampleBounds(track, b, layout, slide, tick).get == rect(0, 0, 50, 24)
+    let midway = channels.sampleBounds(track, b, layout, slide, tick).get
+    check midway == rect(26, 0, 75, 24)
+    check channels.sampleBounds(track, c, layout, slide, tick).get == midway
+    check channels.sampleBounds(track, c, layout, slide, tick).get == rect(90, 0, 67.5, 24)
+    check channels.sampleBounds(track, c, layout, slide, tick).isNone
+    layout.setResolved(c, rect(179, 10, 90, 24))
+    check channels.sampleBounds(track, c, layout, slide, tick).isNone
+    check channels.sampleBounds(track, a, layout, slide, tick).get == rect(154, 0, 90, 24)
+    check channels.sampleBounds(track, a, layout, slide, AnimationFrame()).isNone
+    check channels.sampleBounds(track, a, layout, slide, tick).isNone
+    check channels.sampleBounds(track, WidgetId(), layout, slide, tick).isNone
+    check channels.sampleBounds(track, b, layout, slide, tick).isNone
+
+suite "toast fade":
+  test "a settled toast wakes in time to start its exit fade":
+    var ui = fresh()
+    ui.gui.setAnimationSpeed(2)
+    let now = getMonoTime()
+    let expires = now + initDuration(seconds = 10)
+    ui.toasts.add ToastNote(message: "Saved", born: now - initDuration(seconds = 1),
+      until: expires)
+    clockNs = now.ticks
+    proc page(): WidgetNode =
+      var context = currentUi()
+      context.buildWidgetPopups()
+      Label("Page")
+    discard ui.frame(page)
+    let untilWake = expires.ticks - ui.gui.nextWake().get
+    check abs(untilWake - 150_000_000'i64) <= 1000

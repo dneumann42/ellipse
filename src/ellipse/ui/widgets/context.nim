@@ -105,10 +105,6 @@ type
     since*: MonoTime  ## when the anchor was first hovered
     seq*: int         ## registration order; the last due tip wins
 
-  AnimEntry[T] = object
-    parent: WidgetId    ## owning widget, for pruning; zero = keep
-    anim: Animated[T]
-
   DockZone* = enum dzLeft, dzTop, dzRight, dzBottom, dzCenter
 
   DockPaneDecl* = object
@@ -180,12 +176,7 @@ type
     dialogsState: Table[WidgetId, DialogPlacement]
     docksState: Table[WidgetId, DockState]
     edits*: Table[WidgetId, EditState]
-    colorAnims: Table[WidgetId, AnimEntry[chroma.Color]]
-    floatAnims: Table[WidgetId, AnimEntry[float32]]
-    vecAnims: Table[WidgetId, AnimEntry[Vec2]]
-    rectAnims: Table[WidgetId, AnimEntry[bumpy.Rect]]
-    pruneFreedMark: int ## runtime.stats.freed at last pruneAnims scan
-    fadeSeen: Table[WidgetId, int]
+    animations: AnimationChannels
     numberValues*: Table[WidgetId, string]
     pickerHues*: Table[WidgetId, float32]
       ## last chromatic hue per picker; a grey's hue is noise, keep the old one
@@ -432,78 +423,72 @@ proc flushReads*(ui: var WidgetUi) =
   for kind in ui.input.reads: ui.gui.runtime.note(kind)
   ui.input.reads = {}
 
-# moving anims wake next frame; settled ones don't. disabled = snap.
-
 proc animDt*(ui: var WidgetUi): float32 = ui.gui.animationDt()
 
-proc keepAnimating*(ui: var WidgetUi) =
-  ui.gui.wakeNextFrame()
+proc keepAnimating*(ui: var WidgetUi) = ui.gui.wakeNextFrame()
 
 proc animStep*[T](ui: var WidgetUi; a: var Animated[T]; target: T): T =
-  if not ui.gui.animationsEnabled():
-    a.snapTo(target)
-    return a.value
-  a.setTarget(target)
-  if a.update(ui.animDt()):
+  if a.advanceTo(target, ui.gui.runtime.animationFrame()):
     ui.keepAnimating()
   a.value
 
+proc animate*[T](ui: var WidgetUi; key: WidgetId; target: T;
+                 transition: Transition; parent = WidgetId()): T =
+  ## Each key starts at its first target, then follows subsequent targets.
+  ## Sample once per frame. A parent ID ties the channel's lifetime to a widget.
+  let sample = ui.animations.sample(key, parent, target, transition,
+    ui.gui.runtime.animationFrame())
+  if sample.moving: ui.keepAnimating()
+  sample.value
+
+const
+  caretGlide* = damp(24, epsilon = 0.25'f32, rateB = 48)
+  caretGrowIn* = spring(320, 36)
+
+proc animateBounds*(ui: var WidgetUi; owner, anchor: WidgetId;
+                    transition: Transition): Option[Rect] =
+  ## Paint the returned rectangle relative to owner while moving, or paint on
+  ## anchor when settled. Pass an empty anchor to reset after deselection.
+  result = ui.animations.sampleBounds(owner, anchor, ui.gui.runtime.layout,
+    transition, ui.gui.runtime.animationFrame())
+  if result.isSome: ui.keepAnimating()
+
+func legacyTransition(mode: AnimMode; rate, stiffness, damping: float32;
+                      curve = EaseOutCubic; duration = 0.25'f32;
+                      epsilon = 0.01'f32): Transition =
+  case mode
+  of amTween: tween(duration, curve)
+  of amDamp: damp(rate, epsilon)
+  of amSpring: spring(stiffness, damping, epsilon)
+
 proc animColor*(ui: var WidgetUi; key: WidgetId; target: chroma.Color;
                 rate = 20'f32; parent = WidgetId()): chroma.Color =
-  ## parent is only for pruning the entry once that widget is gone
-  var entry = ui.colorAnims.getOrDefault(key)
-  if not entry.anim.initialized:
-    entry = AnimEntry[chroma.Color](parent: parent,
-      anim: initAnimated(target, amDamp, rate = rate, epsilon = 0.002'f32))
-  result = ui.animStep(entry.anim, target)
-  ui.colorAnims[key] = entry
+  ui.animate(key, target, damp(rate, epsilon = 0.002'f32), parent)
 
 proc animFloat*(ui: var WidgetUi; key: WidgetId; target: float32;
                 mode = amSpring; curve = EaseOutCubic;
                 duration = 0.25'f32; rate = 20'f32;
                 stiffness = 180'f32; damping = 16'f32;
                 epsilon = 0.01'f32; parent = WidgetId()): float32 =
-  var entry = ui.floatAnims.getOrDefault(key)
-  if not entry.anim.initialized:
-    entry = AnimEntry[float32](parent: parent,
-      anim: initAnimated(target, mode, curve = curve, duration = duration,
-        rate = rate, stiffness = stiffness, damping = damping,
-        epsilon = epsilon))
-  result = ui.animStep(entry.anim, target)
-  ui.floatAnims[key] = entry
+  ui.animate(key, target,
+    legacyTransition(mode, rate, stiffness, damping, curve, duration, epsilon), parent)
 
 proc animVec2*(ui: var WidgetUi; key: WidgetId; target: Vec2;
                mode = amDamp; rate = 20'f32; stiffness = 180'f32;
                damping = 16'f32; parent = WidgetId()): Vec2 =
-  var entry = ui.vecAnims.getOrDefault(key)
-  if not entry.anim.initialized:
-    entry = AnimEntry[Vec2](parent: parent,
-      anim: initAnimated(target, mode, rate = rate,
-        stiffness = stiffness, damping = damping))
-  result = ui.animStep(entry.anim, target)
-  ui.vecAnims[key] = entry
+  ui.animate(key, target, legacyTransition(mode, rate, stiffness, damping), parent)
 
 proc animRect*(ui: var WidgetUi; key: WidgetId; target: bumpy.Rect;
                mode = amSpring; stiffness = 260'f32; damping = 32'f32;
                rate = 20'f32; parent = WidgetId()): bumpy.Rect =
-  var entry = ui.rectAnims.getOrDefault(key)
-  if not entry.anim.initialized:
-    entry = AnimEntry[bumpy.Rect](parent: parent,
-      anim: initAnimated(target, mode, stiffness = stiffness,
-        damping = damping, rate = rate))
-  result = ui.animStep(entry.anim, target)
-  ui.rectAnims[key] = entry
+  ui.animate(key, target, legacyTransition(mode, rate, stiffness, damping), parent)
 
 proc fadeStep(ui: var WidgetUi; key: WidgetId; target, start: float32;
               duration: float32; curve: Curve): float32 =
-  var entry = ui.floatAnims.getOrDefault(key)
-  if not entry.anim.initialized:
-    entry = AnimEntry[float32](anim: initAnimated(start, amTween,
-      curve = curve, duration = duration, epsilon = 0.001'f32))
-    entry.anim.setTarget(target)
-  result = ui.animStep(entry.anim, target)
-  ui.floatAnims[key] = entry
-  ui.fadeSeen[key] = ui.gui.frameIndex
+  let sample = ui.animations.sampleFade(key, start, target, tween(duration, curve),
+    ui.gui.runtime.animationFrame(), ui.gui.frameIndex)
+  if sample.moving: ui.keepAnimating()
+  sample.value
 
 proc fadeIn*(ui: var WidgetUi; key: WidgetId; duration = 0.18'f32;
              curve = EaseOutCubic): float32 =
@@ -513,8 +498,7 @@ proc fadeIn*(ui: var WidgetUi; key: WidgetId; duration = 0.18'f32;
   ui.fadeStep(key, 1'f32, 0'f32, duration, curve)
 
 proc forgetFade*(ui: var WidgetUi; key: WidgetId) =
-  ui.floatAnims.del(key)
-  ui.fadeSeen.del(key)
+  ui.animations.forgetFade(key)
 
 proc dialogFade*(ui: var WidgetUi; key: WidgetId; closing: bool;
                 duration = 0.14'f32; curve = EaseOutCubic): float32 =
@@ -530,28 +514,6 @@ proc dialogFade*(ui: var WidgetUi; key: WidgetId; closing: bool;
   let target = if closing: 0'f32 else: 1'f32
   let start = if wasPlaced or closing: 1'f32 else: 0'f32
   ui.fadeStep(key, target, start, duration, curve)
-
-proc pruneAnimTable[T](ui: var WidgetUi;
-                       table: var Table[WidgetId, AnimEntry[T]]) =
-  var dead: seq[WidgetId]
-  for key, entry in table:
-    let p = entry.parent
-    if p != WidgetId() and not ui.gui.runtime.isLive(p) and
-        ui.gui.widgetBounds(p).isNone:
-      dead.add key
-  for key in dead:
-    table.del(key)
-
-proc pruneAnims(ui: var WidgetUi) =
-  # Dead anim entries appear only when regions are freed; skip the
-  # full table scan on frames where nothing was freed.
-  let freed = ui.gui.runtime.stats.freed
-  if freed == ui.pruneFreedMark: return
-  ui.pruneFreedMark = freed
-  ui.pruneAnimTable(ui.colorAnims)
-  ui.pruneAnimTable(ui.floatAnims)
-  ui.pruneAnimTable(ui.vecAnims)
-  ui.pruneAnimTable(ui.rectAnims)
 
 proc watchCell*[T](ui: var WidgetUi; cell: Watched[T]) =
   cell.subscribe(ui.gui.runtime.signal, ui.gui.runtime.currentRegion)
@@ -618,6 +580,7 @@ proc routeInput*(ui: var WidgetUi; input: WidgetInput) =
 
 proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: WidgetInput) =
   activeUi = ui  ## ambient for the frame; ui.build save/restores around builds
+  let pruneAnims = ui.gui.runtime.stats.freed > 0
   ui.gui.beginFrame(viewport)
   ui.gui.runtime.barPanel = ui.theme.panel
   ui.gui.runtime.barBorder = ui.theme.muted
@@ -639,16 +602,11 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   for id in stale:
     ui.prevInteraction.del(id)
     if ui.pressCapture == id: ui.pressCapture = WidgetId()
-  ui.pruneAnims()
-  let animFrame = ui.gui.frameIndex
-  var deadFades: seq[WidgetId]
-  for key, seen in ui.fadeSeen:
-    # long window on purpose: settled fade must survive an idle owner, else it visibly re-fades
-    if seen < animFrame - 3600:
-      deadFades.add key
-  for key in deadFades:
-    ui.fadeSeen.del(key)
-    ui.floatAnims.del(key)
+  if pruneAnims:
+    let context = ui
+    ui.animations.prune(proc(id: WidgetId): bool =
+      context.gui.runtime.isLive(id) or context.gui.widgetBounds(id).isSome)
+  ui.animations.expireFades(ui.gui.frameIndex)
   let focusBefore = ui.gui.focusedId
   if not input.held:
     ui.draggingState = WidgetId()
@@ -1066,6 +1024,9 @@ proc controlBorder*(id: WidgetId): chroma.Color =
   currentUi().controlBorder(id)
 proc animStep*[T](a: var Animated[T]; target: T): T =
   currentUi().animStep(a, target)
+proc animate*[T](key: WidgetId; target: T; transition: Transition;
+                 parent = WidgetId()): T =
+  currentUi().animate(key, target, transition, parent)
 proc animColor*(key: WidgetId; target: chroma.Color;
                 rate = 20'f32; parent = WidgetId()): chroma.Color =
   currentUi().animColor(key, target, rate, parent)

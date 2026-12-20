@@ -309,10 +309,8 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
   var caretGrowNow = 1'f32
   if isFocused:
     if not edit.caretAnimInit:
-      edit.caretPos = initAnimated(caretTargetLocal, amDamp, rate = 24,
-        rateB = 48, epsilon = 0.25'f32)
-      edit.caretGrow = initAnimated(0'f32, amSpring, stiffness = 320,
-        damping = 36)
+      edit.caretPos = initAnimated(caretTargetLocal, caretGlide)
+      edit.caretGrow = initAnimated(0'f32, caretGrowIn)
       edit.caretAnimInit = true
     caretDrawingPos = ui.animStep(edit.caretPos, caretTargetLocal)
     caretGrowNow = ui.animStep(edit.caretGrow, 1'f32)

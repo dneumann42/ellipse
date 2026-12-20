@@ -238,8 +238,8 @@ widget AnimDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
   setAnimationSpeed(g.animSpeed.value.float32)
   var on = g.animOn.value
   let boxId = widgetId("controls/anim/box")
-  let x = animFloat(widgetId("controls/anim/x"),
-    if on: 250'f32 else: 6'f32, stiffness = 240, damping = 31, parent = boxId)
+  let x = animate(widgetId("controls/anim/x"),
+    if on: 250'f32 else: 6'f32, spring(240, 31), parent = boxId)
   let ink = animColor(widgetId("controls/anim/ink"),
     if on: theme.accent else: theme.muted, parent = boxId)
   var fired = false

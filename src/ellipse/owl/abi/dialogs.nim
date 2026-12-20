@@ -1,4 +1,4 @@
-import std/[json, jsonutils, monotimes, options, tables, times]
+import std/[json, jsonutils, options, tables]
 import ./state
 import ./builders
 import ../../ui/widgets
@@ -100,10 +100,7 @@ proc ellipse_tip_end*(app: pointer): cint {.exportc, dynlib.} =
 proc ellipse_toast*(app: pointer; message: cstring; seconds: cfloat): cint {.exportc, dynlib.} =
   guarded(app):
     let h = hostOf(app)
-    let born = getMonoTime()
-    let until = born + initDuration(milliseconds = int(float32(seconds) * 1000))
-    h.ui.toasts.add ToastNote(message: cs(message), until: until, born: born)
-    h.ui.gui.wakeAt(until)
+    h.ui.toast(cs(message), float64(seconds))
     result = 1
 
 proc queueMessage(h: OwlHost; message: cstring; buttonsB: pointer;
