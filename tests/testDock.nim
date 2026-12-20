@@ -558,8 +558,8 @@ suite "dock":
       discard h.frame(WidgetInput(pointer: p, held: true))
     discard h.frame(WidgetInput(pointer: dest, held: true))
     let shownSlot = h.ui.gui.widgetBounds(
-      widgetId("main/pane/center-empty"))
-    check shownSlot.isSome and shownSlot.get.h > 100'f32 ## live drop target
+      widgetId("main/dragpreview/center"))
+    check shownSlot.isSome and shownSlot.get.w > 50'f32 ## springing open
     discard h.frame(WidgetInput(pointer: dest))
     h.settle()
     let st = h.ui.dockSnapshot("main")
@@ -640,4 +640,93 @@ suite "dock":
     manyClick(h, "many/tab/p49")
     manySettle(h)
     check h.ui.dockSnapshot("many").active[dzCenter] == "p49"
+
+  test "drag preview springs open at an empty edge; drop lands there":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/close/explorer")
+    h.settle()
+    check h.ui.dockSnapshot("main").order[dzLeft].len == 0
+    let start = h.center("main/tab/inspector")
+    let dest = vec2(14, 300)
+    h.pointer = start
+    discard h.frame(WidgetInput(pointer: start,
+      pressed: some(start), held: true))
+    for i in 1 .. 8:
+      let p = start + (dest - start) * (i.float32 / 8'f32)
+      h.pointer = p
+      discard h.frame(WidgetInput(pointer: p, held: true))
+    for i in 0 ..< 16:
+      discard h.frame(WidgetInput(pointer: dest, held: true))
+    let preview = h.ui.gui.widgetBounds(widgetId("main/dragpreview/left"))
+    check preview.isSome and preview.get.w > 100'f32 ## sprung open
+    discard h.frame(WidgetInput(pointer: dest))
+    h.settle()
+    let st = h.ui.dockSnapshot("main")
+    check st.panes["inspector"].decl.zone == dzLeft
+    check st.order[dzLeft] == @["inspector"]
+    check st.leftW > 100'f32 ## landed at the preview width
+    check h.ui.gui.widgetBounds(
+      widgetId("main/dragpreview/left")).isNone ## preview closed out
+
+  test "Escape cancels a tab drag and the preview closes":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/close/explorer")
+    h.settle()
+    let start = h.center("main/tab/inspector")
+    let dest = vec2(14, 300)
+    h.pointer = start
+    discard h.frame(WidgetInput(pointer: start,
+      pressed: some(start), held: true))
+    for i in 1 .. 8:
+      let p = start + (dest - start) * (i.float32 / 8'f32)
+      h.pointer = p
+      discard h.frame(WidgetInput(pointer: p, held: true))
+    for i in 0 ..< 10:
+      discard h.frame(WidgetInput(pointer: dest, held: true))
+    let preview = h.ui.gui.widgetBounds(widgetId("main/dragpreview/left"))
+    check preview.isSome and preview.get.w > 30'f32
+    discard h.frame(WidgetInput(pointer: dest, held: true,
+      keys: @[KeyEvent(kind: Escape)]))
+    h.settle()
+    check h.ui.gui.widgetBounds(
+      widgetId("main/dragpreview/left")).isNone ## closed back up
+    check h.ui.dockSnapshot("main").panes["inspector"].decl.zone == dzRight
+
+  test "closing a tab animates its collapse":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let natural = h.ui.gui.widgetBounds(widgetId("main/tab/canvas")).get
+    discard h.click("main/close/canvas")
+    h.settle()
+    ## settle() runs until quiet; the close animation may already be
+    ## done — re-close a fresh pane and sample mid-animation instead
+    check h.ui.dockSnapshot("main").closed.len > 0
+    var h2 = start()
+    discard h2.idle()
+    h2.settle()
+    discard h2.click("main/close/canvas")
+    for i in 0 ..< 3: discard h2.idle()
+    let mid = h2.ui.gui.widgetBounds(widgetId("main/tab/canvas"))
+    check mid.isSome and mid.get.w < natural.w and mid.get.w > 0'f32
+    h2.settle()
+    check h2.ui.gui.widgetBounds(widgetId("main/tab/canvas")).isNone
+
+  test "closing the last pane of a zone collapses the zone animated":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/close/log")
+    for i in 0 ..< 3: discard h.idle()
+    let ghost = h.ui.gui.widgetBounds(widgetId("main/ghost/bottom"))
+    check ghost.isSome and ghost.get.h < 170'f32 and ghost.get.h > 0'f32
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("main/ghost/bottom")).isNone
+    check h.ui.gui.widgetBounds(widgetId("main/panel/log")).isNone
+
+
 

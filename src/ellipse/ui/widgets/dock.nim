@@ -27,7 +27,7 @@
 import std/[algorithm, macros, os, strutils, tables]
 import ../../serialization/serialization
 import ../watched
-import ./[context, button, icon, icons, label, linearContainers, menu, popover, regions, textField, tooltip, windowDecoration]
+import ./[context, button, icon, icons, label, menu, popover, regions, textField, tooltip, windowDecoration]
 
 defineEvent DockPaneClosed(id: string)
 defineEvent DockPaneUndocked(id: string)
@@ -149,6 +149,13 @@ proc queuePanelInvalidate(st: var DockState; paneId: string) =
 proc closePane(st: var DockState; events: var seq[DockEvent]; paneId: string) =
   if paneId notin st.panes: return
   var p = st.panes[paneId]
+  var alreadyClosing = false
+  for ct in st.closingTabs:
+    if ct.pane == paneId: alreadyClosing = true; break
+  if not alreadyClosing:
+    st.closingTabs.add DockClosingTab(pane: paneId, zone: p.decl.zone,
+      title: p.decl.title,
+      wasActive: st.active.getOrDefault(p.decl.zone) == paneId)
   p.float = false
   inc p.gen
   st.panes[paneId] = p
@@ -298,6 +305,9 @@ proc splitterNode(ui: var WidgetUi; key: string; zone: DockZone;
         if active:
           fill(ink, 1, insetArea(0, 2, 0, 2))
 
+proc dragPreviewKey(key: string; zone: DockZone): WidgetId =
+  widgetId(key & "/dragpreview/" & zoneName(zone))
+
 proc dockDropTarget(ui: var WidgetUi; key: string; st: DockState;
                       p: Vec2): tuple[zone: DockZone, ok: bool] =
   ## hit-test a tab-drag point against zone rects (last frame bounds):
@@ -369,9 +379,6 @@ proc dockDropTarget(ui: var WidgetUi; key: string; st: DockState;
       p.x / ui.viewport().w
     if fracX >= 0.3'f32 and fracX < 0.7'f32:
       return (dzCenter, true)
-  for zone in allZones:
-    if zone in zoneRects and zoneRects[zone].contains(p):
-      return (zone, true)
   ## empty side zones: edge strips of the dock area
   let strip = 28'f32
   if dzLeft notin zoneRects and p.x >= dock.x and
@@ -386,6 +393,9 @@ proc dockDropTarget(ui: var WidgetUi; key: string; st: DockState;
   if dzBottom notin zoneRects and p.y < dock.y + dock.h and
       p.y >= dock.y + dock.h - strip and p.x >= cx0 and p.x < cx1:
     return (dzBottom, true)
+  for zone in allZones:
+    if zone in zoneRects and zoneRects[zone].contains(p):
+      return (zone, true)
   (dzCenter, false)
 
 proc paneInteractions(ui: var WidgetUi; st: var DockState;
@@ -475,12 +485,26 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
   ## pointer, drop = redock as a tab in the target zone
   if st.tabDragPane.len > 0:
     let tabId = tabWidgetId(key, st.tabDragPane)
-    if not st.tabDragArmed and ui.input.held() and
+    var cancelDrag = false
+    var keptKeys: typeof(ui.input.keys)
+    for stroke in ui.input.keys:
+      if stroke.kind == Escape: cancelDrag = true
+      else: keptKeys.add stroke
+    if cancelDrag:
+      ui.input.keys = keptKeys
+      st.tabDragPane = ""
+      st.tabDragArmed = false
+      st.tabDropOk = false
+    elif not st.tabDragArmed and ui.input.held() and
         abs(ui.input.pointer.x - st.tabDragX) +
           abs(ui.input.pointer.y - st.tabDragY) > 8:
       st.tabDragArmed = true
       ui.pointerUsed = true
       ui.capture(tabId, ckMove)
+      ## pre-sample preview channels at 0 so springs open from closed
+      for zone in allZones:
+        discard ui.animate(dragPreviewKey(key, zone), 0'f32,
+          spring(220, 26), parent = dragPreviewKey(key, zone))
     if st.tabDragArmed:
       let cap = ui.capturing(tabId)
       if cap.isSome:
@@ -492,6 +516,11 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
           let (zone, ok) = dockDropTarget(ui, key, st, ui.input.pointer)
           if ok and zone != st.tabDragFrom:
             let paneId = st.tabDragPane
+            if st.order.getOrDefault(zone, @[]).len == 0 and
+                zone != dzCenter:
+              ## land at the preview's current width: seamless
+              st.setZoneSize(zone, saneZoneSize(
+                st.dragPreviewW.getOrDefault(zone, 0'f32), st.zoneSize(zone)))
             st.removeFromOrder(paneId)
             st.redockPane(events, paneId, zone, replace = false)
         st.tabDragPane = ""
@@ -580,6 +609,36 @@ proc dockedBar(ui: var WidgetUi; key: string; st: var DockState;
           DrawArea(offsetX: textX, offsetY: sink, offsetHeight: -sink))
     bar.add tabNode
     usedW += widths[i] + 2'f32
+    ## keep the close channel initialized at 1 so a later close
+    ## animates from fully open
+    discard ui.animate(widgetId(tabId.widgetIdLabel & "/close"),
+      1'f32, damp(20), parent = tabId)
+  ## closing tabs collapse out of the bar (width + alpha + sink)
+  var stillClosing: seq[DockClosingTab] = @[]
+  for ct in st.closingTabs:
+    if ct.zone != zone:
+      stillClosing.add ct
+      continue
+    let tabId = tabWidgetId(key, ct.pane)
+    let factor = ui.animate(
+      widgetId(tabId.widgetIdLabel & "/close"), 0'f32, damp(20),
+      parent = tabId)
+    if factor < 0.02'f32: continue
+    stillClosing.add ct
+    let naturalW = folderTabWidth(ui, ct.title)
+    let w = naturalW * factor
+    let baseInk = if ct.wasActive: ui.theme.text else: ui.theme.muted
+    let sink = if ct.wasActive: (1 - factor) * folderTabInsetH
+               else: folderTabInsetH
+    let textX = (w - ui.font.textWidth(ct.title, folderTabTextSize)) / 2
+    let tabNode = ui.build:
+      box(tabId, id = tabId, width = px(w), height = px(dockHeaderHeight),
+          shrink = 0):
+        textPaint(ct.title, folderTabTextSize,
+          withAlpha(baseInk, factor),
+          DrawArea(offsetX: textX, offsetY: sink, offsetHeight: -sink))
+    bar.add tabNode
+  st.closingTabs = stillClosing
   let spacerId = if activeId != "": paneWidgetId(key, activeId)
                  else: widgetId(key & "/barspacer/" & zoneName(zone))
   if activeId != "": ui.noteCursor(spacerId, ckMove)
@@ -646,7 +705,7 @@ proc effectiveZoneSizes(st: DockState; vp: Rect; hasLeft, hasRight,
 
 proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
               zone: DockZone; radius: float32; effSize: float32;
-              fill = false; barW = 0'f32): WidgetNode =
+              fill = false; barW = 0'f32; squeeze = false): WidgetNode =
   let ids = st.order.getOrDefault(zone, @[])
   if ids.len == 0: return WidgetNode()
   let activeId = st.active.getOrDefault(zone, ids[0])
@@ -702,6 +761,24 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
       DrawArea(offsetY: sink,
         offsetHeight: folderTabInsetH + 2 - sink)))
     ui.gui.paint(tabId, OutlineRoundedRect(roundedStroke: outlineInk,
+      cornerRadius: tabRad,
+      area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
+        offsetHeight: folderTabInsetH + 1 - sink)))
+  for ct in st.closingTabs:
+    if ct.zone != zone: continue
+    let tabId = tabWidgetId(key, ct.pane)
+    let factor = ui.animate(
+      widgetId(tabId.widgetIdLabel & "/close"), 0'f32, damp(20),
+      parent = tabId)
+    if factor < 0.02'f32: continue
+    let sink = if ct.wasActive: (1 - factor) * folderTabInsetH
+               else: folderTabInsetH
+    let fillBase = if ct.wasActive: ui.theme.panel else: ui.theme.field
+    ui.gui.paint(tabId, fill(withAlpha(fillBase, factor), tabRad,
+      DrawArea(offsetY: sink,
+        offsetHeight: folderTabInsetH + 2 - sink)))
+    ui.gui.paint(tabId, OutlineRoundedRect(
+      roundedStroke: withAlpha(ui.theme.border, factor),
       cornerRadius: tabRad,
       area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
         offsetHeight: folderTabInsetH + 1 - sink)))
@@ -787,33 +864,73 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
   of dzLeft, dzRight:
     node.setNodeSize(px(safeSize), px(0))
     node = node.withSizing(grow = if fill: 1'f32 else: 0'f32,
-      shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
+      shrink = if squeeze: 1'f32 else: 0'f32,
+      limits = SizeLimits(min: px(minZoneSize)))
   of dzTop, dzBottom:
     node.setNodeSize(px(0), px(safeSize))
     node = node.withSizing(grow = if fill: 1'f32 else: 0'f32,
-      shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
+      shrink = if squeeze: 1'f32 else: 0'f32,
+      limits = SizeLimits(min: px(minZoneSize)))
   of dzCenter:
     node = node.withSizing(grow = 1, shrink = 1,
       limits = SizeLimits(min: px(0)))
   node
 
-proc centerPlaceholder(ui: var WidgetUi; key: string;
-                       radius: float32; highlight = false): WidgetNode =
-  ## an empty center is hidden: this slot stays in the mid row as a
-  ## 1px invisible strip (constant structure — inserting/removing
-  ## the node mid-drag corrupts region replay), expanding to the
-  ## accent drop target only while it is the live drop zone
+proc centerPlaceholder(ui: var WidgetUi; key: string): WidgetNode =
+  ## 1px invisible strip keeping the mid-row structure constant
+  ## while the center is empty (the drag preview node replaces it
+  ## at the same slot while a tab hovers the hidden center)
   let id = widgetId(key & "/pane/center-empty")
-  if not highlight:
-    return ui.build:
-      box(id, id = id, width = px(1), height = px(1))
   ui.build:
-    box(id, id = id, grow = 1):
+    box(id, id = id, width = px(1), height = px(1))
+
+proc dragPreviewTarget(st: DockState; zone: DockZone; vp: Rect): float32 =
+  ## resting width/height a drop preview springs open to
+  case zone
+  of dzLeft: min(saneZoneSize(st.leftW, defaultZoneSizes[dzLeft]),
+      vp.w * 0.45'f32)
+  of dzRight: min(saneZoneSize(st.rightW, defaultZoneSizes[dzRight]),
+      vp.w * 0.45'f32)
+  of dzTop: min(saneZoneSize(st.topH, defaultZoneSizes[dzTop]),
+      vp.h * 0.45'f32)
+  of dzBottom: min(saneZoneSize(st.bottomH, defaultZoneSizes[dzBottom]),
+      vp.h * 0.45'f32)
+  of dzCenter: max(minZoneSize, min(vp.w * 0.35'f32, 420'f32))
+
+proc zoneVisKey(key: string; zone: DockZone): WidgetId =
+  widgetId(key & "/zonevis/" & zoneName(zone))
+
+proc zoneGhostNode(ui: var WidgetUi; key: string; zone: DockZone;
+                   radius: float32; w: float32): WidgetNode =
+  ## panel fragment shown while its zone collapses to nothing
+  ## (last pane closed/undocked/moved out): size animates to 0,
+  ## neighbours squeeze in as it goes
+  let id = widgetId(key & "/ghost/" & zoneName(zone))
+  let horizontal = zone in {dzTop, dzBottom}
+  ui.build:
+    box(id, id = id,
+      width = if horizontal: px(0) else: px(w),
+      height = if horizontal: px(w) else: px(0), shrink = 0):
       fill(ui.theme.panel, radius)
-      OutlineRoundedRect(roundedStroke: ui.theme.accent, cornerRadius: radius,
-        area: insetArea(2.5, 2.5, 2.5, 2.5), roundedThickness: 2)
-      ui.textPaint("Drop to dock in center",
-        15, ui.theme.muted, insetArea(16, 12, 16, 0))
+      OutlineRoundedRect(roundedStroke: ui.theme.border,
+        cornerRadius: radius, area: insetArea(0.5, 0.5, 0.5, 0.5))
+
+proc dragPreviewNode(ui: var WidgetUi; key: string; zone: DockZone;
+                     radius: float32; w: float32): WidgetNode =
+  ## accent-outlined panel fragment that springs open at a
+  ## nonexistent drop zone while a tab drag hovers it
+  let id = dragPreviewKey(key, zone)
+  let horizontal = zone in {dzTop, dzBottom}
+  ui.build:
+    box(id, id = id,
+      width = if horizontal: px(0) else: px(w),
+      height = if horizontal: px(w) else: px(0), shrink = 0):
+      fill(ui.theme.panel, radius)
+      OutlineRoundedRect(roundedStroke: ui.theme.accent,
+        cornerRadius: radius, area: insetArea(1, 1, 1, 1),
+        roundedThickness: 2)
+      ui.textPaint("Drop to dock here", 15, ui.theme.muted,
+        insetArea(16, 12, 16, 0))
 
 proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
                events: var seq[DockEvent]; paneId: string; radius: float32) =
@@ -999,36 +1116,107 @@ proc renderDock(ui: var WidgetUi; key: string;
   let fillTB = not hasLeft and not hasRight and not hasCenter
   let centerBarW = vp.w - (if hasLeft: eff.left + gapW else: 0'f32) -
     (if hasRight: eff.right + gapW else: 0'f32)
+  ## drag previews: nonexistent drop zones spring open (existing
+  ## zones squeeze via shrink=1 to make room), occupied zones just
+  ## highlight. Sampled every frame so closes finish after release.
+  let previewActive = st.tabDragArmed and st.tabDropOk and
+    st.order.getOrDefault(st.tabDropZone, @[]).len == 0
+  var squeezing = previewActive
+  for zone in allZones:
+    let target = if previewActive and zone == st.tabDropZone:
+      dragPreviewTarget(st, zone, vp) else: 0'f32
+    let w = ui.animate(dragPreviewKey(key, zone), target,
+      spring(220, 26), parent = dragPreviewKey(key, zone))
+    st.dragPreviewW[zone] = max(0'f32, w)
+    if w > 0.5'f32: squeezing = true
+  ## zone visibility: 1 while occupied, damps to 0 when the last
+  ## pane leaves — the zone collapses as a ghost panel instead of
+  ## vanishing, neighbours squeezing in as it goes
+  var zoneVis: array[DockZone, float32]
+  for zone in allZones:
+    let occupied = st.order.getOrDefault(zone, @[]).len > 0
+    let v = ui.animate(zoneVisKey(key, zone),
+      if occupied: 1'f32 else: 0'f32, damp(18), parent = WidgetId())
+    zoneVis[zone] = v
+    if v > 0.02'f32 and v < 0.98'f32: squeezing = true
+  if hasCenter:
+    let cb = ui.gui.widgetBounds(
+      widgetId(key & "/panel/" & st.active.getOrDefault(dzCenter, "")))
+    if cb.isSome: st.lastCenterW = cb.get.w
+  if st.dragPreviewW.getOrDefault(dzTop, 0'f32) > 0.5'f32:
+    cols.add ui.dragPreviewNode(key, dzTop, radius, st.dragPreviewW[dzTop])
+    if not hasTop:
+      cols.add ui.splitterNode(key, dzTop, horizontal = false,
+        dragging = false, size = gapH)
   if hasTop:
     cols.add st.zoneNode(ui, key, dzTop, radius, eff.top,
-      fill = fillTB, barW = vp.w)
+      fill = fillTB, barW = vp.w, squeeze = squeezing)
     cols.add ui.splitterNode(key, dzTop, horizontal = false,
       dragging = st.dragActive and st.dragZone == dzTop, size = gapH)
+  elif zoneVis[dzTop] > 0.02'f32:
+    cols.add ui.zoneGhostNode(key, dzTop, radius, eff.top * zoneVis[dzTop])
+    cols.add ui.splitterNode(key, dzTop, horizontal = false,
+      dragging = false, size = gapH)
   var mid: seq[WidgetNode] = @[]
+  if st.dragPreviewW.getOrDefault(dzLeft, 0'f32) > 0.5'f32:
+    mid.add ui.dragPreviewNode(key, dzLeft, radius, st.dragPreviewW[dzLeft])
+    if not hasLeft:
+      mid.add ui.splitterNode(key, dzLeft, horizontal = true,
+        dragging = false, size = gapW)
   if hasLeft:
     mid.add st.zoneNode(ui, key, dzLeft, radius, eff.left,
-      fill = fillZones, barW = eff.left)
+      fill = fillZones, barW = eff.left, squeeze = squeezing)
     mid.add ui.splitterNode(key, dzLeft, horizontal = true,
       dragging = st.dragActive and st.dragZone == dzLeft, size = gapW)
+  elif zoneVis[dzLeft] > 0.02'f32:
+    mid.add ui.zoneGhostNode(key, dzLeft, radius, eff.left * zoneVis[dzLeft])
+    mid.add ui.splitterNode(key, dzLeft, horizontal = true,
+      dragging = false, size = gapW)
   if hasCenter:
     mid.add st.zoneNode(ui, key, dzCenter, radius, 0'f32, barW = centerBarW)
+  elif st.dragPreviewW.getOrDefault(dzCenter, 0'f32) > 0.5'f32:
+    mid.add ui.dragPreviewNode(key, dzCenter, radius,
+      st.dragPreviewW[dzCenter])
+  elif zoneVis[dzCenter] > 0.02'f32:
+    let gw = (if st.lastCenterW > 0: st.lastCenterW else: centerBarW) *
+      zoneVis[dzCenter]
+    mid.add ui.zoneGhostNode(key, dzCenter, radius, gw)
   else:
-    ## empty center stays hidden (1px strip), except as live drop target
-    mid.add ui.centerPlaceholder(key, radius,
-      highlight = st.tabDragArmed and st.tabDropOk and
-        st.tabDropZone == dzCenter)
+    ## empty center stays hidden (1px strip)
+    mid.add ui.centerPlaceholder(key)
   if hasRight:
     mid.add ui.splitterNode(key, dzRight, horizontal = true,
       dragging = st.dragActive and st.dragZone == dzRight, size = gapW)
     mid.add st.zoneNode(ui, key, dzRight, radius, eff.right,
-      fill = fillZones, barW = eff.right)
+      fill = fillZones, barW = eff.right, squeeze = squeezing)
+  elif zoneVis[dzRight] > 0.02'f32:
+    mid.add ui.splitterNode(key, dzRight, horizontal = true,
+      dragging = false, size = gapW)
+    mid.add ui.zoneGhostNode(key, dzRight, radius,
+      eff.right * zoneVis[dzRight])
+  if st.dragPreviewW.getOrDefault(dzRight, 0'f32) > 0.5'f32:
+    if not hasRight:
+      mid.add ui.splitterNode(key, dzRight, horizontal = true,
+        dragging = false, size = gapW)
+    mid.add ui.dragPreviewNode(key, dzRight, radius, st.dragPreviewW[dzRight])
   cols.add row(mid, gap = 0'px).withSizing(grow = 1,
     limits = SizeLimits(min: px(0)))
   if hasBottom:
     cols.add ui.splitterNode(key, dzBottom, horizontal = false,
       dragging = st.dragActive and st.dragZone == dzBottom, size = gapH)
     cols.add st.zoneNode(ui, key, dzBottom, radius, eff.bottom,
-      fill = fillTB, barW = vp.w)
+      fill = fillTB, barW = vp.w, squeeze = squeezing)
+  elif zoneVis[dzBottom] > 0.02'f32:
+    cols.add ui.splitterNode(key, dzBottom, horizontal = false,
+      dragging = false, size = gapH)
+    cols.add ui.zoneGhostNode(key, dzBottom, radius,
+      eff.bottom * zoneVis[dzBottom])
+  if st.dragPreviewW.getOrDefault(dzBottom, 0'f32) > 0.5'f32:
+    if not hasBottom:
+      cols.add ui.splitterNode(key, dzBottom, horizontal = false,
+        dragging = false, size = gapH)
+    cols.add ui.dragPreviewNode(key, dzBottom, radius,
+      st.dragPreviewW[dzBottom])
   let root = column(cols, gap = 0'px).withSizing(grow = 1,
     limits = SizeLimits(min: px(0)))
   var floating: seq[string] = @[]
