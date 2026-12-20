@@ -194,7 +194,7 @@ suite "uisnap render":
     let before = renderDoc(h.m.doc)
     h.dragToCanvas("uisnap/finder-tree/pal/Label")
     h.settle()
-    check "Label()" in renderDoc(h.m.doc)
+    check "Label(id = widgetId(\"uisnap/0-label\"))" in renderDoc(h.m.doc)
     check renderDoc(h.m.doc) != before
     h.ui.gui.damageAll()
     h.idleFrame()
@@ -312,7 +312,7 @@ suite "uisnap render":
     h.settle()
     check "uisnapVarBoolInit(0, true)" in renderDoc(h.m.doc)
 
-  test "widget tree tab expands nodes into inline props forms":
+  test "widget tree in left split expands nodes; props live in inspector":
     var h = startHarness()
     defer:
       h.artist.close()
@@ -326,35 +326,47 @@ widget RootView() -> WidgetNode {.Region.}:
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
     h.settle()
-    ## the tree is a tab next to the inspector in the right dock zone
+    ## the tree sits below the finder in the left split view; the
+    ## right dock zone holds only the inspector tab
     check h.ui.gui.widgetBounds(
-      widgetId("uisnap-dock/tab/tree")).isSome
-    h.click("uisnap-dock/tab/tree")
+      widgetId("uisnap-dock/tab/tree")).isNone
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap-dock/tab/inspector")).isSome
+    let finderB = h.ui.gui.widgetBounds(widgetId("uisnap/finder-list")).get
+    let dividerB = h.ui.gui.widgetBounds(
+      widgetId("uisnap/left-split/divider")).get
+    let treeB = h.ui.gui.widgetBounds(widgetId("uisnap/tree-list")).get
+    check finderB.y < dividerB.y
+    check dividerB.y < treeB.y
+    h.idleFrame()
     h.settle()
     check h.ui.gui.widgetBounds(widgetId("uisnap/tree/0")).isSome
     ## Column is selected but collapsed: Row below it is not
-    ## rendered; its props form already sits below the tree (gap)
+    ## rendered; no props form hangs below the tree — the gap
+    ## field lives in the inspector instead
     check h.ui.gui.widgetBounds(
       widgetId("uisnap/tree/0/0")).isNone
     check h.ui.gui.widgetBounds(
-      widgetId("uisnap/treeprop/gap")).isSome
+      widgetId("uisnap/treeprop/gap")).isNone
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/gap")).isSome
     ## click Column: expands it (children appear below in the tree)
     h.click("uisnap/tree/0")
     h.settle()
     check h.m.selectedPath.value == @[0]
     check h.ui.gui.widgetBounds(
-      widgetId("uisnap/treeprop/gap")).isSome
+      widgetId("uisnap/treeprop/gap")).isNone
     check h.ui.gui.widgetBounds(
       widgetId("uisnap/tree/0/0")).isSome
     ## select the nested Row: its props form (justify combo) sits
-    ## below the tree and its children rows appear in the tree page
+    ## in the inspector and its children rows appear in the tree page
     h.click("uisnap/tree/0/0")
     h.settle()
     check h.m.selectedPath.value == @[0, 0]
     check h.ui.gui.widgetBounds(
-      widgetId("uisnap/treeprop/justify")).isSome
-    ## select the deep Button and edit its width through the tree
-    ## props form; the shared pipeline applies and reloads
+      widgetId("uisnap/prop/justify")).isSome
+    ## select the deep Button and edit its width through the
+    ## inspector props form; the shared pipeline applies and reloads
     proc replaceField(h: var Harness; key, text: string) =
       h.click(key)
       h.frame(WidgetInput(pointer: h.pointer,
@@ -370,8 +382,10 @@ widget RootView() -> WidgetNode {.Region.}:
     h.settle()
     check h.m.selectedPath.value == @[0, 0, 1]
     check h.ui.gui.widgetBounds(
-      widgetId("uisnap/treeprop/width")).isSome
-    h.replaceField("uisnap/treeprop/width", "222")
+      widgetId("uisnap/treeprop/width")).isNone
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap/prop/width")).isSome
+    h.replaceField("uisnap/prop/width", "222")
     nowNs += 500_000_000
     h.idleFrame()
     h.settle()
@@ -381,6 +395,37 @@ widget RootView() -> WidgetNode {.Region.}:
       if row.name == "width":
         widthText = row.value.value
     check "222" in widthText
+
+  test "left split divider drags the finder/tree boundary":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    h.idleFrame()
+    h.settle()
+    let finderBefore =
+      h.ui.gui.widgetBounds(widgetId("uisnap/finder-list")).get
+    let treeBefore =
+      h.ui.gui.widgetBounds(widgetId("uisnap/tree-list")).get
+    let splitBefore = h.st.leftSplitPx
+    check splitBefore > 0
+    let c = h.center("uisnap/left-split/divider")
+    h.pointer = c
+    h.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
+    for i in 1 .. 6:
+      let p = c + vec2(0, 80'f32 * i.float32 / 6'f32)
+      h.pointer = p
+      h.frame(WidgetInput(pointer: p, held: true))
+    h.frame(WidgetInput(pointer: c + vec2(0, 80)))
+    h.settle()
+    check h.st.leftSplitPx == splitBefore + 80'f32
+    let finderAfter =
+      h.ui.gui.widgetBounds(widgetId("uisnap/finder-list")).get
+    let treeAfter =
+      h.ui.gui.widgetBounds(widgetId("uisnap/tree-list")).get
+    check finderAfter.h - finderBefore.h in 78'f32 .. 82'f32
+    check treeAfter.y - treeBefore.y in 78'f32 .. 82'f32
+    check treeAfter.h < treeBefore.h
 
   test "dragging a Finder Button onto a Row inserts at the release point":
     var h = startHarness()
@@ -394,8 +439,6 @@ widget RootView() -> WidgetNode {.Region.}:
     openSource(h.m, h.st, src, "sample.nim")
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
-    h.settle()
-    h.click("uisnap-dock/tab/tree")
     h.settle()
     h.click("uisnap/tree/0")
     h.settle()
@@ -438,8 +481,6 @@ widget RootView() -> WidgetNode {.Region.}:
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
     h.settle()
-    h.click("uisnap-dock/tab/tree")
-    h.settle()
     h.click("uisnap/tree/0")
     h.settle()
     let fromP = h.center("uisnap/tree/0/0")
@@ -470,8 +511,6 @@ widget RootView() -> WidgetNode {.Region.}:
     openSource(h.m, h.st, src, "sample.nim")
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
-    h.settle()
-    h.click("uisnap-dock/tab/tree")
     h.settle()
     h.click("uisnap/tree/0")
     h.settle()
@@ -829,7 +868,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     check renderDoc(h.m.doc) == before
     ## drag and drop onto the canvas inserts
     h.dragToCanvas("uisnap/finder-tree/pal/Label")
-    check "Label()" in renderDoc(h.m.doc)
+    check "Label(id = widgetId(\"uisnap/0-label\"))" in renderDoc(h.m.doc)
 
   test "dragging a finder item onto the canvas inserts it":
     var h = startHarness()
@@ -1259,7 +1298,8 @@ widget RootView() -> WidgetNode {.Region.}:
     nowNs += 500_000_000
     h.idleFrame()
     require "label = \"Updated button\"" in renderDoc(h.m.doc)
-    require readFile(previewRoot / "src/scratch/views.nim") == renderDoc(h.m.doc)
+    require readFile(previewRoot / "src/scratch/views.nim") ==
+      renderDocPreview(h.m.doc, h.m.previewWidget.value, h.m.knownWidgets)
     doAssert h.waitForPreview(previewPid, previewConnection, previewFrame),
       $h.rt.supervisor.state & " / " & h.rt.supervisor.output
 
@@ -1730,6 +1770,109 @@ widget RootView() -> WidgetNode {.Region.}:
     h.click("uisnap/" & $(0) & "-button")
     h.settle()
     check h.m.selectedPath.value == insertedPath
+  test "optimistic layout matches the direct (real) build exactly":
+    ## parity proof: the same doc tree rendered through the
+    ## optimistic interpreter and through a direct build identical
+    ## to what the generated preview app compiles (seq-form
+    ## Column/Row + real widget procs, rooted at the canvas rect
+    ## like the server root placement) must place every widget at
+    ## the same rect. Auto-width buttons stretch to the column
+    ## width in both; explicit widths stay put in both.
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Button(widgetId("p/b1"), "Go"), Label("hi"),
+    Row([Button(widgetId("p/b2"), "Two", width = 120),
+      Button(widgetId("p/b3"), "Three")], gap = 8'px)],
+    gap = 8'px, padding = 12'px)
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    h.idleFrame()
+    h.settle()
+    ## optimistic pass: same activation the poll path sets
+    h.rt.optimistic = true
+    h.rt.stageRev := h.rt.stageRev.value + 1
+    bump(h.m)
+    h.idleFrame()
+    h.settle()
+    let canvasB = h.ui.gui.widgetBounds(widgetId(canvasKey))
+    doAssert canvasB.isSome
+    var optBounds: Table[string, bumpy.Rect]
+    for id in ["p/b1", "p/b2", "p/b3"]:
+      let b = h.ui.gui.widgetBounds(widgetId(id))
+      doAssert b.isSome, id
+      optBounds[id] = b.get
+    ## labels select in the optimistic canvas under the shared
+    ## map id (the Label box carries displayId via its id param)
+    check h.ui.gui.widgetBounds(
+      widgetId("uisnap-opt/0/1/label")).isSome
+    h.click("uisnap-opt/0/1/label")
+    h.settle()
+    check h.m.selectedPath.value == @[0, 1]
+    ## direct pass at the same root rect the server would use
+    proc directFrame(h: var Harness) =
+      nowNs += 16_666_667
+      h.ui.beginWidgets(h.view, h.view, WidgetInput(pointer: h.pointer))
+      let tree = h.ui.build:
+        Column([Button(widgetId("p/b1"), "Go"), Label("hi"),
+          Row([Button(widgetId("p/b2"), "Two", width = 120),
+            Button(widgetId("p/b3"), "Three")], gap = 8'px)],
+          gap = 8'px, padding = 12'px)
+      h.ui.gui.resolveOnly(tree)
+    let savedView = h.view
+    h.view = canvasB.get
+    for i in 0 ..< 4:
+      directFrame(h)
+    h.view = savedView
+    for id in ["p/b1", "p/b2", "p/b3"]:
+      let b = h.ui.gui.widgetBounds(widgetId(id))
+      doAssert b.isSome, id
+      check optBounds[id] == b.get
+
+  test "optimistic multi-statement body matches generated semantics":
+    ## generated widget bodies return their last statement (earlier
+    ## ones build and discard); optimistic must place the same
+    ## last kid at the canvas root, full-width like the server
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Label("hi")
+  Column([Button(widgetId("p/m1"), "Go")], gap = 8'px, padding = 12'px)
+"""
+    openSource(h.m, h.st, src, "sample.nim")
+    h.idleFrame()
+    h.settle()
+    h.rt.optimistic = true
+    h.rt.stageRev := h.rt.stageRev.value + 1
+    bump(h.m)
+    h.idleFrame()
+    h.settle()
+    let canvasB = h.ui.gui.widgetBounds(widgetId(canvasKey))
+    doAssert canvasB.isSome
+    let optB = h.ui.gui.widgetBounds(widgetId("p/m1"))
+    doAssert optB.isSome
+    proc directFrame2(h: var Harness) =
+      nowNs += 16_666_667
+      h.ui.beginWidgets(h.view, h.view, WidgetInput(pointer: h.pointer))
+      let tree = h.ui.build:
+        Column([Button(widgetId("p/m1"), "Go")], gap = 8'px,
+          padding = 12'px)
+      h.ui.gui.resolveOnly(tree)
+    let savedView2 = h.view
+    h.view = canvasB.get
+    for i in 0 ..< 4:
+      directFrame2(h)
+    h.view = savedView2
+    let dirB = h.ui.gui.widgetBounds(widgetId("p/m1"))
+    doAssert dirB.isSome
+    check optB.get == dirB.get
+
   test "optimistic paints over live session during rebuild":
     var h = startHarness()
     let parent = createTempDir("uisnap-opt-live-", "")

@@ -1,15 +1,14 @@
 ## Widget tree pane: the active root widget's call tree, built on
 ## the same Tree widget as the widget finder. Expanding a node
-## reveals its children in the tree; clicking a row expands it and
-## the selected node's props form (the shared PropsForm) sits
-## directly below the tree. Clicking or keyboard-picking a row selects the
-## call (routed through the editor app like other selections).
+## reveals its children in the tree; clicking a row expands it.
+## Clicking or keyboard-picking a row selects the call (routed
+## through the editor app like other selections); its props are
+## edited in the inspector pane, not here.
 
 import std/[sets, strutils]
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
 import ../model/[types, lookup, catalog]
-import ./inspectorPane
 
 proc treePathKey*(path: seq[int]): string =
   ## stable string key for a call path, used as the Tree node id
@@ -82,8 +81,11 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
   watches m.selectedTop, m.selectedPath, m.version, st.dragSeq
   let (okw, w) = selectedWidget(m)
   if not okw or w.body.len == 0:
-    return Label("No widget selected", size = 13, muted = true,
-      height = 20)
+    ## container-rooted like the normal path below: a bare box root
+    ## makes this region's placeholder share its content box, and
+    ## parent + own slots both placing it trips duplicate-owner
+    return Column([Label("No widget selected", size = 13, muted = true,
+      height = 20)], gap = 0'px)
   let items = treeItems(w.body, @[])
   let sel = m.selectedPath.value
   let selKey = treePathKey(sel)
@@ -92,18 +94,9 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
   ## reveal the selection: ancestors of the selected call open up
   for i in 1 ..< sel.len:
     addExpanded(st.widgetTreeExpanded, treePathKey(sel[0 ..< i]))
-  ## the props form below the tree is sized for up front: the tree
-  ## page gets whatever height remains (finder-style virtualisation)
-  let propsForSel = sel.len > 0 and selKey in allIds
-  var propsEst = 0'f32
-  if propsForSel:
-    propsEst = 36'f32
-    for row in st.propRows:
-      propsEst += 33'f32
-      if row.kind == pkPadding:
-        propsEst += 100'f32
-  let visibleRows = clamp(int((available.h - propsEst) / treeRowHeight),
-    6, 1000)
+  ## the tree page gets the whole pane height (finder-style
+  ## virtualisation); props are edited in the inspector pane
+  let visibleRows = max(1, int(available.h / treeRowHeight))
   let dragPoint = vec2(st.drag.x, st.drag.y)
   let dropTarget = if st.drag.active and dragMoved(vec2(st.drag.fromX, st.drag.fromY), dragPoint):
                      treePathKey(treeRowPathAt(m, currentUi(), dragPoint))
@@ -159,22 +152,9 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
       fromIndex: reorderFrom, toIndex: reorderTo)
   if moveSource.len > 0 and moveTarget.len > 0:
     emit WidgetTreeMoveRequested(source: moveSource, target: moveTarget)
-  ## outer scroll reaches prop rows the est-sized tree page pushed
-  ## past the pane bottom (largest widgets); the tree keeps its own
-  ## wheel handling over its rect
   Column(gap = 6'px, overflowY = OvAuto, grow = 1,
     limits = SizeLimits(min: px(0))):
     insert treeNode
-    if propsForSel:
-      var selName = ""
-      for fc in m.flatCalls:
-        if fc.path == sel:
-          selName = fc.name
-          break
-      Column(gap = 4'px):
-        Label(if selName.len > 0: selName & " props" else: "Props",
-          size = 13, muted = true, height = 20)
-        PropsForm(st, "uisnap/treeprop")
 
 widget WidgetTree(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
   ## no emits here: TreePaneBody declares WidgetTreeSelectRequested

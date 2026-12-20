@@ -13,7 +13,7 @@ import ellipse/streaming/protocol
 import ellipse/streaming/remoteView
 import ellipse/overlays/host
 import ellipse/uisnap/uisnap
-import ../model/[types, lookup, catalog, selection, previewHarness]
+import ../model/[types, lookup, catalog, selection, previewHarness, project]
 
 import ./inspectorEdits
 import ../views/widgetTree
@@ -67,10 +67,11 @@ proc collectMap(m: EditorModel; el: UiElem; path: seq[int];
                 dest: var seq[EditorMapEntry]) =
   if el.kind != ueCall:
     return
-  let id = explicitIdOf(el)
-  if id.len > 0:
-    dest.add EditorMapEntry(path: path, widgetId: id, name: el.callName,
-      isContainer: isContainerName(m, el.callName))
+  ## every call gets a map entry under the shared elemMapId scheme;
+  ## entries the real app cannot resolve (no id-capable box) simply
+  ## never hit-test, in both renderers alike
+  dest.add EditorMapEntry(path: path, widgetId: elemMapId(el, path),
+    name: el.callName, isContainer: isContainerName(m, el.callName))
   for i, ch in el.children:
     collectMap(m, ch, path & i, dest)
 
@@ -156,7 +157,8 @@ proc syncPreview*(rt: var HotloadRuntime; m: var EditorModel) =
   try:
     for file in m.files:
       let path = rt.previewRoot / previewRelPath(m, file.path)
-      let source = renderDoc(file.doc)
+      let source = renderDocPreview(file.doc, m.previewWidget.value,
+        m.knownWidgets)
       createDir(path.parentDir)
       if not fileExists(path) or readFile(path) != source:
         writeFile(path, source)

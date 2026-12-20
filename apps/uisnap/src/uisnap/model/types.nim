@@ -141,6 +141,8 @@ type
     finderScroll*: ScrollPosition
     glyphScroll*: ScrollPosition ## glyph popover grid scroll (inspector)
     finderTreeDrag*: TreeDragState
+    leftSplitPx*: float32 ## left split view: finder height px (0 = SplitView default)
+    leftSplitDrag*: SplitViewState ## left split-view divider drag in flight
     finderQuery*: string
     propRows*: seq[PropRow]
     eventRows*: seq[EventRow]

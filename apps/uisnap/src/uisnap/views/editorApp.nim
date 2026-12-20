@@ -3,8 +3,9 @@
 ## below record intents, and the body routes them to model ops
 ## (model/editing.nim) and project sessions
 ## (controller/projectSession.nim) after the tree is built.
-## Layout: toolbar above the dock; the dock holds
-## finder/inspector/problems/canvas.
+## Layout: toolbar above the dock; the left dock pane is a split
+## view (finder over tree, draggable divider), the right dock pane
+## holds only the inspector, problems below, canvas center.
 
 import std/os
 import ellipse/ui/widgets
@@ -131,11 +132,10 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       dockedZone = e.zone
     let dockNode = Dock("uisnap-dock"):
       left "gallery", "Widgets", 256'px:
-        WidgetFinder(mp[], sp[])
+        SplitView("uisnap/left-split", WidgetFinder(mp[], sp[]),
+          WidgetTree(mp[], sp[]), sp[].leftSplitPx, sp[].leftSplitDrag)
       right "inspector", "Inspector", 320'px:
         Inspector(mp[], sp[])
-      right "tree", "Tree", 280'px:
-        WidgetTree(mp[], sp[])
       bottom "problems", "Problems", 146'px:
         ProblemsPane(mp[], rp[])
       center "canvas", "Canvas":

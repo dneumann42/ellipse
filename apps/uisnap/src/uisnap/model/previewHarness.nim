@@ -9,7 +9,7 @@
 import std/[sequtils, strutils]
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup]
+import ./[types, lookup, project]
 
 proc setPreviewWidget*(m: var EditorModel; name: string) =
   ## point the canvas at `name`; the next preview sync regenerates
@@ -123,7 +123,7 @@ proc harnessWidgetSource*(m: EditorModel; name: string):
     return ("", "", "canvas widget '" & name &
       "' has no project file to host the harness")
   let f = m.files[fileIdx]
-  var text = renderDoc(f.doc)
+  var text = renderDocPreview(f.doc, name, m.knownWidgets)
   if not text.endsWith("\n"):
     text.add "\n"
   text.add "\nwidget PreviewWidget(appState: var AppState) -> WidgetNode {.Region.}:\n"

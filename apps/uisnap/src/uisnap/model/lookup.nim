@@ -104,3 +104,18 @@ proc explicitIdOf*(el: UiElem): string =
         c.children[1].tag == "strlit":
       return c.children[1].atom
   ""
+
+proc elemMapId*(el: UiElem; path: seq[int]): string =
+  ## selection-map id for a call at path in the preview widget
+  ## body: its explicit widgetId, else the path-based display id.
+  ## One scheme shared by the optimistic renderer (boxes carry it
+  ## via their id params), the selection map (collectMap), and the
+  ## preview-copy injection (renderDocPreview), so a widget
+  ## resolves identically in both renderers
+  let explicit = explicitIdOf(el)
+  if explicit.len > 0:
+    return explicit
+  var parts: seq[string]
+  for i in path:
+    parts.add $i
+  "uisnap-opt/" & parts.join("/") & "/" & el.callName.toLowerAscii()

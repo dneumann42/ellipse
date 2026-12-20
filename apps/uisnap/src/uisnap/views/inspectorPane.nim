@@ -203,11 +203,10 @@ widget InspectorHeader(m: var EditorModel, st: var EditorUiState) -> WidgetNode 
 
 widget PropsForm(st: var EditorUiState, base: string) -> WidgetNode:
   ## the editable props of the currently selected call, one row per
-  ## prop. Shared by the inspector Props tab (base "uisnap/prop") and
-  ## the widget tree's inline expansion (base "uisnap/treeprop"): the
-  ## base prefixes every field id so both mounts can coexist. Not a
-  ## Region itself: it re-executes inside its parent's region, and
-  ## each PropRowWidget region subscribes to its own cell.
+  ## prop, rendered by the inspector Props tab (base "uisnap/prop"
+  ## prefixes every field id). Not a Region itself: it re-executes
+  ## inside its parent's region, and each PropRowWidget region
+  ## subscribes to its own cell.
   Column(gap = 5'px):
     if st.propRows.len == 0:
       Label("No editable props.", size = 13, muted = true,

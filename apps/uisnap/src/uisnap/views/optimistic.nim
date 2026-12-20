@@ -14,13 +14,9 @@ import ../model/[types, lookup, catalog, properties, selection]
 import ../controller/runtime
 
 proc displayId(el: UiElem; path: seq[int]): WidgetId =
-  let explicit = explicitIdOf(el)
-  if explicit.len > 0:
-    return widgetId(explicit)
-  var parts: seq[string]
-  for i in path:
-    parts.add $i
-  widgetId("uisnap-opt/" & parts.join("/") & "/" & el.callName.toLowerAscii())
+  ## shared with the selection map and preview injection
+  ## (lookup.elemMapId) so both renderers address the same box
+  widgetId(elemMapId(el, path))
 
 proc poolKeyOf(node: NifNode; fallback: string): string =
   let head = isCallShaped(node)
@@ -142,6 +138,28 @@ proc boolVar(rt: var HotloadRuntime; node: NifNode; fallbackKey: string): var bo
 proc stringVar(rt: var HotloadRuntime; node: NifNode;
                fallbackKey: string): var string =
   stringPool(rt, poolKeyOf(node, fallbackKey), stringOr(node))
+
+proc catalogFloat(name, param: string; fallback: float32): float32 =
+  ## numeric default from the widget's catalog spec (the same
+  ## defaultText the editor forms fill from), so optimistic
+  ## fallbacks cannot drift from the real widget defaults.
+  ## Non-numeric defaults (px(controlHeight), Length(), ...) keep
+  ## the caller's fallback, which names the same shared constant
+  ## the real widget signature uses.
+  let (found, entry) = findWidget(name)
+  if not found:
+    return fallback
+  for p in entry.params:
+    if p.name == param and p.defaultText.len > 0:
+      var s = p.defaultText.strip()
+      for suf in ["'f32", "'f64", "'f"]:
+        if s.endsWith(suf):
+          s = s[0 ..< s.len - suf.len]
+      try:
+        return parseFloat(s).float32
+      except ValueError:
+        return fallback
+  fallback
 
 proc floatVar(rt: var HotloadRuntime; node: NifNode;
               fallbackKey: string): var float =
@@ -352,14 +370,16 @@ proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
       flat = boolOr(argOf(props, "flat")))]
   of "label":
     return @[Label(
+      id = wid,
       label = stringOr(argOf(props, "label"), "Label"),
-      size = floatOr(argOf(props, "size"), 16),
-      height = floatOr(argOf(props, "height"), 28),
+      size = floatOr(argOf(props, "size"), catalogFloat("Label", "size", 16)),
+      height = floatOr(argOf(props, "height"),
+        catalogFloat("Label", "height", 28)),
       muted = boolOr(argOf(props, "muted")))]
   of "icon":
     return @[Icon(
       glyph = glyphOr(argOf(props, "glyph"), iconCircle),
-      size = floatOr(argOf(props, "size"), 16),
+      size = floatOr(argOf(props, "size"), catalogFloat("Icon", "size", 16)),
       muted = boolOr(argOf(props, "muted")))]
   of "iconbutton":
     return @[IconButton(id = wid,
@@ -368,13 +388,15 @@ proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
       enabled = boolOr(argOf(props, "enabled"), true),
       width = lengthOr(argOf(props, "width"), px(controlHeight)),
       height = lengthOr(argOf(props, "height"), px(controlHeight)),
-      padding = floatOr(argOf(props, "padding"), 7),
+      padding = floatOr(argOf(props, "padding"),
+        catalogFloat("IconButton", "padding", 7)),
       flat = boolOr(argOf(props, "flat")))]
   of "textfield":
     return @[TextField(id = wid,
       value = stringVar(rt, argOf(props, "value"), key),
       placeholder = stringOr(argOf(props, "placeholder")),
-      width = floatOr(argOf(props, "width"), 300))]
+      width = floatOr(argOf(props, "width"),
+        catalogFloat("TextField", "width", 300)))]
   of "checkbox":
     return @[Checkbox(id = wid,
       label = stringOr(argOf(props, "label"), "Checkbox"),
@@ -387,9 +409,12 @@ proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
     return @[Slider(id = wid,
       key = stringOr(argOf(props, "key"), key),
       value = floatVar(rt, argOf(props, "value"), key),
-      minimum = floatOr(argOf(props, "minimum"), 0).float64,
-      maximum = floatOr(argOf(props, "maximum"), 1).float64,
-      step = floatOr(argOf(props, "step"), 0).float64,
+      minimum = floatOr(argOf(props, "minimum"),
+        catalogFloat("Slider", "minimum", 0)).float64,
+      maximum = floatOr(argOf(props, "maximum"),
+        catalogFloat("Slider", "maximum", 1)).float64,
+      step = floatOr(argOf(props, "step"),
+        catalogFloat("Slider", "step", 0)).float64,
       width = lengthOr(argOf(props, "width"), autoLength()),
       enabled = boolOr(argOf(props, "enabled"), true))]
   of "badge":
@@ -467,10 +492,18 @@ widget OptimisticBody(m: var EditorModel,
   if ok:
     kids = renderElems(m, rt, w.body, @[])
   if kids.len == 1:
-    ## single root: return it directly so it keeps its natural
-    ## size exactly like the server root placement (a wrapper
-    ## Column would stretch it full-width)
+    ## single root: return it directly, placed at the canvas rect
+    ## exactly like the server root placement (rootBounds), so
+    ## stretch-aligned children fill the canvas width in both
+    ## renderers
     kids[0]
+  elif kids.len > 1:
+    ## multi-statement bodies follow the generated app's widget
+    ## semantics (the widget macro returns the last statement;
+    ## earlier ones build and discard): place only the last kid.
+    ## Wrapping all kids in a Column would stack them at natural
+    ## width where the real app shows the last one full-width.
+    kids[^1]
   else:
     currentUi().gui.build:
       Column(grow = 1, limits = SizeLimits(min: px(0))):

@@ -5,7 +5,7 @@ import ellipse/uisnap/uisnap
 import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef, lookup]
 import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetForm]
 import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef, previewHarness]
-import uisnap/views/[lengthField, widgetTree]
+import uisnap/views/[lengthField, widgetTree, inspectorPane]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession]
 
@@ -33,6 +33,30 @@ suite "uisnap editor glue":
     applyEvent(m, st)
     check "777" in renderDoc(m.doc)
     check "discard" notin renderDoc(m.doc)
+
+  test "labels get shared map ids; preview render injects them":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    let src = """
+widget RootView() -> WidgetNode {.Region.}:
+  Column([Label("hi"), Button(widgetId("p/b"), "Go")], gap = 8'px)
+"""
+    openSource(m, st, src, "sample.nim")
+    check m.errors.len == 0
+    ## every call is mapped under the shared elemMapId scheme:
+    ## the label by path, the button by its explicit id
+    var labelId, buttonId: string
+    for e in canvasMapEntries(m):
+      if e.path == @[0, 0]: labelId = e.widgetId
+      if e.path == @[0, 1]: buttonId = e.widgetId
+    check labelId == "uisnap-opt/0/0/label"
+    check buttonId == "p/b"
+    ## saved doc untouched: no injected ids in the real render
+    check "uisnap-opt/" notin renderDoc(m.doc)
+    ## preview render: label carries the shared map id, button keeps its own
+    let preview = renderDocPreview(m.doc, "RootView", m.knownWidgets)
+    check "widgetId(\"uisnap-opt/0/0/label\")" in preview
+    check "widgetId(\"p/b\")" in preview
 
   test "bad prop snippet rejected, doc unchanged":
     var m = initEditorModel()

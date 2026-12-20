@@ -5,6 +5,9 @@
 
 import std/[os, strutils]
 import ellipse/tool/[projects, templates]
+import ellipse/ui/widgets
+import ellipse/uisnap/uisnap
+import ./lookup
 
 export projects
 
@@ -196,10 +199,66 @@ proc uisnapSources*(record: ProjectRecord): seq[ProjectSource] =
     (moduleDir / "customWidgets.nim", customWidgetsSource([])),
     (moduleDir / "views.nim", renderUisnapTemplate(viewsSource, record.name))]
 
+proc cloneNif(n: NifNode): NifNode =
+  result = n
+  result.children = @[]
+  for c in n.children:
+    result.children.add cloneNif(c)
+
+proc hasWidgetIdParam(name: string): bool =
+  let (found, entry) = findWidget(name)
+  if not found:
+    return false
+  for p in entry.params:
+    if p.name == "id" and (p.typ == "WidgetId" or
+        p.defaultText == "WidgetId()"):
+      return true
+  false
+
+proc injectMapIdsWalk(el: var UiElem; path: seq[int]) =
+  if el.kind != ueCall:
+    return
+  if explicitIdOf(el).len == 0 and hasWidgetIdParam(el.callName):
+    discard setPropText(el, "id",
+      "widgetId(\"" & elemMapId(el, path) & "\")")
+  for i in 0 ..< el.children.len:
+    injectMapIdsWalk(el.children[i], path & i)
+
+proc renderDocPreview*(doc: Doc; previewName: string;
+                       knownWidgets: openArray[string]): string =
+  ## preview-copy render of a doc: identical to renderDoc except
+  ## the preview widget body carries selection-map ids (elemMapId)
+  ## on id-capable calls that lack an explicit one, so the real
+  ## app boxes resolve through the same map the optimistic canvas
+  ## uses. Saved docs never see the injection (clone first).
+  var copy = doc
+  for t in copy.tops.mitems:
+    t.nif = cloneNif(t.nif)
+  classifyDoc(copy)
+  let target = if previewName.len > 0: previewName else: "RootView"
+  for i, t in copy.tops:
+    if t.isWidget and t.widgetName == target:
+      var w = widgetView(copy, i, @knownWidgets)
+      for j in 0 ..< w.body.len:
+        injectMapIdsWalk(w.body[j], @[j])
+      commitWidget(copy, w)
+      copy.tops[i].dirty = true
+      break
+  renderDoc(copy)
+
 proc writeUisnapLayout*(root: string; record: ProjectRecord;
                         sources: openArray[ProjectSource]; buildDir = "") =
   ## Populate a new project or a private preview directory.
-  for file in sources:
+  var rendered: seq[ProjectSource] = @sources
+  if buildDir.len > 0:
+    ## preview copies carry selection-map ids (renderDocPreview);
+    ## real project writes (buildDir == "") keep the source clean
+    for s in rendered.mitems:
+      if s.path.endsWith("views.nim"):
+        let (parsed, errs) = parseDoc(s.source, s.path)
+        if errs.len == 0:
+          s.source = renderDocPreview(parsed, "RootView", @[])
+  for file in rendered:
     let path = root / file.path
     createDir(path.parentDir)
     writeFile(path, file.source)

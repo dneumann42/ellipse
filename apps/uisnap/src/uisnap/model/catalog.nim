@@ -30,6 +30,12 @@ const
     "glyphfield", "codeform", "codetext", "widgetdialog", "widgetformdialog",
     "eventfieldsfield", "enumfield", "paddingfield", "widgettree"]
 
+const paletteExcludedNames = ["SplitView"]
+  ## application-layout containers (like Dock): their state and
+  ## WidgetNode children params have no meaningful palette-insert
+  ## form, so the finder never offers them — but they stay known
+  ## calls, so the inspector still loads their props in documents
+
 proc isEditorWidget*(entry: WidgetCatalogEntry): bool =
   ## uisnap's own pane widgets: never offered in the finder, never
   ## treated as known calls in user documents
@@ -75,7 +81,7 @@ proc finderGroups*(m: EditorModel; search: string): seq[FinderGroup] =
     for entry in widgetsInCategory(cat):
       if entry.name in m.projectWidgets:
         continue
-      if isEditorWidget(entry):
+      if isEditorWidget(entry) or entry.name in paletteExcludedNames:
         continue
       if filter.len > 0 and filter notin entry.name.toLowerAscii():
         continue
