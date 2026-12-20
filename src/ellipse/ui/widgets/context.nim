@@ -133,6 +133,12 @@ type
               ## apply so the zone panel region reruns instead of replaying
               ## the segment captured before the pane left the dock
 
+  DockClosingTab* = object
+    pane*: string
+    zone*: DockZone
+    title*: string
+    wasActive*: bool
+
   DockState* = object
     panes*: Table[string, DockPaneState]
     order*: Table[DockZone, seq[string]]
@@ -149,6 +155,20 @@ type
     barDragPane*: string ## pane whose docked bar is being dragged out
     barDragX*, barDragY*: float32
     barDragArmed*: bool
+    closingTabs*: seq[DockClosingTab] ## tabs animating their close
+    lastCenterW*: float32 ## last measured center zone width (collapse ghost)
+    tabScroll*: Table[DockZone, int] ## first visible tab index per zone
+              ## (tab bar virtualization; wheel over the bar scrolls)
+    tabScrollActive*: Table[DockZone, string] ## active pane the scroll
+              ## offset was last adjusted for (snap only on change)
+    dragPreviewW*: Table[DockZone, float32] ## last sampled drag-preview
+              ## widths per zone (see dock.dragPreviewNode)
+    tabDragPane*: string ## folder tab being dragged to another zone
+    tabDragFrom*: DockZone
+    tabDragX*, tabDragY*: float32 ## press point of the tab drag
+    tabDragArmed*: bool ## drag passed the threshold: drop targeting live
+    tabDropZone*: DockZone ## current drop target while armed
+    tabDropOk*: bool ## pointer is over a droppable zone rect
     pendingInvalidate*: seq[string] ## pane panels to invalidate at the end
               ## of the next renderDock (see queuePanelInvalidate)
     viewSaveOpen*: bool ## DockViewMenu save-name popover is showing

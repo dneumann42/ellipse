@@ -15,6 +15,9 @@
 ## A second pane in the same zone becomes a tab. Declarations seed the
 ## dock state once; runtime placement (undock/redock/close/splitter
 ## sizes) lives in DockState and survives re-declaration.
+## Dragging a folder tab onto another zone moves the pane there as
+## a tab (empty side zones accept edge-strip drops); an empty center
+## zone is hidden except while it is the live drop target.
 ##
 ## DockViewMenu adds a "View" menu for a dock: layout presets, a
 ## Not-docked submenu restoring floating/closed panes, and
@@ -146,6 +149,13 @@ proc queuePanelInvalidate(st: var DockState; paneId: string) =
 proc closePane(st: var DockState; events: var seq[DockEvent]; paneId: string) =
   if paneId notin st.panes: return
   var p = st.panes[paneId]
+  var alreadyClosing = false
+  for ct in st.closingTabs:
+    if ct.pane == paneId: alreadyClosing = true; break
+  if not alreadyClosing:
+    st.closingTabs.add DockClosingTab(pane: paneId, zone: p.decl.zone,
+      title: p.decl.title,
+      wasActive: st.active.getOrDefault(p.decl.zone) == paneId)
   p.float = false
   inc p.gen
   st.panes[paneId] = p
@@ -295,6 +305,99 @@ proc splitterNode(ui: var WidgetUi; key: string; zone: DockZone;
         if active:
           fill(ink, 1, insetArea(0, 2, 0, 2))
 
+proc dragPreviewKey(key: string; zone: DockZone): WidgetId =
+  widgetId(key & "/dragpreview/" & zoneName(zone))
+
+proc dockDropTarget(ui: var WidgetUi; key: string; st: DockState;
+                      p: Vec2): tuple[zone: DockZone, ok: bool] =
+  ## hit-test a tab-drag point against zone rects (last frame bounds):
+  ## occupied zones by panel rect, empty center by the dock area
+  ## minus occupied neighbour zones, empty side zones by edge strips
+  var zoneRects = initTable[DockZone, Rect]()
+  var splitRects = initTable[DockZone, Rect]()
+  var dock = Rect()
+  var haveDock = false
+  proc growDock(r: Rect) =
+    if not haveDock:
+      dock = r
+      haveDock = true
+    else:
+      let x1 = min(dock.x, r.x)
+      let y1 = min(dock.y, r.y)
+      let x2 = max(dock.x + dock.w, r.x + r.w)
+      let y2 = max(dock.y + dock.h, r.y + r.h)
+      dock = rect(x1, y1, x2 - x1, y2 - y1)
+  for zone in allZones:
+    let ids = st.order.getOrDefault(zone, @[])
+    if ids.len == 0: continue
+    let activeId = st.active.getOrDefault(zone, ids[0])
+    let b = ui.gui.widgetBounds(widgetId(key & "/panel/" & activeId))
+    if b.isSome:
+      ## panel bounds are the content box; the zone rect includes
+      ## the folder tab bar above it
+      let zoneRect = rect(b.get.x, b.get.y - dockHeaderHeight,
+        b.get.w, b.get.h + dockHeaderHeight)
+      zoneRects[zone] = zoneRect
+      growDock(zoneRect)
+  for zone in [dzLeft, dzRight, dzTop, dzBottom]:
+    let b = ui.gui.widgetBounds(splitWidgetId(key, zone))
+    if b.isSome:
+      splitRects[zone] = b.get
+      growDock(b.get)
+  if not haveDock: return (dzCenter, false)
+  ## empty center: dock area shrunk by occupied neighbours
+  var cx0 = dock.x
+  var cy0 = dock.y
+  var cx1 = dock.x + dock.w
+  var cy1 = dock.y + dock.h
+  if dzLeft in zoneRects:
+    cx0 = max(cx0, zoneRects[dzLeft].x + zoneRects[dzLeft].w)
+  if dzLeft in splitRects:
+    cx0 = max(cx0, splitRects[dzLeft].x + splitRects[dzLeft].w)
+  if dzRight in zoneRects:
+    cx1 = min(cx1, zoneRects[dzRight].x)
+  if dzRight in splitRects:
+    cx1 = min(cx1, splitRects[dzRight].x)
+  if dzTop in zoneRects:
+    cy0 = max(cy0, zoneRects[dzTop].y + zoneRects[dzTop].h)
+  if dzTop in splitRects:
+    cy0 = max(cy0, splitRects[dzTop].y + splitRects[dzTop].h)
+  if dzBottom in zoneRects:
+    cy1 = min(cy1, zoneRects[dzBottom].y)
+  if dzBottom in splitRects:
+    cy1 = min(cy1, splitRects[dzBottom].y)
+  if dzCenter notin zoneRects and p.x >= cx0 and p.x < cx1 and
+      p.y >= cy0 and p.y < cy1:
+    return (dzCenter, true)
+  ## hidden center with grown neighbours tiling the mid band: a
+  ## drop in the middle of the mid band recreates the center (this
+  ## intentionally wins over grown side-zone rects there)
+  if dzCenter notin zoneRects and p.y >= cy0 and p.y < cy1:
+    let fracX = if p.x >= dock.x and p.x < dock.x + dock.w:
+      (p.x - dock.x) / dock.w
+    else:
+      p.x / ui.viewport().w
+    if fracX >= 0.3'f32 and fracX < 0.7'f32:
+      return (dzCenter, true)
+  ## empty side zones: edge strips of the dock area
+  let strip = 28'f32
+  if dzLeft notin zoneRects and p.x >= dock.x and
+      p.x < dock.x + strip and p.y >= cy0 and p.y < cy1:
+    return (dzLeft, true)
+  if dzRight notin zoneRects and p.x < dock.x + dock.w and
+      p.x >= dock.x + dock.w - strip and p.y >= cy0 and p.y < cy1:
+    return (dzRight, true)
+  if dzTop notin zoneRects and p.y >= dock.y and
+      p.y < dock.y + strip and p.x >= cx0 and p.x < cx1:
+    return (dzTop, true)
+  if dzBottom notin zoneRects and p.y < dock.y + dock.h and
+      p.y >= dock.y + dock.h - strip and p.x >= cx0 and p.x < cx1:
+    return (dzBottom, true)
+  for zone in allZones:
+    if zone in zoneRects and zoneRects[zone].contains(p):
+      return (zone, true)
+  (dzCenter, false)
+
 proc paneInteractions(ui: var WidgetUi; st: var DockState;
                       events: var seq[DockEvent]; key: string) =
   ## click handling against last frame's bounds, before any node builds
@@ -304,6 +407,18 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
     for pid in ids:
       if ui.clicked(tabWidgetId(key, pid)):
         st.active[zone] = pid
+      ## press a folder tab: potential drag into another zone.
+      ## Record only — clicked() above already consumed this press
+      ## (pointerUsed), so capture waits until the drag threshold
+      ## passes (see below); a plain click still activates the tab.
+      let tabPress = ui.pressIn(tabWidgetId(key, pid))
+      if tabPress.isSome and st.tabDragPane.len == 0:
+        st.tabDragPane = pid
+        st.tabDragFrom = zone
+        st.tabDragX = tabPress.get.x
+        st.tabDragY = tabPress.get.y
+        st.tabDragArmed = false
+        st.tabDropOk = false
     ## folder tabs are hand-rolled boxes: Enter/Space on the focused
     ## tab activates it, like the Button they replaced
     for pid in ids:
@@ -319,6 +434,23 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
         ui.input.keys = kept
         break
     let activeId = st.active.getOrDefault(zone, ids[0])
+    ## wheel over the tab bar scrolls the tab strip (manual hit
+    ## test: the bar has no region of its own to claim the wheel)
+    let wheel = ui.input.wheel()
+    if (wheel.x != 0 or wheel.y != 0) and activeId != "":
+      let panelB = ui.gui.widgetBounds(
+        widgetId(key & "/panel/" & activeId))
+      if panelB.isSome:
+        let barRect = rect(panelB.get.x,
+          panelB.get.y - dockHeaderHeight, panelB.get.w, dockHeaderHeight)
+        if barRect.contains(ui.input.pointer) and
+            not ui.gui.occluded(widgetId(key & "/panel/" & activeId),
+              ui.input.pointer):
+          ui.input.wheel = vec2(0, 0)
+          let dir = if wheel.x != 0: wheel.x else: wheel.y
+          var off = st.tabScroll.getOrDefault(zone, 0)
+          off += (if dir < 0: 1 else: -1)
+          st.tabScroll[zone] = clamp(off, 0, max(0, ids.len - 1))
     if activeId == "" or activeId notin st.panes: continue
     let undockId = widgetId(key & "/undock/" & activeId)
     if ui.clicked(undockId):
@@ -349,16 +481,113 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
       else:
         st.barDragArmed = false
         st.barDragPane = ""
+  ## tab drag: arm past a threshold, track the drop zone under the
+  ## pointer, drop = redock as a tab in the target zone
+  if st.tabDragPane.len > 0:
+    let tabId = tabWidgetId(key, st.tabDragPane)
+    var cancelDrag = false
+    var keptKeys: typeof(ui.input.keys)
+    for stroke in ui.input.keys:
+      if stroke.kind == Escape: cancelDrag = true
+      else: keptKeys.add stroke
+    if cancelDrag:
+      ui.input.keys = keptKeys
+      st.tabDragPane = ""
+      st.tabDragArmed = false
+      st.tabDropOk = false
+    elif not st.tabDragArmed and ui.input.held() and
+        abs(ui.input.pointer.x - st.tabDragX) +
+          abs(ui.input.pointer.y - st.tabDragY) > 8:
+      st.tabDragArmed = true
+      ui.pointerUsed = true
+      ui.capture(tabId, ckMove)
+      ## pre-sample preview channels at 0 so springs open from closed
+      for zone in allZones:
+        discard ui.animate(dragPreviewKey(key, zone), 0'f32,
+          spring(220, 26), parent = dragPreviewKey(key, zone))
+    if st.tabDragArmed:
+      let cap = ui.capturing(tabId)
+      if cap.isSome:
+        let (zone, ok) = dockDropTarget(ui, key, st, ui.input.pointer)
+        st.tabDropZone = zone
+        st.tabDropOk = ok
+      else:
+        if st.tabDragPane in st.panes:
+          let (zone, ok) = dockDropTarget(ui, key, st, ui.input.pointer)
+          if ok and zone != st.tabDragFrom:
+            let paneId = st.tabDragPane
+            if st.order.getOrDefault(zone, @[]).len == 0 and
+                zone != dzCenter:
+              ## land at the preview's current width: seamless
+              st.setZoneSize(zone, saneZoneSize(
+                st.dragPreviewW.getOrDefault(zone, 0'f32), st.zoneSize(zone)))
+            st.removeFromOrder(paneId)
+            st.redockPane(events, paneId, zone, replace = false)
+        st.tabDragPane = ""
+        st.tabDragArmed = false
+        st.tabDropOk = false
+    elif not ui.input.held():
+      st.tabDragPane = ""
 
 proc folderTabWidth(ui: WidgetUi; title: string): float32 =
   ui.font.textWidth(title, folderTabTextSize) + 24
 
-proc dockedBar(ui: var WidgetUi; key: string; st: DockState;
-               zone: DockZone; rises: openArray[float32]): WidgetNode =
+proc dockedBar(ui: var WidgetUi; key: string; st: var DockState;
+               zone: DockZone; rises: openArray[float32];
+               barWHint: float32): WidgetNode =
   var bar: seq[WidgetNode] = @[]
   let ids = st.order.getOrDefault(zone, @[])
   let activeId = st.active.getOrDefault(zone, "")
+  let panelId = widgetId(key & "/panel/" & activeId)
+  ## tab bar virtualization: only the tabs fitting the bar width
+  ## (from the scroll offset) are built; the crossing tab is
+  ## clipped by OvHidden, the rest are reachable by wheel
+  ## scrolling over the bar (paneInteractions). The active tab is
+  ## always kept visible by adjusting the offset here.
+  var widths: seq[float32] = @[]
+  for pid in ids:
+    widths.add folderTabWidth(ui, st.panes[pid].decl.title)
+  let barBounds = ui.gui.widgetBounds(panelId)
+  ## width from zone geometry (renderDock) or last frame's panel
+  ## bounds (same width, tab bar sits directly above it): the build
+  ## may not rerun while idle, so frame 1 must already subset
+  ## correctly without previous bounds
+  let barW = max(barWHint,
+    if barBounds.isSome: barBounds.get.w else: 0'f32)
+  var off = clamp(st.tabScroll.getOrDefault(zone, 0), 0,
+    max(0, ids.len - 1))
+  if barW > 0 and ids.len > 0:
+    var activeIdx = 0
+    for i, pid in ids:
+      if pid == activeId: activeIdx = i; break
+    ## reveal the active tab only when activation changes, so
+    ## manual wheel scrolling away from it is not fought
+    if st.tabScrollActive.getOrDefault(zone) != activeId:
+      st.tabScrollActive[zone] = activeId
+      if activeIdx < off:
+        off = activeIdx
+      else:
+        var w = 2'f32 * (activeIdx - off).float32
+        for i in off .. activeIdx: w += widths[i]
+        while off < activeIdx and w > barW:
+          w -= widths[off] + 2'f32
+          inc off
+    ## clamp: never scroll past the last page (tail fitting the bar)
+    var tailW = 0'f32
+    var maxOff = ids.len - 1
+    for i in countdown(ids.len - 1, 0):
+      tailW += widths[i] + 2'f32
+      if tailW > barW:
+        maxOff = i + 1
+        break
+      if i == 0: maxOff = 0
+    off = min(off, maxOff)
+  if st.tabScroll.getOrDefault(zone, -1) != off:
+    st.tabScroll[zone] = off
+  var usedW = 0'f32
   for i, pid in ids:
+    if i < off: continue
+    if i > off and barW > 0 and usedW + widths[i] > barW: break
     ## folder tab: hand-rolled box (paints live in zoneNode, behind /
     ## merged with the panel body); focus + Enter/Space handled like
     ## the Button it replaces (see paneInteractions). All boxes are
@@ -379,6 +608,37 @@ proc dockedBar(ui: var WidgetUi; key: string; st: DockState;
         textPaint(title, folderTabTextSize, ink,
           DrawArea(offsetX: textX, offsetY: sink, offsetHeight: -sink))
     bar.add tabNode
+    usedW += widths[i] + 2'f32
+    ## keep the close channel initialized at 1 so a later close
+    ## animates from fully open
+    discard ui.animate(widgetId(tabId.widgetIdLabel & "/close"),
+      1'f32, damp(20), parent = tabId)
+  ## closing tabs collapse out of the bar (width + alpha + sink)
+  var stillClosing: seq[DockClosingTab] = @[]
+  for ct in st.closingTabs:
+    if ct.zone != zone:
+      stillClosing.add ct
+      continue
+    let tabId = tabWidgetId(key, ct.pane)
+    let factor = ui.animate(
+      widgetId(tabId.widgetIdLabel & "/close"), 0'f32, damp(20),
+      parent = tabId)
+    if factor < 0.02'f32: continue
+    stillClosing.add ct
+    let naturalW = folderTabWidth(ui, ct.title)
+    let w = naturalW * factor
+    let baseInk = if ct.wasActive: ui.theme.text else: ui.theme.muted
+    let sink = if ct.wasActive: (1 - factor) * folderTabInsetH
+               else: folderTabInsetH
+    let textX = (w - ui.font.textWidth(ct.title, folderTabTextSize)) / 2
+    let tabNode = ui.build:
+      box(tabId, id = tabId, width = px(w), height = px(dockHeaderHeight),
+          shrink = 0):
+        textPaint(ct.title, folderTabTextSize,
+          withAlpha(baseInk, factor),
+          DrawArea(offsetX: textX, offsetY: sink, offsetHeight: -sink))
+    bar.add tabNode
+  st.closingTabs = stillClosing
   let spacerId = if activeId != "": paneWidgetId(key, activeId)
                  else: widgetId(key & "/barspacer/" & zoneName(zone))
   if activeId != "": ui.noteCursor(spacerId, ckMove)
@@ -395,7 +655,9 @@ proc dockedBar(ui: var WidgetUi; key: string; st: DockState;
       ui.tooltip(closeId, "Close pane")
       bar.add IconButton(closeId, iconX, width = 24'px, height = px(dockHeaderHeight), padding = 6, flat = true)
   ## no left padding: the first tab sits flush with the panel's left
-  ## edge so the border runs continuous into it
+  ## edge so the border runs continuous into it. Plain layout row
+  ## (no region): tab boxes stay owned by the parent region, so
+  ## cross-zone drops never fight slot ownership transfers
   row(bar, gap = 2'px, padding = Insets(right: 4'px)).withSizing(shrink = 0)
 
 proc paneRadius(decl: DockPaneDecl; dockRadius: float32): float32 =
@@ -442,7 +704,8 @@ proc effectiveZoneSizes(st: DockState; vp: Rect; hasLeft, hasRight,
     if hasBottom: result.bottom = saneZoneSize(b2, defaultZoneSizes[dzBottom])
 
 proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
-              zone: DockZone; radius: float32; effSize: float32): WidgetNode =
+              zone: DockZone; radius: float32; effSize: float32;
+              fill = false; barW = 0'f32; squeeze = false): WidgetNode =
   let ids = st.order.getOrDefault(zone, @[])
   if ids.len == 0: return WidgetNode()
   let activeId = st.active.getOrDefault(zone, ids[0])
@@ -456,127 +719,218 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
   # every frame the dock was visited (any hover/scroll anywhere).
   let panelDeps = (activeId, int(zone), int(effSize * 16), pane.full,
                    pane.decl.title, pane.gen)
-  region(panelId, onChange(), panelDeps):
-    ## folder tabs, paint order: inactive tabs first (recessed, their
-    ## bases buried under the panel body), panel body next (its top
-    ## edge crosses behind the inactive tabs), active tab last in
-    ## panel color merging into the body (its fill covers the panel
-    ## top edge under it; sides/top outlined open at the bottom)
-    let tabRad = min(folderTabMaxRadius, rad)
-    let panelTopY = dockHeaderHeight - 2'f32
-    ## rise animation: 1 = active (flush with panel top), 0 = recessed
-    ## by folderTabInsetH. Boxes stay full height (layout-stable);
-    ## only paints + text sink, so activation animates without
-    ## reflowing the zone
-    var rises: seq[float32] = @[]
-    var activeIdx = 0
-    for i, pid in ids:
-      if pid == activeId: activeIdx = i
-      let tabId = tabWidgetId(key, pid)
-      rises.add ui.animate(tabId,
-        if pid == activeId: 1'f32 else: 0'f32,
-        damp(24), parent = tabId)
-    for i, pid in ids:
-      if pid == activeId: continue
-      let tabId = tabWidgetId(key, pid)
-      let sink = (1 - rises[i]) * folderTabInsetH
-      let outlineInk = if ui.focused(tabId):
-                         withAlpha(ui.theme.accent, 0.85'f32)
-                       else: ui.theme.border
-      let fillTarget = if ui.hovered(tabId) or ui.focused(tabId):
-                         ui.theme.border
-                       else: ui.theme.field
-      let fillInk = ui.animColor(
-        widgetId(tabId.widgetIdLabel & "/fill"), fillTarget,
-        rate = 32'f32, parent = tabId)
-      ui.gui.paint(tabId, fill(fillInk, tabRad,
-        DrawArea(offsetY: sink,
-          offsetHeight: folderTabInsetH + 2 - sink)))
-      ui.gui.paint(tabId, OutlineRoundedRect(roundedStroke: outlineInk,
-        cornerRadius: tabRad,
-        area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
-          offsetHeight: folderTabInsetH + 1 - sink)))
+  ## folder tabs, paint order: inactive tabs first (recessed, their
+  ## bases buried under the panel body), panel body next (its top
+  ## edge crosses behind the inactive tabs), active tab last in
+  ## panel color merging into the body (its fill covers the panel
+  ## top edge under it; sides/top outlined open at the bottom).
+  ## The tab bar lives OUTSIDE the panel region: tab boxes belong to
+  ## zones, not panes, so inside the active pane's panel region they
+  ## changed owning slot on every activation and cross-zone drops
+  ## raised duplicate-ID placement errors. Panel paints below use
+  ## offsets relative to the content box (panelTopY rel. column top
+  ## minus the bar height).
+  let tabRad = min(folderTabMaxRadius, rad)
+  let panelTopY = dockHeaderHeight - 2'f32
+  ## rise animation: 1 = active (flush with panel top), 0 = recessed
+  ## by folderTabInsetH. Boxes stay full height (layout-stable);
+  ## only paints + text sink, so activation animates without
+  ## reflowing the zone
+  var rises: seq[float32] = @[]
+  var activeIdx = 0
+  for i, pid in ids:
+    if pid == activeId: activeIdx = i
+    let tabId = tabWidgetId(key, pid)
+    rises.add ui.animate(tabId,
+      if pid == activeId: 1'f32 else: 0'f32,
+      damp(24), parent = tabId)
+  for i, pid in ids:
+    if pid == activeId: continue
+    let tabId = tabWidgetId(key, pid)
+    let sink = (1 - rises[i]) * folderTabInsetH
+    let outlineInk = if ui.focused(tabId):
+                       withAlpha(ui.theme.accent, 0.85'f32)
+                     else: ui.theme.border
+    let fillTarget = if ui.hovered(tabId) or ui.focused(tabId):
+                       ui.theme.border
+                     else: ui.theme.field
+    let fillInk = ui.animColor(
+      widgetId(tabId.widgetIdLabel & "/fill"), fillTarget,
+      rate = 32'f32, parent = tabId)
+    ui.gui.paint(tabId, fill(fillInk, tabRad,
+      DrawArea(offsetY: sink,
+        offsetHeight: folderTabInsetH + 2 - sink)))
+    ui.gui.paint(tabId, OutlineRoundedRect(roundedStroke: outlineInk,
+      cornerRadius: tabRad,
+      area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
+        offsetHeight: folderTabInsetH + 1 - sink)))
+  for ct in st.closingTabs:
+    if ct.zone != zone: continue
+    let tabId = tabWidgetId(key, ct.pane)
+    let factor = ui.animate(
+      widgetId(tabId.widgetIdLabel & "/close"), 0'f32, damp(20),
+      parent = tabId)
+    if factor < 0.02'f32: continue
+    let sink = if ct.wasActive: (1 - factor) * folderTabInsetH
+               else: folderTabInsetH
+    let fillBase = if ct.wasActive: ui.theme.panel else: ui.theme.field
+    ui.gui.paint(tabId, fill(withAlpha(fillBase, factor), tabRad,
+      DrawArea(offsetY: sink,
+        offsetHeight: folderTabInsetH + 2 - sink)))
+    ui.gui.paint(tabId, OutlineRoundedRect(
+      roundedStroke: withAlpha(ui.theme.border, factor),
+      cornerRadius: tabRad,
+      area: DrawArea(offsetX: 0.5, offsetY: sink + 0.5, offsetWidth: -1,
+        offsetHeight: folderTabInsetH + 1 - sink)))
+  let panelNode = region(panelId, onChange(), panelDeps):
+
     ui.gui.paint(panelId, fill(ui.theme.panel, rad,
-      DrawArea(offsetY: panelTopY, offsetHeight: -panelTopY)))
+      DrawArea(offsetY: panelTopY - dockHeaderHeight,
+        offsetHeight: dockHeaderHeight - panelTopY)))
     ui.gui.paint(panelId, OutlineRoundedRect(roundedStroke: ui.theme.border,
       cornerRadius: rad,
-      area: DrawArea(offsetX: 0.5, offsetY: panelTopY + 0.5,
-        offsetWidth: -1, offsetHeight: -(panelTopY + 1))))
+      area: DrawArea(offsetX: 0.5,
+        offsetY: panelTopY - dockHeaderHeight + 0.5,
+        offsetWidth: -1, offsetHeight: -(panelTopY + 1) + dockHeaderHeight)))
     if rad > 0:
       ## straighten the top-left corner: the first folder tab sits
       ## flush with the left edge, so the border must run straight
       ## up into it instead of arcing away underneath (disconnect).
       ## Erase the arc, redraw square corner segments meeting it.
       ui.gui.paint(panelId, fill(ui.theme.panel, 0,
-        DrawArea(width: 0, height: 0, offsetX: 0, offsetY: panelTopY,
+        DrawArea(width: 0, height: 0, offsetX: 0,
+          offsetY: panelTopY - dockHeaderHeight,
           offsetWidth: rad + 1, offsetHeight: rad + 1)))
       ui.gui.paint(panelId, PaintRect(fill: ui.theme.border,
-        area: DrawArea(width: 0, height: 0, offsetX: 0, offsetY: panelTopY,
+        area: DrawArea(width: 0, height: 0, offsetX: 0,
+          offsetY: panelTopY - dockHeaderHeight,
           offsetWidth: 1, offsetHeight: rad + 0.5)))
       ui.gui.paint(panelId, PaintRect(fill: ui.theme.border,
-        area: DrawArea(width: 0, height: 0, offsetX: 0, offsetY: panelTopY,
+        area: DrawArea(width: 0, height: 0, offsetX: 0,
+          offsetY: panelTopY - dockHeaderHeight,
           offsetWidth: rad + 0.5, offsetHeight: 1)))
-    block:
-      let tabId = tabWidgetId(key, activeId)
-      let tabW = folderTabWidth(ui, pane.decl.title)
-      let sink = (1 - rises[activeIdx]) * folderTabInsetH
-      let outlineInk = if ui.focused(tabId):
-                         withAlpha(ui.theme.accent, 0.85'f32)
-                       else: ui.theme.border
-      let fillInk = ui.animColor(
-        widgetId(tabId.widgetIdLabel & "/fill"), ui.theme.panel,
-        rate = 32'f32, parent = tabId)
-      ui.gui.paint(tabId, fill(fillInk, tabRad,
-        DrawArea(offsetY: sink, offsetHeight: 2 - sink)))
-      let fx = 0.5'f32 / tabW
-      let fy = (sink + 0.5'f32) / dockHeaderHeight
-      let rx = tabRad / tabW
-      let ry = tabRad / dockHeaderHeight
-      ## side lines end at the panel top edge, not past it — except
-      ## the first tab's left line, which extends down the panel's
-      ## left edge to the corner arc start: the tab fill covers the
-      ## straightened corner segment beneath it, so the outline must
-      ## bridge over its own fill to stay connected
-      let rightEnd = (panelTopY + 0.5'f32) / dockHeaderHeight
-      let leftEnd = if activeIdx == 0:
-        max(panelTopY + rad + 0.5'f32, dockHeaderHeight + 2'f32) /
-          dockHeaderHeight
-      else: rightEnd
-      ui.gui.paint(tabId, PaintPolyline(
-        points: @[vec2(fx, leftEnd), vec2(fx, fy + ry), vec2(fx + rx, fy),
-          vec2(1 - fx - rx, fy), vec2(1 - fx, fy + ry),
-          vec2(1 - fx, rightEnd)],
-        pathColor: outlineInk, pathThickness: 1))
-    let bar = dockedBar(ui, key, st, zone, rises)
+    if st.tabDragArmed and st.tabDropOk and st.tabDropZone == zone:
+      ui.gui.paint(panelId, OutlineRoundedRect(
+        roundedStroke: ui.theme.accent, cornerRadius: rad,
+        area: DrawArea(offsetX: 3,
+          offsetY: panelTopY + 3 - dockHeaderHeight,
+          offsetWidth: -6, offsetHeight: -(panelTopY + 6) + dockHeaderHeight),
+        roundedThickness: 2))
     var body = if pane.decl.body != nil: pane.decl.body() else: WidgetNode()
     if not body.isEmpty:
       body = body.withSizing(grow = 1, limits = SizeLimits(min: px(0)))
-    let content = column([body], padding = 5'px).withSizing(grow = 1,
+    ## padding-0 outer column: region bounds exclude the returned
+    ## node's padding, so the panel paints (bound to panelId) would
+    ## otherwise resolve against the padded content box and the
+    ## body fill would cover the panel outline
+    column([column([body], padding = 5'px).withSizing(grow = 1,
+        limits = SizeLimits(min: px(0)))]).withSizing(grow = 1,
       limits = SizeLimits(min: px(0)))
-    var node = column([bar, content])
-    let safeSize = saneZoneSize(effSize, defaultZoneSizes[zone])
-    case zone
-    of dzLeft, dzRight:
-      node.setNodeSize(px(safeSize), px(0))
-      node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
-    of dzTop, dzBottom:
-      node.setNodeSize(px(0), px(safeSize))
-      node = node.withSizing(shrink = 0, limits = SizeLimits(min: px(minZoneSize)))
-    of dzCenter:
-      node = node.withSizing(grow = 1, shrink = 1,
-        limits = SizeLimits(min: px(0)))
-    node
+  block:
+    let tabId = tabWidgetId(key, activeId)
+    let tabW = folderTabWidth(ui, pane.decl.title)
+    let sink = (1 - rises[activeIdx]) * folderTabInsetH
+    let outlineInk = if ui.focused(tabId):
+                       withAlpha(ui.theme.accent, 0.85'f32)
+                     else: ui.theme.border
+    let fillInk = ui.animColor(
+      widgetId(tabId.widgetIdLabel & "/fill"), ui.theme.panel,
+      rate = 32'f32, parent = tabId)
+    ui.gui.paint(tabId, fill(fillInk, tabRad,
+      DrawArea(offsetY: sink, offsetHeight: 2 - sink)))
+    let fx = 0.5'f32 / tabW
+    let fy = (sink + 0.5'f32) / dockHeaderHeight
+    let rx = tabRad / tabW
+    let ry = tabRad / dockHeaderHeight
+    ## side lines end at the panel top edge, not past it — except
+    ## the first tab's left line, which extends down the panel's
+    ## left edge to the corner arc start: the tab fill covers the
+    ## straightened corner segment beneath it, so the outline must
+    ## bridge over its own fill to stay connected
+    let rightEnd = (panelTopY + 0.5'f32) / dockHeaderHeight
+    let leftEnd = if activeIdx == 0:
+      max(panelTopY + rad + 0.5'f32, dockHeaderHeight + 2'f32) /
+        dockHeaderHeight
+    else: rightEnd
+    ui.gui.paint(tabId, PaintPolyline(
+      points: @[vec2(fx, leftEnd), vec2(fx, fy + ry), vec2(fx + rx, fy),
+        vec2(1 - fx - rx, fy), vec2(1 - fx, fy + ry),
+        vec2(1 - fx, rightEnd)],
+      pathColor: outlineInk, pathThickness: 1))
+  let bar = dockedBar(ui, key, st, zone, rises, barW)
+  var node = column([bar, panelNode])
+  let safeSize = saneZoneSize(effSize, defaultZoneSizes[zone])
+  case zone
+  of dzLeft, dzRight:
+    node.setNodeSize(px(safeSize), px(0))
+    node = node.withSizing(grow = if fill: 1'f32 else: 0'f32,
+      shrink = if squeeze: 1'f32 else: 0'f32,
+      limits = SizeLimits(min: px(minZoneSize)))
+  of dzTop, dzBottom:
+    node.setNodeSize(px(0), px(safeSize))
+    node = node.withSizing(grow = if fill: 1'f32 else: 0'f32,
+      shrink = if squeeze: 1'f32 else: 0'f32,
+      limits = SizeLimits(min: px(minZoneSize)))
+  of dzCenter:
+    node = node.withSizing(grow = 1, shrink = 1,
+      limits = SizeLimits(min: px(0)))
+  node
 
-proc centerPlaceholder(ui: var WidgetUi; key: string;
-                       radius: float32): WidgetNode =
+proc centerPlaceholder(ui: var WidgetUi; key: string): WidgetNode =
+  ## 1px invisible strip keeping the mid-row structure constant
+  ## while the center is empty (the drag preview node replaces it
+  ## at the same slot while a tab hovers the hidden center)
   let id = widgetId(key & "/pane/center-empty")
   ui.build:
-    box(id, id = id, grow = 1):
+    box(id, id = id, width = px(1), height = px(1))
+
+proc dragPreviewTarget(st: DockState; zone: DockZone; vp: Rect): float32 =
+  ## resting width/height a drop preview springs open to
+  case zone
+  of dzLeft: min(saneZoneSize(st.leftW, defaultZoneSizes[dzLeft]),
+      vp.w * 0.45'f32)
+  of dzRight: min(saneZoneSize(st.rightW, defaultZoneSizes[dzRight]),
+      vp.w * 0.45'f32)
+  of dzTop: min(saneZoneSize(st.topH, defaultZoneSizes[dzTop]),
+      vp.h * 0.45'f32)
+  of dzBottom: min(saneZoneSize(st.bottomH, defaultZoneSizes[dzBottom]),
+      vp.h * 0.45'f32)
+  of dzCenter: max(minZoneSize, min(vp.w * 0.35'f32, 420'f32))
+
+proc zoneVisKey(key: string; zone: DockZone): WidgetId =
+  widgetId(key & "/zonevis/" & zoneName(zone))
+
+proc zoneGhostNode(ui: var WidgetUi; key: string; zone: DockZone;
+                   radius: float32; w: float32): WidgetNode =
+  ## panel fragment shown while its zone collapses to nothing
+  ## (last pane closed/undocked/moved out): size animates to 0,
+  ## neighbours squeeze in as it goes
+  let id = widgetId(key & "/ghost/" & zoneName(zone))
+  let horizontal = zone in {dzTop, dzBottom}
+  ui.build:
+    box(id, id = id,
+      width = if horizontal: px(0) else: px(w),
+      height = if horizontal: px(w) else: px(0), shrink = 0):
       fill(ui.theme.panel, radius)
-      OutlineRoundedRect(roundedStroke: ui.theme.border, cornerRadius: radius,
-        area: insetArea(0.5, 0.5, 0.5, 0.5))
-      ui.textPaint("No center pane - reset the dock to restore panes.",
-        15, ui.theme.muted, insetArea(16, 12, 16, 0))
+      OutlineRoundedRect(roundedStroke: ui.theme.border,
+        cornerRadius: radius, area: insetArea(0.5, 0.5, 0.5, 0.5))
+
+proc dragPreviewNode(ui: var WidgetUi; key: string; zone: DockZone;
+                     radius: float32; w: float32): WidgetNode =
+  ## accent-outlined panel fragment that springs open at a
+  ## nonexistent drop zone while a tab drag hovers it
+  let id = dragPreviewKey(key, zone)
+  let horizontal = zone in {dzTop, dzBottom}
+  ui.build:
+    box(id, id = id,
+      width = if horizontal: px(0) else: px(w),
+      height = if horizontal: px(w) else: px(0), shrink = 0):
+      fill(ui.theme.panel, radius)
+      OutlineRoundedRect(roundedStroke: ui.theme.accent,
+        cornerRadius: radius, area: insetArea(1, 1, 1, 1),
+        roundedThickness: 2)
+      ui.textPaint("Drop to dock here", 15, ui.theme.muted,
+        insetArea(16, 12, 16, 0))
 
 proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
                events: var seq[DockEvent]; paneId: string; radius: float32) =
@@ -753,29 +1107,116 @@ proc renderDock(ui: var WidgetUi; key: string;
   let gapW = max(splitterSize, lengthPx(gap, vp.w))
   let gapH = max(splitterSize, lengthPx(gap, vp.h))
   var cols: seq[WidgetNode] = @[]
+  ## with the center hidden there is no grow child to absorb the
+  ## leftover space, so side zones grow to fill and balance it
+  let fillZones = not hasCenter
+  ## top/bottom fill only when the mid row is completely empty:
+  ## otherwise the mid row's own grow absorbs vertical leftover
+  ## and top/bottom keep their declared heights
+  let fillTB = not hasLeft and not hasRight and not hasCenter
+  let centerBarW = vp.w - (if hasLeft: eff.left + gapW else: 0'f32) -
+    (if hasRight: eff.right + gapW else: 0'f32)
+  ## drag previews: nonexistent drop zones spring open (existing
+  ## zones squeeze via shrink=1 to make room), occupied zones just
+  ## highlight. Sampled every frame so closes finish after release.
+  let previewActive = st.tabDragArmed and st.tabDropOk and
+    st.order.getOrDefault(st.tabDropZone, @[]).len == 0
+  var squeezing = previewActive
+  for zone in allZones:
+    let target = if previewActive and zone == st.tabDropZone:
+      dragPreviewTarget(st, zone, vp) else: 0'f32
+    let w = ui.animate(dragPreviewKey(key, zone), target,
+      spring(220, 26), parent = dragPreviewKey(key, zone))
+    st.dragPreviewW[zone] = max(0'f32, w)
+    if w > 0.5'f32: squeezing = true
+  ## zone visibility: 1 while occupied, damps to 0 when the last
+  ## pane leaves — the zone collapses as a ghost panel instead of
+  ## vanishing, neighbours squeezing in as it goes
+  var zoneVis: array[DockZone, float32]
+  for zone in allZones:
+    let occupied = st.order.getOrDefault(zone, @[]).len > 0
+    let v = ui.animate(zoneVisKey(key, zone),
+      if occupied: 1'f32 else: 0'f32, damp(18), parent = WidgetId())
+    zoneVis[zone] = v
+    if v > 0.02'f32 and v < 0.98'f32: squeezing = true
+  if hasCenter:
+    let cb = ui.gui.widgetBounds(
+      widgetId(key & "/panel/" & st.active.getOrDefault(dzCenter, "")))
+    if cb.isSome: st.lastCenterW = cb.get.w
+  if st.dragPreviewW.getOrDefault(dzTop, 0'f32) > 0.5'f32:
+    cols.add ui.dragPreviewNode(key, dzTop, radius, st.dragPreviewW[dzTop])
+    if not hasTop:
+      cols.add ui.splitterNode(key, dzTop, horizontal = false,
+        dragging = false, size = gapH)
   if hasTop:
-    cols.add st.zoneNode(ui, key, dzTop, radius, eff.top)
+    cols.add st.zoneNode(ui, key, dzTop, radius, eff.top,
+      fill = fillTB, barW = vp.w, squeeze = squeezing)
     cols.add ui.splitterNode(key, dzTop, horizontal = false,
       dragging = st.dragActive and st.dragZone == dzTop, size = gapH)
+  elif zoneVis[dzTop] > 0.02'f32:
+    cols.add ui.zoneGhostNode(key, dzTop, radius, eff.top * zoneVis[dzTop])
+    cols.add ui.splitterNode(key, dzTop, horizontal = false,
+      dragging = false, size = gapH)
   var mid: seq[WidgetNode] = @[]
+  if st.dragPreviewW.getOrDefault(dzLeft, 0'f32) > 0.5'f32:
+    mid.add ui.dragPreviewNode(key, dzLeft, radius, st.dragPreviewW[dzLeft])
+    if not hasLeft:
+      mid.add ui.splitterNode(key, dzLeft, horizontal = true,
+        dragging = false, size = gapW)
   if hasLeft:
-    mid.add st.zoneNode(ui, key, dzLeft, radius, eff.left)
+    mid.add st.zoneNode(ui, key, dzLeft, radius, eff.left,
+      fill = fillZones, barW = eff.left, squeeze = squeezing)
     mid.add ui.splitterNode(key, dzLeft, horizontal = true,
       dragging = st.dragActive and st.dragZone == dzLeft, size = gapW)
+  elif zoneVis[dzLeft] > 0.02'f32:
+    mid.add ui.zoneGhostNode(key, dzLeft, radius, eff.left * zoneVis[dzLeft])
+    mid.add ui.splitterNode(key, dzLeft, horizontal = true,
+      dragging = false, size = gapW)
   if hasCenter:
-    mid.add st.zoneNode(ui, key, dzCenter, radius, 0'f32)
+    mid.add st.zoneNode(ui, key, dzCenter, radius, 0'f32, barW = centerBarW)
+  elif st.dragPreviewW.getOrDefault(dzCenter, 0'f32) > 0.5'f32:
+    mid.add ui.dragPreviewNode(key, dzCenter, radius,
+      st.dragPreviewW[dzCenter])
+  elif zoneVis[dzCenter] > 0.02'f32:
+    let gw = (if st.lastCenterW > 0: st.lastCenterW else: centerBarW) *
+      zoneVis[dzCenter]
+    mid.add ui.zoneGhostNode(key, dzCenter, radius, gw)
   else:
-    mid.add ui.centerPlaceholder(key, radius)
+    ## empty center stays hidden (1px strip)
+    mid.add ui.centerPlaceholder(key)
   if hasRight:
     mid.add ui.splitterNode(key, dzRight, horizontal = true,
       dragging = st.dragActive and st.dragZone == dzRight, size = gapW)
-    mid.add st.zoneNode(ui, key, dzRight, radius, eff.right)
+    mid.add st.zoneNode(ui, key, dzRight, radius, eff.right,
+      fill = fillZones, barW = eff.right, squeeze = squeezing)
+  elif zoneVis[dzRight] > 0.02'f32:
+    mid.add ui.splitterNode(key, dzRight, horizontal = true,
+      dragging = false, size = gapW)
+    mid.add ui.zoneGhostNode(key, dzRight, radius,
+      eff.right * zoneVis[dzRight])
+  if st.dragPreviewW.getOrDefault(dzRight, 0'f32) > 0.5'f32:
+    if not hasRight:
+      mid.add ui.splitterNode(key, dzRight, horizontal = true,
+        dragging = false, size = gapW)
+    mid.add ui.dragPreviewNode(key, dzRight, radius, st.dragPreviewW[dzRight])
   cols.add row(mid, gap = 0'px).withSizing(grow = 1,
     limits = SizeLimits(min: px(0)))
   if hasBottom:
     cols.add ui.splitterNode(key, dzBottom, horizontal = false,
       dragging = st.dragActive and st.dragZone == dzBottom, size = gapH)
-    cols.add st.zoneNode(ui, key, dzBottom, radius, eff.bottom)
+    cols.add st.zoneNode(ui, key, dzBottom, radius, eff.bottom,
+      fill = fillTB, barW = vp.w, squeeze = squeezing)
+  elif zoneVis[dzBottom] > 0.02'f32:
+    cols.add ui.splitterNode(key, dzBottom, horizontal = false,
+      dragging = false, size = gapH)
+    cols.add ui.zoneGhostNode(key, dzBottom, radius,
+      eff.bottom * zoneVis[dzBottom])
+  if st.dragPreviewW.getOrDefault(dzBottom, 0'f32) > 0.5'f32:
+    if not hasBottom:
+      cols.add ui.splitterNode(key, dzBottom, horizontal = false,
+        dragging = false, size = gapH)
+    cols.add ui.dragPreviewNode(key, dzBottom, radius,
+      st.dragPreviewW[dzBottom])
   let root = column(cols, gap = 0'px).withSizing(grow = 1,
     limits = SizeLimits(min: px(0)))
   var floating: seq[string] = @[]

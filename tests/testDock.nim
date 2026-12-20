@@ -77,6 +77,17 @@ proc start(): Harness =
   result.ui.externalOverlays.monitors = overlayMonitors()
   result.pointer = vec2(-1, -1)
 
+proc dragTo(h: var Harness; fromKey: string; toPoint: Vec2) =
+  ## press a tab, travel in held steps, release at the target point
+  let start = h.center(fromKey)
+  h.pointer = start
+  discard h.frame(WidgetInput(pointer: start, pressed: some(start), held: true))
+  for i in 1 .. 8:
+    let p = start + (toPoint - start) * (i.float32 / 8'f32)
+    h.pointer = p
+    discard h.frame(WidgetInput(pointer: p, held: true))
+  discard h.frame(WidgetInput(pointer: toPoint))
+
 suite "dock":
   test "zones lay out left center right bottom with declared sizes":
     var h = start()
@@ -418,9 +429,9 @@ suite "dock":
     ## folder tabs sit above the panel body (fill starts 24px into the
     ## panel bounds): the rounded body corner is cut just below the
     ## tab row, the square (radius 0) pane's corner is filled
-    ## top-left is squared by the folder-tab junction; top-right
-    ## keeps the rounded cut
-    check pixelAt(rounded.x + rounded.w - 1, rounded.y + 28) ==
+    ## panel bounds are the content box (tab bar above); top-left is
+    ## squared by the folder-tab junction, top-right keeps the cut
+    check pixelAt(rounded.x + rounded.w - 1, rounded.y) ==
       pixelAt(rounded.x + rounded.w + 3, rounded.y + 50)
     check not far(pixelAt(square.x + 1, square.y + 30), h.ui.theme.panel)
     ## active tab outline ends at the panel top edge: no border stub
@@ -435,11 +446,11 @@ suite "dock":
     check far(leftEdge, h.ui.theme.background)
     check not far(leftEdge, h.ui.theme.border)
     ## bridged over the tab fill: border line continues through the
-    ## junction zone (24..28) instead of breaking under the fill
-    check not far(pixelAt(rounded.x, rounded.y + 26), h.ui.theme.border)
+    ## junction zone instead of breaking under the fill
+    check not far(pixelAt(rounded.x, rounded.y + 2), h.ui.theme.border)
     ## the corner straightening must not erase the rest of the border:
     ## top edge far from the corner and left edge near the bottom
-    check not far(pixelAt(rounded.x + rounded.w - 20, rounded.y + 24),
+    check not far(pixelAt(rounded.x + rounded.w - 20, rounded.y - 2),
       h.ui.theme.border)
     check not far(pixelAt(rounded.x, rounded.y + rounded.h - 20),
       h.ui.theme.border)
@@ -505,3 +516,217 @@ suite "dock":
     h.settle()
     let splitL = h.ui.gui.widgetBounds(widgetId("main/split/left")).get
     check splitL.x > 270'f32
+
+  test "dragging a tab into another zone moves the pane there":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let leftPanel = h.ui.gui.widgetBounds(widgetId("main/panel/explorer")).get
+    dragTo(h, "main/tab/preview",
+      leftPanel.xy + leftPanel.wh * 0.5'f32)
+    h.settle()
+    let st = h.ui.dockSnapshot("main")
+    check st.panes["preview"].decl.zone == dzLeft
+    check "preview" in st.order[dzLeft]
+    check st.active[dzLeft] == "preview"
+    check st.order[dzCenter] == @["canvas"]
+    check h.ui.gui.widgetBounds(widgetId("dock-body/preview")).isSome
+
+  test "empty center hides; drag back in via the live drop placeholder":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let leftPanel = h.ui.gui.widgetBounds(widgetId("main/panel/explorer")).get
+    let leftCenter = leftPanel.xy + leftPanel.wh * 0.5'f32
+    dragTo(h, "main/tab/canvas", leftCenter)
+    h.settle()
+    dragTo(h, "main/tab/preview", leftCenter)
+    h.settle()
+    check h.ui.dockSnapshot("main").order[dzCenter].len == 0
+    let hiddenSlot = h.ui.gui.widgetBounds(
+      widgetId("main/pane/center-empty"))
+    check hiddenSlot.isNone or hiddenSlot.get.w <= 1'f32 ## hidden center
+    ## drag preview toward the hidden center: placeholder appears live
+    let start = h.center("main/tab/preview")
+    let dest = vec2(640, 360)
+    h.pointer = start
+    discard h.frame(WidgetInput(pointer: start,
+      pressed: some(start), held: true))
+    for i in 1 .. 8:
+      let p = start + (dest - start) * (i.float32 / 8'f32)
+      h.pointer = p
+      discard h.frame(WidgetInput(pointer: p, held: true))
+    discard h.frame(WidgetInput(pointer: dest, held: true))
+    let shownSlot = h.ui.gui.widgetBounds(
+      widgetId("main/dragpreview/center"))
+    check shownSlot.isSome and shownSlot.get.w > 50'f32 ## springing open
+    discard h.frame(WidgetInput(pointer: dest))
+    h.settle()
+    let st = h.ui.dockSnapshot("main")
+    check st.order[dzCenter] == @["preview"]
+    check st.active[dzCenter] == "preview"
+    check h.ui.gui.widgetBounds(widgetId("dock-body/preview")).isSome
+    let hiddenAgain = h.ui.gui.widgetBounds(
+      widgetId("main/pane/center-empty"))
+    check hiddenAgain.isNone or hiddenAgain.get.w <= 1'f32
+
+  test "side zones grow to fill the space when center is empty":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let leftPanel = h.ui.gui.widgetBounds(widgetId("main/panel/explorer")).get
+    let leftCenter = leftPanel.xy + leftPanel.wh * 0.5'f32
+    dragTo(h, "main/tab/canvas", leftCenter)
+    h.settle()
+    dragTo(h, "main/tab/preview", leftCenter)
+    h.settle()
+    check h.ui.dockSnapshot("main").order[dzCenter].len == 0
+    let grownLeft = h.ui.gui.widgetBounds(widgetId("main/panel/preview")).get
+    let grownRight = h.ui.gui.widgetBounds(widgetId("main/panel/inspector")).get
+    check grownLeft.w > 550'f32 ## was 280 declared: grew into the hidden center
+    check grownRight.w > 550'f32 ## was 300 declared: leftover split evenly
+
+  test "tab bar virtualizes and wheel-scrolls when tabs overflow":
+    var h = start()
+    view = rect(0, 0, 800, 600)
+    defer: view = rect(0, 0, 1280, 720)
+    proc manyFrame(h: var Harness; input: WidgetInput) =
+      nowNs += 16_666_667
+      h.ui.gui.runtime.flashes.setLen(0)
+      h.ui.beginWidgets(view, view, input)
+      var decls: seq[DockPaneDecl] = @[]
+      decls.add DockPaneDecl(id: "side", title: "Side", zone: dzLeft,
+        size: 200'px,
+        body: proc(): WidgetNode =
+          bodyWidget(currentUi(), "many-body/side", "Side"))
+      for i in 0 ..< 50:
+        let n = i
+        decls.add DockPaneDecl(id: "p" & $n, title: "Pane" & $n,
+          zone: dzCenter,
+          body: proc(): WidgetNode =
+            bodyWidget(currentUi(), "many-body/" & $n, "Body " & $n))
+      let tree = h.ui.build:
+        DockView(h.ui, "many", decls)
+      h.ui.gui.resolveOnly(tree)
+    proc manyIdle(h: var Harness) =
+      manyFrame(h, WidgetInput(pointer: h.pointer))
+    proc manySettle(h: var Harness) =
+      for i in 0 ..< 240:
+        manyIdle(h)
+        if h.ui.gui.nextWake().isNone and not h.ui.gui.frameWanted(): break
+    proc manyClick(h: var Harness; key: string) =
+      let b = h.ui.gui.widgetBounds(widgetId(key))
+      doAssert b.isSome, "no bounds for " & key
+      let p = b.get.xy + b.get.wh * 0.5'f32
+      h.pointer = p
+      manyFrame(h, WidgetInput(pointer: p, pressed: some(p), held: true))
+      manyFrame(h, WidgetInput(pointer: p))
+    manyIdle(h)
+    manySettle(h)
+    check h.ui.gui.widgetBounds(widgetId("many/tab/p0")).isSome
+    check h.ui.gui.widgetBounds(widgetId("many/tab/p49")).isNone
+    let panelB = h.ui.gui.widgetBounds(widgetId("many/panel/p0")).get
+    let bar = rect(panelB.x, panelB.y - 26'f32, panelB.w, 26'f32)
+    h.pointer = bar.xy + bar.wh * 0.5'f32
+    for i in 0 ..< 3:
+      manyFrame(h, WidgetInput(pointer: h.pointer, wheel: vec2(0, -1)))
+    manySettle(h)
+    check h.ui.gui.widgetBounds(widgetId("many/tab/p0")).isNone
+    check h.ui.gui.widgetBounds(widgetId("many/tab/p24")).isSome
+    for i in 0 ..< 60:
+      manyFrame(h, WidgetInput(pointer: h.pointer, wheel: vec2(0, -1)))
+    manySettle(h)
+    check h.ui.gui.widgetBounds(widgetId("many/tab/p49")).isSome
+    manyClick(h, "many/tab/p49")
+    manySettle(h)
+    check h.ui.dockSnapshot("many").active[dzCenter] == "p49"
+
+  test "drag preview springs open at an empty edge; drop lands there":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/close/explorer")
+    h.settle()
+    check h.ui.dockSnapshot("main").order[dzLeft].len == 0
+    let start = h.center("main/tab/inspector")
+    let dest = vec2(14, 300)
+    h.pointer = start
+    discard h.frame(WidgetInput(pointer: start,
+      pressed: some(start), held: true))
+    for i in 1 .. 8:
+      let p = start + (dest - start) * (i.float32 / 8'f32)
+      h.pointer = p
+      discard h.frame(WidgetInput(pointer: p, held: true))
+    for i in 0 ..< 16:
+      discard h.frame(WidgetInput(pointer: dest, held: true))
+    let preview = h.ui.gui.widgetBounds(widgetId("main/dragpreview/left"))
+    check preview.isSome and preview.get.w > 100'f32 ## sprung open
+    discard h.frame(WidgetInput(pointer: dest))
+    h.settle()
+    let st = h.ui.dockSnapshot("main")
+    check st.panes["inspector"].decl.zone == dzLeft
+    check st.order[dzLeft] == @["inspector"]
+    check st.leftW > 100'f32 ## landed at the preview width
+    check h.ui.gui.widgetBounds(
+      widgetId("main/dragpreview/left")).isNone ## preview closed out
+
+  test "Escape cancels a tab drag and the preview closes":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/close/explorer")
+    h.settle()
+    let start = h.center("main/tab/inspector")
+    let dest = vec2(14, 300)
+    h.pointer = start
+    discard h.frame(WidgetInput(pointer: start,
+      pressed: some(start), held: true))
+    for i in 1 .. 8:
+      let p = start + (dest - start) * (i.float32 / 8'f32)
+      h.pointer = p
+      discard h.frame(WidgetInput(pointer: p, held: true))
+    for i in 0 ..< 10:
+      discard h.frame(WidgetInput(pointer: dest, held: true))
+    let preview = h.ui.gui.widgetBounds(widgetId("main/dragpreview/left"))
+    check preview.isSome and preview.get.w > 30'f32
+    discard h.frame(WidgetInput(pointer: dest, held: true,
+      keys: @[KeyEvent(kind: Escape)]))
+    h.settle()
+    check h.ui.gui.widgetBounds(
+      widgetId("main/dragpreview/left")).isNone ## closed back up
+    check h.ui.dockSnapshot("main").panes["inspector"].decl.zone == dzRight
+
+  test "closing a tab animates its collapse":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    let natural = h.ui.gui.widgetBounds(widgetId("main/tab/canvas")).get
+    discard h.click("main/close/canvas")
+    h.settle()
+    ## settle() runs until quiet; the close animation may already be
+    ## done — re-close a fresh pane and sample mid-animation instead
+    check h.ui.dockSnapshot("main").closed.len > 0
+    var h2 = start()
+    discard h2.idle()
+    h2.settle()
+    discard h2.click("main/close/canvas")
+    for i in 0 ..< 3: discard h2.idle()
+    let mid = h2.ui.gui.widgetBounds(widgetId("main/tab/canvas"))
+    check mid.isSome and mid.get.w < natural.w and mid.get.w > 0'f32
+    h2.settle()
+    check h2.ui.gui.widgetBounds(widgetId("main/tab/canvas")).isNone
+
+  test "closing the last pane of a zone collapses the zone animated":
+    var h = start()
+    discard h.idle()
+    h.settle()
+    discard h.click("main/close/log")
+    for i in 0 ..< 3: discard h.idle()
+    let ghost = h.ui.gui.widgetBounds(widgetId("main/ghost/bottom"))
+    check ghost.isSome and ghost.get.h < 170'f32 and ghost.get.h > 0'f32
+    h.settle()
+    check h.ui.gui.widgetBounds(widgetId("main/ghost/bottom")).isNone
+    check h.ui.gui.widgetBounds(widgetId("main/panel/log")).isNone
+
+
+
