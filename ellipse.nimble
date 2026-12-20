@@ -53,6 +53,12 @@ task toolTest, "Check the ellipse tool store, forging and wizard headlessly":
 task galleryTest, "Check the gallery's state handling headlessly":
   exec "nim c -r -o:bin/testGallery apps/gallery/tests/testGallery.nim"
 
+task playground, "Build and run the playground (apps/playground)":
+  exec "sh -c 'cd apps/playground && nimble run'"
+
+task playgroundTest, "Check the playground state and widgets headlessly":
+  exec "nim c -r -o:bin/testPlayground apps/playground/tests/testPlayground.nim"
+
 task dockTest, "Check dock zones, splitters, tabs, undock/redock and corner painting":
   exec "nim c -r -o:bin/testDock tests/testDock.nim"
 

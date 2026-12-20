@@ -21,4 +21,10 @@ proc initEditorUiState*(): EditorUiState =
     defInsertFields: watched(""), defInsertBody: watched("discard"),
     defRaw: watched(false), showWidgetForm: watched(false),
     newWidgetName: watched(""), defCategoryText: watched(""),
-    defReturnText: watched(""), defEmitsText: watched(""))
+    defReturnText: watched(""), defEmitsText: watched(""),
+    widgetFormRev: watched(0), widgetFormTab: watched(0), wfName: watched(""),
+    wfCategory: watched("custom"), wfReturn: watched("WidgetNode"),
+    wfFocusable: watched(false), wfHot: watched(false),
+    wfInteractive: watched(false), wfContainer: watched(false),
+    wfRegion: watched(true), wfBody: watched(""), wfAbove: watched(""),
+    wfBelow: watched(""), wfError: watched(""))

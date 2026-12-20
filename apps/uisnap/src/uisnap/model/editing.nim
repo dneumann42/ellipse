@@ -342,6 +342,9 @@ proc varHelperFor(typ: string): string =
 proc makeInsertElem(m: var EditorModel; name: string): UiElem =
   var args: seq[NifNode]
   var childFromBracket = false
+  ## Row/Column generate in block form: the children param is bound
+  ## by the trailing block, never a [...] argument (see doc.nim)
+  let isRowColumn = name in rowColumnNames
   let (found, entry) = findWidget(name)
   type PInfo = tuple[name, typ: string, hasDefault, isVar: bool]
   var infos: seq[PInfo]
@@ -358,6 +361,8 @@ proc makeInsertElem(m: var EditorModel; name: string): UiElem =
       infos.add (name: p.name, typ: p.typeText,
         hasDefault: p.hasDefault or p.defaultText.len > 0, isVar: false)
   for info in infos:
+    if isRowColumn and info.name == "children":
+      continue ## bound by the trailing block below
     if info.name == "id":
       args.add treeNode("vv", identNode("id"),
         treeNode("call", identNode("widgetId"),
@@ -400,6 +405,8 @@ proc makeInsertElem(m: var EditorModel; name: string): UiElem =
       args.add named(strLitNode(defaultTextFor(name, info.name)))
   var children = @[identNode(name)]
   children.add args
+  if isRowColumn:
+    children.add NifNode(tag: "stmts")
   UiElem(kind: ueCall, nif: NifNode(tag: "call", children: children),
     callName: name, childFromBracket: childFromBracket)
 

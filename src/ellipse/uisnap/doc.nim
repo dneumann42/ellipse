@@ -44,6 +44,23 @@ type
     wrapNode*: NifNode ## gui.build wrapper node when body was wrapped
       ## (tag "" when the widget body is bare statements)
     wrapIndex*: int ## index of wrapNode in the body stmts (-1 = none)
+    ## full-head fields, filled by widgetFormView only
+    features*: seq[string] ## canonical pragma features, declared order
+    returnType*: string ## text after ->, "" when the widget has none
+    emits*: seq[UiEmitDecl] ## body-level emits declarations
+    handlers*: seq[UiHandlerDecl] ## body-level event handlers
+    bodyText*: string ## body statements minus emits/event lines
+    aboveText*: string ## rendered tops before this widget in its file
+    belowText*: string ## rendered tops after this widget in its file
+
+  UiEmitDecl* = object
+    name*: string
+    fieldsText*: string ## field: T, ... inside parens; "" = reference
+
+  UiHandlerDecl* = object
+    name*: string
+    binding*: string ## payload name; "" for a bare event head
+    bodyText*: string ## handler statements, rendered
 
   UiEvent* = object
     name*: string
@@ -196,13 +213,52 @@ proc classifyElems*(stmts: NifNode; knownWidgets: seq[string]): seq[UiElem] =
     else:
       result.add UiElem(kind: ueRaw, nif: item)
 
+const rowColumnNames* = ["Row", "Column"]
+
+const blockExprTags* = ["call", "dot", "infix", "prefix", "par",
+  "oconst", "tup", "bracket", "at", "ident", "strlit", "rstrlit",
+  "tristrlit", "intlit", "floatlit", "charlit", "uintlit", "empty",
+  "nil", "cast", "conv", "addr", "deref", "checkeddot", "postfix",
+  "vv", "kv", "hiddencc", "callstrlit", "curly", "curlyat", "staticexpr"]
+
+proc blockChildOk(e: UiElem): bool =
+  ## every child can stand as one line of a trailing block: a widget
+  ## call, or a raw expression (never a control-flow statement)
+  for ch in e.children:
+    if ch.kind == ueCall:
+      continue
+    if ch.nif.tag in blockExprTags:
+      continue
+    return false
+  true
+
 proc rebuildElemNif(e: UiElem): NifNode =
   result = e.nif
   if e.kind != ueCall:
     return
+  let isRowColumn = e.callName in rowColumnNames
+  ## Row/Column always generate in block form: a [...] children arg
+  ## becomes the trailing stmts block (moved last, after named args).
+  ## An empty block drops the stmts node entirely, so a childless
+  ## Row renders as a plain call instead of a dangling colon.
+  let convert = isRowColumn and e.childFromBracket and blockChildOk(e)
+  if convert:
+    var kept: seq[NifNode]
+    for ch in e.children:
+      kept.add rebuildElemNif(ch)
+    var pruned: seq[NifNode]
+    for c in result.children:
+      if c.tag != "bracket":
+        pruned.add c
+    if kept.len > 0:
+      pruned.add NifNode(tag: "stmts", children: kept)
+    result.children = pruned
+    return
   let wantTag = if e.childFromBracket: "bracket" else: "stmts"
+  var found = false
   for i, c in result.children:
     if i > 0 and c.tag == wantTag:
+      found = true
       var kept: seq[NifNode]
       if not e.childFromBracket:
         for s in c.children: ## preserve event stmts, they lead the block
@@ -220,6 +276,13 @@ proc rebuildElemNif(e: UiElem): NifNode =
           break
       result.children[i].children = kept
       break
+  if not found and not e.childFromBracket and e.children.len > 0:
+    ## no stmts node yet (freshly built call): append the block
+    var kept: seq[NifNode]
+    for ch in e.children:
+      kept.add rebuildElemNif(ch)
+    if kept.len > 0:
+      result.children.add NifNode(tag: "stmts", children: kept)
 
 proc callEvents*(e: UiElem): seq[UiEvent] =
   ## `event Pressed: body` stmts in the call's trailing block
@@ -344,3 +407,109 @@ proc definedWidgetNames*(doc: Doc): seq[string] =
   for t in doc.tops:
     if t.isWidget:
       result.add t.widgetName
+const widgetFeatureNames* = ["Focusable", "Hot", "Interactive",
+  "Container", "Region"]
+
+proc pragmaEntriesOf(node: NifNode): seq[NifNode] =
+  if node.tag == "pragmax" and node.children.len >= 2 and
+      node.children[1].tag == "pragmas":
+    result = node.children[1].children
+
+proc widgetHeadFull*(n: NifNode):
+    tuple[isWidget: bool, name, category, returnType: string,
+          features: seq[string], bodyIdx, headNameIdx: int] =
+  ## widgetHeadInfo plus the declared return type and pragma features
+  ## (features may sit on the head or on the return type)
+  let info = widgetHeadInfo(n)
+  result.isWidget = info.isWidget
+  result.name = info.name
+  result.category = info.category
+  result.bodyIdx = info.bodyIdx
+  result.headNameIdx = info.headNameIdx
+  if not info.isWidget:
+    return
+  var entries: seq[NifNode]
+  entries.add pragmaEntriesOf(n.children[1])
+  var head = n.children[1]
+  if head.tag == "pragmax" and head.children.len >= 1:
+    head = head.children[0]
+  if head.tag == "infix" and head.children.len >= 3 and
+      head.children[0].isIdent("->"):
+    entries.add pragmaEntriesOf(head.children[2])
+    var ret = head.children[2]
+    if ret.tag == "pragmax" and ret.children.len >= 1:
+      ret = ret.children[0]
+    result.returnType = nifToNim(ret)
+  for e in entries:
+    if e.tag == "ident":
+      for f in widgetFeatureNames:
+        if e.atom.toLowerAscii == f.toLowerAscii and
+            f notin result.features:
+          result.features.add f
+          break
+
+proc topsText*(doc: Doc; lo, hi: int): string =
+  ## rendered text of tops[lo..<hi] (empty range gives "")
+  for i in lo ..< hi:
+    let t = doc.tops[i]
+    if t.dirty:
+      let wrapped = NifNode(tag: "stmts", children: @[t.nif])
+      result.add nifToNim(wrapped).strip(leading = true, trailing = false)
+      if result.len == 0 or result[^1] != '\n':
+        result.add '\n'
+    else:
+      result.add t.srcText
+
+proc stmtsTextOf(n: NifNode): string =
+  var parts: seq[string]
+  for c in n.children:
+    parts.add nifToNim(c).strip()
+  parts.join("\n")
+
+proc widgetFormView*(doc: Doc; topIndex: int;
+                    knownWidgets: seq[string]): UiWidget =
+  ## widgetView plus everything the widget form edits: features,
+  ## return type, emits/handler declarations, the remaining body as
+  ## text, and the file content above/below this definition
+  result = widgetView(doc, topIndex, knownWidgets)
+  let top = doc.tops[topIndex]
+  let full = widgetHeadFull(top.nif)
+  result.features = full.features
+  result.returnType = full.returnType
+  result.aboveText = doc.topsText(0, topIndex)
+  result.belowText = doc.topsText(topIndex + 1, doc.tops.len)
+  let bodyStmts = top.nif.children[full.bodyIdx]
+  if bodyStmts.tag == "stmts":
+    var rest: seq[NifNode]
+    for stmt in bodyStmts.children:
+      let head = headIdent(stmt)
+      if stmt.tag == "cmd" and head == "emits" and stmt.children.len >= 2:
+        let d = stmt.children[1]
+        var decl = UiEmitDecl()
+        if d.tag == "ident":
+          decl.name = d.atom
+        elif d.tag in ["oconst", "call"] and d.children.len >= 1:
+          decl.name = d.children[0].atom
+          var fields: seq[string]
+          for f in d.children[1 .. ^1]:
+            fields.add nifToNim(f).strip()
+          decl.fieldsText = fields.join(", ")
+        if decl.name.len > 0:
+          result.emits.add decl
+      elif stmt.tag == "cmd" and head == "event" and
+          stmt.children.len >= 3:
+        var h = UiHandlerDecl()
+        let eh = stmt.children[1]
+        if eh.tag == "ident":
+          h.name = eh.atom
+        elif eh.tag == "call" and eh.children.len >= 1:
+          h.name = eh.children[0].atom
+          if eh.children.len >= 2 and eh.children[1].tag == "ident":
+            h.binding = eh.children[1].atom
+        h.bodyText = stmtsTextOf(stmt.children[2])
+        if h.name.len > 0:
+          result.handlers.add h
+      else:
+        rest.add stmt
+    result.bodyText = stmtsTextOf(NifNode(tag: "stmts", children: rest))
+

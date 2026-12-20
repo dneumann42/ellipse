@@ -21,6 +21,7 @@ widget FinderFilters(st: var EditorUiState) -> WidgetNode {.Region.}:
       newHit = true
   let newBtn = newIcon.tip("New widget")
   if newHit:
+    st.widgetFormRev := 0 ## quick-create dialog, not the full form
     st.showWidgetForm := true
   Row(gap = 4'px):
     insert search.withSizing(grow = 1, shrink = 1,

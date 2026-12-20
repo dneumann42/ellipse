@@ -3,6 +3,7 @@ import ellipse/ui/widgets
 import ellipse/streaming/protocol
 import ellipse/uisnap/uisnap
 import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef]
+import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetForm]
 import uisnap/views/[lengthField, widgetTree]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession]
@@ -543,7 +544,7 @@ widget RootView() -> WidgetNode {.Region.}:
     check pathsOf(m, "Button") == @[@[0, 1, 1]]
     check m.selectedPath.value == @[0, 1, 1]
     let doc = renderDoc(m.doc)
-    check doc.find("Label(\"tail\")") < doc.find("Row(")
+    check doc.find("Label(\"tail\")") < doc.find("Row:")
     check "moved" in m.status
   test "moving a container into its own subtree or into a leaf is ignored":
     var m = initEditorModel()
@@ -694,3 +695,286 @@ suite "uisnap create widget":
     check createWidgetDef(m, st, "bad name!").len > 0
     check createWidgetDef(m, st, "").len > 0
     check renderDoc(m.doc) == before
+
+suite "uisnap Row/Column insert generation":
+  test "inserted Row generates block form and adopts children":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, rootSample, "views.nim")
+    check m.errors.len == 0
+    selectPath(m, st, @[0])
+    insertChild(m, st, "Row")
+    let rendered1 = renderDoc(m.doc)
+    check "Row(id = widgetId(\"uisnap/" in rendered1
+    check "Row([" notin rendered1
+    var rowFound = false
+    for fc in m.flatCalls:
+      if fc.name == "Row" and fc.path == @[0, 1]:
+        rowFound = true
+    check rowFound
+    insertChild(m, st, "Label") ## selection is the Row: Label lands inside it
+    var labelFound = false
+    for fc in m.flatCalls:
+      if fc.name == "Label" and fc.path == @[0, 1, 0]:
+        labelFound = true
+    check labelFound
+    let rendered2 = renderDoc(m.doc)
+    check "Row([" notin rendered2
+    let (_, errors2) = parseDoc(rendered2, "views2.nim")
+    check errors2.len == 0
+    insertChild(m, st, "Column") ## inside the Label's parent Row
+    let rendered3 = renderDoc(m.doc)
+    check "Column(id = widgetId(\"uisnap/" in rendered3
+    check "Column([" notin rendered3
+    let (_, errors3) = parseDoc(rendered3, "views3.nim")
+    check errors3.len == 0
+
+suite "uisnap custom widget form":
+  proc freshForm(m: var EditorModel; st: var EditorUiState) =
+    openSource(m, st, viewsSource, "src/scratch/views.nim")
+    check m.errors.len == 0
+    openNewWidgetForm(m, st)
+
+  proc fileBySuffix(m: EditorModel; suffix: string): ProjectFile =
+    for f in m.files:
+      if f.path.endsWith(suffix):
+        return f
+    ProjectFile(path: "missing" & suffix)
+
+  test "create writes own nim file, consolidation and views import":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    freshForm(m, st)
+    check st.wfEditing == ""
+    st.wfName := "MyCard"
+    st.wfCategory := "layout"
+    addWidgetFormEmit(st)
+    st.wfEmits[0].name := "Saved"
+    addWidgetFormEmitField(st, 0)
+    st.wfEmits[0].fields[0].name := "id"
+    st.wfEmits[0].fields[0].typ := "WidgetId"
+    addWidgetFormHandler(st)
+    st.wfHandlers[0].name := "Saved"
+    st.wfHandlers[0].binding := "e"
+    st.wfHandlers[0].body := "echo e.id"
+    st.wfAbove := "import ellipse/ui/widgets\n\nconst cardPad* = 8'px"
+    st.wfBelow := "proc cardHelper*(): int = 42"
+    check createWidgetFromForm(m, st)
+    let card = fileBySuffix(m, "myCard.nim")
+    check card.path != "missingmyCard.nim"
+    let src = renderDoc(card.doc)
+    check "widget MyCard" in src
+    check "category = \"layout\"" in src
+    check "emits Saved(id: WidgetId)" in src
+    check "event Saved(e):" in src
+    check "echo e.id" in src
+    check src.find("cardPad") < src.find("widget MyCard")
+    check src.find("cardHelper") > src.find("widget MyCard")
+    let (_, perr) = parseDoc(src, "myCard.nim")
+    check perr.len == 0
+    check "MyCard" in m.projectWidgets
+    let cons = fileBySuffix(m, "customWidgets.nim")
+    check cons.path != "missingcustomWidgets.nim"
+    let consSrc = renderDoc(cons.doc)
+    check "import ./myCard" in consSrc
+    check "export myCard" in consSrc
+    let views = fileBySuffix(m, "views.nim")
+    check "import ./customWidgets" in renderDoc(views.doc)
+    ## creating does not switch files: the new widget is simply
+    ## defined, the editor stays on the file it was editing
+    check m.files[m.activeFile].path.endsWith("views.nim")
+    ## reopening the form for edit round-trips every field
+    selectRoot(m, st, "MyCard")
+    check openEditWidgetForm(m, st)
+    check st.wfEditing == "MyCard"
+    check st.wfName.value == "MyCard"
+    check st.wfCategory.value == "layout"
+    check st.wfRegion.value
+    check st.wfParams.len == 1
+    check st.wfParams[0].name.value == "label"
+    check st.wfParams[0].typ.value == "string"
+    check st.wfEmits.len == 1
+    check st.wfEmits[0].fields.len == 1
+    check st.wfEmits[0].fields[0].name.value == "id"
+    check st.wfEmits[0].fields[0].typ.value == "WidgetId"
+    check st.wfHandlers.len == 1
+    check st.wfHandlers[0].binding.value == "e"
+    check "echo e.id" in st.wfHandlers[0].body.value
+    check "cardPad" in st.wfAbove.value
+    check "cardHelper" in st.wfBelow.value
+    check "Label(label)" in st.wfBody.value
+
+  test "rename moves the dedicated file and updates consolidation":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    freshForm(m, st)
+    st.wfName := "MyCard"
+    check createWidgetFromForm(m, st)
+    selectRoot(m, st, "MyCard")
+    check openEditWidgetForm(m, st)
+    st.wfName := "HeroCard"
+    check saveWidgetForm(m, st)
+    check fileBySuffix(m, "heroCard.nim").path != "missingheroCard.nim"
+    check fileBySuffix(m, "myCard.nim").path == "missingmyCard.nim"
+    check "HeroCard" in m.projectWidgets
+    check "MyCard" notin m.projectWidgets
+    let consSrc = renderDoc(fileBySuffix(m, "customWidgets.nim").doc)
+    check "import ./heroCard" in consSrc
+    check "myCard" notin consSrc
+
+  test "invalid forms are rejected without touching files":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    freshForm(m, st)
+    st.wfName := "BadCombo"
+    st.wfContainer := true
+    st.wfInteractive := true
+    st.wfParams[0].typ := "openArray[WidgetNode]"
+    st.wfParams[0].defaultText := ""
+    let before = m.files.len
+    check not createWidgetFromForm(m, st)
+    check "Container cannot combine" in st.wfError.value
+    check m.files.len == before
+    ## Interactive without id or Focusable
+    st.wfContainer := false
+    check not createWidgetFromForm(m, st)
+    check "Interactive needs an id" in st.wfError.value
+    check m.files.len == before
+    ## emits field without a type
+    st.wfInteractive := false
+    addWidgetFormEmit(st)
+    st.wfEmits[0].name := "Saved"
+    addWidgetFormEmitField(st, 0)
+    st.wfEmits[0].fields[0].name := "ready"
+    check not createWidgetFromForm(m, st)
+    check "field needs a type" in st.wfError.value
+    check m.files.len == before
+    ## unparsable body
+    st.wfEmits[0].fields[0].typ := "WidgetId"
+    st.wfBody := "Column(:\n  broken("
+    check not createWidgetFromForm(m, st)
+    check "does not parse" in st.wfError.value
+    check m.files.len == before
+
+  test "Hot with a WidgetNode return is rejected":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    freshForm(m, st)
+    st.wfName := "HotBad"
+    st.wfHot := true
+    check not createWidgetFromForm(m, st)
+    check "Hot widgets return" in st.wfError.value
+
+  test "duplicate widget name is rejected on create":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    freshForm(m, st)
+    st.wfName := "MyCard"
+    check createWidgetFromForm(m, st)
+    let before = m.files.len
+    openNewWidgetForm(m, st)
+    st.wfName := "MyCard"
+    check not createWidgetFromForm(m, st)
+    check "already exists" in st.wfError.value
+    check m.files.len == before
+
+  test "editing a views.nim widget edits in place":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, viewsSource, "src/scratch/views.nim")
+    check openEditWidgetForm(m, st)
+    check st.wfEditing == "RootView"
+    check "BaseContainer" in st.wfAbove.value
+    check st.wfParams.len == 1
+    check st.wfParams[0].name.value == "appState"
+    check st.wfParams[0].isVar.value
+    check st.wfParams[0].typ.value == "AppState"
+    st.wfCategory := "main"
+    check saveWidgetForm(m, st)
+    let views = renderDoc(fileBySuffix(m, "views.nim").doc)
+    check "widget RootView" in views
+    check "widget BaseContainer" in views
+    check "category = \"main\"" in views
+    check fileBySuffix(m, "views.nim").path.endsWith("views.nim")
+
+
+  test "pragma constraints auto-satisfy instead of stranding create":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    freshForm(m, st)
+    st.wfInteractive := true
+    ensureWidgetFormConstraints(st)
+    check st.wfFocusable.value ## Interactive implies an id source
+    st.wfName := "ConstrainedCard"
+    check createWidgetFromForm(m, st)
+    var m2 = initEditorModel()
+    var st2 = initEditorUiState()
+    freshForm(m2, st2)
+    st2.wfContainer := true
+    st2.wfInteractive := true
+    ensureWidgetFormConstraints(st2)
+    check not st2.wfInteractive.value ## Container excludes Interactive
+    var hasOpen = false
+    for prm in st2.wfParams:
+      if prm.typ.value == "openArray[WidgetNode]":
+        hasOpen = true
+    check hasOpen ## Container implies its block parameter
+    st2.wfName := "BoxCard"
+    st2.wfBody := "column(children, gap = 8'px)"
+    check createWidgetFromForm(m2, st2)
+    var m3 = initEditorModel()
+    var st3 = initEditorUiState()
+    freshForm(m3, st3)
+    st3.wfHot := true
+    ensureWidgetFormConstraints(st3)
+    check st3.wfReturn.value == "" ## Hot clears a WidgetNode return
+    st3.wfName := "HotCard"
+    st3.wfBody := "discard"
+    check createWidgetFromForm(m3, st3)
+
+
+  test "emit field rows collect, remove, and validate":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    freshForm(m, st)
+    st.wfName := "FieldCard"
+    addWidgetFormEmit(st)
+    st.wfEmits[0].name := "Ready"
+    addWidgetFormEmitField(st, 0)
+    addWidgetFormEmitField(st, 0)
+    st.wfEmits[0].fields[0].name := "on"
+    st.wfEmits[0].fields[0].typ := "bool"
+    st.wfEmits[0].fields[1].name := "id"
+    st.wfEmits[0].fields[1].typ := "WidgetId"
+    check createWidgetFromForm(m, st)
+    let src = renderDoc(fileBySuffix(m, "fieldCard.nim").doc)
+    check "emits Ready(on: bool, id: WidgetId)" in src
+    ## reopen: rows round-trip; removing one rewrites the declaration
+    selectRoot(m, st, "FieldCard")
+    check openEditWidgetForm(m, st)
+    check st.wfEmits[0].fields.len == 2
+    removeWidgetFormEmitField(st, 0, 0)
+    check st.wfEmits[0].fields.len == 1
+    check st.wfEmits[0].fields[0].name.value == "id"
+    check saveWidgetForm(m, st)
+    let src2 = renderDoc(fileBySuffix(m, "fieldCard.nim").doc)
+    check "emits Ready(id: WidgetId)" in src2
+    check "on: bool" notin src2
+    ## duplicate field names are rejected
+    var m2 = initEditorModel()
+    var st2 = initEditorUiState()
+    freshForm(m2, st2)
+    st2.wfName := "DupFieldCard"
+    addWidgetFormEmit(st2)
+    st2.wfEmits[0].name := "Dup"
+    addWidgetFormEmitField(st2, 0)
+    addWidgetFormEmitField(st2, 0)
+    st2.wfEmits[0].fields[0].name := "x"
+    st2.wfEmits[0].fields[0].typ := "int"
+    st2.wfEmits[0].fields[1].name := "x"
+    st2.wfEmits[0].fields[1].typ := "int"
+    let before = m2.files.len
+    check not createWidgetFromForm(m2, st2)
+    check "duplicate field" in st2.wfError.value
+    check m2.files.len == before
+

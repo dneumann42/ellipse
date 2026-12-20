@@ -497,7 +497,7 @@ widget RootView() -> WidgetNode {.Region.}:
     check at00 == "Label"
     check at01 == "Row"
     let doc = renderDoc(h.m.doc)
-    check doc.find("Label(\"tail\")") < doc.find("Row(")
+    check doc.find("Label(\"tail\")") < doc.find("Row:")
 
   test "enum combos and padding fields edit container props":
     var h = startHarness()
@@ -996,10 +996,10 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     for i in 0 ..< 12:
       h.idleFrame()
     h.settle()
-    for row in ["0", "1", "3", "5"]:
+    for row in ["0", "1", "2", "3", "5", "7"]:
       doAssert h.ui.gui.widgetBounds(
         widgetId("uisnap/menu/file/" & row)).isSome, "file row " & row
-    h.click("uisnap/menu/file/5")
+    h.click("uisnap/menu/file/7")
     h.settle()
     check h.st.showNewForm.value == false
     check h.st.helpKind.value == 0
@@ -1206,7 +1206,7 @@ widget RootView() -> WidgetNode {.Region.}:
     let previewBuild = h.rt.previewBuild
     check h.m.isScratch
     check h.m.selectedPath.value == @[0]
-    check h.m.files.len == 3
+    check h.m.files.len == 4 ## entry, state, customWidgets, views
     check h.m.errors.len == 0
     h.idleFrame()
     h.settle()
@@ -1485,3 +1485,158 @@ widget RootView() -> WidgetNode {.Region.}:
     check h.st.inspTab.value == 3
     doAssert h.ui.gui.widgetBounds(
       widgetId("uisnap/codeform/head0/2")).isSome
+
+  test "new widget dialog creates a widget through the form":
+    var h = startHarness()
+    defer:
+      stopRuntime(h.rt)
+      h.artist.close()
+      sdl3.quit()
+    proc replaceField(h: var Harness; key, text: string) =
+      h.click(key)
+      h.frame(WidgetInput(pointer: h.pointer,
+        keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
+                KeyEvent(kind: Text, text: text)]))
+    proc panelH(h: var Harness): float32 =
+      let panel = h.ui.gui.layerPanel(
+        widgetId("uisnap/widget-form-dialog"))
+      if panel.isSome: panel.get.h else: -1'f32
+    var tabHeights: seq[float32]
+    h.idleFrame()
+    h.settle()
+    h.pickToolbarMenuItem("uisnap/menu/file", "2") ## New Widget...
+    check h.st.showWidgetForm.value
+    check h.st.wfEditing == ""
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/wf-name")).isSome
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/wf-confirm")).isSome
+    check h.inView("uisnap/wf-name")
+    ## paint proof: force a full repaint with the dialog open and
+    ## dump the frame (inspected visually during development)
+    h.ui.gui.damageAll()
+    h.idleFrame()
+    h.settle()
+    let dlgPixels = h.artist.readPixels(h.canvas)
+    var dlgRaw = newString(dlgPixels.len * 4)
+    for i, p in dlgPixels:
+      dlgRaw[i * 4] = char(p.r)
+      dlgRaw[i * 4 + 1] = char(p.g)
+      dlgRaw[i * 4 + 2] = char(p.b)
+      dlgRaw[i * 4 + 3] = char(p.a)
+    writeFile("/tmp/opencode/uisnap-widget-dialog.rgba", dlgRaw)
+    var dlgNonBg = 0
+    for p in dlgPixels:
+      if p != dlgPixels[0]:
+        inc dlgNonBg
+    check dlgNonBg > 10000
+    tabHeights.add h.panelH()
+    ## enum fields are comboboxes, not free text
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/wf-category")).isSome
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/wf-return")).isSome
+    ## Params tab paints its rows
+    h.click("uisnap/wf-tab/1")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-param-name/0")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-param-add")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-param-typecombo/0")).isSome
+    tabHeights.add h.panelH()
+    ## Events tab paints emits and handler rows
+    h.click("uisnap/wf-tab/2")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-emit-add")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-handler-add")).isSome
+    h.click("uisnap/wf-emit-add")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-emit-name/0")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-emit-namecombo/0")).isSome
+    h.click("uisnap/wf-emit-field-add/0")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-emit-field-name/0/0")).isSome
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-emit-field-typecombo/0/0")).isSome
+    h.click("uisnap/wf-handler-add")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/wf-handler-namecombo/0")).isSome
+    h.ui.gui.damageAll()
+    h.idleFrame()
+    h.settle()
+    let evPixels = h.artist.readPixels(h.canvas)
+    var evRaw = newString(evPixels.len * 4)
+    for i, p in evPixels:
+      evRaw[i * 4] = char(p.r)
+      evRaw[i * 4 + 1] = char(p.g)
+      evRaw[i * 4 + 2] = char(p.b)
+      evRaw[i * 4 + 3] = char(p.a)
+    writeFile("/tmp/opencode/uisnap-widget-events.rgba", evRaw)
+    tabHeights.add h.panelH()
+    ## Body & code tab paints the multiline fields
+    h.click("uisnap/wf-tab/3")
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/wf-body")).isSome
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/wf-above")).isSome
+    doAssert h.ui.gui.widgetBounds(widgetId("uisnap/wf-below")).isSome
+    tabHeights.add h.panelH()
+    ## back to the Widget tab, name the widget, create it
+    h.click("uisnap/wf-tab/0")
+    h.settle()
+    tabHeights.add h.panelH()
+    ## the dialog is the same height on every tab
+    check tabHeights.len == 5
+    var loH = tabHeights[0]
+    var hiH = tabHeights[0]
+    for ht in tabHeights:
+      loH = min(loH, ht)
+      hiH = max(hiH, ht)
+    check loH > 0'f32
+    check hiH - loH < 2'f32
+    h.click("uisnap/wf-feat-focusable")
+    h.settle()
+    check h.st.wfFocusable.value
+    h.replaceField("uisnap/wf-name", "RenderCard")
+    h.settle()
+    check h.st.wfName.value == "RenderCard"
+    h.click("uisnap/wf-confirm")
+    h.settle()
+    var guard = 0
+    while h.st.wfShown and guard < 240:
+      h.idleFrame()
+      inc guard
+    check not h.st.showWidgetForm.value
+    check "RenderCard" in h.m.projectWidgets
+    var foundPath = ""
+    var cardSrc = ""
+    var consSrc = ""
+    var sampleSrc = ""
+    for f in h.m.files:
+      if f.path.endsWith("renderCard.nim"):
+        foundPath = f.path
+        cardSrc = renderDoc(f.doc)
+      if f.path.endsWith("customWidgets.nim"):
+        consSrc = renderDoc(f.doc)
+      if f.path.endsWith("sample.nim"):
+        sampleSrc = renderDoc(f.doc)
+    check foundPath == "renderCard.nim"
+    check "Focusable" in cardSrc
+    ## creating did not switch the editor onto the new widget
+    check h.m.files[h.m.activeFile].path.endsWith("sample.nim")
+    check "import ./renderCard" in consSrc
+    check "export renderCard" in consSrc
+    check "import ./customWidgets" in sampleSrc
+    ## reopen in edit mode via the File menu, then cancel
+    selectRoot(h.m, h.st, "RenderCard")
+    h.pickToolbarMenuItem("uisnap/menu/file", "3") ## Edit Widget...
+    check h.st.showWidgetForm.value
+    check h.st.wfEditing == "RenderCard"
+    check h.st.wfName.value == "RenderCard"
+    h.click("uisnap/wf-cancel")
+    h.settle()
+    check not h.st.showWidgetForm.value
+
