@@ -1,4 +1,6 @@
 import std/[monotimes, os, osproc, strtabs, strutils, tables, times]
+when defined(linux):
+  import posix
 import ./protocol
 import ./transport
 import ../platform/fdwatch
@@ -183,28 +185,46 @@ proc startBuild(s: HotloadSupervisor) =
   s.building = true
   s.state = hsBuilding
 
+proc killProcess(p: osproc.Process) =
+  ## TERM, short grace, KILL, longer grace. A child that catches
+  ## SIGTERM but never acts on it (wedged main loop, dead display)
+  ## must not outlive stop(): escalate and say so if even KILL fails.
+  if p == nil: return
+  try:
+    if p.running():
+      p.terminate()
+      if p.waitForExit(500) < 0 and p.running():
+        p.kill()
+        if p.waitForExit(2000) < 0 and p.running():
+          p.kill()
+          discard p.waitForExit(1000)
+      if p.running():
+        stderr.writeLine("hotload: process " & $p.processID() &
+          " still running after SIGKILL")
+  except CatchableError:
+    discard
+  try:
+    p.close()
+  except CatchableError:
+    discard
+
 proc killServer(s: HotloadSupervisor) =
   if s.server == nil: return
-  try:
-    if s.server.running():
-      s.server.terminate()
-      if s.server.waitForExit(500) < 0 and s.server.running():
-        s.server.kill()
-        discard s.server.waitForExit(2000)
-  except CatchableError:
-    discard
-  try:
-    s.server.close()
-  except CatchableError:
-    discard
+  killProcess(s.server)
   s.server = nil
 
 proc startServer(s: HotloadSupervisor) =
   var envPairs: seq[string] = @[]
   for key, value in envPairs():
-    if key != "ELLIPSE_STREAM" and key != "ELLIPSE_STREAM_SIZE":
+    if key != "ELLIPSE_STREAM" and key != "ELLIPSE_STREAM_SIZE" and
+        key != "ELLIPSE_HOTLOAD_PARENT_PID":
       envPairs.add(key & "=" & value)
   envPairs.add("ELLIPSE_STREAM=" & s.socketPath)
+  when defined(linux):
+    ## stream server arms PR_SET_PDEATHSIG against this pid (see
+    ## applications.installParentDeathSignal): supervisor death, by
+    ## any signal incl. SIGKILL, takes the server with it
+    envPairs.add("ELLIPSE_HOTLOAD_PARENT_PID=" & $int(getpid()))
   if s.sizeSpec.len > 0:
     envPairs.add("ELLIPSE_STREAM_SIZE=" & s.sizeSpec)
   var envTable = newStringTable(modeCaseSensitive)
@@ -379,16 +399,5 @@ proc stop*(s: HotloadSupervisor) =
     if s.buildFd >= 0:
       unwatchFd(s.buildFd)
       s.buildFd = -1
-    try:
-      if s.buildProc.running():
-        s.buildProc.terminate()
-        if s.buildProc.waitForExit(500) < 0 and s.buildProc.running():
-          s.buildProc.kill()
-          discard s.buildProc.waitForExit(2000)
-    except CatchableError:
-      discard
-    try:
-      s.buildProc.close()
-    except CatchableError:
-      discard
+    killProcess(s.buildProc)
     s.buildProc = nil

@@ -1,4 +1,6 @@
 import std/[monotimes, os, osproc, strutils, unittest]
+when defined(linux):
+  import posix
 import ellipse/platform/fdwatch
 import ellipse/streaming/hotload
 import ellipse/streaming/transport
@@ -29,6 +31,24 @@ proc pumpUntil(sup: HotloadSupervisor; want: proc(s: HotloadSupervisor): bool;
       return true
     sleep(10)
   result = want(sup)
+
+# Parent-death rig: this test binary re-invoked as a bare supervisor
+# process. Builds/starts the fixture server, writes its pid to
+# argv[3], then idles until the parent test SIGKILLs it. The server
+# must die via PR_SET_PDEATHSIG, not outlive its host as an orphan.
+if paramCount() >= 3 and paramStr(1) == "--hotload-parent-rig":
+  let rigSup = newHotloadSupervisor(paramStr(2), "main.nim",
+    paramStr(2) / "bin" / ".hotload-parentdeath.sock", "640x480@1")
+  rigSup.start()
+  let rigDeadline = getMonoTime().ticks + 300_000_000_000'i64
+  while getMonoTime().ticks < rigDeadline and not rigSup.serverRunning():
+    runReadyFds()
+    rigSup.pollTick(getMonoTime().ticks)
+    sleep(50)
+  doAssert rigSup.serverRunning(), "rig server never started"
+  writeFile(paramStr(3), $rigSup.server.processID())
+  while true:
+    sleep(1000)
 
 suite "stream hotload supervisor":
   test "inotify rebuilds, reports compile errors, and recovers":
@@ -79,3 +99,51 @@ suite "stream hotload supervisor":
       s.state == hsRunning and s.serverRunning() and
         s.server.processID() != secondPid, 180), "fix did not restart the server"
     doAssert sup.output.len == 0
+
+  test "SIGTERM stops a stream server through the app loop":
+    when defined(linux):
+      let socketPath = fixtureDir / "bin" / ".hotload-sigterm.sock"
+      let sup = newHotloadSupervisor(fixtureDir, "main.nim", socketPath, "640x480@1")
+      defer: sup.stop()
+      sup.start()
+      doAssert pumpUntil(sup, proc(s: HotloadSupervisor): bool =
+        s.state == hsRunning and s.serverRunning(), 180),
+        "server never started"
+      doAssert kill(Pid(sup.server.processID()), SIGTERM) == 0
+      doAssert pumpUntil(sup, proc(s: HotloadSupervisor): bool =
+        not s.serverRunning(), 15), "server ignored SIGTERM"
+
+  test "stream server dies when its supervisor is SIGKILLed":
+    when defined(linux):
+      let pidFile = getTempDir() / "ellipse-hotload-parentdeath.pid"
+      removeFile(pidFile)
+      var serverPid = 0
+      let rig = startProcess(getAppFilename(),
+        args = ["--hotload-parent-rig", fixtureDir, pidFile],
+        options = {poParentStreams})
+      defer:
+        try:
+          if rig.running():
+            rig.kill()
+            discard rig.waitForExit(5000)
+          rig.close()
+        except CatchableError:
+          discard
+        if serverPid > 0 and dirExists("/proc/" & $serverPid):
+          discard kill(Pid(serverPid), SIGKILL)
+      let deadline = getMonoTime().ticks + 180_000_000_000'i64
+      while getMonoTime().ticks < deadline and not fileExists(pidFile):
+        sleep(50)
+      doAssert fileExists(pidFile), "rig never started a server"
+      serverPid = parseInt(readFile(pidFile).strip)
+      doAssert dirExists("/proc/" & $serverPid), "server not running"
+      doAssert ("PPid:\t" & $rig.processID()) in
+        readFile("/proc/" & $serverPid & "/status"), "server not rig's child"
+      rig.kill()
+      discard rig.waitForExit(5000)
+      let deathDeadline = getMonoTime().ticks + 15_000_000_000'i64
+      while getMonoTime().ticks < deathDeadline and
+          dirExists("/proc/" & $serverPid):
+        sleep(50)
+      doAssert not dirExists("/proc/" & $serverPid),
+        "stream server orphaned after supervisor SIGKILL"

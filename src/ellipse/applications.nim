@@ -1,6 +1,8 @@
 import std/[macros, macrocache, math, monotimes, options, os, strutils, times]
 import sdl3
 import plugnim
+when defined(linux):
+  import posix
 import nifkit
 
 import ./ui/widgets/[context, popups]
@@ -278,6 +280,47 @@ proc tryLayerWindow(app: var Application; config: ApplicationConfig): bool =
 
 var streamMode* = false
 
+var ellipseQuitSignalSeen = false
+
+proc ellipseSignalHandler(sig: cint) {.noconv.} =
+  ellipseQuitSignalSeen = true
+
+proc installEllipseSignalHandler() =
+  ## SDL's own TERM/INT handling posts a quit event the (possibly
+  ## wedged, display-less) event pump may never deliver. Own the
+  ## signals outright: set a flag the main loop polls, so TERM/INT/
+  ## HUP unwind through plugin unload (supervisors stop servers).
+  when defined(linux):
+    discard signal(SIGINT, ellipseSignalHandler)
+    discard signal(SIGTERM, ellipseSignalHandler)
+    discard signal(SIGHUP, ellipseSignalHandler)
+
+proc ellipseSignalQuitRequested*(): bool = ellipseQuitSignalSeen
+
+when defined(linux):
+  proc cPrctl(option: cint, arg2: culong): cint {.
+    importc: "prctl", header: "<sys/prctl.h>", sideEffect.}
+
+proc installParentDeathSignal() {.raises: [SDLError].} =
+  ## Hotload supervisors pass their pid: a stream server is useless
+  ## without its host, so ask the kernel to SIGKILL us when the
+  ## creating thread dies -- the one death path no cleanup hook can
+  ## cover (supervisor SIGKILLed -> orphaned preview servers).
+  when defined(linux):
+    let raw = getEnv("ELLIPSE_HOTLOAD_PARENT_PID")
+    if raw.len == 0:
+      return
+    var parentPid = 0
+    try:
+      parentPid = parseInt(raw)
+    except ValueError:
+      return
+    if parentPid <= 0:
+      return
+    discard cPrctl(1, 9) ## PR_SET_PDEATHSIG, SIGKILL
+    if int(getppid()) != parentPid:
+      raise SDLError.newException("hotload supervisor already exited")
+
 proc streamSocketPath(config: ApplicationConfig): string =
   if config.streamSocket.len > 0: result = config.streamSocket
   else: result = getEnv("ELLIPSE_STREAM")
@@ -316,7 +359,9 @@ proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLEr
   if not initEllipseVideo(offscreen = streamPath.len > 0):
     raise SDLError.newException("Could not initialize SDL: " & $getError())
   app.sdlApplication.videoInitialized = true
+  installEllipseSignalHandler()
   if streamPath.len > 0:
+    installParentDeathSignal()
     app.sdlApplication.headless = true
     app.sdlApplication.streamPath = streamPath
     let parsed = parseStreamSize(getEnv("ELLIPSE_STREAM_SIZE"), config.size)
@@ -466,6 +511,8 @@ template startApplication*(applicationConfig: ApplicationConfig) =
         stderr.writeLine("ellipse: could not consume reload request; " &
           "skipping reload, state saved by a previous run will be ignored")
     while not app.stopped:
+      if ellipseSignalQuitRequested():
+        app.stop()
       if guiDiagnostics.enabled(): guiDiagnostics.stampIterStart = getMonoTime().ticks
       scenes.resolve()
       dispatchPluginHook("unloadScene")
