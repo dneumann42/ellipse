@@ -96,6 +96,11 @@ suite "dock":
     check st.active[dzCenter] == "canvas"
     check h.ui.gui.widgetBounds(widgetId("main/split/left")).isSome
     check h.ui.gui.widgetBounds(widgetId("main/split/bottom")).isSome
+    ## balanced gaps: splitters carry the full gap on both axes
+    check h.ui.gui.widgetBounds(
+      widgetId("main/split/left")).get.w == 8'f32
+    check h.ui.gui.widgetBounds(
+      widgetId("main/split/bottom")).get.h == 8'f32
 
   test "dragging a splitter resizes the zone":
     var h = start()

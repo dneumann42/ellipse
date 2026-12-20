@@ -309,21 +309,25 @@ widget Table(key: string, widths: openArray[float32],
       scrollX.offset += dx * 48'f32
   let priorV = widgetBounds(vTrackId).get(rect(0, 0, 0, 0))
   let priorH = widgetBounds(hTrackId).get(rect(0, 0, 0, 0))
-  if vScroll:
-    scrollbar(vTrackId, priorV, contentH, pageH, scrollY)
-    scrollY.offset = clamp(scrollY.offset, 0'f32, max(0'f32, contentH - pageH))
-  if hScroll:
-    scrollbar(hTrackId, priorH, totalW, pageW, scrollX, horizontal = true)
-    scrollX.offset = clamp(scrollX.offset, 0'f32, totalW - pageW)
+  ## wheel already accumulated above; stepScroll springs + clamps and
+  ## returns the display offset both axes slice by
+  let shownY = if vScroll:
+    stepScroll(id, vTrackId, rect(0, 0, 0, 0), priorV, contentH, pageH,
+      pitch, scrollY, wheel = false)
+  else: 0'f32
+  let shownX = if hScroll:
+    stepScroll(id, hTrackId, rect(0, 0, 0, 0), priorH, totalW, pageW,
+      0'f32, scrollX, horizontal = true, wheel = false)
+  else: 0'f32
   ## column window: first column containing the offset, partial shift on
   ## its left, layout widths clamped to the viewport on the right
   var firstCol = 0
   if hScroll:
-    while firstCol + 1 < widths.len and cum[firstCol + 1] <= scrollX.offset:
+    while firstCol + 1 < widths.len and cum[firstCol + 1] <= shownX:
       inc firstCol
-  let shiftX = if hScroll: scrollX.offset - cum[firstCol] else: 0'f32
+  let shiftX = if hScroll: shownX - cum[firstCol] else: 0'f32
   var lastCol = firstCol
-  while lastCol < widths.len and cum[lastCol] - scrollX.offset < pageW:
+  while lastCol < widths.len and cum[lastCol] - shownX < pageW:
     inc lastCol
   var layoutShift: seq[float32]
   var layoutWidth: seq[float32]
@@ -335,7 +339,7 @@ widget Table(key: string, widths: openArray[float32],
     layoutWidth.add max(0'f32, cWidth)
     cursor += max(0'f32, cWidth)
   let sliceW = cursor
-  let firstRow = if vScroll: int(scrollY.offset / pitch) else: 0
+  let firstRow = if vScroll: int(shownY / pitch) else: 0
   let lastRow = min(firstRow + pageRows, rowCount)
   var pickedRow = -1
   var bodyRows: seq[WidgetNode]

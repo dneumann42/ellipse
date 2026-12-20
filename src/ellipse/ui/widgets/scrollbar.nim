@@ -83,3 +83,21 @@ proc scrollbar*(id: WidgetId; track: Rect;
                 content, page: float32; position: var ScrollPosition;
                 horizontal = false) =
   currentUi().scrollbar(id, track, content, page, position, horizontal)
+
+proc stepScroll*(id, trackId: WidgetId; area, track: Rect;
+                  content, page, step: float32; position: var ScrollPosition;
+                  horizontal = false, wheel = true): float32 =
+  ## shared step for widget-owned virtualized scrollers: accumulate
+  ## wheel into the logical offset, spring-step the scrollbar (smooth,
+  ## like region scrollers), clamp the target, and return the display
+  ## (shown) offset to slice rows by. Callers that accumulate wheel
+  ## themselves (axis folds) pass wheel = false.
+  if wheel:
+    let delta = takeWheel(id, area)
+    if horizontal: position.offset += delta.x * step
+    else: position.offset -= delta.y * step
+  position.smooth = true
+  scrollbar(trackId, track, content, page, position, horizontal)
+  position.offset = clamp(position.offset, 0'f32, max(0'f32, content - page))
+  position.shownOffset
+

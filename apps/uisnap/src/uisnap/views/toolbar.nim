@@ -46,7 +46,7 @@ widget Toolbar(m: var EditorModel,
   elif picked == "About UISnap":
     emit HelpDialogRequested(kind: 2)
   currentUi().gui.build:
-    Row(gap = 6'px, padding = (3'px, 6'px), align = AlignCenter):
+    Row(gap = 6'px, padding = 6'px, align = AlignCenter):
       insert fileMenu
       insert helpMenu
       insert saveBtn

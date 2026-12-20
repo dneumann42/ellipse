@@ -803,6 +803,39 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
       h.frame(WidgetInput(pointer: h.pointer, wheel: vec2(0, -300)))
       h.settle()
       check h.artist.readPixels(h.canvas)[pixelIndex] != initial
+      if pane == "Finder":
+        ## (checked after settle above; glyphs must also clip during
+        ## the spring: sample the pane padding band below the canvas
+        ## right after a wheel frame, mid-animation)
+        let canvasB = h.ui.gui.widgetBounds(
+          widgetId("uisnap/finder-list")).get
+        let bandY = int(canvasB.y + canvasB.h + 3)
+        let bandX0 = int(canvasB.x + 4)
+        let bandX1 = int(canvasB.x + canvasB.w - 4)
+        let bandXs = [bandX0, (bandX0 + bandX1) div 2, bandX1]
+        let beforePx = h.artist.readPixels(h.canvas)
+        let bandBefore = @[beforePx[bandY * int(h.canvas.size.x) + bandXs[0]],
+          beforePx[bandY * int(h.canvas.size.x) + bandXs[1]],
+          beforePx[bandY * int(h.canvas.size.x) + bandXs[2]]]
+        h.pointer = area.xy + area.wh * 0.5'f32
+        h.frame(WidgetInput(pointer: h.pointer, wheel: vec2(0, 300)))
+        h.frame(WidgetInput(pointer: h.pointer))
+        let pixels2 = h.artist.readPixels(h.canvas)
+        for i, x in bandXs:
+          check pixels2[bandY * int(h.canvas.size.x) + x] == bandBefore[i]
+        ## scrolled rows stay inside the finder canvas clip: layout
+        ## bounds may extend past the bottom during rubber-band pull
+        ## (paint is clipped there, checked via the band above), but
+        ## never past the sides or above the canvas top
+        let canvas = h.ui.gui.widgetBounds(
+          widgetId("uisnap/finder-list")).get
+        for rowId in ["root", "category/display", "category/layout",
+                      "pal/Label", "pal/Button", "pal/Row", "pal/Column"]:
+          let b = h.ui.gui.widgetBounds(
+            widgetId("uisnap/finder-tree/" & rowId))
+          if b.isSome:
+            check b.get.x >= canvas.x and b.get.y >= canvas.y - 0.5'f32 and
+              b.get.x + b.get.w <= canvas.x + canvas.w + 0.5'f32
 
   test "poll finalizes a drag drop the finder missed":
     var h = startHarness()

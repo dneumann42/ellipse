@@ -68,12 +68,10 @@ widget GlyphField(value: var string, scroll: var ScrollPosition,
     let rowCount = (names.len + gridCols - 1) div gridCols
     let contentH = rowCount.float32 * rowHeight
     let panel = currentUi().gui.layerPanel(popKey).get(rect(0, 0, 0, 0))
-    let wheel = takeWheel(popKey, panel)
-    scroll.offset -= wheel.y * rowHeight
     let prevTrack = widgetBounds(trackId).get(rect(0, 0, 0, 0))
-    scrollbar(trackId, prevTrack, contentH, pageHeight, scroll)
-    scroll.offset = clamp(scroll.offset, 0'f32, max(0'f32, contentH - pageHeight))
-    let firstRow = int(scroll.offset / rowHeight)
+    let shownOff = stepScroll(popKey, trackId, panel, prevTrack,
+      contentH, pageHeight, rowHeight, scroll)
+    let firstRow = int(shownOff / rowHeight)
     var picked = ""
     var rows: seq[seq[WidgetNode]]
     for r in firstRow ..< min(firstRow + pageRows, rowCount):

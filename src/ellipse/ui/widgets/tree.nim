@@ -146,11 +146,10 @@ widget Tree(key: string, items: openArray[TreeNode],
   let page = pageRows.float32 * rowHeight
   let content = rows.len.float32 * rowHeight
   let priorTrack = widgetBounds(trackId).get(rect(0, 0, 0, 0))
-  let wheel = takeWheel(id, rect(priorTrack.x - width - treeScrollbarGap, priorTrack.y,
-                                width + treeScrollbarSpace, priorTrack.h))
-  scroll.offset -= wheel.y * rowHeight
-  scrollbar(trackId, priorTrack, content, page, scroll)
-  scroll.offset = clamp(scroll.offset, 0'f32, max(0'f32, content - page))
+  discard stepScroll(id, trackId,
+    rect(priorTrack.x - width - treeScrollbarGap, priorTrack.y,
+         width + treeScrollbarSpace, priorTrack.h),
+    priorTrack, content, page, rowHeight, scroll)
   let first = int(scroll.offset / rowHeight)
 
   proc rowKey(index: int): WidgetId =
@@ -267,8 +266,21 @@ widget Tree(key: string, items: openArray[TreeNode],
 
   let shownContent = rows.len.float32 * rowHeight
   scroll.offset = clamp(scroll.offset, 0'f32, max(0'f32, shownContent - page))
-  let firstShown = int(scroll.offset / rowHeight)
-  let shownLast = min(firstShown + pageRows, rows.len)
+  ## slice by the spring display offset, unclamped like region
+  ## scrollers (placement clamps shown to [-page, content]): the
+  ## first visible row shrinks by the sub-row fraction, overscroll
+  ## past the top stretches it (rubber-band pull) and past the end
+  ## renders the empty filler. One extra row renders at the bottom;
+  ## the root row's OvClip makes the region clip equal its bounds,
+  ## so partial-row glyphs clip at the viewport edges instead of
+  ## spilling into the gaps around the pane
+  let shownOff = clamp(scroll.shownOffset, -page, shownContent)
+  var firstShown = int(shownOff / rowHeight)
+  var frac = shownOff - firstShown.float32 * rowHeight
+  if firstShown < 0:
+    firstShown = 0
+    frac = shownOff
+  let shownLast = min(firstShown + pageRows + 1, rows.len)
   var body: seq[WidgetNode]
   for index in firstShown ..< shownLast:
     let entry = rows[index]
@@ -284,8 +296,9 @@ widget Tree(key: string, items: openArray[TreeNode],
     let ink = if isSelected: theme.accent else: theme.text
     let twistyX = 4'f32 + entry.depth.float32 * indentStep
     let textX = twistyX + 16'f32
+    let rowH = if index == firstShown: rowHeight - frac else: rowHeight
     let node = currentUi().gui.build:
-      box(rowId, id = rowId, width = px(width), height = px(rowHeight),
+      box(rowId, id = rowId, width = px(width), height = px(rowH),
           shrink = 0):
         if shade.a > 0.004'f32:
           fill(shade)
@@ -296,7 +309,7 @@ widget Tree(key: string, items: openArray[TreeNode],
                     area: localArea(rect(0'f32, -1'f32, width, 2'f32)))
         if index == rows.len - 1 and dragInsertAt == rows.len:
           PaintRect(fill: theme.accent,
-                    area: localArea(rect(0'f32, rowHeight - 1'f32,
+                    area: localArea(rect(0'f32, rowH - 1'f32,
                                          width, 2'f32)))
         if entry.hasChildren:
           PaintTriangle(
@@ -326,4 +339,4 @@ widget Tree(key: string, items: openArray[TreeNode],
   let track = currentUi().gui.build:
     box(trackId, id = trackId, width = px(treeScrollbarWidth), height = px(page), shrink = 0):
       bar
-  row([column(body, gap = 0'px), track], gap = px(treeScrollbarGap), align = AlignStart)
+  row([column(body, gap = 0'px, height = px(page), overflowY = OvClip), track], gap = px(treeScrollbarGap), align = AlignStart, overflowY = OvClip)
