@@ -3,7 +3,7 @@
 
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup, inspector, catalog]
+import ./[types, lookup, inspector, catalog, previewHarness]
 
 proc flattenInto(e: UiElem; path: seq[int]; depth: int; dest: var seq[FlatCall]) =
   if e.kind == ueCall:
@@ -96,9 +96,11 @@ proc switchToFile*(m: var EditorModel; ui: var EditorUiState; fileIdx: int;
   selectTop(m, ui, topIdx)
 
 proc selectRoot*(m: var EditorModel; ui: var EditorUiState; name: string) =
+  ## the finder root picker: edit this widget and put it on the canvas
   let fileIdx = m.defFileOf.getOrDefault(name, -1)
   if fileIdx >= 0:
     switchToFile(m, ui, fileIdx, name)
+    setPreviewWidget(m, name)
     bump(m)
 
 proc childRows*(m: EditorModel): seq[tuple[name: string, path: seq[int]]] =

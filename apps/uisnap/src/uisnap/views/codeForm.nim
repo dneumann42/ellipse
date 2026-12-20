@@ -87,6 +87,13 @@ proc stmtRuns(v: WidgetDefView; stmtIdx: int): seq[CodeLine] =
       runs.add nimLineRuns(line)
       result.add runs
 
+proc nearRect(p: Vec2; outside: bool; r: Rect;
+            pad = 40'f32): bool =
+  ## pointer proximity for insert markers: inside the rect inflated
+  ## by pad vertically (and a few px horizontally for the panel edge)
+  not outside and p.x >= r.x - 8'f32 and p.x <= r.x + r.w + 8'f32 and
+    p.y >= r.y - pad and p.y <= r.y + r.h + pad
+
 proc wrapCodeRuns(runs: CodeLine; maxCells = 34): seq[CodeLine] =
   ## split a run line into <= maxCells-wide lines (inspector pane
   ## width); breaks at run boundaries when the whole run fits on the
@@ -426,34 +433,66 @@ widget CodeForm(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regio
       nodes.add Label(v.reason, size = 13, muted = true, height = 20)
     else:
       let open = st.defFormOpen.value
+      ## reading the pointer notes PointerArea so the region wakes
+      ## as the pointer approaches hidden insert markers
+      let pointerNow = input.pointer
+      let pointerGone = currentUi().inputSnapshot.pointerOutside
+      ## reflow: wrap at the panel's measured width (previous frame;
+      ## the strip box spans the full panel width) so wide panes
+      ## unwrap lines instead of breaking them at a fixed column
+      let panelId0 = widgetId("uisnap/codeform/panel")
+      var maxCells = 34
+      let prevPanel = widgetBounds(panelId0)
+      let cellW = codeCellWidth(codeFontSize)
+      if prevPanel.isSome and cellW > 0:
+        maxCells = clamp(int((prevPanel.get.w - 16'f32) / cellW), 24, 160)
       var clicked = ""
       var clickedId = WidgetId()
       var hli = 0
-      for hruns in wrapCodeRuns(headerRuns(v)):
+      for hruns in wrapCodeRuns(headerRuns(v), maxCells):
         nodes.add CodeLineWidget(hruns,
           "uisnap/codeform/head" & $hli, clicked, clickedId, openHotspot = open)
         noteSpanClick(st, v, clicked, clickedId)
         inc hli
       for stmtIdx in 0 ..< v.bodyTexts.len:
-        let insRuns: CodeLine = @[CodeRun(text: "  + emits / handler / statement",
-          capture: "@comment", hotspot: "insert:" & $stmtIdx)]
-        nodes.add CodeLineWidget(insRuns,
-          "uisnap/codeform/ins" & $stmtIdx, clicked, clickedId, openHotspot = open)
-        noteSpanClick(st, v, clicked, clickedId)
+        ## insertion markers reveal only when the pointer is near
+        let insProbeId =
+          widgetId("uisnap/codeform/insprobe" & $stmtIdx)
+        nodes.add box(insProbeId, id = insProbeId,
+          width = containerFraction(1), height = px(1))
+        let insProbe = widgetBounds(insProbeId)
+        let showIns = insProbe.isNone or
+          open == "insert:" & $stmtIdx or
+          nearRect(pointerNow, pointerGone, insProbe.get)
+        if showIns:
+          let insRuns: CodeLine = @[CodeRun(text: "  +",
+            capture: "@comment", hotspot: "insert:" & $stmtIdx)]
+          nodes.add CodeLineWidget(insRuns,
+            "uisnap/codeform/ins" & $stmtIdx, clicked, clickedId,
+            openHotspot = open)
+          noteSpanClick(st, v, clicked, clickedId)
         var li = 0
         for runs in stmtRuns(v, stmtIdx):
-          for wruns in wrapCodeRuns(runs):
+          for wruns in wrapCodeRuns(runs, maxCells):
             nodes.add CodeLineWidget(wruns,
               "uisnap/codeform/s" & $stmtIdx & "/" & $li, clicked, clickedId,
               openHotspot = open)
             noteSpanClick(st, v, clicked, clickedId)
             inc li
-      let tailRuns: CodeLine = @[CodeRun(
-        text: "  + emits / handler / statement", capture: "@comment",
-        hotspot: "insert:" & $v.bodyTexts.len)]
-      nodes.add CodeLineWidget(tailRuns,
-        "uisnap/codeform/instail", clicked, clickedId, openHotspot = open)
-      noteSpanClick(st, v, clicked, clickedId)
+      let tailProbeId = widgetId("uisnap/codeform/instailprobe")
+      nodes.add box(tailProbeId, id = tailProbeId,
+        width = containerFraction(1), height = px(1))
+      let tailProbe = widgetBounds(tailProbeId)
+      let showTail = tailProbe.isNone or
+        open == "insert:" & $v.bodyTexts.len or
+        nearRect(pointerNow, pointerGone, tailProbe.get)
+      if showTail:
+        let tailRuns: CodeLine = @[CodeRun(
+          text: "  +", capture: "@comment",
+          hotspot: "insert:" & $v.bodyTexts.len)]
+        nodes.add CodeLineWidget(tailRuns,
+          "uisnap/codeform/instail", clicked, clickedId, openHotspot = open)
+        noteSpanClick(st, v, clicked, clickedId)
       ## the open editor floats as a popover anchored at the span
       ## that opened it; a click elsewhere (or Escape) closes it,
       ## but a span click this frame wins (it changed the editor)
@@ -490,7 +529,8 @@ widget CodeForm(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regio
   let bodyH = contentSize(body, hostUi.viewport(),
     hostUi.gui.runtime.layout.fontSize).height
   let panelId = widgetId("uisnap/codeform/panel")
-  let strip = box(panelId, id = panelId, width = px(1), height = px(1))
+  let strip = box(panelId, id = panelId, width = containerFraction(1),
+    height = px(1))
   let panelArea = DrawArea(offsetHeight: bodyH + 2'f32)
   hostUi.gui.paintAt(0, panelId,
     fill(hostUi.theme.panel, 8'f32, panelArea))

@@ -540,7 +540,27 @@ widget RootView() -> WidgetNode {.Region.}:
     h.flushEdits()
     check h.rowValue("justify") == "SpaceAround"
     check "justify = SpaceAround" in renderDoc(h.m.doc)
-    ## overflowX combo: pick "Auto" (index 4)
+    ## overflowX combo: pick "Auto" (index 4); its row is last in
+    ## the props list, so scroll the inspector body until visible
+    h.m.version := h.m.version.value + 1
+    h.ui.gui.debug = true
+    h.idleFrame()
+    var inspArea: bumpy.Rect
+    for flash in h.ui.gui.runtime.flashes:
+      if flash.name == "InspectorBody":
+        inspArea = flash.area
+    h.ui.gui.debug = false
+    require inspArea.w > 0 and inspArea.h > 0
+    let inspPt = inspArea.xy + inspArea.wh * 0.5'f32
+    h.pointer = inspPt
+    for i in 0 ..< 10:
+      let ob = h.ui.gui.widgetBounds(widgetId("uisnap/prop/overflowX"))
+      if ob.isSome and ob.get.y >= inspArea.y and
+          ob.get.y + ob.get.h <= inspArea.y + inspArea.h:
+        break
+      h.frame(WidgetInput(pointer: inspPt, wheel: vec2(0, -120)))
+      h.idleFrame()
+    h.settle()
     h.click("uisnap/prop/overflowX")
     h.idleFrame()
     h.settle()
@@ -1427,6 +1447,12 @@ widget RootView() -> WidgetNode {.Region.}:
     ## inspector scroll viewport while an editor above is open)
     h.click("uisnap/codeform/head0/2")
     h.settle()
+    h.pointer = h.center("uisnap/codeform/insprobe0")
+    h.idleFrame()
+    h.idleFrame()
+    h.settle()
+    doAssert h.ui.gui.widgetBounds(
+      widgetId("uisnap/codeform/ins0/0")).isSome
     h.click("uisnap/codeform/ins0/0")
     h.settle()
     doAssert h.ui.gui.widgetBounds(
@@ -1640,3 +1666,14 @@ widget RootView() -> WidgetNode {.Region.}:
     h.settle()
     check not h.st.showWidgetForm.value
 
+  test "canvas widget follows root selection":
+    var h = startHarness()
+    defer:
+      h.artist.close()
+      sdl3.quit()
+    check h.m.previewWidget.value == "Header"
+    selectRoot(h.m, h.st, "Actions")
+    h.idleFrame()
+    h.settle()
+    check h.m.previewWidget.value == "Actions"
+    check h.m.previewDirty

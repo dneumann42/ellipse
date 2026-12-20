@@ -1,9 +1,10 @@
-import std/[unittest, os, strutils]
+import std/[unittest, os, strutils, tempfiles]
 import ellipse/ui/widgets
 import ellipse/streaming/protocol
 import ellipse/uisnap/uisnap
 import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef]
 import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetForm]
+import uisnap/model/[types, editor, editing, selection, inspector, properties, catalog, widgetDef, previewHarness]
 import uisnap/views/[lengthField, widgetTree]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession]
@@ -682,6 +683,7 @@ suite "uisnap create widget":
     check st.inspTab.value == 3
     check st.defEditable
     check st.defName == "FancyCard"
+    check m.previewWidget.value == "FancyCard"
     require st.defParamRows.len == 1
     check st.defParamRows[0].name == "title"
 
@@ -978,3 +980,77 @@ suite "uisnap custom widget form":
     check "duplicate field" in st2.wfError.value
     check m2.files.len == before
 
+suite "uisnap canvas preview harness":
+  const harnessViews = """
+widget RootView(appState: var AppState) -> WidgetNode {.Region.}:
+  column(Label("root"))
+
+widget Toggle(label = "On", checked: var bool) -> WidgetNode {.Region.}:
+  box(WidgetId()):
+    textPaint(label, 16, theme.text)
+
+widget Card(title: string, width = 120'f32) -> WidgetNode {.Region.}:
+  box(WidgetId(), width = px(width)):
+    textPaint(title, 16, theme.text)
+"""
+
+  test "preview call text samples args and declares var locals":
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    openSource(m, st, harnessViews, "views.nim")
+    require m.errors.len == 0
+    let (toggleCall, toggleDecls, toggleErr) = previewCallText(m, "Toggle")
+    check toggleErr == ""
+    check "var __pv_checked: bool" in toggleDecls
+    check "Toggle(checked = __pv_checked)" == toggleCall
+    let (cardCall, _, cardErr) = previewCallText(m, "Card")
+    check cardErr == ""
+    check "title = \"New Card\"" in cardCall
+    let (rootCall, _, rootErr) = previewCallText(m, "RootView")
+    check rootErr == ""
+    check rootCall == "RootView(appState = appState)"
+    let (_, _, unknownErr) = previewCallText(m, "NoSuchWidget")
+    check unknownErr.len > 0
+    check m.previewWidget.value == "RootView"
+    setPreviewWidget(m, "Toggle")
+    check m.previewWidget.value == "Toggle"
+    check m.previewDirty
+
+  test "syncPreview writes harness entry and views, model untouched":
+    var record = uisnapRecord("harnessapp")
+    var sources = uisnapSources(record)
+    for i, src in sources:
+      if src.path.endsWith("views.nim"):
+        sources[i].source = harnessViews
+    var m = initEditorModel()
+    var st = initEditorUiState()
+    for file in sources:
+      let (doc, errors) = parseDoc(file.source, file.path)
+      require errors.len == 0
+      var d = doc
+      classifyDoc(d)
+      m.files.add ProjectFile(path: file.path, doc: d)
+    m.projectEntry = record.entry
+    m.activeFile = 2
+    m.doc = m.files[2].doc
+    rebuildDefs(m)
+    m.previewWidget := "RootView"
+    var rt = HotloadRuntime()
+    rt.previewRoot = createTempDir("uisnap-harness-test-", "")
+    defer: removeDir(rt.previewRoot)
+    writeUisnapLayout(rt.previewRoot, record, sources, "")
+    setPreviewWidget(m, "Toggle")
+    syncPreview(rt, m)
+    let entryText = readFile(rt.previewRoot / record.entry)
+    check "PreviewWidget(appState)" in entryText
+    check "RootView(appState)" notin entryText
+    let viewsText = readFile(rt.previewRoot / "src/harnessapp/views.nim")
+    check "widget PreviewWidget" in viewsText
+    check "Toggle(checked = __pv_checked)" in viewsText
+    check "PreviewWidget" notin renderDoc(m.files[2].doc)
+    ## back to RootView: plain sync restores entry and views
+    setPreviewWidget(m, "RootView")
+    syncPreview(rt, m)
+    check "RootView(appState)" in readFile(rt.previewRoot / record.entry)
+    check "widget PreviewWidget" notin
+      readFile(rt.previewRoot / "src/harnessapp/views.nim")

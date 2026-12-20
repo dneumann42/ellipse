@@ -17,6 +17,7 @@ import ../model/editing
 import ../model/selection
 import ../model/widgetForm
 import ../model/inspector
+import ../model/previewHarness
 import ../controller/runtime
 import ../controller/[projectSession, inspectorEdits]
 import ./[toolbar, finder, canvasPane, inspectorPane, problems,
@@ -140,7 +141,8 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
       center "canvas", "Canvas":
         CanvasPane(mp[], sp[], rp[], artist)
     rootNode = currentUi().gui.build:
-      Column(gap = 0'px, grow = 1, limits = SizeLimits(min: px(0))):
+      Column(gap = 6'px, padding = 8'px, grow = 1,
+             limits = SizeLimits(min: px(0))):
         Toolbar(m, rt)
         insert dockNode
     discard ProjectDialog(m, st)
@@ -205,6 +207,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     m.status = "drop cancelled (outside canvas and tree)"
     bump(m)
   if finderEditName.len > 0:
+    setPreviewWidget(m, finderEditName)
     st.defName = finderEditName
     st.inspTab := 3
     loadCallFields(m, st)
@@ -279,5 +282,5 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   if dockedId.len > 0:
     m.status = "pane docked: " & dockedId & " (" & $dockedZone & ")"
     bump(m)
-  syncScratchPreview(rt, m)
+  syncPreview(rt, m)
   rootNode

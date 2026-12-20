@@ -3,7 +3,7 @@
 ## the plugin update hook; selection messages from the canvas are
 ## applied to the model here.
 
-import std/[monotimes, options, os, times]
+import std/[monotimes, options, os, strutils, times]
 import sdl3
 import ellipse/fileDialogs
 import ellipse/ui/widgets
@@ -13,7 +13,7 @@ import ellipse/streaming/protocol
 import ellipse/streaming/remoteView
 import ellipse/overlays/host
 import ellipse/uisnap/uisnap
-import ../model/[types, lookup, catalog, selection]
+import ../model/[types, lookup, catalog, selection, previewHarness]
 
 import ./inspectorEdits
 import ../views/widgetTree
@@ -93,19 +93,63 @@ proc startRuntime*(rt: var HotloadRuntime; root, entryRel: string) =
   rt.socketPath = sup.socketPath
   sup.start()
 
-proc syncScratchPreview*(rt: HotloadRuntime; m: var EditorModel) =
+proc previewRelPath*(m: EditorModel; path: string): string =
+  ## model file path relative to the project root (preview copy
+  ## layout); scratch files are already relative
+  if path.isAbsolute and m.projectRoot.len > 0 and
+      path.startsWith(m.projectRoot):
+    result = relativePath(path, m.projectRoot)
+  else:
+    result = path
+
+proc syncPreview*(rt: HotloadRuntime; m: var EditorModel) =
+  ## mirror the model files into the preview copy and point its
+  ## entry at the canvas widget (see model/previewHarness); the
+  ## hotload watcher rebuilds when a written file changes
   if rt.previewRoot.len == 0 or not m.previewDirty:
     return
   m.previewDirty = false
   try:
     for file in m.files:
-      let path = rt.previewRoot / file.path
+      let path = rt.previewRoot / previewRelPath(m, file.path)
       let source = renderDoc(file.doc)
+      createDir(path.parentDir)
       if not fileExists(path) or readFile(path) != source:
         writeFile(path, source)
+    let target = m.previewWidget.value
+    if target.len > 0 and target != "RootView":
+      let (viewsPath, viewsText, werr) = harnessWidgetSource(m, target)
+      var entryText = ""
+      var eerr = werr
+      if eerr.len == 0:
+        let entryPath = rt.previewRoot / m.projectEntry
+        if fileExists(entryPath):
+          let (htext, herr) =
+            harnessEntrySource(readFile(entryPath), target)
+          if herr.len > 0:
+            eerr = herr
+          else:
+            entryText = htext
+        else:
+          eerr = "entry file missing in preview copy"
+      if eerr.len > 0:
+        m.status = "canvas widget switch failed: " & eerr
+        bump(m)
+      else:
+        let vp = rt.previewRoot / previewRelPath(m, viewsPath)
+        if not fileExists(vp) or readFile(vp) != viewsText:
+          createDir(vp.parentDir)
+          writeFile(vp, viewsText)
+        let ep = rt.previewRoot / m.projectEntry
+        if readFile(ep) != entryText:
+          writeFile(ep, entryText)
   except CatchableError as err:
     m.status = "preview update failed: " & err.msg
     bump(m)
+
+proc syncScratchPreview*(rt: HotloadRuntime; m: var EditorModel) =
+  ## old name kept for callers outside the runtime poll loop
+  syncPreview(rt, m)
 
 proc sendMapAndSelection*(rt: HotloadRuntime; m: EditorModel) =
   if rt.session == nil or not rt.session.connected:
@@ -169,7 +213,7 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
   pollInspectorEdits(m, ui, widgetUi.gui, widgetUi.gui.runtime.clock.read())
   let supervisor = rt.supervisor
   if supervisor == nil: return
-  syncScratchPreview(rt, m)
+  syncPreview(rt, m)
   let now = getMonoTime().ticks
   let priorState = supervisor.state
   if rt.session != nil and rt.session.terminal: supervisor.onBeforeRestart = nil

@@ -40,7 +40,7 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
   let searching = query.len > 0
   var items: seq[TreeNode]
   if rootName.len > 0:
-    items.add treeLeaf(rootName, id = projectNode, tip = "Active project root")
+    items.add treeLeaf(rootName, id = projectNode, tip = "Widget on the canvas")
   var components: seq[TreeNode]
   for name in m.projectWidgets:
     if name != rootName and (not searching or query.toLowerAscii() in name.toLowerAscii()):
@@ -62,13 +62,13 @@ widget FinderList(m: var EditorModel, st: var EditorUiState,
   var picker, source: WidgetNode
   let pickerHeight = if m.projectWidgets.len > 0: controlHeight + 4 else: 0'f32
   if m.projectWidgets.len > 0:
-    st.finderRootChoice = m.projectWidgets.find(rootName)
+    st.finderRootChoice = m.projectWidgets.find(m.previewWidget.value)
     var pickedRoot = -1
     picker = handleEvents:
       event Picked(e):
         pickedRoot = e.index
       ComboBox(widgetId("uisnap/project-root"), "uisnap/project-root",
-        m.projectWidgets, st.finderRootChoice, "Project root",
+        m.projectWidgets, st.finderRootChoice, "Canvas widget",
         width = available.w).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
     source = Button(widgetId("uisnap/edit-root"), "Source",
         enabled = rootName.len > 0):

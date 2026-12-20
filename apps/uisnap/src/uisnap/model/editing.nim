@@ -5,7 +5,7 @@
 import std/strutils
 import ellipse/ui/widgets
 import ellipse/uisnap/uisnap
-import ./[types, lookup, inspector, catalog, selection, properties, project, widgetDef]
+import ./[types, lookup, inspector, catalog, selection, properties, project, widgetDef, previewHarness]
 
 proc commitDoc*(m: var EditorModel): bool =
   ## sync the working doc into the project file table. In project
@@ -15,8 +15,9 @@ proc commitDoc*(m: var EditorModel): bool =
     m.files[m.activeFile].doc = m.doc
   m.dirty = true
   m.mapDirty = true
-  if m.isScratch:
-    m.previewDirty = true
+  ## every commit mirrors into the preview copy when one is live
+  ## (syncPreview no-ops without a preview root)
+  m.previewDirty = true
   if m.projectRoot.len > 0:
     try:
       saveDoc(m.doc, m.path.value)
@@ -137,6 +138,7 @@ proc createWidgetDef*(m: var EditorModel; ui: var EditorUiState;
   rebuildDefs(m)
   refreshKnown(m)
   selectTop(m, ui, idx)
+  setPreviewWidget(m, nm)
   ui.inspTab := 3
   ui.defRaw := false
   ui.defFormOpen := ""

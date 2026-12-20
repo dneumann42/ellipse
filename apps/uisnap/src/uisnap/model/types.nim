@@ -97,6 +97,7 @@ type
     selectedTop*: Watched[int]
     selectedCall*: Watched[int]
     selectedPath*: Watched[seq[int]]
+    previewWidget*: Watched[string] ## widget rendered on the canvas
     knownWidgets*: seq[string]
     flatCalls*: seq[FlatCall]
     files*: seq[ProjectFile]

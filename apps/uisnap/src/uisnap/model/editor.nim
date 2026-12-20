@@ -10,7 +10,7 @@ import ./[types, catalog, selection]
 proc initEditorModel*(): EditorModel =
   EditorModel(path: watched(""), version: watched(0),
     selectedTop: watched(-1), selectedCall: watched(-1),
-    selectedPath: watched(newSeq[int]()),
+    selectedPath: watched(newSeq[int]()), previewWidget: watched(""),
     activeFile: -1, defFileOf: initTable[string, int]())
 
 proc scanIds*(m: var EditorModel) =
@@ -47,6 +47,9 @@ proc openSource*(m: var EditorModel; ui: var EditorUiState; src, label: string) 
   m.path := label
   refreshKnown(m)
   scanIds(m)
+  m.previewWidget := (if "RootView" in m.projectWidgets: "RootView"
+                      elif m.projectWidgets.len > 0: m.projectWidgets[0]
+                      else: "")
   m.status = label & ": " & $m.doc.tops.len & " tops, " &
     $definedWidgetNames(m.doc).len & " widgets" &
     (if errors.len > 0: ", " & $errors.len & " parse errors" else: "")
