@@ -2,7 +2,8 @@ type
   KeyEventKind* = enum
     ## Text = composed string (layout/Shift/AltGr applied). Ctrl/Alt on a
     ## printable = Letter with unshifted `ch` (Shift separate). None =
-    ## ignored, never queued.
+    ## modifier-only or unmapped; queued with its modifier flags so
+    ## widgets can track held Ctrl/Shift/Alt across frames.
     None, Text, Letter, Backspace, Delete, Left, Right,
     Up, Down, Home, End, Enter, Escape,
     PageUp, PageDown,

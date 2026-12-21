@@ -88,14 +88,12 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
   of EVENT_KEY_DOWN:
     if event.key.windowID == target:
       let ev = keyEventFor(event.key.scancode, event.key.mod)
-      if ev.kind != None:
-        input.keys.add ev
+      input.keys.add ev
       return true
   of EVENT_KEY_UP:
     if event.key.windowID == target:
       let ev = keyEventFor(event.key.scancode, event.key.mod)
-      if ev.kind != None:
-        input.released.add ev
+      input.released.add ev
       return true
   else: discard
 
