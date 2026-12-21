@@ -240,10 +240,11 @@ proc seedDock(ui: var WidgetUi; st: var DockState;
               panes: openArray[DockPaneDecl]) =
   ## first frame: decls are placement; later frames: decls refresh
   ## bodies/titles only (state owns placement, sizes, closed set)
-  if not st.seeded:
+  let first = not st.seeded
+  if first:
     st.seeded = true
     for decl in panes:
-      st.panes[decl.id] = DockPaneState(decl: decl)
+      st.panes[decl.id] = DockPaneState(decl: decl, initialZone: decl.zone)
       st.declOrder.add decl.id
       st.appendToOrder(decl.id, decl.zone)
       if decl.zone != dzCenter and st.zoneSize(decl.zone) <= 0:
@@ -264,10 +265,13 @@ proc seedDock(ui: var WidgetUi; st: var DockState;
         if decl.radius >= 0: p.decl.radius = decl.radius
         st.panes[decl.id] = p
       else:
-        st.panes[decl.id] = DockPaneState(decl: decl)
+        st.panes[decl.id] = DockPaneState(decl: decl, initialZone: decl.zone)
         st.declOrder.add decl.id
         st.appendToOrder(decl.id, decl.zone)
   st.ensureSizes()
+  if first:
+    for zone in allZones:
+      st.initialSizes[zone] = st.zoneSize(zone)
   st.ensureActive()
 
 proc splitterDrag(ui: var WidgetUi; st: var DockState; key: string;
@@ -1251,28 +1255,6 @@ proc dockSnapshot*(ui: var WidgetUi; key: string): DockState =
   ## current dock state (placement, sizes, closed set) for hosts/tests
   ui.docks.getOrDefault(widgetId(key), DockState())
 
-proc resetDock*(ui: var WidgetUi; key: string) =
-  ## restore every declared pane to its declared zone, reopening closed
-  ## panes and re-docking floated ones
-  let dockId = widgetId(key)
-  if dockId notin ui.docks: return
-  var st = ui.docks[dockId]
-  st.closed.setLen(0)
-  st.order = initTable[DockZone, seq[string]]()
-  st.active = initTable[DockZone, string]()
-  st.menuFor = ""
-  for paneId in st.declOrder:
-    if paneId in st.panes:
-      var p = st.panes[paneId]
-      p.float = false
-      inc p.gen
-      st.panes[paneId] = p
-      st.queuePanelInvalidate(paneId)
-      st.appendToOrder(paneId, p.decl.zone)
-  st.ensureActive()
-  ui.docks[dockId] = st
-  ui.dockChanged()
-
 proc openDockPane*(ui: var WidgetUi; key, paneId: string) =
   ## reopen one closed pane into its declared zone (as active tab)
   let dockId = widgetId(key)
@@ -1456,15 +1438,22 @@ proc applyDockLayout*(ui: var WidgetUi; key: string; layout: DockLayout) =
 
 proc dockPresetLayout*(ui: var WidgetUi; key: string; preset: DockPreset): DockLayout =
   ## the layout a preset would apply to this dock, without applying it:
-  ## dpDefault reopens/redocks everything in place, dpFocus closes
+  ## dpDefault restores the original zones and sizes, dpFocus closes
   ## every non-center pane, dpSides closes top/bottom, dpFloating
   ## floats every non-center pane
   result = captureDockLayout(ui, key, $preset)
+  let dock = ui.dockSnapshot(key)
+  if preset == dpDefault:
+    result.leftW = dock.initialSizes[dzLeft]
+    result.rightW = dock.initialSizes[dzRight]
+    result.topH = dock.initialSizes[dzTop]
+    result.bottomH = dock.initialSizes[dzBottom]
   for i in 0 ..< result.panes.len:
     let zone = parseZone(result.panes[i].zone)
     result.panes[i].full = false
     case preset
     of dpDefault:
+      result.panes[i].zone = zoneName(dock.panes[result.panes[i].id].initialZone)
       result.panes[i].closed = false
       result.panes[i].float = false
     of dpFocus:
@@ -1481,6 +1470,9 @@ proc dockPresetLayout*(ui: var WidgetUi; key: string; preset: DockPreset): DockL
 proc applyDockPreset*(ui: var WidgetUi; key: string; preset: DockPreset) =
   ## apply one of the dockPresetLayout presets to the dock
   ui.applyDockLayout(key, ui.dockPresetLayout(key, preset))
+
+proc resetDock*(ui: var WidgetUi; key: string) =
+  ui.applyDockPreset(key, dpDefault)
 
 proc dockLayoutPath(dir: string; name: string): string {.raises: [SerializationError].} =
   dir / (encodeSegment(name) & ".nif")

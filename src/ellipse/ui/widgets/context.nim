@@ -122,6 +122,7 @@ type
 
   DockPaneState* = object
     decl*: DockPaneDecl
+    initialZone*: DockZone
     float*: bool ## undocked: rendered as its own external window
     prevZone*: DockZone
     prevIndex*: int
@@ -148,6 +149,7 @@ type
     active*: Table[DockZone, string]
     closed*: seq[string]
     leftW*, rightW*, topH*, bottomH*: float32
+    initialSizes*: array[DockZone, float32]
     declOrder*: seq[string] ## declaration order (reset rebuilds from this)
     seeded*: bool
     dragZone*: DockZone
