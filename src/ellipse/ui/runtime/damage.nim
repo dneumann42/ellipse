@@ -59,8 +59,7 @@ proc take*(damage: var Damage; viewport: Rect; bleed = 2'f32; cap = 12;
       for i in 0 ..< rects.len:
         for j in i + 1 ..< rects.len:
           let joined = union(rects[i], rects[j])
-          if rects[i].intersects(rects[j]) or
-              joined.area <= (rects[i].area + rects[j].area) * slack:
+          if joined.area <= (rects[i].area + rects[j].area) * slack:
             rects[i] = joined
             rects.del(j)
             merged = true
