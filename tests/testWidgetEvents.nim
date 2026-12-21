@@ -26,6 +26,11 @@ static:
     discard ui(layoutState):
       row:
         box("x")
+        return)
+  doAssert compiles(block:
+    discard ui(layoutState):
+      row:
+        box("x")
         if true: discard)
 
 widget Leaf(id: WidgetId, state: ptr LayoutState, fire: bool) -> LayoutNode[string]:
