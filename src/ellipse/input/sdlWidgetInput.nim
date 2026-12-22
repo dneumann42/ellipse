@@ -4,7 +4,10 @@ import ../ui/widgets/context
 
 func isPointerEvent*(event: Event): bool =
   event.type in [EVENT_MOUSE_MOTION, EVENT_MOUSE_BUTTON_DOWN, EVENT_MOUSE_BUTTON_UP,
-    EVENT_MOUSE_WHEEL, EVENT_WINDOW_MOUSE_ENTER, EVENT_WINDOW_MOUSE_LEAVE]
+    EVENT_MOUSE_WHEEL, EVENT_WINDOW_MOUSE_ENTER, EVENT_WINDOW_MOUSE_LEAVE,
+    EVENT_PEN_PROXIMITY_IN, EVENT_PEN_PROXIMITY_OUT, EVENT_PEN_DOWN, EVENT_PEN_UP,
+    EVENT_PEN_BUTTON_DOWN, EVENT_PEN_BUTTON_UP, EVENT_PEN_MOTION, EVENT_PEN_AXIS,
+    EVENT_PINCH_BEGIN, EVENT_PINCH_UPDATE, EVENT_PINCH_END]
 
 func isDisplayChange*(event: Event): bool =
   event.type in [EVENT_DISPLAY_ADDED, EVENT_DISPLAY_REMOVED, EVENT_DISPLAY_MOVED,
@@ -17,6 +20,7 @@ proc clearGuiEdges*(input: var WidgetInput) =
   input.pressedButton = pbNone
   input.releasedButton = pbNone
   input.wheel = vec2(0, 0)
+  input.pinchScale = 0
   input.keys.setLen(0)
   input.released.setLen(0)
 
@@ -41,6 +45,11 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
     if event.motion.windowID == target:
       input.pointer = point(event.motion.x, event.motion.y)
       input.pointerOutside = false
+      input.timestamp = event.motion.timestamp
+      if input.held:
+        input.pressure = 1.0'f32
+        input.tiltX = 0
+        input.tiltY = 0
       return true
   of EVENT_MOUSE_BUTTON_DOWN, EVENT_MOUSE_BUTTON_UP:
     if event.button.windowID == target:
@@ -51,12 +60,16 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
         elif event.button.button == BUTTON_RIGHT: pbRight
         else: pbOther
       input.pointer = location
+      input.timestamp = event.button.timestamp
       if event.type == EVENT_MOUSE_BUTTON_DOWN: input.pointerOutside = false
       if event.type == EVENT_MOUSE_BUTTON_DOWN:
         input.pressedButton = button
         if button == pbLeft:
           input.held = true
           input.pressed = some(location)
+          input.pressure = 1.0'f32
+          input.tiltX = 0
+          input.tiltY = 0
         elif button == pbMiddle:
           input.middleHeld = true
       else:
@@ -72,7 +85,64 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
       let direction = if event.wheel.direction == MOUSEWHEEL_FLIPPED: -1'f32 else: 1'f32
       input.pointer = point(event.wheel.mouse_x, event.wheel.mouse_y)
       input.pointerOutside = false
+      input.timestamp = event.wheel.timestamp
       input.wheel += vec2(event.wheel.x, event.wheel.y) * direction
+      return true
+  of EVENT_PEN_MOTION:
+    if event.pmotion.windowID == target:
+      input.pointer = point(event.pmotion.x, event.pmotion.y)
+      input.pointerOutside = false
+      input.timestamp = event.pmotion.timestamp
+      if (event.pmotion.pen_state and PEN_INPUT_DOWN) != 0:
+        input.held = true
+      return true
+  of EVENT_PEN_DOWN, EVENT_PEN_UP:
+    if event.ptouch.windowID == target:
+      let location = point(event.ptouch.x, event.ptouch.y)
+      input.pointer = location
+      input.pointerOutside = false
+      input.timestamp = event.ptouch.timestamp
+      if event.ptouch.down:
+        input.held = true
+        input.pressed = some(location)
+        input.pressedButton = pbLeft
+      else:
+        input.held = false
+        input.pointerReleased = some(location)
+        input.releasedButton = pbLeft
+      return true
+  of EVENT_PEN_BUTTON_DOWN, EVENT_PEN_BUTTON_UP:
+    if event.pbutton.windowID == target:
+      input.pointer = point(event.pbutton.x, event.pbutton.y)
+      input.pointerOutside = false
+      input.timestamp = event.pbutton.timestamp
+      return true
+  of EVENT_PEN_AXIS:
+    if event.paxis.windowID == target:
+      input.pointer = point(event.paxis.x, event.paxis.y)
+      input.pointerOutside = false
+      input.timestamp = event.paxis.timestamp
+      case event.paxis.axis
+      of PEN_AXIS_PRESSURE:
+        input.pressure = clamp(event.paxis.value, 0'f32, 1'f32)
+      of PEN_AXIS_XTILT:
+        input.tiltX = clamp(event.paxis.value, -1'f32, 1'f32)
+      of PEN_AXIS_YTILT:
+        input.tiltY = clamp(event.paxis.value, -1'f32, 1'f32)
+      else: discard
+      return true
+  of EVENT_PEN_PROXIMITY_IN, EVENT_PEN_PROXIMITY_OUT:
+    if event.pproximity.windowID == target:
+      input.timestamp = event.pproximity.timestamp
+      return true
+  of EVENT_PINCH_BEGIN, EVENT_PINCH_UPDATE:
+    if event.pinch.windowID == target:
+      input.timestamp = event.pinch.timestamp
+      input.pinchScale = event.pinch.scale
+      return true
+  of EVENT_PINCH_END:
+    if event.pinch.windowID == target:
+      input.timestamp = event.pinch.timestamp
       return true
   of EVENT_WINDOW_FOCUS_LOST:
     if event.window.windowID == target:

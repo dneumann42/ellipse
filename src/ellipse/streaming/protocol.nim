@@ -3,7 +3,7 @@ import ./codec
 
 const
   protocolMagic* = 0x50534C45'u32
-  protocolVersion* = (1'u32 shl 16) or 4'u32
+  protocolVersion* = (1'u32 shl 16) or 5'u32
   headerSize* = 20
   maxPayload* = 64 * 1024 * 1024
   maxText* = 1_000_000
@@ -58,6 +58,8 @@ type
     wheelX*, wheelY*: float32
     keys*: seq[KeyMsg]
     released*: seq[KeyMsg]
+    pressure*, tiltX*, tiltY*, pinchScale*: float32
+    timestamp*: uint64
 
   FocusMsg* = object
     windowFocused*, viewFocused*, pointerInside*: bool
@@ -106,6 +108,10 @@ proc putU32(s: var seq[byte]; v: uint32) {.inline.} =
 proc putI32(s: var seq[byte]; v: int32) {.inline.} =
   putU32(s, cast[uint32](v))
 
+proc putU64(s: var seq[byte]; v: uint64) {.inline.} =
+  putU32(s, uint32(v and 0xffffffff'u64))
+  putU32(s, uint32(v shr 32))
+
 proc putF32(s: var seq[byte]; v: float32) {.inline.} =
   putU32(s, cast[uint32](v))
 
@@ -152,6 +158,9 @@ proc getU32(r: var Reader): uint32 =
 
 proc getI32(r: var Reader): int32 {.inline.} =
   cast[int32](getU32(r))
+
+proc getU64(r: var Reader): uint64 {.inline.} =
+  uint64(getU32(r)) or (uint64(getU32(r)) shl 32)
 
 proc getF32(r: var Reader): float32 {.inline.} =
   cast[float32](getU32(r))
@@ -397,6 +406,11 @@ proc encodeInput*(msg: InputMsg): seq[byte] =
   for key in msg.keys: encodeKey(result, key)
   putU32(result, uint32(msg.released.len))
   for key in msg.released: encodeKey(result, key)
+  putF32(result, msg.pressure)
+  putF32(result, msg.tiltX)
+  putF32(result, msg.tiltY)
+  putF32(result, msg.pinchScale)
+  putU64(result, msg.timestamp)
 
 proc decodeInput*(payload: openArray[byte]): InputMsg =
   var r = reader(payload)
@@ -421,6 +435,11 @@ proc decodeInput*(payload: openArray[byte]): InputMsg =
   if releasedCount < 0 or releasedCount > 100_000:
     fail("input released count invalid: " & $releasedCount)
   for _ in 0 ..< releasedCount: result.released.add decodeKey(r)
+  result.pressure = getF32(r)
+  result.tiltX = getF32(r)
+  result.tiltY = getF32(r)
+  result.pinchScale = getF32(r)
+  result.timestamp = getU64(r)
   if not atEnd(r): fail("input payload has trailing bytes")
 
 proc encodeFocus*(msg: FocusMsg): seq[byte] =

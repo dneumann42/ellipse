@@ -19,7 +19,9 @@ proc inputToWire*(input: WidgetInput): InputMsg =
     pressedButton: uint8(ord(input.pressedButton)),
     releasedButton: uint8(ord(input.releasedButton)),
     held: input.held, middleHeld: input.middleHeld,
-    wheelX: input.wheel.x, wheelY: input.wheel.y)
+    wheelX: input.wheel.x, wheelY: input.wheel.y,
+    pressure: input.pressure, tiltX: input.tiltX, tiltY: input.tiltY,
+    pinchScale: input.pinchScale, timestamp: input.timestamp)
   for key in input.keys: result.keys.add keyToWire(key)
   for key in input.released: result.released.add keyToWire(key)
 
@@ -47,6 +49,11 @@ proc mergeInput*(into: var WidgetInput; batch: InputMsg) =
     into.releasedButton = buttonFromWire(batch.releasedButton)
   into.held = batch.held
   into.middleHeld = batch.middleHeld
+  into.pressure = batch.pressure
+  into.tiltX = batch.tiltX
+  into.tiltY = batch.tiltY
+  into.pinchScale = batch.pinchScale
+  into.timestamp = batch.timestamp
   into.wheel += vec2(batch.wheelX, batch.wheelY)
   for wire in batch.keys: into.keys.add keyFromWire(wire)
   for wire in batch.released: into.released.add keyFromWire(wire)

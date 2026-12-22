@@ -80,6 +80,9 @@ task colorMathTest, "Check color quantization, hex parsing, HSL and Oklch gamut 
 task refreshTest, "Check refresh cadence merging and interval constructors":
   exec "nim c -r -o:bin/testRefresh tests/testRefresh.nim"
 
+task tabletInputTest, "Check tablet pressure, tilt, timestamp and pinch SDL translation":
+  exec "nim c -r -o:bin/testTabletInput tests/testTabletInput.nim"
+
 task treeEditorTest, "Check input simulation and the tree editor, incl. Nim editing":
   exec "nim c -r -o:bin/testSimulate tests/testSimulate.nim"
   exec "nim c -r -o:bin/testTreeEditor tests/testTreeEditor.nim"

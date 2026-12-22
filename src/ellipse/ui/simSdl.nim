@@ -76,6 +76,62 @@ proc mouseUp*(s: SdlSim; point: Vec2; button = BUTTON_LEFT): HashSet[string] =
   s.queueEvent(s.mouseEvent(EVENT_MOUSE_BUTTON_UP, point.x, point.y, uint8(button)))
   result = s.frame()
 
+proc penDown*(s: SdlSim; point: Vec2; timestamp = 0'u64): HashSet[string] =
+  var ev: Event
+  ev.type = EVENT_PEN_DOWN
+  ev.ptouch.windowID = s.windowId
+  ev.ptouch.timestamp = timestamp
+  ev.ptouch.pen_state = PenInputFlags(PEN_INPUT_DOWN)
+  ev.ptouch.x = point.x
+  ev.ptouch.y = point.y
+  ev.ptouch.down = true
+  s.queueEvent(ev)
+  result = s.frame()
+
+proc penMotion*(s: SdlSim; point: Vec2; down = false; timestamp = 0'u64): HashSet[string] =
+  var ev: Event
+  ev.type = EVENT_PEN_MOTION
+  ev.pmotion.windowID = s.windowId
+  ev.pmotion.timestamp = timestamp
+  if down: ev.pmotion.pen_state = PenInputFlags(PEN_INPUT_DOWN)
+  ev.pmotion.x = point.x
+  ev.pmotion.y = point.y
+  s.queueEvent(ev)
+  result = s.frame()
+
+proc penAxis*(s: SdlSim; point: Vec2; axis: PenAxis; value: float32;
+              timestamp = 0'u64): HashSet[string] =
+  var ev: Event
+  ev.type = EVENT_PEN_AXIS
+  ev.paxis.windowID = s.windowId
+  ev.paxis.timestamp = timestamp
+  ev.paxis.x = point.x
+  ev.paxis.y = point.y
+  ev.paxis.axis = axis
+  ev.paxis.value = value
+  s.queueEvent(ev)
+  result = s.frame()
+
+proc penUp*(s: SdlSim; point: Vec2; timestamp = 0'u64): HashSet[string] =
+  var ev: Event
+  ev.type = EVENT_PEN_UP
+  ev.ptouch.windowID = s.windowId
+  ev.ptouch.timestamp = timestamp
+  ev.ptouch.x = point.x
+  ev.ptouch.y = point.y
+  s.queueEvent(ev)
+  result = s.frame()
+
+proc pinch*(s: SdlSim; kind: EventType; scale: float32;
+            timestamp = 0'u64): HashSet[string] =
+  var ev: Event
+  ev.type = kind
+  ev.pinch.windowID = s.windowId
+  ev.pinch.timestamp = timestamp
+  ev.pinch.scale = scale
+  s.queueEvent(ev)
+  result = s.frame()
+
 proc clickAt*(s: SdlSim; point: Vec2; button = BUTTON_LEFT): HashSet[string] =
   ## press frame (held) then release frame, like a human click
   result = s.mouseDown(point, button)

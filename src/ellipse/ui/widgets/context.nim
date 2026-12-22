@@ -48,6 +48,10 @@ type
     held*: bool ## left button held; pressed/pointerReleased track left only
     middleHeld*: bool ## middle button held, tracked separately from held
     wheel*: Vec2
+    pressure*: float32 = 1.0'f32 ## stylus pressure at pointer, 0..1; mouse maintains 1.0 while pressed; a default-constructed input reads as mouse pressure
+    tiltX*, tiltY*: float32 ## stylus tilt per axis, -1..1; 0 for mouse/unknown devices
+    timestamp*: uint64    ## SDL timestamp (ns) of the last pointer event; 0 = unknown
+    pinchScale*: float32  ## active pinch scale (>0 while a pinch is in progress); 0 = no pinch
     keys*: seq[KeyEvent]       ## key-downs this frame; text rides along as Text
     released*: seq[KeyEvent]
 
@@ -343,6 +347,26 @@ proc wheel*(input: var TrackedInput): Vec2 =
 
 proc `wheel=`*(input: var TrackedInput; value: Vec2) =
   input.state.wheel = value
+
+proc pressure*(input: var TrackedInput): float32 =
+  input.reads.incl PressAny
+  input.state.pressure
+
+proc tiltX*(input: var TrackedInput): float32 =
+  input.reads.incl PressAny
+  input.state.tiltX
+
+proc tiltY*(input: var TrackedInput): float32 =
+  input.reads.incl PressAny
+  input.state.tiltY
+
+proc timestamp*(input: var TrackedInput): uint64 =
+  input.reads.incl PressAny
+  input.state.timestamp
+
+proc pinchScale*(input: var TrackedInput): float32 =
+  input.reads.incl PressAny
+  input.state.pinchScale
 
 proc keys*(input: var TrackedInput): seq[KeyEvent] =
   input.reads.incl KeysAny
