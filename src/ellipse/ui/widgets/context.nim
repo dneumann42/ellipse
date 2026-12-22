@@ -105,6 +105,10 @@ type
   TooltipBody* = proc(): WidgetNode {.closure.}
     ## built only while shown — no hover/focus registered while hidden
 
+  HelpResolver* = proc(anchor: WidgetId): tuple[topic, title: string] {.closure.}
+    ## app-installed hook: maps a tip anchor to its help topic id and
+    ## title (both empty = no help footer on the tip)
+
   TooltipEntry* = object
     body*: TooltipBody
     since*: Option[MonoTime]
@@ -114,6 +118,8 @@ type
     anchor*: WidgetId ## widget whose bounds and hover the tip tracks
     clipRect*: Rect   ## rect tips only: hit zone in window coordinates
     useRect*: bool    ## rect tip: hover means the pointer is inside clipRect
+    helpTopic*: string ## app help topic for the footer link (empty = none)
+    helpTitle*: string ## help topic title shown in the footer
 
   DockZone* = enum dzLeft, dzTop, dzRight, dzBottom, dzCenter
 
@@ -235,6 +241,16 @@ type
       ## Registration counter, so overlapping tips resolve last-wins.
     tipDelay*: Duration
       ## 0 = instant; plugin installs 450ms
+    helpResolver*: HelpResolver
+      ## app-installed: tip anchor -> (help topic, title) for the footer
+    lastTipAnchor*: WidgetId
+      ## anchor of the tip currently hovered or focused, even before due
+    tipWinnerKey*: WidgetId
+      ## table key of the last shown tip, for panel-hover retention
+    popupRegion*: WidgetId
+      ## PopupLayer's own region id, recorded by its body so new tip
+      ## registrations can dirty it (its id is auto-generated)
+    helpRequestState: string
     routed: bool
     seen: bool
     lastTheme: WidgetTheme
@@ -242,7 +258,7 @@ type
 
   ContextField = enum
     PopupField, DraggingField, SubMenuField, MenuCursorField, MenuItemsField,
-    DialogsField, MenuBarField, DocksField
+    DialogsField, MenuBarField, DocksField, HelpRequestField
 
 proc newWidgetUi*(): WidgetUi =
   new(result)
@@ -402,6 +418,7 @@ field(dragging, draggingState, WidgetId, DraggingField)
 field(subMenu, subMenuState, WidgetId, SubMenuField)
 field(menuCursor, menuCursorState, int, MenuCursorField)
 field(menuItems, menuItemsState, int, MenuItemsField)
+field(helpRequest, helpRequestState, string, HelpRequestField)
 
 proc dialogs*(ui: var WidgetUi): var Table[WidgetId, DialogPlacement] =
   ui.gui.runtime.note(ContextRead, WidgetId(), ord(DialogsField))

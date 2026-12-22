@@ -8,7 +8,7 @@
 ##   ui.tooltip(id, "text")                     # call every frame
 
 import std/[macros, monotimes, strutils, tables, times, unicode]
-import ./[context, label, popover]
+import ./[context, label, button, popover]
 
 const
   defaultTipDelay* = initDuration(milliseconds = 450)
@@ -102,6 +102,7 @@ proc registerTip(ui: var WidgetUi; key, anchor: WidgetId;
   if body == nil or anchor == WidgetId() or key == WidgetId():
     return
   inc ui.tipSeq
+  let isNew = not ui.tips.hasKey(key)
   var entry = ui.tips.mgetOrPut(key, TooltipEntry()).addr
   entry.body = body
   entry.seq = ui.tipSeq
@@ -110,6 +111,15 @@ proc registerTip(ui: var WidgetUi; key, anchor: WidgetId;
   entry.anchor = anchor
   entry.clipRect = clipRect
   entry.useRect = useRect
+  entry.helpTopic = ""
+  entry.helpTitle = ""
+  if ui.helpResolver != nil and not anchor.widgetIdLabel.contains("/tip"):
+    let resolved = ui.helpResolver(anchor)
+    entry.helpTopic = resolved.topic
+    entry.helpTitle = resolved.title
+  if isNew and ui.popupRegion != WidgetId() and
+      ui.gui.runtime.currentRegion() != ui.popupRegion:
+    ui.gui.runtime.markRegionDirty(ui.popupRegion)
 
 proc tooltip*(ui: var WidgetUi; anchor: WidgetId; text: string;
               shortcut = "") =
@@ -191,19 +201,29 @@ proc tooltipLayer*(ui: var WidgetUi) =
   ## is the due tip with keyboard focus, else the smallest anchor area
   ## (the most specific zone under the pointer), else the latest
   ## registration. hover tips wait out tipDelay; focus tips are due now.
+  ## a winner with a help topic gets an interactive panel whose Open
+  ## button sets helpRequest; hovering that panel keeps the tip alive.
   if ui.tips.len == 0:
+    ui.lastTipAnchor = WidgetId()
+    ui.tipWinnerKey = WidgetId()
     return
   let frameNow = ui.gui.frameIndex()
   let now = getMonoTime()
+  let snap = ui.inputSnapshot()
   let menuOpen = ui.popup != WidgetId()
-  let heldOrDragging = ui.pointerHeld or ui.dragging != WidgetId()
   let focusLive = ui.activeForced().isNone
   var winnerKey = WidgetId()
   var winnerAnchor = WidgetId()
   var winnerBody: TooltipBody
+  var winnerHelpTopic = ""
+  var winnerHelpTitle = ""
   var winnerFocus = false
   var winnerArea = high(float32)
   var bestSeq = -1
+  var hoverAnchor = WidgetId()
+  var hoverFocus = false
+  var hoverArea = high(float32)
+  var hoverSeq = -1
   var gone: seq[WidgetId]
   var wake = none(Duration)
   for key, entry in ui.tips.mpairs:
@@ -225,23 +245,40 @@ proc tooltipLayer*(ui: var WidgetUi) =
         (entry.declaredAt != frameNow and not boundsOk and not ownerLive):
       gone.add key
       continue
-    let blocked = heldOrDragging or (menuOpen and
+    let shownHelpPanel = key == ui.tipWinnerKey and
+      entry.helpTopic.len > 0
+    let blocked = (ui.pointerHeld and not shownHelpPanel) or
+      ui.dragging != WidgetId() or (menuOpen and
       (entry.useRect or ui.gui.layerOf(anchor) == 0))
     var foc = false
     var over = false
     if not blocked:
       if entry.useRect:
-        let snap = ui.inputSnapshot()
         over = boundsOk and not snap.pointerOutside and
           entry.clipRect.contains(snap.pointer) and ui.over(anchor, snap.pointer)
       else:
         foc = focusLive and ui.focused(anchor)
         over = foc or ui.hovered(anchor)
+      if not over and not foc and key == ui.tipWinnerKey and
+          not snap.pointerOutside:
+        let panel = ui.gui.layerPanel(tipKey(key))
+        if panel.isSome:
+          let grown = rect(panel.get.x - 4, panel.get.y - 10,
+            panel.get.w + 8, panel.get.h + 14)
+          over = grown.contains(snap.pointer)
     if blocked or not over:
       entry.since = none(MonoTime)
       continue
     if entry.since.isNone:
       entry.since = some(now)
+    let hoverBetter = hoverAnchor == WidgetId() or (foc and not hoverFocus) or
+      (foc == hoverFocus and (area < hoverArea or
+        (area == hoverArea and entry.seq > hoverSeq)))
+    if hoverBetter:
+      hoverAnchor = anchor
+      hoverFocus = foc
+      hoverArea = area
+      hoverSeq = entry.seq
     let dueAt = entry.since.get + ui.tipDelay
     if not foc and now < dueAt:
       let remaining = dueAt - now
@@ -255,21 +292,52 @@ proc tooltipLayer*(ui: var WidgetUi) =
       winnerKey = key
       winnerAnchor = anchor
       winnerBody = entry.body
+      winnerHelpTopic = entry.helpTopic
+      winnerHelpTitle = entry.helpTitle
       winnerFocus = foc
       winnerArea = area
       bestSeq = entry.seq
   for key in gone:
     ui.tips.del(key)
+  ui.lastTipAnchor = hoverAnchor
+  ui.tipWinnerKey = winnerKey
   if wake.isSome:
     ui.gui.wakeIn(wake.get)
   if winnerBody != nil:
-    let content = winnerBody()
+    var content = winnerBody()
+    var passThrough = true
+    if winnerHelpTopic.len > 0 and not content.isEmpty:
+      passThrough = false
+      let theme = ui.theme
+      let helpId = childId(tipKey(winnerKey).widgetIdLabel, "help")
+      let topic = winnerHelpTopic
+      let openBtn = Button(helpId, "Open", flat = true, width = px(56),
+                           height = px(22)):
+        event Pressed:
+          currentUi().helpRequest = topic
+      let footer = ui.build:
+        row([Label("Help: " & winnerHelpTitle, size = 13, height = 22,
+                   muted = true), openBtn],
+            gap = 8'px, align = AlignCenter)
+      let divider = ui.build:
+        box(WidgetId(), height = 1'px):
+          fill(theme.border)
+      content = column([content, divider, footer], gap = 6'px)
     if not content.isEmpty:
       ui.popover(tipKey(winnerKey), winnerAnchor, content,
                  point = AttachTopLeft, anchorPoint = AttachBottomLeft,
                  offsetY = 6, z = TooltipZ, padding = 8, radius = 8,
-                 passThrough = true)
+                 passThrough = passThrough)
 
+proc takeHelpRequest*(ui: var WidgetUi): string =
+  ## reads and clears a help topic requested from a tip footer button;
+  ## reading notes the request field so the region reruns on the next click
+  result = ui.helpRequest
+  if result.len > 0:
+    ui.helpRequest = ""
+
+proc takeHelpRequest*(): string =
+  currentUi().takeHelpRequest()
 # ambient forwards
 
 proc tooltip*(anchor: WidgetId; text: string; shortcut = "") =

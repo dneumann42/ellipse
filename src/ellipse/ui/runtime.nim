@@ -180,6 +180,9 @@ proc markDirty*(rt: var Runtime; slot: int; reason = Invalidated) =
   if root != RootSlot and root notin rt.pendingIslands:
     rt.pendingIslands.add root
 
+proc markRegionDirty*(rt: var Runtime; id: WidgetId; reason = Invalidated) =
+  rt.markDirty(rt.slotOf(id), reason)
+
 proc takeSignal*(rt: var Runtime) =
   if rt.signal == nil or rt.signal.dirty.len == 0: return
   let ids = move rt.signal.dirty

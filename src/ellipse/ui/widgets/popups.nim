@@ -140,6 +140,7 @@ proc toastLayer(ui: var WidgetUi) =
 
 widget PopupLayer() -> WidgetNode {.category = "overlay", Region.}:
   ## latest queued dialog on top; answered callbacks run here
+  currentUi().popupRegion = currentUi().gui.runtime.currentRegion()
   tooltipLayer()
   for i in 0 ..< messages.len:
     messageDialog(currentUi(), i)

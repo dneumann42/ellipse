@@ -244,5 +244,96 @@ suite "tooltips":
       sim.bounds(menuId).wh * 0.5'f32)
     check sim.panelOf(menuId).isNone
 
+  test "the delay wake shows the tip for a stationary pointer without forced frames":
+    let sim = newUiSim(proc(): WidgetNode =
+      let btn = Button(saveId, "Save")
+      tooltip(saveId, "Delayed tip")
+      tooltipLayer()
+      currentUi().gui.build:
+        column([btn], gap = 8'px))
+    sim.ui.tipDelay = initDuration(milliseconds = 450)
+    discard sim.idle()
+    discard sim.moveTo(sim.bounds(saveId).xy +
+      sim.bounds(saveId).wh * 0.5'f32)
+    check sim.panelOf(saveId).isNone
+    var waited = 0
+    while waited < 2000 and sim.panelOf(saveId).isNone:
+      if sim.ui.gui.frameWanted():
+        discard sim.idle()
+      else:
+        sleep(5)
+        inc waited
+    check sim.panelOf(saveId).isSome
+
+  test "the delay wake shows the tip through the popup layer for a stationary pointer":
+    let sim = newUiSim(proc(): WidgetNode =
+      let pane = region(widgetId("test/pane")):
+        currentUi().build:
+          box(saveId, id = saveId, width = 80'px, height = 24'px).tip("A passive tooltip")
+      currentUi().buildWidgetPopups()
+      pane)
+    sim.ui.tipDelay = initDuration(milliseconds = 450)
+    discard sim.idle()
+    let point = sim.bounds(saveId).xy + sim.bounds(saveId).wh * 0.5'f32
+    discard sim.moveTo(point)
+    check sim.panelOf(saveId).isNone
+    var waited = 0
+    while waited < 2000 and sim.panelOf(saveId).isNone:
+      if sim.ui.gui.frameWanted():
+        discard sim.idle()
+      else:
+        sleep(5)
+        inc waited
+    check sim.panelOf(saveId).isSome
+
+  test "tips registered by a later view wake the popup layer":
+    var second = false
+    let anchorB = widgetId("test/b")
+    let sim = newUiSim(proc(): WidgetNode =
+      let pane = region(if second: widgetId("test/pane-b")
+                        else: widgetId("test/pane-a")):
+        currentUi().build:
+          if second:
+            box(anchorB, id = anchorB, width = 80'px, height = 24'px).tip("B tip")
+          else:
+            box(saveId, id = saveId, width = 80'px, height = 24'px).tip("A tip")
+      currentUi().buildWidgetPopups()
+      pane)
+    discard sim.idle()
+    discard sim.idle()
+    second = true
+    discard sim.idle()
+    discard sim.idle()
+    discard sim.moveTo(sim.bounds(anchorB).xy +
+      sim.bounds(anchorB).wh * 0.5'f32)
+    var frames = 0
+    while frames < 5000 and sim.panelOf(anchorB).isNone:
+      if sim.ui.gui.frameWanted():
+        discard sim.idle()
+      else:
+        sleep(5)
+      inc frames
+    check sim.panelOf(anchorB).isSome
+
+  test "a tip help footer opens its topic and keeps the panel under the pointer":
+    let sim = newUiSim(proc(): WidgetNode =
+      let btn = Button(saveId, "Save")
+      tooltip(saveId, "Save the world")
+      tooltipLayer()
+      currentUi().gui.build:
+        column([btn], gap = 8'px))
+    sim.ui.helpResolver = proc(anchor: WidgetId): tuple[topic, title: string] =
+      if anchor == saveId: ("brush", "Brushes") else: ("", "")
+    discard sim.idle()
+    discard sim.moveTo(sim.bounds(saveId).xy +
+      sim.bounds(saveId).wh * 0.5'f32)
+    check sim.panelOf(saveId).isSome
+    let openId = childId(tipKey(saveId).widgetIdLabel, "help")
+    discard sim.moveTo(sim.bounds(openId).xy +
+      sim.bounds(openId).wh * 0.5'f32)
+    check sim.panelOf(saveId).isSome
+    discard sim.click(openId)
+    check sim.ui.takeHelpRequest() == "brush"
+
   test "wrap honours explicit newlines":
     check wrapTipText(nil, "one\ntwo", 13, 300) == @["one", "two"]
