@@ -20,7 +20,7 @@ widget ScrollView(id: WidgetId, width: float32, height: float32,
   let viewId = childId(id.widgetIdLabel, "viewport")
   let trackId = childId(id.widgetIdLabel, "track")
   let measured = if contentHeight < 0:
-      currentUi().gui.runtime.scrollMetrics(viewId).content
+      currentUi().gui.runtime.regionContentHeight(viewId)
     else:
       contentHeight
   let effHeight = if height < 0:

@@ -11,6 +11,7 @@ type
     track*, hit*: WidgetId
     content*, page*: float32
     windowed*: bool
+    keeper*: WidgetId ## region that owns this axis (windowScroll caller)
 
   ScrollbarGeometry* = object
     thumb*, slide*, start*: float32

@@ -792,6 +792,12 @@ proc scrollMetrics*(rt: Runtime; id: WidgetId): tuple[offset, content, page: flo
 func scrollTargetOf*(rt: Runtime; id: WidgetId): float32 =
   rt.scrollSpringOf(id).target
 
+func regionContentHeight*(rt: Runtime; id: WidgetId): float32 =
+  ## layout-measured content height of the region with `id`
+  ## (0 until its first layout)
+  let slot = rt.slotOf(id)
+  if slot < 0: 0'f32 else: rt.regions[slot].size.height
+
 proc scrollTo*(rt: var Runtime; id: WidgetId; offset: float32) =
   let slot = rt.slotOf(id)
   if slot < 0 or not rt.regions[slot].scrolled: return
@@ -824,6 +830,7 @@ proc windowScroll*(rt: var Runtime; hit, track: WidgetId; content, page: float32
   axis.windowed = true
   axis.track = track
   axis.hit = hit
+  axis.keeper = rt.currentRegion()
   axis.resizeScrollAxis(content, page)
   rt.syncScroll(slot, horizontal, position)
 
@@ -1637,6 +1644,17 @@ proc update*(rt: var Runtime) =
   rt.refreshSubtrees(touched)
   if rt.layout.externalLayers.len > 0: rt.externalDamage = rt.damage
   else: rt.externalDamage.clear()
+  for slot in 1 ..< rt.regions.len:
+    if not rt.regions[slot].live: continue
+    for horizontal in [false, true]:
+      let axis = rt.regions[slot].scrollAxes[horizontal]
+      if not axis.windowed or axis.keeper != rt.regions[slot].id: continue
+      let windowSlot = rt.slotOf(axis.hit)
+      if windowSlot < 0: continue
+      let measured = if horizontal: rt.regions[windowSlot].size.width
+        else: rt.regions[windowSlot].size.height
+      if measured != axis.content:
+        rt.markDirty(slot, Invalidated)
   let focus = rt.layout.focusedId
   if focus != rt.focusAtStart:
     for id in [rt.focusAtStart, focus]:
