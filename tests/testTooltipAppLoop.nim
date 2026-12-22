@@ -24,7 +24,10 @@ proc pusher() {.thread.} =
   motion.motion.x = cfloat(probePoint.x)
   motion.motion.y = cfloat(probePoint.y)
   discard pushEvent(motion)
-  sleep(2000)
+  for i in 0 ..< 6:
+    sleep(200)
+    discard pushEvent(motion)
+  sleep(1200)
   checkNow = true
   var wake: Event
   wake.type = EVENT_USER

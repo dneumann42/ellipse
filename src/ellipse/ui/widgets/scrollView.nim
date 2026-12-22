@@ -1,4 +1,4 @@
-import ./[context, scrollbar]
+import ./[context, linearContainers, scrollbar]
 
 ## A scrollable viewport for arbitrary content of known height,
 ## built on the ScrollPanel mechanism (scroll window + scrollbar):
@@ -24,7 +24,7 @@ widget ScrollView(id: WidgetId, width: float32, height: float32,
     else:
       contentHeight
   let effHeight = if height < 0:
-      widgetBounds(viewId).get(Rect()).h
+      widgetBounds(id).get(Rect()).h
     else:
       height
   let shown = scrollWindowOffset(viewId, trackId, measured, effHeight,
@@ -32,4 +32,6 @@ widget ScrollView(id: WidgetId, width: float32, height: float32,
   let window = scrollWindow(viewId, width, effHeight, vec2(0, -shown)):
     content()
   let track = scrollBarNode(trackId, measured, effHeight, position)
-  row([window, track], gap = px(scrollbarGap), align = AlignStart)
+  Row([window, track], id = id,
+    width = px(width + scrollbarWidth + scrollbarGap),
+    gap = px(scrollbarGap), align = AlignStart)
