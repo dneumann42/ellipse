@@ -62,6 +62,9 @@ task playgroundTest, "Check the playground state and widgets headlessly":
 task ecsTest, "Check the ECS world, views, predicates and serialization snapshots (headless)":
   exec "nim c -r -o:bin/testEcs tests/testEcs.nim"
 
+task ecsArchetypeTest, "Check ECS archetypes: catalog, builder, spawner (headless)":
+  exec "nim c -r -o:bin/testEcsArchetypes tests/testEcsArchetypes.nim"
+
 task dockTest, "Check dock zones, splitters, tabs, undock/redock and corner painting":
   exec "nim c -r -o:bin/testDock tests/testDock.nim"
 

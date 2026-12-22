@@ -190,6 +190,56 @@ parameters (`(e, h)` / `(p)`); the macros rewrite untyped do-block
 parameters to `(Entity, var T…)` automatically, and plain proc values
 work too.
 
+## Archetypes: entity classes
+
+```nim
+var catalog = newArchetypeCatalog()
+catalog.define("enemy") do (b):
+  b.add(Position(x: 0, y: 0))
+  b.add(Health(hp: 30))
+  b.tag("hostile")
+
+let e = catalog.spawn(world, "enemy")           # plain spawn
+let boss = catalog.spawn(world, "enemy") do (b): # spawn-time overrides
+  b.set(Health(hp: 99))                          # replace inherited
+  b.remove(Velocity)                             # detach inherited
+  b.add(Label(text: "boss"))                     # add new
+```
+
+An archetype is an ordered list of erased component operations.
+Spawning clones the list, runs optional overrides on the clone, then
+applies ops in order (`add` after `remove` re-adds; `set` is `add` with
+replace semantics; removing an absent type is a no-op). Overrides
+never mutate the cataloged definition. Every spawn also applies
+`ArchetypeRef(name)` first — query classes with a predicate view on
+it — and builder `tag(...)`s as a `Tags(values)` component; both are
+ordinary components (removable, serializable).
+
+Builder operations (all captured at build time, copied per spawn):
+
+- `b.add(value)` / `b.set(value)` — value evaluated once at build;
+  later mutation of the source variable does not affect spawns.
+- `b.addDefault(T)`, `b.remove(T)`, `b.addIf(cond, value)`.
+- `b.addFactory(T) do: expr` — expr re-evaluated fresh per spawn.
+- `b.tag("hostile")`.
+
+Interfaces, from most to least bound:
+
+- `catalog.spawn(world, name[, overrides])` and
+  `archetype.spawn(world[, overrides])` (via `catalog.get(name)`).
+- `let spawner = catalog.spawner(world)` then
+  `spawner.spawn("enemy")` / `spawner.spawn("enemy") do (b): …`.
+- `catalog.builder(name)` / `archetype.builder()` — a mutable clone
+  you can tweak imperatively, then `builder.spawn(world)` or
+  `builder.apply(world, existingEntity)`.
+- `newEntityBuilder()` — ad-hoc blueprints with no catalog.
+
+Catalog management: `define` (redefining a name replaces),
+`has`, `get` (raises `EcsError` listing available names), `names`
+(definition order), `remove`, `clear`. Definitions are code — they
+are not serialized; spawned entities serialize as usual (including
+`ArchetypeRef`/`Tags` when present).
+
 ## Serialization: snapshots through the ellipse framework
 
 A snapshot is a single `EcsSnapshot` DTO — the only type ever
@@ -257,9 +307,11 @@ cleared, buffers retained.
 - `src/ellipse/ecs/core.nim` — interning (macrocache `typeId`),
   entities, sparse-set columns, component ops + macros.
 - `src/ellipse/ecs/views.nim` — cached views, predicates, filters.
+- `src/ellipse/ecs/archetypes.nim` — entity classes: catalog, builder, spawner.
 - `src/ellipse/ecs/serialization.nim` — snapshots, bundle/manager glue.
 - `src/ellipse/ecs.nim` — umbrella.
 - `tests/testEcs.nim` — `nimble ecsTest`.
+- `tests/testEcsArchetypes.nim` — `nimble ecsArchetypeTest`.
 
 ## Example
 

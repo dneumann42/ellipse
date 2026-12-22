@@ -36,7 +36,7 @@ const
   ecsTypeIdTable = CacheTable"ellipseEcsTypeIds.v1"
   ecsTypeIdCounter = CacheCounter"ellipseEcsTypeIds.v1"
 
-proc compileTypeId(typeNode: NimNode): NimNode =
+proc compileTypeId*(typeNode: NimNode): NimNode =
   ## Macrocache id literal for an already-resolved type node.
   var t = typeNode
   while t.kind == nnkBracketExpr and t[0].strVal.toLowerAscii == "typedesc":
@@ -371,6 +371,19 @@ proc removeFor*[T](w: World, e: Entity, id: uint32): bool =
   inc store.version
   result = true
 
+proc removeById*(w: World, e: Entity, id: uint32): bool =
+  ## Erased remove by compile-time id (builder/archetype apply path).
+  if not w.isAliveExact(e):
+    return false
+  let store = w.storeForId(id)
+  if store.isNil:
+    return false
+  let slot = uint32(entitySlot(e))
+  if not store.hasSlot(slot):
+    return false
+  erasedRemoveRow(store, slot)
+  result = true
+
 proc ensureComponentFor*[T](w: World, id: uint32) =
   ## ensureComponent(world, T): create T's column (decoder) if needed.
   discard ensureStoreFor[T](w, id)
@@ -515,7 +528,7 @@ proc bracketCall*(name: string, kind: NimNode,
   call.add(kind)
   result = newCall(call, args)
 
-proc typeOfValue(value: NimNode): NimNode =
+proc typeOfValue*(value: NimNode): NimNode =
   ## Type node of a `typed` macro argument (unwraps typedesc[...]).
   result = value.getTypeInst
   while result.kind == nnkBracketExpr and result[0].strVal.toLowerAscii == "typedesc":

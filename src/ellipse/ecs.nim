@@ -9,6 +9,6 @@
 ##     pos.x += vel.x
 ##   world.saveToManager(manager)   # snapshot to disk, later sessions
 
-import ./ecs/[core, serialization, types, views]
+import ./ecs/[archetypes, core, serialization, types, views]
 
-export core, serialization, types, views
+export archetypes, core, serialization, types, views
