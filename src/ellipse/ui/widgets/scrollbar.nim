@@ -14,11 +14,12 @@ func visibleItems*(offset, page, pitch: float32; count: int): Slice[int] =
   first .. last - 1
 
 proc scrollBarNode*(id: WidgetId; content, page: float32; position: ScrollPosition;
-                    horizontal = false): WidgetNode =
+                    horizontal = false; tip = true): WidgetNode =
   let ui = currentUi()
   let theme = ui.theme
   let offset = position.shownOffset
-  tooltip(id, if horizontal: "Scroll horizontally" else: "Scroll")
+  if tip:
+    tooltip(id, if horizontal: "Scroll horizontally" else: "Scroll")
   let bar = CustomDraw(signature: hash((offset, content, page, theme.panel, theme.muted)),
     paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
       artist.paintScrollbar(bounds, content, page, offset, theme.panel, theme.muted, horizontal))

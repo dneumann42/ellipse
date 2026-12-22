@@ -1,4 +1,4 @@
-import std/[monotimes, options, sequtils, unittest]
+import std/[monotimes, options, sequtils, tables, unittest]
 import ellipse/ui/widgets
 
 const view = rect(0, 0, 1280, 720)
@@ -11,6 +11,8 @@ type Harness = ref object
   scroll: ScrollPosition
   drag: TreeDragState
   picked: seq[string]
+  buttonPressed: seq[string]
+  noTooltips: bool
   reordered: seq[tuple[nodeId: string, fromIndex, toIndex: int]]
 
 proc items(): seq[TreeNode] =
@@ -24,6 +26,7 @@ proc frame(h: Harness; input: WidgetInput) =
   h.ui.beginWidgets(view, view, input)
   let tree = handleEvents:
     event TreePicked(e): h.picked.add e.nodeId
+    event TreeButtonPressed(e): h.buttonPressed.add e.nodeId
     event TreeReordered(e):
       h.reordered.add (e.nodeId, e.fromIndex, e.toIndex)
       let layer = h.data[0].children[0].children[e.fromIndex]
@@ -34,8 +37,25 @@ proc frame(h: Harness; input: WidgetInput) =
            h.scroll,
            proc(nodeId: string): bool {.closure.} =
              nodeId == "0/0/0" or nodeId == "0/0/1",
-           h.drag, visibleRows = 10, width = 280)
+           h.drag, visibleRows = 10, width = 280,
+           tooltips = not h.noTooltips)
   h.ui.gui.resolveOnly(tree)
+
+proc itemsWithButtons(): seq[TreeNode] =
+  @[treeNode("World", @[
+      treeNode("Region A", @[
+        treeLeaf("Layer 1", button = "+"),
+        treeLeaf("Layer 2")], id = "region/a", button = "+",
+        buttonTip = "New layer")], id = "world", button = "+",
+      buttonTip = "New region")]
+
+proc buttonPoint(h: Harness; index: int): Vec2 =
+  ## centre of the trailing row button, from the previous frame's
+  ## row bounds (the same geometry the widget hit-tests)
+  let bounds = h.ui.gui.widgetBounds(childId("tree", $index))
+  doAssert bounds.isSome, "no bounds for tree row " & $index
+  vec2(bounds.get.x + bounds.get.w - treeButtonMargin - treeButtonWidth / 2,
+       bounds.get.y + bounds.get.h / 2)
 
 proc idle(h: Harness) =
   h.frame(WidgetInput(pointer: vec2(-1, -1)))
@@ -211,6 +231,59 @@ suite "tree widget":
     h.frame(WidgetInput(pointer: target, pointerReleased: some(target)))
     check not h.drag.active
     check h.reordered == @[("0/0/0", 0, 1)]
+
+  test "a row button emits TreeButtonPressed without picking or dragging":
+    var h = Harness(ui: newWidgetUi(), data: itemsWithButtons(),
+                    expanded: @["world"])
+    h.idle()
+    h.settle()
+    let point = h.buttonPoint(1)
+    h.frame(WidgetInput(pointer: point, pressed: some(point), held: true))
+    check h.buttonPressed == @["region/a"]
+    check not h.drag.active
+    h.frame(WidgetInput(pointer: point, pointerReleased: some(point)))
+    h.settle()
+    check h.buttonPressed == @["region/a"]
+    check h.selected == ""
+    check h.picked.len == 0
+    check h.expanded == @["world"]
+
+    # on a draggable row the button press must not start a drag either
+    var h2 = Harness(ui: newWidgetUi(), data: itemsWithButtons(),
+                     expanded: @["world", "region/a"])
+    h2.idle()
+    h2.settle()
+    let layerPoint = h2.buttonPoint(2)
+    h2.frame(WidgetInput(pointer: layerPoint, pressed: some(layerPoint),
+                         held: true))
+    check h2.buttonPressed == @["0/0/0"]
+    check not h2.drag.active
+    h2.frame(WidgetInput(pointer: layerPoint,
+                         pointerReleased: some(layerPoint)))
+    h2.settle()
+    check h2.selected == ""
+    check h2.reordered.len == 0
+
+  test "the button spot on a buttonless row still selects":
+    var h = start(@["world"])
+    h.click(h.buttonPoint(1))
+    check h.selected == "region/a"
+    check h.buttonPressed.len == 0
+
+  test "tooltips=false registers no row, twisty or button tips":
+    var on = Harness(ui: newWidgetUi(), data: itemsWithButtons(),
+                     expanded: @["world"])
+    on.idle()
+    on.settle()
+    check on.ui.tips.len > 0
+
+    var off = Harness(ui: newWidgetUi(), data: itemsWithButtons(),
+                      expanded: @["world"], noTooltips: true)
+    off.idle()
+    off.settle()
+    check off.ui.tips.len == 0
+    off.click(off.rowPoint(1))
+    check off.selected == "region/a"
 
   test "stale ids are pruned":
     var h = start(@["world", "gone"])

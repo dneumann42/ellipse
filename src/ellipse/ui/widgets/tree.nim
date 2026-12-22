@@ -8,6 +8,7 @@ import ./[context, dragPreview, label, regions, scrollbar, tooltip]
 
 defineEvent TreeRowPressed(nodeId: string, rowId: WidgetId, x: float32, y: float32)
 defineEvent TreeActivated(nodeId: string, byPointer: bool)
+defineEvent TreeButtonPressed(nodeId: string)
 defineEvent TreePicked(id: WidgetId, nodeId: string, label: string)
 defineEvent TreeReordered(id: WidgetId, nodeId: string, fromIndex: int,
                           toIndex: int)
@@ -16,29 +17,39 @@ defineEvent TreeDroppedOn(id: WidgetId, nodeId: string, targetId: string)
 const
   treeRowHeight* = 24'f32
   treeScrollbarSpace* = scrollbarWidth + scrollbarGap
+  treeButtonWidth* = 22'f32
+  treeButtonHeight* = 18'f32
+  treeButtonMargin* = 4'f32
 
 type
   TreeNode* = object
     label*: string
     id*: string         ## "" = index path
     tip*: string
+    button*: string     ## trailing row-action button label, "" = none
+    buttonTip*: string
     children*: seq[TreeNode]
 
   TreeRow* = object
     nodeId*: string
     label*: string
     tip*: string
+    button*: string
+    buttonTip*: string
     parentId*: string   ## "" for top-level rows
     depth*: int
     hasChildren*: bool
     expanded*: bool
 
 func treeNode*(label: string; children: openArray[TreeNode] = @[];
-               id = ""; tip = ""): TreeNode =
-  TreeNode(label: label, id: id, tip: tip, children: @children)
+               id = ""; tip = ""; button = ""; buttonTip = ""): TreeNode =
+  TreeNode(label: label, id: id, tip: tip, button: button,
+           buttonTip: buttonTip, children: @children)
 
-func treeLeaf*(label: string; id = ""; tip = ""): TreeNode =
-  TreeNode(label: label, id: id, tip: tip)
+func treeLeaf*(label: string; id = ""; tip = ""; button = "";
+              buttonTip = ""): TreeNode =
+  TreeNode(label: label, id: id, tip: tip, button: button,
+           buttonTip: buttonTip)
 
 proc flattenTree(items: openArray[TreeNode]; expanded: openArray[string];
                  depth: int; path, parentId: string;
@@ -48,6 +59,7 @@ proc flattenTree(items: openArray[TreeNode]; expanded: openArray[string];
     let nodeId = if item.id.len > 0: item.id else: here
     let open = item.children.len > 0 and nodeId in expanded
     rows.add TreeRow(nodeId: nodeId, label: item.label, tip: item.tip,
+                     button: item.button, buttonTip: item.buttonTip,
                      parentId: parentId, depth: depth,
                      hasChildren: item.children.len > 0, expanded: open)
     if open:
@@ -86,6 +98,8 @@ type
     parentId*: string
     fromIndex*: int
     targetIndex*: int
+    buttonNode*: string ## row whose button was pressed; its release
+                        ## click is consumed, not treated as a pick
     insertAt*: int    ## flattened boundary, 0..rows.len (not a sibling index)
     source: WidgetId
     label: string
@@ -137,15 +151,18 @@ widget Tree(key: string, items: openArray[TreeNode],
             scroll: var ScrollPosition, draggable: TreeDragPredicate,
             drag: var TreeDragState, visibleRows = 10,
             width = 280'f32, stableRowIds = false, fixedSelection = false,
-            dropTarget = "", acceptDrop = TreeDropPredicate(nil)) -> WidgetNode {.category = "data", Focusable, Region.}:
+            dropTarget = "", acceptDrop = TreeDropPredicate(nil),
+            tooltips = true) -> WidgetNode {.category = "data", Focusable, Region.}:
   ## TreePicked tracks selection changes and TreeActivated tracks actions.
   ## Fixed selection leaves the highlight caller-owned while moving focus.
   ## The caller applies TreeReordered to its own data. dropTarget highlights
   ## a node ID when an application-owned drag is over the tree. With
   ## acceptDrop, the middle of a row can also receive TreeDroppedOn.
+  ## tooltips=false registers no row/twisty/button tips at all.
   emits TreePicked
   emits TreeRowPressed
   emits TreeActivated
+  emits TreeButtonPressed
   emits TreeReordered
   emits TreeDroppedOn
   var ui = currentUi()
@@ -193,21 +210,32 @@ widget Tree(key: string, items: openArray[TreeNode],
   for index in visibleRows:
     let entry = rows[index]
     let rowId = rowKey(index)
-    if entry.tip.len > 0:
+    if tooltips and entry.tip.len > 0:
       tooltip(rowId, entry.tip)
     registerFocus(rowId)
     noteFocusStop(rowId)
     let prior = widgetBounds(rowId).get(rect(0, 0, 0, 0))
     let twistyX = 4'f32 + entry.depth.float32 * indentStep
-    if entry.hasChildren:
+    if tooltips and entry.hasChildren:
       tooltipRect(rowId, childId(rowId.widgetIdLabel, "toggle"),
         rect(prior.x + twistyX, prior.y, 16'f32, rowHeight),
         if entry.expanded: "Collapse" else: "Expand")
+    let buttonRect = rect(prior.x + width - treeButtonMargin - treeButtonWidth,
+      prior.y + (rowHeight - treeButtonHeight) / 2,
+      treeButtonWidth, treeButtonHeight)
+    if tooltips and entry.buttonTip.len > 0:
+      tooltipRect(rowId, childId(rowId.widgetIdLabel, "button"),
+                  buttonRect, entry.buttonTip)
     let press = pressIn(rowId)
     let rowPressed = press.isSome and not pointerUsed
     let onTwisty = entry.hasChildren and rowPressed and
       rect(prior.x + twistyX, prior.y, 16'f32, rowHeight).contains(press.get)
-    if onTwisty:
+    let onButton = entry.button.len > 0 and rowPressed and
+      buttonRect.contains(press.get)
+    if onButton:
+      drag.buttonNode = entry.nodeId
+      emit TreeButtonPressed(nodeId: entry.nodeId)
+    elif onTwisty:
       toggleTreeNode(expanded, entry.nodeId)
     else:
       if rowPressed:
@@ -230,11 +258,14 @@ widget Tree(key: string, items: openArray[TreeNode],
         drag.marker = initAnimated(index.float32 * rowHeight, damp(28))
         capture(rowId, ckMove)
       if activated(rowId):
-        emit TreeActivated(nodeId: entry.nodeId, byPointer: rowPressed)
-        if entry.hasChildren and fixedSelection:
-          toggleTreeNode(expanded, entry.nodeId)
+        if drag.buttonNode == entry.nodeId:
+          drag.buttonNode = ""
         else:
-          pick(entry.nodeId, entry.label)
+          emit TreeActivated(nodeId: entry.nodeId, byPointer: rowPressed)
+          if entry.hasChildren and fixedSelection:
+            toggleTreeNode(expanded, entry.nodeId)
+          else:
+            pick(entry.nodeId, entry.label)
     if isFocused(rowId):
       if takeKey(Down):
         if index + 1 < rows.len:
@@ -263,6 +294,8 @@ widget Tree(key: string, items: openArray[TreeNode],
               ensureVisible(parentIndex)
               setFocus(rowKey(parentIndex))
               break
+  if input.pointerReleased().isSome:
+    drag.buttonNode = ""
   rows = visibleTreeRows(items, expanded)
   var dragPoint: Vec2
   var dragging = false
@@ -388,6 +421,15 @@ widget Tree(key: string, items: openArray[TreeNode],
                   offsetWidth: 7'f32, offsetHeight: 6'f32))
             textPaint(entry.label, controlTextSize, withAlpha(ink, opacity),
               insetArea(textX, 0, 8, 0))
+            if entry.button.len > 0:
+              let bx = width - treeButtonMargin - treeButtonWidth
+              let by = (rowHeight - treeButtonHeight) / 2
+              PaintRect(fill: theme.field,
+                area: localArea(rect(bx, by, treeButtonWidth, treeButtonHeight)))
+              let buttonInkW = ui.font.textWidth(entry.button, controlTextSize)
+              textPaint(entry.button, controlTextSize, ink,
+                insetArea(bx + (treeButtonWidth - buttonInkW) / 2, 0,
+                          treeButtonMargin, 0))
       nodes.add node
     if markerVisible:
       let markerY = ui.animStep(drag.marker, drag.insertAt.float32 * rowHeight) - shown
@@ -396,5 +438,5 @@ widget Tree(key: string, items: openArray[TreeNode],
     if rows.len == 0:
       nodes.add Label("No nodes to display.", muted = true)
     column(nodes, gap = 0'px, align = AlignStart)
-  let track = scrollBarNode(trackId, shownContent, page, scroll)
+  let track = scrollBarNode(trackId, shownContent, page, scroll, tip = tooltips)
   row([body, track], gap = px(scrollbarGap), align = AlignStart, overflowY = OvClip)
