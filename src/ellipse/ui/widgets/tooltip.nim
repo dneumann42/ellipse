@@ -252,20 +252,22 @@ proc tooltipLayer*(ui: var WidgetUi) =
       (entry.useRect or ui.gui.layerOf(anchor) == 0))
     var foc = false
     var over = false
-    if not blocked:
-      if entry.useRect:
-        over = boundsOk and not snap.pointerOutside and
-          entry.clipRect.contains(snap.pointer) and ui.over(anchor, snap.pointer)
-      else:
-        foc = focusLive and ui.focused(anchor)
-        over = foc or ui.hovered(anchor)
-      if not over and not foc and key == ui.tipWinnerKey and
-          not snap.pointerOutside:
-        let panel = ui.gui.layerPanel(tipKey(key))
-        if panel.isSome:
-          let grown = rect(panel.get.x - 4, panel.get.y - 10,
-            panel.get.w + 8, panel.get.h + 14)
-          over = grown.contains(snap.pointer)
+    ## hover/focus sampling notes this region's interests even when
+    ## blocked: skipping it on blocked runs would unregister every
+    ## anchor and the popup layer could never wake on hover again
+    if entry.useRect:
+      over = boundsOk and not snap.pointerOutside and
+        entry.clipRect.contains(snap.pointer) and ui.over(anchor, snap.pointer)
+    else:
+      foc = focusLive and ui.focused(anchor)
+      over = foc or ui.hovered(anchor)
+    if not over and not foc and key == ui.tipWinnerKey and
+        not snap.pointerOutside:
+      let panel = ui.gui.layerPanel(tipKey(key))
+      if panel.isSome:
+        let grown = rect(panel.get.x - 4, panel.get.y - 10,
+          panel.get.w + 8, panel.get.h + 14)
+        over = grown.contains(snap.pointer)
     if blocked or not over:
       entry.since = none(MonoTime)
       continue

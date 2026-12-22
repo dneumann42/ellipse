@@ -335,5 +335,42 @@ suite "tooltips":
     discard sim.click(openId)
     check sim.ui.takeHelpRequest() == "brush"
 
+  test "hover interests survive a combobox open and close cycle":
+    var selected = 0
+    let comboId = widgetId("test/combo")
+    let btnId = widgetId("test/other")
+    let sim = newUiSim(proc(): WidgetNode =
+      let pane = region(widgetId("test/pane")):
+        currentUi().gui.build:
+          column([
+            ComboBox(comboId, "test/combo", @["One", "Two"], selected,
+              width = 160'f32),
+            Button(btnId, "Other")], gap = 8'px)
+      tooltip(comboId, "Combo tip")
+      tooltip(btnId, "Other tip")
+      currentUi().buildWidgetPopups()
+      pane)
+    discard sim.idle()
+    discard sim.idle()
+    discard sim.moveTo(sim.bounds(comboId).xy +
+      sim.bounds(comboId).wh * 0.5'f32)
+    discard sim.idle()
+    check sim.panelOf(comboId).isSome
+    discard sim.click(comboId)
+    discard sim.idle()
+    discard sim.idle()
+    let optionId = childId("test/combo", "1")
+    check sim.bounds(optionId).h > 0
+    discard sim.click(optionId)
+    discard sim.idle()
+    discard sim.idle()
+    discard sim.moveTo(sim.bounds(btnId).xy +
+      sim.bounds(btnId).wh * 0.5'f32)
+    var frames = 0
+    while frames < 300 and sim.panelOf(btnId).isNone:
+      discard sim.idle()
+      inc frames
+    check sim.panelOf(btnId).isSome
+
   test "wrap honours explicit newlines":
     check wrapTipText(nil, "one\ntwo", 13, 300) == @["one", "two"]
