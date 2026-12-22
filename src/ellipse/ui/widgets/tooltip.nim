@@ -261,7 +261,7 @@ proc tooltipLayer*(ui: var WidgetUi) =
     else:
       foc = focusLive and ui.focused(anchor)
       over = foc or ui.hovered(anchor)
-    if not over and not foc and key == ui.tipWinnerKey and
+    if not over and not foc and shownHelpPanel and
         not snap.pointerOutside:
       let panel = ui.gui.layerPanel(tipKey(key))
       if panel.isSome:

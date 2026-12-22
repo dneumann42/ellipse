@@ -15,7 +15,7 @@ widget Icon(glyph: IconGlyph, size = 16'f32,
 
 widget IconButton(glyph: IconGlyph, selected = false,
                   enabled = true, width = px(controlHeight), height = px(controlHeight),
-                  padding = 7'f32, flat = false) -> WidgetNode {.category = "controls", Focusable, Interactive, Region.}:
+                  padding = 7'f32, flat = false) -> WidgetNode {.category = "controls", Focusable, Interactive.}:
   ## needs .tip(...) for an accessible name
   let bg = controlFill(id, selected, flat)
   let ink = if interaction.disabled: theme.muted
