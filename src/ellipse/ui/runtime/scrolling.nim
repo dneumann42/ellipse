@@ -12,6 +12,7 @@ type
     content*, page*: float32
     windowed*: bool
     keeper*: WidgetId ## region that owns this axis (windowScroll caller)
+    autoMeasured*: bool ## content height is layout-measured, not caller-passed
 
   ScrollbarGeometry* = object
     thumb*, slide*, start*: float32

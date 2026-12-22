@@ -20,11 +20,14 @@ widget ScrollView(id: WidgetId, width: float32, height: float32,
   let viewId = childId(id.widgetIdLabel, "viewport")
   let trackId = childId(id.widgetIdLabel, "track")
   let measured = if contentHeight < 0:
+      currentUi().gui.runtime.markScrollAuto(
+        currentUi().gui.runtime.currentRegion())
       currentUi().gui.runtime.regionContentHeight(viewId)
     else:
       contentHeight
   let effHeight = if height < 0:
-      widgetBounds(id).get(Rect()).h
+      let imposed = widgetBounds(currentUi().gui.runtime.currentRegion())
+      imposed.get(Rect()).h
     else:
       height
   let shown = scrollWindowOffset(viewId, trackId, measured, effHeight,

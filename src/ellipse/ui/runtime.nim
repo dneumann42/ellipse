@@ -823,6 +823,14 @@ proc syncScroll*(rt: var Runtime; id: WidgetId; position: var ScrollPosition) =
   let slot = rt.slotOf(id)
   if slot >= 0: rt.syncScroll(slot, false, position)
 
+proc markScrollAuto*(rt: var Runtime; id: WidgetId; horizontal = false) =
+  ## flags the axis owned by region `id` as layout-measured: update()
+  ## dirties the keeper whenever the window's measured size differs
+  ## from the axis content, so auto-sized viewports settle
+  let slot = rt.slotOf(id)
+  if slot >= 0:
+    rt.regions[slot].scrollAxes[horizontal].autoMeasured = true
+
 proc windowScroll*(rt: var Runtime; hit, track: WidgetId; content, page: float32;
                    position: var ScrollPosition; horizontal: bool) =
   let slot = rt.current
@@ -1653,7 +1661,10 @@ proc update*(rt: var Runtime) =
       if windowSlot < 0: continue
       let measured = if horizontal: rt.regions[windowSlot].size.width
         else: rt.regions[windowSlot].size.height
-      if measured != axis.content:
+      if axis.autoMeasured and measured != axis.content:
+        rt.markDirty(slot, Invalidated)
+      elif axis.page == 0 and measured > 0 and
+          rt.layout.widgetBounds(axis.keeper).get(Rect()).h > 0:
         rt.markDirty(slot, Invalidated)
   let focus = rt.layout.focusedId
   if focus != rt.focusAtStart:
