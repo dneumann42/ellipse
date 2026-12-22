@@ -59,6 +59,9 @@ task playground, "Build and run the playground (apps/playground)":
 task playgroundTest, "Check the playground state and widgets headlessly":
   exec "nim c -r -o:bin/testPlayground apps/playground/tests/testPlayground.nim"
 
+task ecsTest, "Check the ECS world, views, predicates and serialization snapshots (headless)":
+  exec "nim c -r -o:bin/testEcs tests/testEcs.nim"
+
 task dockTest, "Check dock zones, splitters, tabs, undock/redock and corner painting":
   exec "nim c -r -o:bin/testDock tests/testDock.nim"
 
