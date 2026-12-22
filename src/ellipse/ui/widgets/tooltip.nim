@@ -1,7 +1,7 @@
-## one tip at a time: last registered whose anchor is still hovered
-## after `ui.tipDelay` (450ms from the plugin, 0 = instant). bodies
-## are lazy — built only while shown, so they don't register
-## hover/focus early. call `tooltipLayer` at end of draw.
+## one tip at a time: the due tip whose anchor is hovered (after
+## `ui.tipDelay`, 450ms from the plugin, 0 = instant) or focused (due
+## at once). bodies are lazy — built only while shown, so they don't
+## register hover/focus early. call `tooltipLayer` at end of draw.
 ##
 ##   save.tip(ui, "Save", shortcut = "Ctrl+S")  # chained onto node
 ##   ui.withTip(id): column([...])             # lazy rich body
@@ -97,16 +97,19 @@ proc tooltipRows*(ui: var WidgetUi;
                    Label( entry.val, size = 13, height = 21)], gap = 12'px)
   column(cells, gap = 2'px)
 
-proc registerTip(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
-  if body == nil or anchor == WidgetId():
+proc registerTip(ui: var WidgetUi; key, anchor: WidgetId;
+                   body: TooltipBody; clipRect = Rect(); useRect = false) =
+  if body == nil or anchor == WidgetId() or key == WidgetId():
     return
-  # The popup pass owns hover interest even when the declaring region is cached.
   inc ui.tipSeq
-  var entry = ui.tips.mgetOrPut(anchor, TooltipEntry()).addr
+  var entry = ui.tips.mgetOrPut(key, TooltipEntry()).addr
   entry.body = body
   entry.seq = ui.tipSeq
   entry.owner = ui.gui.runtime.currentRegion()
   entry.declaredAt = ui.gui.frameIndex()
+  entry.anchor = anchor
+  entry.clipRect = clipRect
+  entry.useRect = useRect
 
 proc tooltip*(ui: var WidgetUi; anchor: WidgetId; text: string;
               shortcut = "") =
@@ -115,11 +118,27 @@ proc tooltip*(ui: var WidgetUi; anchor: WidgetId; text: string;
     return
   let tipText = text
   let tipShortcut = shortcut
-  ui.registerTip(anchor, proc(): WidgetNode {.closure.} =
+  ui.registerTip(anchor, anchor, proc(): WidgetNode {.closure.} =
     tooltipCard(body = tipText, shortcut = tipShortcut))
 
+proc tooltipRect*(ui: var WidgetUi; anchor, zone: WidgetId; hitRect: Rect;
+                  text: string; shortcut = "") =
+  ## tip for a hit zone inside a custom-painted host widget: anchor is the
+  ## host (bounds, occlusion, surface), zone a stable unique id for the
+  ## zone, hitRect the zone in window coordinates this frame. call every
+  ## frame the zone exists. empty text+shortcut = no tip
+  if text.strip.len == 0 and shortcut.strip.len == 0:
+    return
+  if hitRect.w <= 0 or hitRect.h <= 0:
+    return
+  let tipText = text
+  let tipShortcut = shortcut
+  ui.registerTip(zone, anchor, proc(): WidgetNode {.closure.} =
+    tooltipCard(body = tipText, shortcut = tipShortcut),
+    clipRect = hitRect, useRect = true)
+
 proc tooltipBody*(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
-  ui.registerTip(anchor, body)
+  ui.registerTip(anchor, anchor, body)
 
 macro withTip*(ui: untyped; anchor: untyped; body: untyped): untyped =
   ## block form. `ui` inside is the closure's param, not a capture —
@@ -168,45 +187,88 @@ macro withTip*(node: untyped; ui: untyped; anchor: untyped;
       tipNode
 
 proc tooltipLayer*(ui: var WidgetUi) =
-  ## floating the winner; call once per frame at end of draw
+  ## floating the winner; call once per frame at end of draw. the winner
+  ## is the due tip with keyboard focus, else the smallest anchor area
+  ## (the most specific zone under the pointer), else the latest
+  ## registration. hover tips wait out tipDelay; focus tips are due now.
   if ui.tips.len == 0:
     return
-  let suppressed = ui.pointerHeld or ui.dragging != WidgetId() or
-    ui.popup != WidgetId()
+  let frameNow = ui.gui.frameIndex()
   let now = getMonoTime()
-  var winner = WidgetId()
+  let menuOpen = ui.popup != WidgetId()
+  let heldOrDragging = ui.pointerHeld or ui.dragging != WidgetId()
+  let focusLive = ui.activeForced().isNone
+  var winnerKey = WidgetId()
+  var winnerAnchor = WidgetId()
   var winnerBody: TooltipBody
+  var winnerFocus = false
+  var winnerArea = high(float32)
   var bestSeq = -1
   var gone: seq[WidgetId]
   var wake = none(Duration)
-  for anchor, entry in ui.tips.mpairs:
-    if entry.body == nil or (entry.declaredAt != ui.gui.frameIndex() and
-        (not ui.gui.runtime.isLive(entry.owner) or ui.gui.widgetBounds(anchor).isNone)):
-      gone.add anchor
+  for key, entry in ui.tips.mpairs:
+    let anchor = if entry.anchor != WidgetId(): entry.anchor else: key
+    let bounds = ui.gui.widgetBounds(anchor)
+    let boundsOk = bounds.isSome
+    let area = if entry.useRect:
+        max(0'f32, entry.clipRect.w) * max(0'f32, entry.clipRect.h)
+      elif boundsOk:
+        max(0'f32, bounds.get.w) * max(0'f32, bounds.get.h)
+      else:
+        high(float32)
+    let ownerLive = entry.owner != WidgetId() and
+      ui.gui.runtime.isLive(entry.owner)
+    let ownerRanNow = ownerLive and
+      ui.gui.runtime.regionCompletedFrame(entry.owner) == frameNow
+    if entry.body == nil or
+        (ownerRanNow and entry.declaredAt != frameNow) or
+        (entry.declaredAt != frameNow and not boundsOk and not ownerLive):
+      gone.add key
       continue
-    let over = ui.hovered(anchor)
-    if suppressed or not over:
+    let blocked = heldOrDragging or (menuOpen and
+      (entry.useRect or ui.gui.layerOf(anchor) == 0))
+    var foc = false
+    var over = false
+    if not blocked:
+      if entry.useRect:
+        let snap = ui.inputSnapshot()
+        over = boundsOk and not snap.pointerOutside and
+          entry.clipRect.contains(snap.pointer) and ui.over(anchor, snap.pointer)
+      else:
+        foc = focusLive and ui.focused(anchor)
+        over = foc or ui.hovered(anchor)
+    if blocked or not over:
       entry.since = none(MonoTime)
-      if entry.declaredAt != ui.gui.runtime.regionRunFrame(entry.owner):
-        gone.add anchor
       continue
     if entry.since.isNone:
       entry.since = some(now)
-      if ui.tipDelay > initDuration():
-        wake = some(ui.tipDelay)
-    if entry.seq > bestSeq and now >= entry.since.get + ui.tipDelay:
-      winner = anchor
+    let dueAt = entry.since.get + ui.tipDelay
+    if not foc and now < dueAt:
+      let remaining = dueAt - now
+      if wake.isNone or remaining < wake.get:
+        wake = some(remaining)
+      continue
+    let better = winnerBody == nil or (foc and not winnerFocus) or
+      (foc == winnerFocus and (area < winnerArea or
+        (area == winnerArea and entry.seq > bestSeq)))
+    if better:
+      winnerKey = key
+      winnerAnchor = anchor
       winnerBody = entry.body
+      winnerFocus = foc
+      winnerArea = area
       bestSeq = entry.seq
-  for anchor in gone:
-    ui.tips.del(anchor)
-  if wake.isSome: ui.gui.wakeIn(wake.get)
+  for key in gone:
+    ui.tips.del(key)
+  if wake.isSome:
+    ui.gui.wakeIn(wake.get)
   if winnerBody != nil:
     let content = winnerBody()
-    ui.popover(tipKey(winner), winner, content,
-               point = AttachTopLeft, anchorPoint = AttachBottomLeft,
-               offsetY = 6, z = TooltipZ, padding = 8, radius = 8,
-               passThrough = true)
+    if not content.isEmpty:
+      ui.popover(tipKey(winnerKey), winnerAnchor, content,
+                 point = AttachTopLeft, anchorPoint = AttachBottomLeft,
+                 offsetY = 6, z = TooltipZ, padding = 8, radius = 8,
+                 passThrough = true)
 
 # ambient forwards
 
@@ -215,6 +277,10 @@ proc tooltip*(anchor: WidgetId; text: string; shortcut = "") =
 
 proc tooltipBody*(anchor: WidgetId; body: TooltipBody) =
   currentUi().tooltipBody(anchor, body)
+
+proc tooltipRect*(anchor, zone: WidgetId; hitRect: Rect; text: string;
+                shortcut = "") =
+  currentUi().tooltipRect(anchor, zone, hitRect, text, shortcut)
 
 proc tooltipLayer*() =
   currentUi().tooltipLayer()

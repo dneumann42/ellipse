@@ -279,6 +279,7 @@ proc splitterDrag(ui: var WidgetUi; st: var DockState; key: string;
   ## dir: +1 grows the zone when dragging toward +axis (left/top),
   ## -1 the other way (right/bottom splitters move the zone's inner edge)
   let id = splitWidgetId(key, zone)
+  ui.tooltip(id, "Drag to resize the dock zones")
   ui.noteCursor(id, if horizontal: ckEwResize else: ckNsResize)
   let press = ui.pressIn(id)
   if press.isSome and not ui.pointerUsed:
@@ -593,6 +594,7 @@ proc dockedBar(ui: var WidgetUi; key: string; st: var DockState;
     registerFocus(tabId)
     let isActive = pid == activeId
     let title = st.panes[pid].decl.title
+    ui.tooltip(tabId, title)
     let tabW = folderTabWidth(ui, title)
     let sink = (1 - rises[i]) * folderTabInsetH
     let textX = (tabW - ui.font.textWidth(title, folderTabTextSize)) / 2
@@ -1610,34 +1612,51 @@ proc DockViewMenu*(ui: var WidgetUi; key: string; dockKey: string;
     let p = snap.panes[paneId]
     if p.float and paneId notin snap.closed:
       restoreItems.add menuItem(p.decl.title & " (floating)",
-        id = "restore:" & paneId)
+        id = "restore:" & paneId,
+        tip = "Bring " & p.decl.title & " back into the dock")
     elif paneId in snap.closed:
       restoreItems.add menuItem(p.decl.title & " (closed)",
-        id = "restore:" & paneId)
+        id = "restore:" & paneId,
+        tip = "Reopen " & p.decl.title & " in its dock zone")
   if restoreItems.len == 0:
-    restoreItems.add menuItem("All panes docked", enabled = false)
+    restoreItems.add menuItem("All panes docked", enabled = false,
+      tip = "No pane is floating or closed")
   var loadItems: seq[MenuItem] = @[]
   var deleteItems: seq[MenuItem] = @[]
   for name in listDockLayoutNames(layoutsDir):
-    loadItems.add menuItem(name, id = "load:" & name)
-    deleteItems.add menuItem(name, id = "delete:" & name)
+    loadItems.add menuItem(name, id = "load:" & name,
+      tip = "Load layout " & name)
+    deleteItems.add menuItem(name, id = "delete:" & name,
+      tip = "Delete saved layout " & name)
   if loadItems.len == 0:
-    loadItems.add menuItem("No saved layouts", enabled = false)
-    deleteItems.add menuItem("No saved layouts", enabled = false)
-  let items = @[
+    loadItems.add menuItem("No saved layouts", enabled = false,
+      tip = "No layouts saved in " & layoutsDir & " yet")
+    deleteItems.add menuItem("No saved layouts", enabled = false,
+      tip = "No layouts saved in " & layoutsDir & " yet")
+  var items = @[
     subMenu("Presets", [
-      menuItem("Default", id = "preset:default"),
-      menuItem("Focus center", id = "preset:focus"),
-      menuItem("Side panels", id = "preset:sides"),
-      menuItem("Floating panels", id = "preset:floating")]),
+      menuItem("Default", id = "preset:default",
+        tip = "Return every pane to its starting zone and size"),
+      menuItem("Focus center", id = "preset:focus",
+        tip = "Close every side pane, leaving only the center pane"),
+      menuItem("Side panels", id = "preset:sides",
+        tip = "Close the top and bottom panes, keep the side panes"),
+      menuItem("Floating panels", id = "preset:floating",
+        tip = "Undock every side pane into its own window")]),
     menuSeparator(),
     subMenu("Not docked", restoreItems),
     menuSeparator(),
-    menuItem("Reset layout", id = "reset"),
+    menuItem("Reset layout", id = "reset",
+      tip = "Restore the starting zones and sizes"),
     menuSeparator(),
-    menuItem("Save layout\u2026", id = "save"),
+    menuItem("Save layout\u2026", id = "save",
+      tip = "Save the current pane arrangement under a name"),
     subMenu("Load layout", loadItems),
     subMenu("Delete layout", deleteItems)]
+  items[0].tip = "Dock layout presets"
+  items[2].tip = "Floating or closed panes"
+  items[7].tip = "Load a saved pane arrangement"
+  items[8].tip = "Delete a saved pane arrangement"
   var picked = ""
   var menu: WidgetNode
   handleEvents:

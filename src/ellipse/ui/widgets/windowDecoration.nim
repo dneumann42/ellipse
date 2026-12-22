@@ -53,6 +53,7 @@ proc WindowDecoration*(ui: var WidgetUi; key: string; title: string;
   let handleId = childId(key, "header")
   if draggable:
     ui.noteCursor(handleId, ckMove)
+    ui.tooltip(handleId, "Drag to move the window")
   let titleNode = ui.build:
     box(handleId, id = handleId, height = px(windowBarHeight), grow = 1):
       ui.textPaint(title, controlTextSize, ui.theme.text, insetArea(8, 0, 8, 0))

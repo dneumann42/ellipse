@@ -1093,6 +1093,11 @@ func regionRunFrame*(rt: Runtime; id: WidgetId): int =
   elif rt.regions[slot].running: rt.frame
   else: rt.regions[slot].ran
 
+func regionCompletedFrame*(rt: Runtime; id: WidgetId): int =
+  let slot = rt.slotOf(id)
+  if slot < 0: -1
+  else: rt.regions[slot].ran
+
 proc beginSolo*(rt: var Runtime; id: WidgetId): RegionEntry =
   let slot = rt.slotOf(id)
   if slot < 0 or rt.regions[slot].ran == rt.frame or rt.current < 0:

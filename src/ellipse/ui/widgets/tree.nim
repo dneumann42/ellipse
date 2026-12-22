@@ -199,6 +199,10 @@ widget Tree(key: string, items: openArray[TreeNode],
     noteFocusStop(rowId)
     let prior = widgetBounds(rowId).get(rect(0, 0, 0, 0))
     let twistyX = 4'f32 + entry.depth.float32 * indentStep
+    if entry.hasChildren:
+      tooltipRect(rowId, childId(rowId.widgetIdLabel, "toggle"),
+        rect(prior.x + twistyX, prior.y, 16'f32, rowHeight),
+        if entry.expanded: "Collapse" else: "Expand")
     let press = pressIn(rowId)
     let rowPressed = press.isSome and not pointerUsed
     let onTwisty = entry.hasChildren and rowPressed and

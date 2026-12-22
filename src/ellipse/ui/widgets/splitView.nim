@@ -15,7 +15,7 @@
 ## do); the window viewport stands in until the first layout lands.
 
 import std/math
-import ./context
+import ./[context, tooltip]
 
 type
   SplitViewState* = object
@@ -53,6 +53,7 @@ widget SplitView(key: string, first: WidgetNode, second: WidgetNode,
   ## layout bounds exist: noting the interest is what wakes this
   ## region on the press frame (same pattern as the dock splitters)
   noteCursor(dividerId, cursor)
+  tooltip(dividerId, "Drag to resize the panes")
   let press = pressIn(dividerId)
   if press.isSome and not pointerUsed:
     pointerUsed = true

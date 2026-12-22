@@ -110,7 +110,10 @@ type
     since*: Option[MonoTime]
     owner*: WidgetId
     declaredAt*: int
-    seq*: int         ## registration order; the last due tip wins
+    seq*: int         ## registration order; breaks ties between same-size anchors
+    anchor*: WidgetId ## widget whose bounds and hover the tip tracks
+    clipRect*: Rect   ## rect tips only: hit zone in window coordinates
+    useRect*: bool    ## rect tip: hover means the pointer is inside clipRect
 
   DockZone* = enum dzLeft, dzTop, dzRight, dzBottom, dzCenter
 

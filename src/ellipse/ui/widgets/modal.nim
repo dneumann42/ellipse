@@ -3,7 +3,7 @@
 
 import std/tables
 import chroma
-import ./[context, label, popover, windowDecoration]
+import ./[context, label, popover, tooltip, windowDecoration]
 
 type
   DialogHeader* = object
@@ -68,6 +68,7 @@ widget Modal(key: string, title: string,
       emit DialogClosed(id: id)
       return WidgetNode()
     let pillId = childId(key, "restore-pill")
+    tooltip(pillId, "Restore the dialog")
     if clicked(pillId):
       place.minimized = false
     else:

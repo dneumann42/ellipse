@@ -12,13 +12,15 @@ type
   MenuItem* = object
     label*, shortcut*: string
     id*: string ## action id reported instead of label when picked ("" = label)
+    tip*: string ## tooltip shown while this row is hovered ("" = none)
     separator*: bool
     enabled*: bool
     children*: seq[MenuItem]
 
 func menuItem*(label: string; shortcut = ""; enabled = true;
-              id = ""): MenuItem =
-  MenuItem(label: label, shortcut: shortcut, enabled: enabled, id: id)
+              id = ""; tip = ""): MenuItem =
+  MenuItem(label: label, shortcut: shortcut, enabled: enabled, id: id,
+           tip: tip)
 
 macro subMenu*(args: varargs[untyped]): untyped =
   ## subMenu(label, children), or subMenu(label): with a block of items
@@ -105,6 +107,7 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
       continue
     if item.enabled: inc selectableIndex
     let rowId = childId(key, $i)
+    if item.tip.len > 0: ui.tooltip(rowId, item.tip)
     if item.enabled: ui.noteCursor(rowId, ckPointer)
     let hovered = ui.hovered(rowId)
     if item.children.len > 0:
