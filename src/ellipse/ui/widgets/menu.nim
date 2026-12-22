@@ -7,6 +7,8 @@ import std/[hashes, macros, strutils]
 import ./[context, popover, tooltip]
 
 type
+  MenuTrigger* = enum
+    mtButton, mtText ## mtText: bare title text, accent underline while open
   MenuItem* = object
     label*, shortcut*: string
     id*: string ## action id reported instead of label when picked ("" = label)
@@ -174,9 +176,12 @@ proc closeMenu(ui: var WidgetUi) =
 
 widget MenuTree(key: string, title: string,
                 items: openArray[MenuItem], height = 36'px,
-                icon = IconGlyph(Rune(0))) -> WidgetNode {.category = "navigation", Container, Region.}:
+                icon = IconGlyph(Rune(0)), trigger = mtButton) -> WidgetNode {.category = "navigation", Container, Region.}:
   ## icon set: square title box painting the glyph instead of the
   ## title text (title becomes the tooltip)
+  ## trigger mtText: no fill or outline; the title stays in theme.text
+  ## and an underline marks the hovered (muted) or open/pressed (accent)
+  ## trigger instead of a filled box
   emits MenuPicked
   let id = widgetId(key)
   let popKey = childId(key, "pop")
@@ -258,14 +263,21 @@ widget MenuTree(key: string, title: string,
     emit MenuPicked(label: picked)
   let theme = theme
   let vst = visualState(id)
-  let bg = animColor(widgetId(id.widgetIdLabel & "/bg"),
+  let textTrigger = trigger == mtText
+  let bg = if textTrigger: theme.field else: animColor(widgetId(id.widgetIdLabel & "/bg"),
     if vst == wsDisabled: withAlpha(theme.field, 0.45'f32)
     elif open: theme.accent
     elif vst == wsDepressed: shade(theme.field, 0.72'f32)
     elif hovered(id): theme.border
     else: theme.field, parent = id)
+  let inkTarget = if vst == wsDisabled: theme.muted
+                  elif open and not textTrigger: theme.onAccent
+                  else: theme.text
   let ink = if vst == wsDisabled: theme.muted
-            elif open: theme.onAccent else: theme.text
+            else: animColor(widgetId(id.widgetIdLabel & "/ink"), inkTarget, parent = id)
+  let underlineActive = textTrigger and (open or vst == wsDepressed)
+  let underlineHinted = textTrigger and not underlineActive and
+                          (hovered(id) or focused(id))
   let hasIcon = icon != IconGlyph(Rune(0))
   let font = currentUi().font
   let iconCmd = CustomDraw(
@@ -274,16 +286,31 @@ widget MenuTree(key: string, title: string,
       let inner = bumpy.rect(bounds.x + 6'f32, bounds.y + 6'f32,
         max(bounds.w - 12'f32, 0'f32), max(bounds.h - 12'f32, 0'f32))
       font.drawIcon(artist, icon, inner, ink))
+  let triggerHeight = max(1'f32, lengthPx(height, viewport().h))
+  let triggerWidth = if hasIcon: triggerHeight
+                       else: textWidth(title, 16) + 24
+  let underlineY = (triggerHeight - 5) / triggerHeight
+  let underlineFrom = if triggerWidth > 24: 12 / triggerWidth else: 0'f32
+  let underlineTo = if triggerWidth > 24: (triggerWidth - 12) / triggerWidth else: 1'f32
   let node = currentUi().gui.build:
     box(id, id = id,
       width = if hasIcon: height else: px(textWidth(title, 16) + 24),
       height = height, shrink = 0):
-      fill(bg)
-      outline(controlBorder(id))
+      if not textTrigger:
+        fill(bg)
+        outline(controlBorder(id))
       if hasIcon:
         iconCmd
       else:
         textPaint(title, 16, ink)
+      if underlineActive:
+        PaintLine(lineFrom: vec2(underlineFrom, underlineY),
+                  lineTo: vec2(underlineTo, underlineY),
+                  lineColor: theme.accent, lineThickness: 2)
+      elif underlineHinted:
+        PaintLine(lineFrom: vec2(underlineFrom, underlineY),
+                  lineTo: vec2(underlineTo, underlineY),
+                  lineColor: theme.muted, lineThickness: 2)
   if hasIcon:
     node.tip(title)
   else:
@@ -291,6 +318,7 @@ widget MenuTree(key: string, title: string,
 
 widget Menu(key: string, title: string,
             items: openArray[string], height = 36'px,
-            icon = IconGlyph(Rune(0))) -> WidgetNode {.category = "navigation", Container, Region.}:
+            icon = IconGlyph(Rune(0)), trigger = mtButton) -> WidgetNode {.category = "navigation", Container, Region.}:
   emits MenuPicked
-  MenuTree( key, title, menuItems(items), height = height, icon = icon)
+  MenuTree( key, title, menuItems(items), height = height, icon = icon,
+            trigger = trigger)

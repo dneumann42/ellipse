@@ -185,7 +185,7 @@ proc startBatch(artist: Artist2D; texture: Texture2D; options: DrawOptions;
         (not shader.params or last.params == options.params):
       last.count += uint32(count)
       return
-  let format = if target == nil: artist.windowFormat else: canvasFormat
+  let format = if target == nil: artist.windowFormat else: target.texture.format
   let pipeline = artist.pipelineFor(shader, format, blend)
   artist.batches.add Batch(clip: artist.clip, texture: texture, pipeline: pipeline, shader: shader,
     filter: filter, blend: blend, usesParams: shader.params, params: options.params,

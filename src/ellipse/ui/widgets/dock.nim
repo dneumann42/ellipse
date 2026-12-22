@@ -24,7 +24,7 @@
 ## save/load of named layouts as NIF files (captureDockLayout /
 ## applyDockLayout / saveDockLayoutTo / loadDockLayoutFrom).
 
-import std/[algorithm, macros, os, strutils, tables]
+import std/[algorithm, macros, math, os, strutils, tables]
 import ../../serialization/serialization
 import ../watched
 import ./[context, button, icon, icons, label, menu, popover, regions, textField, tooltip, windowDecoration]
@@ -49,7 +49,7 @@ const
   splitterSize = 6'f32
   dockHeaderHeight = 26'f32
   folderTabInsetH = 4'f32 ## inactive folder tabs sit this far below the active tab
-  folderTabMaxRadius = 6'f32
+  folderTabMaxRadius = 12'f32
   folderTabTextSize = 14'f32
   dockRadius = 5'f32
   dockGap = 4'px
@@ -837,6 +837,13 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
       damp(32, epsilon = 0.002'f32), parent = tabId)
     ui.gui.paint(tabId, fill(fillInk, tabRad,
       DrawArea(offsetY: sink, offsetHeight: 2 - sink)))
+    # square the fill's bottom corners off where the tab merges into
+    # the panel: the rounded bottom corners would leave background
+    # notches at both joins (the strip is panel-colored, same as the
+    # fill above it, so its top edge is invisible)
+    ui.gui.paint(tabId, fill(fillInk, 0,
+      DrawArea(offsetY: dockHeaderHeight + 2 - tabRad,
+        offsetHeight: tabRad - dockHeaderHeight)))
     let fx = 0.5'f32 / tabW
     let fy = (sink + 0.5'f32) / dockHeaderHeight
     let rx = tabRad / tabW
@@ -851,10 +858,21 @@ proc zoneNode(st: var DockState; ui: var WidgetUi; key: string;
       max(panelTopY + rad + 0.5'f32, dockHeaderHeight + 2'f32) /
         dockHeaderHeight
     else: rightEnd
+    var outlinePoints = @[vec2(fx, leftEnd)]
+    const cornerSegments = 6
+    for segment in 0 .. cornerSegments:
+      let angle = Pi.float32 +
+        Pi.float32 / 2 * float32(segment) / float32(cornerSegments)
+      outlinePoints.add vec2(fx + rx + rx * cos(angle),
+        fy + ry + ry * sin(angle))
+    for segment in 0 .. cornerSegments:
+      let angle = Pi.float32 * 1.5'f32 +
+        Pi.float32 / 2 * float32(segment) / float32(cornerSegments)
+      outlinePoints.add vec2(1 - fx - rx + rx * cos(angle),
+        fy + ry + ry * sin(angle))
+    outlinePoints.add vec2(1 - fx, rightEnd)
     ui.gui.paint(tabId, PaintPolyline(
-      points: @[vec2(fx, leftEnd), vec2(fx, fy + ry), vec2(fx + rx, fy),
-        vec2(1 - fx - rx, fy), vec2(1 - fx, fy + ry),
-        vec2(1 - fx, rightEnd)],
+      points: outlinePoints,
       pathColor: outlineInk, pathThickness: 1))
   let bar = dockedBar(ui, key, st, zone, rises, barW)
   var node = column([bar, panelNode])
@@ -1575,7 +1593,7 @@ proc notDockedPanes*(ui: var WidgetUi; key: string): seq[DockPaneLayout] =
 
 proc DockViewMenu*(ui: var WidgetUi; key: string; dockKey: string;
                    layoutsDir = "layouts"; height = 36'px;
-                   icon = IconGlyph(Rune(0))): WidgetNode =
+                   icon = IconGlyph(Rune(0)), trigger = mtButton): WidgetNode =
   ## "View" menu for the dock named dockKey: layout presets, a
   ## Not-docked submenu restoring floating/closed panes, layout reset,
   ## and save/load/delete of named layouts in layoutsDir (NIF files
@@ -1625,7 +1643,8 @@ proc DockViewMenu*(ui: var WidgetUi; key: string; dockKey: string;
   handleEvents:
     event MenuPicked(e):
       picked = e.label
-    menu = MenuTree(key, "View", items, height = height, icon = icon)
+    menu = MenuTree(key, "View", items, height = height, icon = icon,
+                      trigger = trigger)
   if picked.len > 0:
     if picked == "reset":
       resetDock(ui, dockKey)

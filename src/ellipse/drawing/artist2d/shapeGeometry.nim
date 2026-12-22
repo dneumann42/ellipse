@@ -66,11 +66,56 @@ proc convexFan(artist: Artist2D; points: openArray[Vec2]; bounds: bumpy.Rect;
     artist.indices.add base + uint32(index)
     artist.indices.add base + uint32(index + 1)
 
+proc sdfEligible(artist: Artist2D; options: DrawOptions): bool =
+  artist.builtinSdf != nil and options.shader == nil and
+    options.rotation == 0 and not options.flipX and not options.flipY
+
+proc emitSdfSegment(artist: Artist2D; a, b: Vec2; thickness: float32;
+                    ink: chroma.Color; options: DrawOptions) =
+  ## One stroke segment as an SDF capsule quad: uv carries segment-local
+  ## coordinates (along/across), bounds pack the stadium shape, so the
+  ## fragment ramp anti-aliases the whole stroke, joins included.
+  let delta = b - a
+  let length = delta.length
+  if length <= 0 or not (thickness > 0):
+    return
+  let dir = delta / length
+  let perp = vec2(-dir.y, dir.x)
+  let reach = thickness / 2
+  let pixel = artist.logicalPixelSize()
+  let margin = 1.5'f32 * max(pixel.x, pixel.y)
+  let center = (a + b) * 0.5'f32
+  let along = length / 2 + reach + margin
+  let across = reach + margin
+  var opts = options
+  opts.shader = artist.builtinSdf
+  artist.startBatch(artist.white, opts, quadIndices.len)
+  let base = uint32(artist.vertices.len)
+  let tint = shapeColor(ink, options)
+  let shape = vec4(length / 2 + reach, reach, reach, 0'f32)
+  let start = center - dir * along
+  let finish = center + dir * along
+  let corners = [
+    (start + perp * across, vec2(-along, across)),
+    (start - perp * across, vec2(-along, -across)),
+    (finish - perp * across, vec2(along, -across)),
+    (finish + perp * across, vec2(along, across))]
+  for i in 0 ..< corners.len:
+    let (corner, uv) = corners[i]
+    artist.vertices.add Vertex2D(position: corner, uv: uv, color: tint,
+      bounds: shape)
+  for index in quadIndices: artist.indices.add base + index
+
 proc strokePath(artist: Artist2D; points: openArray[Vec2]; closed: bool;
                 thickness: float32; color: chroma.Color; options: DrawOptions) =
   artist.requireFrame()
   if points.len < 2 or not (thickness > 0): return
   let count = if closed: points.len else: points.len - 1
+  if artist.sdfEligible(options):
+    for i in 0 ..< count:
+      artist.emitSdfSegment(points[i], points[(i + 1) mod points.len],
+        thickness, color, options)
+    return
   artist.strokeEdges.setLen(count)
   for i in 0 ..< count:
     let a = points[i]
@@ -231,10 +276,6 @@ func triangulatePolygon(points: openArray[Vec2]): seq[uint32] =
 
 # sdf constants ride in the vertex bounds, not fragment uniforms, so
 # consecutive shapes still batch. rotated/flipped/custom draws: polygon paths.
-
-proc sdfEligible(artist: Artist2D; options: DrawOptions): bool =
-  artist.builtinSdf != nil and options.shader == nil and
-    options.rotation == 0 and not options.flipX and not options.flipY
 
 proc aaMargin(artist: Artist2D): float32 =
   ## 1.5 * pixel: the ramp needs 0.5px past the edge, the quad gets 3x

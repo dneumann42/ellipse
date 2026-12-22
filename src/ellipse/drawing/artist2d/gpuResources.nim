@@ -15,17 +15,18 @@ func owned(artist: Artist2D; texture: Texture2D): bool =
   texture != nil and texture.gpu != nil and texture.owner == cast[pointer](artist)
 
 proc allocateTexture(artist: Artist2D; width, height: int; filter: FilterMode;
-                     target: bool): Texture2D =
+                     target: bool; format = canvasFormat): Texture2D =
   if width <= 0 or height <= 0 or width.uint64 > high(uint32).uint64 or
       height.uint64 > high(uint32).uint64:
     raise newException(SDLError, "Invalid 2D texture dimensions")
   let usage = GPU_TEXTUREUSAGE_SAMPLER or
     (if target: GPU_TEXTUREUSAGE_COLOR_TARGET else: 0'u)
-  var info = GPUTextureCreateInfo(format: canvasFormat, usage: GPUTextureUsageFlags(usage),
+  var info = GPUTextureCreateInfo(format: format, usage: GPUTextureUsageFlags(usage),
     width: uint32(width), height: uint32(height), layer_count_or_depth: 1, num_levels: 1)
   let gpu = createGPUTexture(artist.device, addr info)
   if gpu == nil: failSDL("Create 2D texture")
-  result = Texture2D(gpu: gpu, owner: cast[pointer](artist), width: width, height: height, filter: filter)
+  result = Texture2D(gpu: gpu, owner: cast[pointer](artist), width: width, height: height,
+    format: format, filter: filter)
   artist.textures[cast[pointer](result)] = result
 
 proc releaseTexture(artist: Artist2D; texture: Texture2D) =
@@ -45,6 +46,8 @@ proc newCommand(artist: Artist2D): GPUCommandBuffer =
 
 proc uploadPixels(artist: Artist2D; texture: Texture2D; x, y, width, height: int;
                   pixels: openArray[ColorRGBA]; stride: int) =
+  if texture.format != canvasFormat:
+    raise newException(SDLError, "Expected an RGBA8 texture for pixel upload")
   var info = GPUTransferBufferCreateInfo(size: uint32(width * height * sizeof(ColorRGBA)))
   let staging = createGPUTransferBuffer(artist.device, addr info)
   if staging == nil: failSDL("Create texture staging buffer")
@@ -145,8 +148,9 @@ func colorTarget(texture: GPUTexture; clear: Option[chroma.Color]): GPUColorTarg
     result.load_op = GPU_LOADOP_CLEAR
     result.clear_color = FColor(r: color.r, g: color.g, b: color.b, a: color.a)
 
-proc canvasBacking(artist: Artist2D; width, height: int; mode: FilterMode): Texture2D =
-  result = artist.allocateTexture(width, height, mode, true)
+proc canvasBacking(artist: Artist2D; width, height: int; mode: FilterMode;
+                   format: GPUTextureFormat): Texture2D =
+  result = artist.allocateTexture(width, height, mode, true, format)
   try:
     let command = artist.newCommand()
     var target = colorTarget(result.gpu, some(transparent2D))
@@ -156,16 +160,18 @@ proc canvasBacking(artist: Artist2D; width, height: int; mode: FilterMode): Text
     artist.destroyTexture(result)
     raise
 
-proc createCanvas*(artist: Artist2D; width, height: int; filter = Linear): Canvas =
+proc createCanvas*(artist: Artist2D; width, height: int; filter = Linear;
+                   highPrecision = false): Canvas =
   artist.requireIdle()
-  Canvas(texture: artist.canvasBacking(width, height, filter))
+  let format = if highPrecision: GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT else: canvasFormat
+  Canvas(texture: artist.canvasBacking(width, height, filter, format))
 
 proc resize*(artist: Artist2D; canvas: Canvas; width, height: int) =
   artist.requireIdle()
   if canvas == nil or not artist.owned(canvas.texture):
     raise newException(SDLError, "Invalid or foreign canvas")
   if width == canvas.texture.width and height == canvas.texture.height: return
-  let replacement = artist.canvasBacking(width, height, canvas.filter)
+  let replacement = artist.canvasBacking(width, height, canvas.filter, canvas.texture.format)
   artist.destroyTexture(canvas.texture)
   canvas.texture = replacement
 
@@ -256,6 +262,8 @@ proc readPixels*(artist: Artist2D; canvas: Canvas): seq[ColorRGBX] =
   artist.requireIdle()
   if canvas == nil or not artist.owned(canvas.texture):
     raise newException(SDLError, "Invalid or foreign canvas")
+  if canvas.texture.format != canvasFormat:
+    raise newException(SDLError, "Expected an RGBA8 canvas for pixel readback")
   let width = canvas.texture.width.uint64
   let height = canvas.texture.height.uint64
   if height > high(uint32).uint64 div (4 * width):
@@ -298,6 +306,8 @@ proc readbackRects*(artist: Artist2D; canvas: Canvas;
   artist.requireIdle()
   if canvas == nil or not artist.owned(canvas.texture):
     raise newException(SDLError, "Invalid or foreign canvas")
+  if canvas.texture.format != canvasFormat:
+    raise newException(SDLError, "Expected an RGBA8 canvas for pixel readback")
   let canvasW = canvas.texture.width
   let canvasH = canvas.texture.height
   var totalBytes: uint64 = 0
@@ -366,8 +376,8 @@ proc updatePixelTexture*(artist: Artist2D; texture: Texture2D; extent: Vec2;
   if rects.len == 0: return texture
   let w = int(extent.x)
   let h = int(extent.y)
-  if texture != nil and not artist.owned(texture):
-    raise newException(SDLError, "Invalid stream texture")
+  if texture != nil and (not artist.owned(texture) or texture.format != canvasFormat):
+    raise newException(SDLError, "Invalid RGBA8 stream texture")
   result = texture
   let grow = texture == nil or w > texture.width or h > texture.height
   if grow:

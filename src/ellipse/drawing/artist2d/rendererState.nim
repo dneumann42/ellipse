@@ -5,6 +5,7 @@ type
     gpu: GPUTexture
     owner: pointer
     width, height: int
+    format: GPUTextureFormat
     filter*: FilterMode
   Canvas* = ref object
     texture: Texture2D

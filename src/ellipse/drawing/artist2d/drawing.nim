@@ -109,8 +109,94 @@ proc replaceRect*(artist: Artist2D; area: bumpy.Rect; color: chroma.Color) =
   if area.w > 0 and area.h > 0:
     artist.emitShape(area.corners, quadIndices, area, color, DrawOptions(), blend = false)
 
+proc fillConvexAa(artist: Artist2D; points: openArray[Vec2]; color: chroma.Color;
+                    options: DrawOptions): bool =
+  ## Convex polygon fill with an analytic coverage ramp: the polygon is
+  ## emitted once at full alpha plus an outward band (one device pixel)
+  ## fading to transparent, so edges land on partially covered pixels
+  ## instead of staircase jaggies. Concave/degenerate input returns
+  ## false and the caller falls back to the plain triangulated fill.
+  if options.shader != nil or options.rotation != 0 or options.flipX or
+      options.flipY:
+    return false
+  let n = points.len
+  if n < 3:
+    return false
+  var centroid = vec2(0, 0)
+  for point in points:
+    centroid += point
+  centroid = centroid * (1 / float32(n))
+  var turnSign = 0'f32
+  var area2 = 0'f32
+  for i in 0 ..< n:
+    let a = points[i]
+    let b = points[(i + 1) mod n]
+    let c = points[(i + 2) mod n]
+    area2 += cross(a, b)
+    let turn = cross(b - a, c - b)
+    if turn != 0:
+      if turnSign == 0:
+        turnSign = turn
+      elif (turn > 0) != (turnSign > 0):
+        return false
+  if area2 == 0:
+    return false
+  let indices = triangulatePolygon(points)
+  if indices.len == 0:
+    return false
+  let pixel = artist.logicalPixelSize()
+  let band = max(pixel.x, pixel.y)
+  var normals: seq[Vec2]
+  normals.setLen(n)
+  for i in 0 ..< n:
+    let a = points[i]
+    let b = points[(i + 1) mod n]
+    let delta = b - a
+    let length = delta.length
+    if length <= 0:
+      return false
+    let dir = delta / length
+    var normal = vec2(-dir.y, dir.x)
+    if dot(normal, (a + b) * 0.5'f32 - centroid) < 0:
+      normal = normal * -1'f32
+    normals[i] = normal
+  var outer: seq[Vec2]
+  outer.setLen(n)
+  for i in 0 ..< n:
+    let bisector = normals[(i + n - 1) mod n] + normals[i]
+    let bisectorLen = bisector.length
+    if bisectorLen < 1e-6:
+      outer[i] = points[i] + normals[i] * band
+    else:
+      let miter = bisector / bisectorLen
+      let scale = min(band / max(dot(miter, normals[i]), 0.25'f32), band * 4)
+      outer[i] = points[i] + miter * scale
+  let tint = shapeColor(color, options)
+  artist.startBatch(artist.white, options, indices.len + n * 6)
+  let base = uint32(artist.vertices.len)
+  for point in points:
+    artist.solid(point, tint)
+  for point in outer:
+    artist.solid(point, transparent2D)
+  for index in indices:
+    artist.indices.add base + index
+  let orient = if area2 > 0: 1'f32 else: -1'f32
+  for i in 0 ..< n:
+    let j = (i + 1) mod n
+    let a = base + uint32(i)
+    let b = base + uint32(j)
+    let oa = base + uint32(n + i)
+    let ob = base + uint32(n + j)
+    if cross(points[j] - points[i], outer[j] - points[i]) * orient >= 0:
+      artist.indices.add [a, b, ob, a, ob, oa]
+    else:
+      artist.indices.add [b, a, oa, b, oa, ob]
+  true
+
 proc fillTriangle*(artist: Artist2D; a, b, c: Vec2; color: chroma.Color; options = DrawOptions()) =
   let points = [a, b, c]
+  if artist.fillConvexAa(points, color, options):
+    return
   artist.emitShape(points, [0'u32, 1, 2], pointBounds(points), color, options)
 
 proc drawLine*(artist: Artist2D; edge: Segment; color: chroma.Color; thickness = 1'f32;
@@ -140,6 +226,8 @@ proc strokeTriangle*(artist: Artist2D; a, b, c: Vec2; color: chroma.Color;
 proc fillPolygon*(artist: Artist2D; points: Polygon; color: chroma.Color;
                   options = DrawOptions()) =
   artist.requireFrame()
+  if artist.fillConvexAa(points, color, options):
+    return
   let indices = triangulatePolygon(points)
   if indices.len > 0:
     artist.emitShape(points, indices, pointBounds(points), color, options)
