@@ -76,3 +76,56 @@ suite "markdown and scrollView":
       discard sim.idle()
     check position.offset > 0
     check sim.bounds(widgetId("test/mscroll/m15")).y < viewport.y + viewport.h
+suite "scrollView in hosted pane":
+  test "wheel scrolls a ScrollView inside SceneCanvas":
+    var position: ScrollPosition
+    let viewId = childId("test/hosted", "viewport")
+    let sim = newUiSim(proc(): WidgetNode =
+      SceneCanvas(currentUi(), "test/hosted-pane", limits = SizeLimits(min: px(0)),
+        backdrop = false, body =
+          ScrollView(widgetId("test/hosted"), 300, 200,
+            400, position, proc(): WidgetNode =
+              var cells: seq[WidgetNode]
+              for i in 0 ..< 20:
+                let cellId = widgetId("test/hosted/m" & $i)
+                cells.add box(cellId, id = cellId, width = px(280),
+                  height = px(20))
+              Column(cells, gap = 0'px, width = px(300),
+                align = AlignStart))))
+    discard sim.idle()
+    discard sim.idle()
+    let viewport = sim.bounds(viewId)
+    let centre = viewport.xy + viewport.wh * 0.5'f32
+    for i in 0 ..< 3:
+      discard sim.frame(WidgetInput(pointer: centre, wheel: vec2(0, -4)))
+    for i in 0 ..< 12:
+      sleep(16)
+      discard sim.idle()
+    check position.offset > 0
+
+widget HostedPane(id: WidgetId, position: var ScrollPosition) -> WidgetNode {.Region.}:
+  ScrollView(id, 300, 200, 400, position, proc(): WidgetNode =
+    var cells: seq[WidgetNode]
+    for i in 0 ..< 20:
+      let cellId = widgetId("test/hosted2/m" & $i)
+      cells.add box(cellId, id = cellId, width = px(280), height = px(20))
+    Column(cells, gap = 0'px, width = px(300), align = AlignStart))
+
+suite "scrollView in nested hosted pane":
+  test "wheel scrolls a ScrollView inside a region widget in SceneCanvas":
+    var position: ScrollPosition
+    let viewId = childId("test/hosted2", "viewport")
+    let sim = newUiSim(proc(): WidgetNode =
+      SceneCanvas(currentUi(), "test/hosted2-pane", limits = SizeLimits(min: px(0)),
+        backdrop = false, body =
+          HostedPane(widgetId("test/hosted2"), position)))
+    discard sim.idle()
+    discard sim.idle()
+    let viewport = sim.bounds(viewId)
+    let centre = viewport.xy + viewport.wh * 0.5'f32
+    for i in 0 ..< 3:
+      discard sim.frame(WidgetInput(pointer: centre, wheel: vec2(0, -4)))
+    for i in 0 ..< 12:
+      sleep(16)
+      discard sim.idle()
+    check position.offset > 0
