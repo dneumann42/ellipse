@@ -3,10 +3,12 @@
 ## Tilemaps / tilesets-with-pixels rejected (flatten in Aseprite first).
 ## Second run is a no-op.
 
-import std/[algorithm, os, strutils, tables]
+import std/[algorithm, math, os, strutils, tables]
 
 import ./aseprite
 import ./inflate
+import ./ui/widgets/colorMath
+import ./ui/widgets/palette as ellipsePalette
 
 export aseprite
 
@@ -83,35 +85,31 @@ proc appendChunk(data: var seq[uint8]; chunkType: uint16;
   for b in payload:
     data.add(b)
 
-proc parseGplPalette*(text: string; origin = "palette"): seq[AsepriteColor] =
-  ## GPL has no alpha: entry 0 transparent iff named Transparent, rest opaque.
-  let lines = text.splitLines()
-  for lineNo in 0 ..< lines.len:
-    let line = lines[lineNo].strip()
-    if line.len == 0 or line == "GIMP Palette" or
-       line.startsWith("Name:") or line.startsWith("Columns:") or
-       line.startsWith("#"):
-      continue
-    let tokens = line.splitWhitespace()
-    if tokens.len < 3:
-      fail(origin, "line " & $(lineNo + 1) & ": expected 'R G B name'")
-    var rgb: array[3, uint8]
-    try:
-      for i in 0 .. 2:
-        let value = parseInt(tokens[i])
-        if value < 0 or value > 255:
-          fail(origin, "line " & $(lineNo + 1) & ": channel out of range " &
-                       tokens[i])
-        rgb[i] = uint8(value)
-    except ValueError as e:
-      fail(origin, "line " & $(lineNo + 1) & ": " & e.msg)
-    let name = if tokens.len > 3: tokens[3 .. ^1].join(" ") else: ""
-    let alpha = if result.len == 0 and name.toLowerAscii == "transparent":
+proc toAsepritePalette*(palette: ellipsePalette.Palette): seq[AsepriteColor] =
+  ## A general Palette (e.g. parsed from a .gpl) as AsepriteColor
+  ## entries for sampling/remapping indexed sprites. Entry 0 named
+  ## Transparent becomes fully transparent, matching parseGplPalette.
+  for i, ink in palette.colors:
+    let snapped = quantize8(ink)
+    let name = if i < palette.names.len: palette.names[i] else: ""
+    let alpha = if i == 0 and name.toLowerAscii == "transparent":
                   0'u8
                 else:
-                  255'u8
-    result.add AsepriteColor(r: rgb[0], g: rgb[1], b: rgb[2], a: alpha,
-                             name: name)
+                  uint8(int(round(clamp01(snapped.a) * 255'f32)))
+    result.add AsepriteColor(
+      r: uint8(int(round(clamp01(snapped.r) * 255'f32))),
+      g: uint8(int(round(clamp01(snapped.g) * 255'f32))),
+      b: uint8(int(round(clamp01(snapped.b) * 255'f32))),
+      a: alpha, name: name)
+
+proc parseGplPalette*(text: string; origin = "palette"): seq[AsepriteColor] =
+  ## Strict GPL for indexed conforming (any bad line fails), on top of
+  ## the general palette.gpl parser: GPL has no alpha, so entry 0 is
+  ## transparent iff named Transparent and the rest are opaque.
+  let (palette, errors) = ellipsePalette.parseGplPalette(text)
+  if errors.len > 0:
+    fail(origin, errors[0])
+  result = toAsepritePalette(palette)
   if result.len == 0:
     fail(origin, "palette has no colors")
   if result.len > 256:

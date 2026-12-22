@@ -37,6 +37,7 @@ type
     filter: FilterMode
     blend: bool
     usesParams: bool
+    palette: bool
     params: ShaderParams
     first, count: uint32
   TargetPass = object
@@ -64,6 +65,9 @@ type
     textures: Table[pointer, Texture2D]
     shaders: Table[pointer, Shader2D]
     builtin, builtinSdf: Shader2D
+    builtinPalette, builtinSdfPalette: Shader2D
+    paletteTexture: Texture2D
+    paletteColors: seq[chroma.Color]
     white: Texture2D
     samplers: array[FilterMode, ptr GPUSampler]
     vertices: seq[Vertex2D]

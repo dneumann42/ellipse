@@ -174,7 +174,12 @@ proc startBatch(artist: Artist2D; texture: Texture2D; options: DrawOptions;
     raise newException(SDLError, "Cannot sample the active canvas")
   if target == nil and artist.window == nil:
     raise newException(SDLError, "Select a canvas before drawing with a headless artist")
-  let shader = if options.shader == nil: artist.builtin else: options.shader
+  var shader = if options.shader == nil: artist.builtin else: options.shader
+  var usePalette = false
+  if artist.paletteTexture != nil and
+      (shader == artist.builtin or shader == artist.builtinSdf):
+    shader = artist.paletteVariant(shader)
+    usePalette = true
   if shader.fragment == nil or shader.owner != cast[pointer](artist):
     raise newException(SDLError, "Invalid or foreign shader")
   let filter = options.filter.get(texture.filter)
@@ -188,7 +193,8 @@ proc startBatch(artist: Artist2D; texture: Texture2D; options: DrawOptions;
   let format = if target == nil: artist.windowFormat else: target.texture.format
   let pipeline = artist.pipelineFor(shader, format, blend)
   artist.batches.add Batch(clip: artist.clip, texture: texture, pipeline: pipeline, shader: shader,
-    filter: filter, blend: blend, usesParams: shader.params, params: options.params,
+    filter: filter, blend: blend, usesParams: shader.params, palette: usePalette,
+    params: options.params,
     first: uint32(artist.indices.len), count: uint32(count))
 
 func grownBufferSize(required, capacity: uint32): uint32 =
@@ -250,7 +256,11 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
       artist.passes[index + 1].target == canvas and
       artist.passes[index + 1].clear.isSome:
     return
-  var target = colorTarget(texture, recorded.clear)
+  let clearColor = if recorded.clear.isSome and artist.paletteTexture != nil:
+                       some(nearestPaletteColor(artist.paletteColors, recorded.clear.get))
+                     else:
+                       recorded.clear
+  var target = colorTarget(texture, clearColor)
   let pass = beginGPURenderPass(command, addr target, 1, nil)
   defer: endGPURenderPass(pass)
   inc artist.frameStats.passes
@@ -286,6 +296,7 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
   var pipeline: GPUGraphicsPipeline
   var boundTexture: GPUTexture
   var boundSampler: ptr GPUSampler
+  var boundPalette: GPUTexture
   var previousClip: Option[bumpy.Rect]
   var clip: sdl3.Rect
   for i in recorded.first ..< last:
@@ -299,6 +310,7 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
     let pipelineChanged = pipeline != batch.pipeline
     if pipelineChanged:
       pipeline = batch.pipeline
+      boundPalette = nil
       bindGPUGraphicsPipeline(pass, pipeline)
     let sampler = artist.samplers[batch.filter]
     if pipelineChanged or boundTexture != batch.texture.gpu or boundSampler != sampler:
@@ -306,7 +318,16 @@ proc playPass(artist: Artist2D; command: GPUCommandBuffer; index: int;
       boundSampler = sampler
       var binding = GPUTextureSamplerBinding(texture: cast[ptr GPUTexture](boundTexture), sampler: sampler)
       bindGPUFragmentSamplers(pass, 0, addr binding, 1)
-    if batch.usesParams:
+    if batch.palette and artist.paletteTexture != nil and
+        boundPalette != artist.paletteTexture.gpu:
+      boundPalette = artist.paletteTexture.gpu
+      var paletteBinding = GPUTextureSamplerBinding(
+        texture: cast[ptr GPUTexture](boundPalette), sampler: artist.samplers[Nearest])
+      bindGPUFragmentSamplers(pass, 1, addr paletteBinding, 1)
+    if batch.palette:
+      let paletteInfo = vec4(float32(artist.paletteColors.len), 0, 0, 0)
+      pushGPUFragmentUniformData(command, 0, addr paletteInfo, uint32(sizeof(paletteInfo)))
+    elif batch.usesParams:
       pushGPUFragmentUniformData(command, 0, addr batch.params, uint32(sizeof(ShaderParams)))
     drawGPUIndexedPrimitives(pass, batch.count, 1, batch.first, 0, 0)
     inc artist.frameStats.draws

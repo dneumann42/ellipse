@@ -32,10 +32,14 @@ glslangValidator -V basic.vert -o basic.vert.spv
 glslangValidator -V basic.frag -o basic.frag.spv
 glslangValidator -V sdf.vert -o sdf.vert.spv
 glslangValidator -V sdf.frag -o sdf.frag.spv
+glslangValidator -V basicPalette.frag -o basicPalette.frag.spv
+glslangValidator -V sdfPalette.frag -o sdfPalette.frag.spv
 spirv-val basic.vert.spv
 spirv-val basic.frag.spv
 spirv-val sdf.vert.spv
 spirv-val sdf.frag.spv
+spirv-val basicPalette.frag.spv
+spirv-val sdfPalette.frag.spv
 ```
 
 ## Built-in SDF shader
@@ -59,4 +63,17 @@ shapeGeometry:
 
 Rotated, flipped, or custom-shader draws keep the polygon/texture paths.
 fillRoundedRectShadow is the public entry point for soft shadows.
+
+## Palette enforcement variants
+
+basicPalette.frag and sdfPalette.frag are the builtin pair with
+palette enforcement (Artist2D.setPalette): after the normal
+texture*tint*coverage product, the premultiplied color is
+un-premultiplied, snapped to the nearest entry of a 1 x N palette
+texture (fragment sampler set 2, binding 1; entry count in the
+set 3 params vec4 x component), and re-premultiplied. Alpha passes
+through unchanged. The CPU mirror is nearestPaletteColor in
+paletteEnforcement.nim. Custom shaders never bind these variants,
+so they bypass enforcement by design.
+
 

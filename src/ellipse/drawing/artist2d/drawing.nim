@@ -5,7 +5,7 @@ import ../../sdlErrors
 import ../scaling
 export scaling, sdlErrors, options, chroma
 
-include rendererState, shaderPipelines, gpuResources, frameSubmission, shapeGeometry
+include rendererState, shaderPipelines, gpuResources, paletteEnforcement, frameSubmission, shapeGeometry
 
 proc draw*(artist: Artist2D; image: Sprite; destination: bumpy.Rect; options = DrawOptions()) =
   if image.texture == nil: raise newException(SDLError, "Expected a valid sprite")

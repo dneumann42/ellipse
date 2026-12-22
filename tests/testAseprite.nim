@@ -157,6 +157,140 @@ Columns: 4
     expect AsepriteError:
       discard conformAsepriteBytes(@[1'u8, 2, 3], parseGplPalette(tinyPaletteText))
 
+const samplingTinyPaletteText = """GIMP Palette
+Name: Tiny
+Columns: 4
+#
+0 0 0 Transparent
+0 0 0 Black
+255 0 0 Red
+0 255 0 Green
+0 0 255 Blue
+255 255 255 White
+"""
+
+proc samplingFileBytes(path: string): seq[uint8] =
+  result = newSeq[uint8](readFile(path).len)
+  for i, ch in readFile(path):
+    result[i] = uint8(ch)
+
+proc manualIndexedSprite(): AsepriteFile =
+  ## 4x1 indexed sprite: transparent, brick, blueish, brick
+  AsepriteFile(
+    path: "manual.aseprite", width: 4, height: 1, colorDepth: acIndexed,
+    transparentIndex: 0,
+    palette: AsepritePalette(entries: @[
+      AsepriteColor(r: 0, g: 0, b: 0, a: 0, name: "Transparent"),
+      AsepriteColor(r: 200, g: 30, b: 20, a: 255, name: "Brick"),
+      AsepriteColor(r: 10, g: 10, b: 210, a: 255, name: "Blueish")]),
+    layers: @[AsepriteLayer(flags: 1, layerType: altNormal, opacity: 255)],
+    frames: @[AsepriteFrame(cels: @[AsepriteCel(
+      layerIndex: 0, x: 0, y: 0, opacity: 255, celType: actRawImage,
+      width: 4, height: 1, pixels: @[0'u8, 1, 2, 1])])])
+
+suite "aseprite indexed sampling":
+  test "indices, remap and samples agree on a manual indexed sprite":
+    let sprite = manualIndexedSprite()
+    let enforced = @[
+      AsepriteColor(r: 0, g: 0, b: 0, a: 255, name: "Black"),
+      AsepriteColor(r: 255, g: 0, b: 0, a: 255, name: "Red"),
+      AsepriteColor(r: 0, g: 0, b: 255, a: 255, name: "Blue"),
+      AsepriteColor(r: 255, g: 255, b: 255, a: 255, name: "White")]
+    check sprite.renderFrameIndices(0) == @[-1, 1, 2, 1]
+    check sprite.paletteIndexRemap(enforced) == @[-1, 1, 2]
+
+    let clear = sprite.sampleFramePixel(0, 0, 0, enforced)
+    check clear.index == -1
+    check clear.paletteIndex == -1
+    check clear.rgba[3] == 0
+    check clear.color.a == 0
+
+    let brick = sprite.sampleFramePixel(1, 0, 0, enforced)
+    check brick.index == 1
+    check brick.color == sprite.palette.entries[1]
+    check brick.rgba == [200'u8, 30, 20, 255]
+    check brick.paletteIndex == 1
+    check brick.enforcedColor.r == 255 and brick.enforcedColor.g == 0
+
+    let blueish = sprite.sampleFramePixel(2, 0, 0, enforced)
+    check blueish.index == 2
+    check blueish.paletteIndex == 2
+    check blueish.enforcedColor.b == 255
+
+  test "conformed sprites sample back to their own palette":
+    let palette = parseGplPalette(samplingTinyPaletteText)
+    let conformed = conformAsepriteBytes(samplingFileBytes(grassPath), palette)
+    let sprite = parseAseprite(conformed, "grass.aseprite")
+    let indices = sprite.renderFrameIndices(0)
+    check indices.len == 64 * 64
+    for index in indices:
+      check index >= -1 and index < palette.len
+    let frame = sprite.renderFrameRgba(0)
+    var sampled = false
+    for y in 0 ..< 64:
+      for x in 0 ..< 64:
+        let offset = (y * 64 + x) * 4
+        if frame[offset + 3] == 255 and frame[offset + 1] > 60:
+          let sample = sprite.sampleFramePixel(x, y, 0, palette)
+          check sample.index >= 2
+          check sample.rgba == [frame[offset], frame[offset + 1],
+                                frame[offset + 2], frame[offset + 3]]
+          check sample.color == sprite.palette.entries[sample.index]
+          check sample.paletteIndex == sample.index
+          check sample.enforcedColor == sample.color
+          sampled = true
+          break
+      if sampled:
+        break
+    doAssert sampled, "grass fixture needs an opaque green pixel to sample"
+
+  test "rgba sprites have no indices but still snap to an enforced palette":
+    let sprite = loadAseprite(grassPath)
+    check sprite.colorDepth == acRgba
+    let remap = sprite.paletteIndexRemap(
+      @[AsepriteColor(r: 0, g: 0, b: 0, a: 255)])
+    check remap.len == 0
+    var raised = false
+    try:
+      discard sprite.renderFrameIndices(0)
+    except AsepriteError:
+      raised = true
+    check raised
+
+    let enforced = @[
+      AsepriteColor(r: 0, g: 0, b: 0, a: 255),
+      AsepriteColor(r: 255, g: 0, b: 0, a: 255),
+      AsepriteColor(r: 0, g: 255, b: 0, a: 255),
+      AsepriteColor(r: 0, g: 0, b: 255, a: 255),
+      AsepriteColor(r: 255, g: 255, b: 255, a: 255)]
+    let frame = sprite.renderFrameRgba(0)
+    var sampled = false
+    for y in 0 ..< 64:
+      for x in 0 ..< 64:
+        let offset = (y * 64 + x) * 4
+        if frame[offset + 3] == 255 and frame[offset + 1] > 80 and
+            frame[offset] < 120 and frame[offset + 2] < 120:
+          let sample = sprite.sampleFramePixel(x, y, 0, enforced)
+          check sample.index == -1
+          # independent brute-force nearest by squared RGB distance
+          var expected = -1
+          var bestDist = high(int)
+          for i, candidate in enforced:
+            let dr = int(frame[offset]) - int(candidate.r)
+            let dg = int(frame[offset + 1]) - int(candidate.g)
+            let db = int(frame[offset + 2]) - int(candidate.b)
+            let dist = dr * dr + dg * dg + db * db
+            if dist < bestDist:
+              bestDist = dist
+              expected = i
+          check sample.paletteIndex == expected
+          check sample.enforcedColor == enforced[expected]
+          sampled = true
+          break
+      if sampled:
+        break
+    doAssert sampled, "grass fixture needs an opaque green pixel to sample"
+
 suite "aseprite texture params":
   test "defaults match other Texture2D resources":
     let parsed = parseAsepriteTextureParams("")

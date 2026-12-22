@@ -140,6 +140,53 @@ suite "palette module":
     check errors.len == 1
     check errors[0].startsWith("line 7")
 
+  test "gpl text parses names, duplicates and reports bad lines":
+    let (palette, errors) = parseGplPalette(
+      "GIMP Palette\nName: Gothivania 128\nColumns: 16\n#\n" &
+      "0 0 0 Transparent\n0 0 0 Black\n24 24 24 Gray 02\n255 0 0 Pure Red\n")
+    check errors.len == 0
+    check palette.name == "Gothivania 128"
+    check palette.colors.len == 4
+    check palette.colors[0] == color(0, 0, 0)
+    check palette.colors[1] == color(0, 0, 0)
+    check palette.colors[2] == color(24'f32 / 255, 24'f32 / 255, 24'f32 / 255)
+    check palette.colors[3] == color(1, 0, 0)
+    check palette.names == @["Transparent", "Black", "Gray 02", "Pure Red"]
+    check paletteColorName(palette, color(1, 0, 0)) == "Pure Red"
+    check paletteColorName(palette, color(0, 1, 0)) == ""
+
+    let (messy, messyErrors) = parseGplPalette(
+      "10 20 30 No Header Ok\n256 0 0 Too Big\n1 2 short\nx y z Broken\n5 5 5\n")
+    check messy.colors.len == 2
+    check messy.names == @["No Header Ok", ""]
+    check messyErrors.len == 3
+    check messyErrors[0].startsWith("line 2")
+    check messyErrors[2].startsWith("line 4")
+
+  test "gpl palettes round-trip and load from files":
+    var palette = pico8Palette()
+    check palette.addColor(color(0.07'f32, 0.2, 0.34))
+    let path = getTempDir() / ("ellipse-palette-" & $getCurrentProcessId() & ".gpl")
+    defer: removeFile(path)
+    writeFile(path, formatGplPalette(palette))
+    let (ok, loaded, error) = tryLoadGplPalette(path)
+    check ok
+    check error == ""
+    check loaded.name == "PICO-8"
+    check loaded.colors.len == palette.colors.len
+    for i, ink in palette.colors:
+      check loaded.colors[i] == quantize8(ink)
+      check loaded.names[i] == palette.names[i]
+    let (missingOk, _, missingError) = tryLoadGplPalette(path & ".gone")
+    check not missingOk
+    check missingError.len > 0
+    let emptyPath = path & ".empty"
+    writeFile(emptyPath, "GIMP Palette\nName: Empty\n#\n")
+    defer: removeFile(emptyPath)
+    let (emptyOk, _, emptyError) = tryLoadGplPalette(emptyPath)
+    check not emptyOk
+    check emptyError.startsWith("no colors found")
+
 suite "color math":
   test "oklch conversion stays in gamut and preserves hue":
     for hDeg in [0'f32, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330]:

@@ -1,6 +1,8 @@
 const
   builtinVertex = staticRead("shaders/basic.vert.spv")
   builtinFragment = staticRead("shaders/basic.frag.spv")
+  basicPaletteFragment = staticRead("shaders/basicPalette.frag.spv")
+  sdfPaletteFragment = staticRead("shaders/sdfPalette.frag.spv")
   sdfVertex = staticRead("shaders/sdf.vert.spv")
   sdfFragment = staticRead("shaders/sdf.frag.spv")
 
@@ -18,7 +20,8 @@ proc compileStage(artist: Artist2D; code: string; stage: GPUShaderStage;
   if result == nil: failSDL("Create 2D shader stage")
 
 proc createShader*(artist: Artist2D; fragmentSpirv: string;
-                  vertexSpirv = ""; fragmentParams = false): Shader2D =
+                  vertexSpirv = ""; fragmentParams = false;
+                  fragmentSamplers = 1'u32): Shader2D =
   artist.requireIdle()
   result = Shader2D(owner: cast[pointer](artist), params: fragmentParams)
   result.vertex = artist.compileStage(
@@ -26,7 +29,7 @@ proc createShader*(artist: Artist2D; fragmentSpirv: string;
     GPU_SHADERSTAGE_VERTEX, 1, 0)
   try:
     result.fragment = artist.compileStage(fragmentSpirv, GPU_SHADERSTAGE_FRAGMENT,
-      uint32(fragmentParams), 1)
+      uint32(fragmentParams), fragmentSamplers)
   except SDLError:
     releaseGPUShader(artist.device, result.vertex)
     raise

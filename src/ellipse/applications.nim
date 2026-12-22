@@ -50,6 +50,8 @@ type
     layer*: LayerConfig ## wlr-layer-shell dock (bars/panels); plain window fallback if unsupported
     streamSocket*: string ## unix socket path: run headless and stream the UI there ("" = windowed; ELLIPSE_STREAM env also enables)
     ecsSection*: string ## appData section for automatic ECS snapshot save/restore ("" = disabled)
+    palette*: seq[chroma.Color] ## enforced 2D palette: builtin-shader draws and clears snap to the
+                         ## nearest entry (any count); empty = off. See Artist2D.setPalette
 
   Application* = object
     state: ApplicationState
@@ -371,6 +373,8 @@ proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLEr
     app.sdlApplication.streamScale = parsed.scale
     streamMode = true
     app.sdlApplication.artist = createArtist2D(nil, logicalSize = parsed.logical)
+    if config.palette.len > 0:
+      app.sdlApplication.artist.setPalette(config.palette)
     result = move(app)
     return
   var layered = false
@@ -389,6 +393,8 @@ proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLEr
       logicalSize = config.size)
   else:
     app.sdlApplication.artist = createArtist2D(app.sdlApplication.window)
+  if config.palette.len > 0:
+    app.sdlApplication.artist.setPalette(config.palette)
   result = move(app)
 
 proc requestAppLayerSize*(app: Application; width, height: int32): bool =

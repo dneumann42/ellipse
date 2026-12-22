@@ -675,3 +675,138 @@ proc renderFrameRgba*(sprite: AsepriteFile; frameIndex = 0): seq[uint8] {.gcsafe
         let src = sprite.pixelRgba(cel.pixels, cy * int(cel.width) + cx, layer)
         let dstOffset = (dy * int(sprite.width) + dx) * 4
         blendOver(result, dstOffset, src, opacity)
+
+proc nearestPaletteIndex*(palette: openArray[AsepriteColor]; r, g, b: uint8): int =
+  ## nearest entry by squared RGB distance (alpha ignored, matching the
+  ## 2D renderer's palette enforcement); -1 for an empty palette
+  if palette.len == 0:
+    return -1
+  var bestDist = high(int)
+  for i, candidate in palette:
+    let dr = int(r) - int(candidate.r)
+    let dg = int(g) - int(candidate.g)
+    let db = int(b) - int(candidate.b)
+    let dist = dr * dr + dg * dg + db * db
+    if dist < bestDist:
+      bestDist = dist
+      result = i
+
+proc paletteIndexRemap*(sprite: AsepriteFile; palette: openArray[AsepriteColor]): seq[int] =
+  ## For an indexed sprite: embedded palette index -> index of the
+  ## nearest color in palette (the enforced palette, say). The sprite's
+  ## transparent index maps to -1, as does every entry when palette is
+  ## empty. Non-indexed sprites have no embedded indices: empty result.
+  if sprite.colorDepth != acIndexed:
+    return @[]
+  result = newSeq[int](sprite.palette.entries.len)
+  for i, entry in sprite.palette.entries:
+    if i == int(sprite.transparentIndex):
+      result[i] = -1
+    else:
+      result[i] = nearestPaletteIndex(palette, entry.r, entry.g, entry.b)
+
+proc renderFrameIndices*(sprite: AsepriteFile; frameIndex = 0): seq[int] {.gcsafe.} =
+  ## Composited palette-index frame for an indexed sprite: width*height
+  ## entries, -1 where nothing visible covers the pixel, else the index
+  ## byte of the topmost cel pixel with effective alpha > 0 (the same
+  ## cel order and visibility rules as renderFrameRgba; a translucent
+  ## top pixel still reports its own index even though the rendered
+  ## color blends what is beneath it).
+  if sprite.colorDepth != acIndexed:
+    raise newException(AsepriteError,
+      &"{sprite.path}: palette indices require an indexed sprite, has depth {int(sprite.colorDepth)}")
+  if frameIndex < 0 or frameIndex >= sprite.frames.len:
+    raise newException(AsepriteError, &"{sprite.path}: frame {frameIndex} is out of range")
+  result = newSeq[int](int(sprite.width) * int(sprite.height))
+  for i in 0 ..< result.len:
+    result[i] = -1
+  type OrderedCel = object
+    cel: AsepriteCel
+    layerIndex: int
+    zIndex: int
+  var ordered: seq[OrderedCel]
+  for cel in sprite.frames[frameIndex].cels:
+    ordered.add OrderedCel(cel: cel, layerIndex: int(cel.layerIndex), zIndex: int(cel.zIndex))
+  ordered.sort(proc(a, b: OrderedCel): int =
+    let ao = a.layerIndex + a.zIndex
+    let bo = b.layerIndex + b.zIndex
+    if ao != bo: cmp(ao, bo) else: cmp(a.zIndex, b.zIndex)
+  )
+  for item in ordered:
+    if item.layerIndex < 0 or item.layerIndex >= sprite.layers.len:
+      raise newException(AsepriteError, &"{sprite.path}: cel references missing layer {item.layerIndex}")
+    let layer = sprite.layers[item.layerIndex]
+    if not layer.layerVisible:
+      continue
+    if layer.layerType == altTilemap:
+      raise newException(AsepriteError, &"{sprite.path}: tilemap rendering is parsed but not implemented")
+    if layer.layerType == altGroup:
+      continue
+    if layer.blendMode != 0:
+      raise newException(AsepriteError, &"{sprite.path}: blend mode {layer.blendMode} rendering is not implemented")
+    var cel = item.cel
+    if cel.celType == actLinked:
+      cel = findLinkedCel(sprite, cel)
+    if cel.celType notin {actRawImage, actCompressedImage}:
+      continue
+    let layerOpacity =
+      if (sprite.flags and 1'u32) != 0: layer.opacity.float32 / 255'f32 else: 1'f32
+    let opacity = layerOpacity * (cel.opacity.float32 / 255'f32)
+    for cy in 0 ..< int(cel.height):
+      let dy = int(cel.y) + cy
+      if dy < 0 or dy >= int(sprite.height):
+        continue
+      for cx in 0 ..< int(cel.width):
+        let dx = int(cel.x) + cx
+        if dx < 0 or dx >= int(sprite.width):
+          continue
+        let pixelIndex = cy * int(cel.width) + cx
+        let src = sprite.pixelRgba(cel.pixels, pixelIndex, layer)
+        if src[3] == 0 or opacity <= 0'f32:
+          continue
+        result[dy * int(sprite.width) + dx] = int(cel.pixels[pixelIndex])
+
+type
+  AsepritePixelSample* = object
+    rgba*: array[4, uint8]
+      ## composited frame pixel, exactly as renderFrameRgba produces it
+    index*: int
+      ## source palette index byte at this pixel (indexed sprites);
+      ## -1 where transparent/uncovered, and always -1 in other modes
+    paletteIndex*: int
+      ## nearest entry in the enforced palette passed to
+      ## sampleFramePixel; -1 when the pixel is transparent or no
+      ## palette was given
+    color*: AsepriteColor
+      ## source color: the sprite's embedded palette entry for index,
+      ## else the composited rgba (transparent black when index is -1
+      ## in indexed mode)
+    enforcedColor*: AsepriteColor
+      ## enforced palette entry for paletteIndex (zero when -1)
+
+proc sampleFramePixel*(sprite: AsepriteFile; x, y: int; frameIndex = 0;
+                       enforced: openArray[AsepriteColor] = @[]): AsepritePixelSample =
+  ## Sample one composited frame pixel: its rendered RGBA, its index in
+  ## an indexed sprite, and which enforced-palette color it snaps to.
+  if x < 0 or y < 0 or x >= int(sprite.width) or y >= int(sprite.height):
+    raise newException(AsepriteError,
+      &"{sprite.path}: pixel ({x}, {y}) outside {int(sprite.width)}x{int(sprite.height)} sprite")
+  let rgba = sprite.renderFrameRgba(frameIndex)
+  let offset = (y * int(sprite.width) + x) * 4
+  result.rgba = [rgba[offset], rgba[offset + 1], rgba[offset + 2], rgba[offset + 3]]
+  result.index = -1
+  result.paletteIndex = -1
+  if sprite.colorDepth == acIndexed:
+    result.index = sprite.renderFrameIndices(frameIndex)[y * int(sprite.width) + x]
+    if result.index >= 0 and result.index < sprite.palette.entries.len:
+      result.color = sprite.palette.entries[result.index]
+    elif result.index < 0:
+      result.color = AsepriteColor(r: 0, g: 0, b: 0, a: 0)
+  else:
+    result.color = AsepriteColor(r: result.rgba[0], g: result.rgba[1],
+                                 b: result.rgba[2], a: result.rgba[3])
+  if result.rgba[3] > 0 and enforced.len > 0:
+    result.paletteIndex = nearestPaletteIndex(enforced, result.rgba[0],
+                                              result.rgba[1], result.rgba[2])
+    if result.paletteIndex >= 0:
+      result.enforcedColor = enforced[result.paletteIndex]

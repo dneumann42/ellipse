@@ -218,6 +218,10 @@ proc close*(artist: Artist2D) =
   artist.device = nil
   artist.textures.clear()
   artist.shaders.clear()
+  artist.builtinPalette = nil
+  artist.builtinSdfPalette = nil
+  artist.paletteTexture = nil
+  artist.paletteColors = @[]
   artist.batches.setLen(0)
   artist.passes.setLen(0)
   artist.vertices = @[]

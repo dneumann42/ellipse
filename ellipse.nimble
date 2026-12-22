@@ -132,6 +132,9 @@ task iconFontTest, "Check icon-font faces, PUA resolution and the vendored Lucid
 task asepriteTest, "Check the Aseprite loader and Texture2D loading (needs a GPU)":
   exec "nim c -r -o:bin/testAseprite tests/testAseprite.nim"
 
+task paletteTest, "Check palette enforcement: nearest color, GPU shapes/sprites/clears, indexed aseprite (needs a GPU)":
+  exec "nim c -r -o:bin/testPaletteRendering tests/testPaletteRendering.nim"
+
 task layerConfigTest, "Check layer-shell config geometry headlessly":
   exec "nim c -r -o:bin/testLayerConfig tests/testLayerConfig.nim"
 
