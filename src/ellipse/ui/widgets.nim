@@ -4,7 +4,7 @@ import ./widgets/[context, label, button, icon, icons, textLink, badge, checkbox
                   labeled, card, statCard, tabStrip, comboBox, multiSelect, textField, multilineField,
                   numberField, intNumberField, slider, palette, colorMath, colorPicker,
                   section, toolbar, menu, tabbedView, linearContainers,
-                  cardRow, scrollbar, scrollPanel, table, dialog, toast,
+                  cardRow, scrollbar, scrollPanel, scrollView, markdown, table, dialog, toast,
                   popover, tooltip, modal, popups, regions, debugOverlay, scrollArea,
                   sceneCanvas, treeEditor, tree, dragPreview, windowDecoration, dock,
                   codeText, splitView]
@@ -12,7 +12,8 @@ export gui, watched, context, label, button, icon, icons, textLink, badge, check
        labeled, card, statCard, tabStrip, comboBox, multiSelect, textField,
        multilineField, numberField, intNumberField, slider, palette, colorMath,
        colorPicker, section, toolbar, menu,
-       tabbedView, linearContainers, cardRow, scrollbar, scrollPanel, table, dialog, toast,
+       tabbedView, linearContainers, cardRow, scrollbar, scrollPanel, scrollView,
+       markdown, table, dialog, toast,
        popover, tooltip, modal, popups, regions, debugOverlay, scrollArea,
        sceneCanvas, treeEditor, tree, dragPreview, windowDecoration, dock,
        codeText, splitView
