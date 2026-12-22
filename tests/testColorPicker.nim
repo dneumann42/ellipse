@@ -17,13 +17,15 @@ type Harness = object
   pointer: Vec2
   pickerW: float32
   squareSz: float32
+  hidePalette: bool
 
 proc frame(h: var Harness; input: WidgetInput) =
   h.ui.beginWidgets(view, view, input)
   let tree = h.ui.build:
     column(gap = 10'px):
       ColorPicker(pickerKey, h.ink, h.palette,
-                  pickerWidth = h.pickerW, squareSize = h.squareSz)
+                  pickerWidth = h.pickerW, squareSize = h.squareSz,
+                  showPalette = not h.hidePalette)
       Slider(widgetId("test/volume"), "test/volume", h.volume,
              0.0, 1.0, 0.01)
       NumberField(widgetId("test/num"), "test/num", h.quantity,
@@ -77,7 +79,8 @@ proc clearField(h: var Harness) =
     strokes.add KeyEvent(kind: Backspace)
   h.keys(strokes)
 
-proc start(ink: Color; pickerW = 320'f32, squareSz = 0'f32): Harness =
+proc start(ink: Color; pickerW = 320'f32, squareSz = 0'f32;
+           hidePalette = false): Harness =
   result.ui = newWidgetUi()
   result.ink = ink
   result.palette = pico8Palette()
@@ -86,6 +89,7 @@ proc start(ink: Color; pickerW = 320'f32, squareSz = 0'f32): Harness =
   result.pointer = vec2(-1, -1)
   result.pickerW = pickerW
   result.squareSz = squareSz
+  result.hidePalette = hidePalette
   result.idle()
 
 proc startSized(ink: Color; pickerW, squareSz: float32): Harness =
@@ -290,6 +294,13 @@ suite "color picker":
     var h = start(pico8Colors()[2])
     h.click(childId(pickerKey, "swatch-11").widgetIdLabel)
     check h.ink == pico8Colors()[11]
+
+  test "showPalette=false hides the swatch section":
+    var h = start(pico8Colors()[11], hidePalette = true)
+    check h.ui.gui.widgetBounds(childId(pickerKey, "swatch-0")).isNone
+    check h.ui.gui.widgetBounds(childId(pickerKey, "add")).isNone
+    check h.ui.gui.widgetBounds(childId(pickerKey, "reset")).isNone
+    check h.ui.gui.widgetBounds(childId(pickerKey, "square")).isSome
 
   test "the field is square; dragging it sets saturation/luminance, keeps hue":
     var h = start(pico8Colors()[12])

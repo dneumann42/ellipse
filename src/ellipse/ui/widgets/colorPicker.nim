@@ -24,9 +24,14 @@ proc sanitizeColor(c: Color): Color =
 proc sliderNumberRow(ui: var WidgetUi; key: string; text: string;
                      sliderId, numberId: WidgetId; value: var float;
                      minimum, maximum, step: float;
-                     stops: seq[Color]; tip = ""): WidgetNode =
+                     stops: seq[Color]; tip = "";
+                     sliderWidth = 0'f32): WidgetNode =
+  ## sliderWidth 0 keeps the Slider default (180px); a positive width
+  ## sizes the slider box to the caller's row budget so the row fits
   let slider = Slider(sliderId, key & "/slider", value, minimum,
-                      maximum, step, stops = stops).withSizing(grow = 1)
+                      maximum, step, stops = stops,
+                      width = (if sliderWidth > 0'f32: px(sliderWidth)
+                               else: Length())).withSizing(grow = 1)
   let number = NumberField(numberId, key & "/number", value, step,
                            minimum, maximum, decimals = 0,
                            width = 56'f32, stepper = false)
@@ -143,7 +148,7 @@ widget ColorPicker(key: string, value: var Color,
                    squareSize = 0'f32, squareHeight = 0'f32,
                    paletteColumns = 8, swatchSize = 22'f32,
                    showAlpha = true, showChroma = true,
-                   showNumbers = true) -> WidgetNode {.category = "input", Region.}:
+                   showNumbers = true, showPalette = true) -> WidgetNode {.category = "input", Region.}:
   ## edits value in place, emits ColorChanged. squareSize 0 = derived
   ## from pickerWidth (capped at 200); squareHeight is an old alias.
   ## showChroma deprecated/ignored — no chroma control any more.
@@ -177,7 +182,7 @@ widget ColorPicker(key: string, value: var Color,
   let sqSize = if squareSize > 0'f32: squareSize
                elif squareHeight > 0'f32: squareHeight
                else: derivedSquare
-  let rightW = max(56'f32, pickerWidth - sqSize - stripW - 12'f32)
+  let rightW = max(40'f32, pickerWidth - sqSize - stripW - 12'f32)
   let stackedHsl = rightW >= 100'f32 and sqSize >= 140'f32
   let previewH = if stackedHsl and showNumbers:
                      clamp(sqSize - 126'f32, 30'f32, 56'f32)
@@ -226,7 +231,7 @@ widget ColorPicker(key: string, value: var Color,
   var swatchAssign = -1
   var hoveredSwatch = -1
   var paletteRows: seq[WidgetNode]
-  if palette.colors.len > 0:
+  if showPalette and palette.colors.len > 0:
     let cols = max(1, paletteColumns)
     var rowCells: seq[WidgetNode]
     for i, ink in palette.colors:
@@ -277,13 +282,20 @@ widget ColorPicker(key: string, value: var Color,
   var alphaRow: WidgetNode
   if showAlpha:
     let rgbNow = color(value.r, value.g, value.b, 1)
+    # Label lays out at textWidth + 20 (see label.nim), so budget
+    # exactly that plus gaps (16) and the number field (56), minus
+    # slack: a fixed allowance under-budgets wide loaded fonts and
+    # the number field spills out of pickerWidth
+    let alphaSliderW = max(48'f32,
+      pickerWidth - currentUi().font.textWidth("Alpha", 13'f32) - 96'f32)
     alphaRow = sliderNumberRow(currentUi(),  key & "/alpha", "Alpha",
                                childId(key, "alpha-slider"),
                                childId(key, "alpha-num"), alpha255,
                                0.0, 255.0, 1.0,
                                @[setAlpha(rgbNow, 0), setAlpha(rgbNow, 1)],
                                tip = "Alpha: 0 transparent, 255 opaque. " &
-                                 "Drag, type a number, or use the wheel.")
+                                 "Drag, type a number, or use the wheel.",
+                               sliderWidth = alphaSliderW)
 
   var hslStacked: seq[WidgetNode]
   var hslFlatRow: WidgetNode
@@ -316,22 +328,26 @@ widget ColorPicker(key: string, value: var Color,
   var hexResult: tuple[ok: bool, value: Color, hasAlpha: bool] =
     (false, color(0, 0, 0, 0), false)
   if showNumbers:
+    # narrow pickers wrap Hex under the RGB row (like stackedHsl)
+    # instead of overflowing pickerWidth; fields also shrink a touch
+    let rgbFieldW = min(54'f32, max(36'f32, (pickerWidth - 20'f32) / 3))
+    let hexFieldW = min(104'f32, max(72'f32, pickerWidth - 30'f32))
     let redField = NumberField(childId(key, "red"), key & "/red", redF,
                                1.0, 0.0, 255.0, decimals = 0,
-                               width = 54'f32, stepper = false)
+                               width = rgbFieldW, stepper = false)
     let greenField = NumberField(childId(key, "green"), key & "/green",
                                  greenF, 1.0, 0.0, 255.0, decimals = 0,
-                                 width = 54'f32, stepper = false)
+                                 width = rgbFieldW, stepper = false)
     let blueField = NumberField(childId(key, "blue"), key & "/blue", blueF,
                                 1.0, 0.0, 255.0, decimals = 0,
-                                width = 54'f32, stepper = false)
+                                width = rgbFieldW, stepper = false)
     let hexId = childId(key, "hex")
     let hexText = if value.a < 0.999'f32: formatHexAlpha(value) else: formatHex(value)
     var hexStored = numberValues.getOrDefault(hexId, hexText)
     if not focused(hexId) or gainedFocus(hexId):
       hexStored = hexText
     let hexBefore = hexStored
-    let hexField = TextField(hexId, hexStored, "#RRGGBB", width = 104'f32)
+    let hexField = TextField(hexId, hexStored, "#RRGGBB", width = hexFieldW)
     tooltip(childId(key, "red"), "Red channel (0-255).")
     tooltip(childId(key, "green"), "Green channel (0-255).")
     tooltip(childId(key, "blue"), "Blue channel (0-255).")
@@ -339,12 +355,17 @@ widget ColorPicker(key: string, value: var Color,
     numberValues[hexId] = hexStored
     if hexStored != hexBefore:
       hexResult = parseHexColor(hexStored)
-    rgbHexRow = row([
+    var rgbColumns: seq[WidgetNode] = @[
       column([Label( "R", size = 13, muted = true, height = 22), redField], gap = 2'px),
       column([Label( "G", size = 13, muted = true, height = 22), greenField], gap = 2'px),
-      column([Label( "B", size = 13, muted = true, height = 22), blueField], gap = 2'px),
-      column([Label( "Hex", size = 13, muted = true, height = 22), hexField], gap = 2'px)],
-      gap = 10'px)
+      column([Label( "B", size = 13, muted = true, height = 22), blueField], gap = 2'px)]
+    let hexColumn = column(
+      [Label( "Hex", size = 13, muted = true, height = 22), hexField], gap = 2'px)
+    if pickerWidth >= 296'f32:
+      rgbHexRow = row(rgbColumns & hexColumn, gap = 10'px)
+    else:
+      rgbHexRow = column([row(rgbColumns, gap = 10'px), hexColumn],
+                         gap = 6'px)
 
   var candidate = original
   var hexHasAlpha = false
@@ -455,10 +476,11 @@ widget ColorPicker(key: string, value: var Color,
   items.add Label( statusText, size = 13, muted = true, height = 22)
   if showNumbers and not stackedHsl:
     items.add hslFlatRow
-  items.add Label( paletteLabel, size = 13, muted = true, height = 22)
-  for paletteRow in paletteRows:
-    items.add paletteRow
-  items.add row([addButton, resetButton], gap = 6'px)
+  if showPalette:
+    items.add Label( paletteLabel, size = 13, muted = true, height = 22)
+    for paletteRow in paletteRows:
+      items.add paletteRow
+    items.add row([addButton, resetButton], gap = 6'px)
   if showNumbers: items.add rgbHexRow
   if showAlpha: items.add alphaRow
   column(items, gap = 8'px, width = px(pickerWidth))
