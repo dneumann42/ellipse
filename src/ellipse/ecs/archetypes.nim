@@ -35,6 +35,7 @@ type
     ## Archetype values can be inspected/moved between catalogs).
     id*: uint32
     apply*: proc(w: World, e: Entity) {.closure.}
+    touch*: proc(w: World) {.closure.}  ## ensure the typed column exists
 
   Archetype* = object
     name*: string
@@ -59,9 +60,10 @@ proc newEntityBuilder*(): EntityBuilder =
   EntityBuilder(ops: newSeq[ComponentOp](), tags: newSeq[string]())
 
 proc addOp*(b: EntityBuilder, id: uint32,
-            op: proc(w: World, e: Entity) {.closure.}) =
+            op: proc(w: World, e: Entity) {.closure.},
+            touch: proc(w: World) {.closure.} = nil) =
   ## Internal: append an erased operation (macro expansion target).
-  b.ops.add(ComponentOp(id: id, apply: op))
+  b.ops.add(ComponentOp(id: id, apply: op, touch: touch))
 
 proc tag*(b: EntityBuilder, value: string) =
   ## Attach a string tag (applied as Tags on spawn/apply).
@@ -101,7 +103,9 @@ proc builderAddExpansion(b: NimNode, value: NimNode, t: NimNode,
     block:
       let capturedValue = `value`
       `b`.addOp(`id`, proc(w: World, e: Entity) {.closure.} =
-        discard addFor[`t`](w, e, capturedValue, `id`))
+          discard addFor[`t`](w, e, capturedValue, `id`),
+        proc(w: World) {.closure.} =
+          ensureComponentFor[`t`](w, `id`))
 
 macro add*(b: EntityBuilder, value: typed): untyped =
   ## b.add(Position(x: 1, y: 2)): append an add/replace operation.
@@ -127,7 +131,9 @@ macro remove*(b: EntityBuilder, kind: typedesc): untyped =
   let id2 = compileTypeId(kind)
   result = quote do:
     `b`.addOp(`id`, proc(w: World, e: Entity) {.closure.} =
-      discard removeById(w, e, `id2`))
+        discard removeById(w, e, `id2`),
+      proc(w: World) {.closure.} =
+        ensureComponentFor[`kind`](w, `id2`))
 
 macro addIf*(b: EntityBuilder, cond: typed, value: typed): untyped =
   ## b.addIf(isBoss, Health(hp: 99)): append add only when cond held at
@@ -139,8 +145,10 @@ macro addIf*(b: EntityBuilder, cond: typed, value: typed): untyped =
       let capturedCond = `cond`
       let capturedValue = `value`
       `b`.addOp(`id`, proc(w: World, e: Entity) {.closure.} =
-        if capturedCond:
-          discard addFor[`t`](w, e, capturedValue, `id`))
+          if capturedCond:
+            discard addFor[`t`](w, e, capturedValue, `id`),
+        proc(w: World) {.closure.} =
+          ensureComponentFor[`t`](w, `id`))
 
 proc factoryLambda(body: NimNode, kind: NimNode): NimNode =
   ## Rewrite a no-parameter do-block `do: expr` to proc(): Kind.
@@ -181,7 +189,9 @@ macro addFactory*(b: EntityBuilder, kind: typedesc, body: untyped): untyped =
     block:
       let factory: proc(): `kind` {.closure.} = `f`
       `b`.addOp(`id`, proc(w: World, e: Entity) {.closure.} =
-        discard addFor[`kind`](w, e, factory(), `id`))
+          discard addFor[`kind`](w, e, factory(), `id`),
+        proc(w: World) {.closure.} =
+          ensureComponentFor[`kind`](w, `id`))
 
 proc builderLambda(body: NimNode, context: string): NimNode =
   ## Rewrite a do-block taking the builder: set its (single) parameter
@@ -242,8 +252,10 @@ proc defineFrom*(cat: ArchetypeCatalog, name: string,
   let b = newEntityBuilder()
   let archetypeName = name
   b.addOp(typeId(ArchetypeRef), proc(w: World, e: Entity) {.closure.} =
-    discard addFor[ArchetypeRef](w, e, ArchetypeRef(name: archetypeName),
-                                 typeId(ArchetypeRef)))
+      discard addFor[ArchetypeRef](w, e, ArchetypeRef(name: archetypeName),
+                                   typeId(ArchetypeRef)),
+    proc(w: World) {.closure.} =
+      ensureComponentFor[ArchetypeRef](w, typeId(ArchetypeRef)))
   build(b)
   let archetype = Archetype(name: name, ops: b.ops, tags: b.tags)
   if name notin cat.archetypes:
@@ -298,6 +310,19 @@ proc builder*(a: Archetype): EntityBuilder =
 
 proc builder*(cat: ArchetypeCatalog, name: string): EntityBuilder =
   cat.get(name).builder()
+
+proc touchAll*(cat: ArchetypeCatalog, w: World) =
+  ## Create the typed column (and decoder) for every component type
+  ## used by any cataloged archetype, plus Tags/ArchetypeRef. Call
+  ## before restoring a snapshot so archetype-driven components
+  ## decode without per-type ensureComponent boilerplate (the ellipse
+  ## Ecs plugin does this automatically on load).
+  for archetypeName in cat.order:
+    for op in cat.archetypes[archetypeName].ops:
+      if not op.touch.isNil:
+        op.touch(w)
+  ensureComponentFor[Tags](w, typeId(Tags))
+  ensureComponentFor[ArchetypeRef](w, typeId(ArchetypeRef))
 
 proc spawn*(a: Archetype, w: World): Entity =
   ## Spawn a plain instance of this archetype.

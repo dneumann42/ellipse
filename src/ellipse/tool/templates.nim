@@ -53,20 +53,38 @@ when isMainModule:
 import ellipse/streaming/serverPlugin
 import ellipse/ui/widgets
 
-widget BlankView() -> WidgetNode {.Region.}:
+type
+  Position = object
+    x, y: float
+  Health = object
+    hp: int
+
+widget BlankView(count: int) -> WidgetNode {.Region.}:
   currentUi().gui.build:
     column(gap = 12'px, padding = 20'px):
       Label( "__NAME__", size = 26, height = 40)
       Label( "A blank ellipse application. Build something beautiful.",
             size = 16, muted = true)
+      Label( "ecs entities: " & $count, size = 16, muted = true)
 
 plugin App:
-  proc load(app: var Application) =
+  ## world/catalog/spawner states and the ECS itself come from
+  ## ellipse/applications with no extra imports or registration:
+  ## define archetypes and spawn in load, query in buildUi/update.
+  proc load(app: var Application, catalog: var ArchetypeCatalog,
+            spawner: var Spawner) =
     discard app.setWindowTitle("__NAME__")
+    catalog.define("enemy") do (b):
+      b.add(Position(x: 0, y: 0))
+      b.add(Health(hp: 30))
+      b.tag("hostile")
+    discard spawner.spawn("enemy")
+    discard spawner.spawn("enemy") do (b):
+      b.set(Health(hp: 99))
 
-  proc buildUi(ui: var WidgetUi, root: var WidgetNode) =
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode, world: World) =
     root = ui.build:
-      BlankView()
+      BlankView(world.view(Health).len)
 
 when isMainModule:
   startApplication(ApplicationConfig(applicationId: "__NAME__",

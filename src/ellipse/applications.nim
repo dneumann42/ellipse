@@ -15,8 +15,9 @@ import ./asepriteConform
 import ./serialization/files
 import ./fileDialogs
 import ./platform/[layershell, video]
+import ./ecs
 
-export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, layershell
+export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, layershell, ecs
 
 type
   SDLApplication* = object
@@ -48,6 +49,7 @@ type
     size*: Vec2
     layer*: LayerConfig ## wlr-layer-shell dock (bars/panels); plain window fallback if unsupported
     streamSocket*: string ## unix socket path: run headless and stream the UI there ("" = windowed; ELLIPSE_STREAM env also enables)
+    ecsSection*: string ## appData section for automatic ECS snapshot save/restore ("" = disabled)
 
   Application* = object
     state: ApplicationState
@@ -475,12 +477,39 @@ plugin AppData:
   proc load*(appData: var ApplicationDataManager, config: ApplicationConfig) {.order: -200.} =
     appData = ApplicationDataManager.init(config.applicationId)
 
+# ECS world/catalog/spawner states (see applicationStates below).
+# Init runs first (order -200, with Profiles/AppData); snapshot
+# restore runs at order 200 -- after app plugins' load hooks have
+# defined archetypes / touched component types -- and saving happens
+# on unload. Both only when config.ecsSection != "".
+plugin Ecs:
+  proc load*(world: var World, catalog: var ArchetypeCatalog,
+             spawner: var Spawner) {.order: -200.} =
+    world = newWorld()
+    catalog = newArchetypeCatalog()
+    spawner = catalog.spawner(world)
+
+  proc load*(world: var World, catalog: var ArchetypeCatalog,
+             appData: var ApplicationDataManager,
+             config: ApplicationConfig) {.order: 200.} =
+    if config.ecsSection.len > 0 and appData.hasSection(config.ecsSection):
+      catalog.touchAll(world)
+      discard world.loadFromManager(appData, config.ecsSection)
+
+  proc unload*(world: World, appData: var ApplicationDataManager,
+               config: ApplicationConfig) =
+    if config.ecsSection.len > 0:
+      world.saveToManager(appData, config.ecsSection)
+
 applicationStates:
   var ui: WidgetUi = newWidgetUi()
   var uiInput: WidgetInput = WidgetInput()
   var root: WidgetNode = WidgetNode()
   var profiles: GameProfileManager
   var appData: ApplicationDataManager
+  var world: World
+  var catalog: ArchetypeCatalog
+  var spawner: Spawner
   var scenes: SceneStack = SceneStack.init()
   var config: ApplicationConfig
 

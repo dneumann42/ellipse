@@ -240,6 +240,65 @@ Catalog management: `define` (redefining a name replaces),
 are not serialized; spawned entities serialize as usual (including
 `ArchetypeRef`/`Tags` when present).
 
+## In ellipse applications (plugins)
+
+Projects that `import ellipse/applications` get the ECS and archetype
+catalog with no further imports or wiring:
+
+- The ECS modules are re-exported (`World`, `ArchetypeCatalog`,
+  `Spawner`, builders, views, snapshot helpers, and the `typeId`
+  macrocache machinery), so component types, `define`, `spawn`,
+  `view`, `get`, … are all available in plugin code immediately.
+- `applicationStates` now includes `world: World`,
+  `catalog: ArchetypeCatalog` and `spawner: Spawner`, so plugin hooks
+  can simply declare them as parameters (matched by name, like `ui`
+  or `appData`):
+
+  ```nim
+  plugin App:
+    proc load(app: var Application, catalog: var ArchetypeCatalog,
+              spawner: var Spawner) =
+      catalog.define("enemy") do (b):
+        b.add(Position(x: 0, y: 0))
+        b.add(Health(hp: 30))
+      discard spawner.spawn("enemy")
+
+    proc update(world: World) =
+      world.forEach(Position, Velocity) do (e, pos, vel):
+        pos.x += vel.x
+
+    proc buildUi(ui: var WidgetUi, root: var WidgetNode, world: World) =
+      root = ui.build:
+        Label("entities: " & $world.entityCount)
+  ```
+
+- A built-in `Ecs` plugin owns the lifecycle: it initializes the
+  states at order -200 (with `Profiles`/`AppData`), and — when
+  `ApplicationConfig.ecsSection` is non-empty — restores the ECS
+  snapshot from that appData section at load order 200 (after app
+  `load` hooks have defined archetypes; `catalog.touchAll(world)`
+  prepares decoders for every archetype component type), and saves
+  the snapshot on `unload` (which also covers reload-request
+  restarts). With `ecsSection = ""` (default) there is no automatic
+  persistence and no behavior change for existing apps.
+
+  ```nim
+  startApplication(ApplicationConfig(applicationId: "mygame",
+    title: "My Game", size: vec2(1280, 720), ecsSection: "ecs"))
+  ```
+
+  Contract for automatic persistence: every component type present in
+  a snapshot must be reachable from a cataloged archetype (touched by
+  `touchAll`) or `ensureComponent`d in a `load` hook ordered before
+  200; otherwise restore fails loudly with `seUnregisteredSchema`
+  instead of silently dropping data. Prefer static plugins for ECS
+  state (dynamic-plugin parameters form a shared context struct);
+  manual control is always available via `world.saveToManager` /
+  `world.loadFromManager` in your own hooks.
+
+- New Nim projects forged from the blank template ship a minimal ECS
+  demo plugin (define + spawn in `load`, count in `buildUi`).
+
 ## Serialization: snapshots through the ellipse framework
 
 A snapshot is a single `EcsSnapshot` DTO — the only type ever
