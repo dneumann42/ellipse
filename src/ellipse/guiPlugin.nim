@@ -1,6 +1,7 @@
 import std/[math, monotimes, options, os, times]
 import sdl3
 import plugnim
+import ./orders
 import ./applications
 import ./ui/widgets/[context, tooltip, debugOverlay]
 import ./drawing/artist2d
@@ -325,7 +326,7 @@ proc stopEventPump*() =
   guiPumpStop = false
 
 plugin GUI:
-  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
+  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiLoad.} =
     if app.headless: return
     ui.externalOverlays.enabled = true
     ui.externalOverlays.parentWindow = app.window
@@ -347,7 +348,7 @@ plugin GUI:
       ui.gui.debug = true
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
-               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: -100.} =
+               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: ellipseGuiUpdate.} =
     if app.headless: return
     let currentScene = scenes.currentScene()
     if currentScene != guiLastScene:
@@ -518,7 +519,7 @@ plugin GUI:
         guiDiagnostics.afterBeginTicks = getMonoTime().ticks
         guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
 
-  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: 100.} =
+  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiDraw.} =
     if streamMode: return
     guiPaintedCanvas = false
     syncCursor(ui)
@@ -554,5 +555,5 @@ plugin GUI:
   proc afterPresent*(app: Application, ui: var WidgetUi, artist: Artist2D) =
     ui.renderExternalOverlays(artist, app.window)
 
-  proc unload*(ui: var WidgetUi, artist: Artist2D) {.order: 100.} =
+  proc unload*(ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiUnload.} =
     ui.externalOverlays.closeOverlays(artist)

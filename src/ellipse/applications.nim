@@ -16,8 +16,9 @@ import ./serialization/files
 import ./fileDialogs
 import ./platform/[layershell, video]
 import ./ecs
+import ./orders
 
-export plugnim, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, layershell, ecs
+export plugnim, orders, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, layershell, ecs
 
 type
   SDLApplication* = object
@@ -476,11 +477,11 @@ macro generateApplicationStates*() =
   nodes
 
 plugin Profiles:
-  proc load*(profiles: var GameProfileManager, config: ApplicationConfig) {.order: -200.} =
+  proc load*(profiles: var GameProfileManager, config: ApplicationConfig) {.order: ellipseLoadInit.} =
     profiles = GameProfileManager.init(config.applicationId)
 
 plugin AppData:
-  proc load*(appData: var ApplicationDataManager, config: ApplicationConfig) {.order: -200.} =
+  proc load*(appData: var ApplicationDataManager, config: ApplicationConfig) {.order: ellipseLoadInit.} =
     appData = ApplicationDataManager.init(config.applicationId)
 
 # ECS world/catalog/spawner states (see applicationStates below).
@@ -490,14 +491,14 @@ plugin AppData:
 # on unload. Both only when config.ecsSection != "".
 plugin Ecs:
   proc load*(world: var World, catalog: var ArchetypeCatalog,
-             spawner: var Spawner) {.order: -200.} =
+             spawner: var Spawner) {.order: ellipseLoadInit.} =
     world = newWorld()
     catalog = newArchetypeCatalog()
     spawner = catalog.spawner(world)
 
   proc load*(world: var World, catalog: var ArchetypeCatalog,
              appData: var ApplicationDataManager,
-             config: ApplicationConfig) {.order: 200.} =
+             config: ApplicationConfig) {.order: ellipseEcsRestore.} =
     if config.ecsSection.len > 0 and appData.hasSection(config.ecsSection):
       catalog.touchAll(world)
       discard world.loadFromManager(appData, config.ecsSection)

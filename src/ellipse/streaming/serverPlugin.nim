@@ -1,6 +1,7 @@
 import std/[monotimes, options, os, times]
 import bumpy
 import ../applications
+import ../orders
 import ../platform/fdwatch
 import ../ui/widgets/tooltip
 import ./protocol
@@ -116,7 +117,7 @@ proc processEditorCmds(app: var Application; ui: var WidgetUi;
       app.stop(ShutdownReload)
 
 plugin StreamHost:
-  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -100.} =
+  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiLoad.} =
     if not app.headless: return
     let host = newStreamServerHost(app.streamPath)
     setFdWakeCallback(signalFdReady, cast[pointer](host))
@@ -132,7 +133,7 @@ plugin StreamHost:
       ui.gui.debug = true
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
-               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: -100.} =
+               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: ellipseGuiUpdate.} =
     if not app.headless or streamPresenter == nil: return
     let presenter = streamPresenter
     let currentScene = scenes.currentScene()
@@ -178,7 +179,7 @@ plugin StreamHost:
       root = WidgetNode()
       ui.beginWidgets(presenter.viewportRect, presenter.viewportRect, uiInput)
 
-  proc buildUi*(ui: var WidgetUi) {.order: 100.} =
+  proc buildUi*(ui: var WidgetUi) {.order: ellipseBuildUi.} =
     if streamPresenter == nil: return
     if editorRects.len != editorMap.len:
       editorRects = newSeq[Option[Rect]](editorMap.len)
@@ -198,7 +199,7 @@ plugin StreamHost:
           ui.gui.paint(editorRectIds[i], outline(ui.theme.accent))
           break
 
-  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: 100.} =
+  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiDraw.} =
     if streamPresenter != nil:
       streamPresenter.paintFrame(ui, artist)
 
