@@ -90,6 +90,25 @@ proc setWindowPixelTarget*(artist: Artist2D; pixels: Vec2; scale: float32;
   artist.passes.add TargetPass(first: artist.batches.len, clear: clear,
     windowPixels: some(pixels), deviceScale: scale)
 
+proc popTarget*(artist: Artist2D) =
+  ## Re-selects the pass that was current before the most recent
+  ## setTarget/setWindowPixelTarget, replicating its target and
+  ## transform exactly (no clear). Lets a painter render into a
+  ## scratch canvas mid-frame (setTarget scratch, draw, popTarget)
+  ## and keep recording into the caller's pass - passes play in
+  ## order, so the scratch pass completes before the resumed pass
+  ## samples it. No-op with fewer than two passes.
+  artist.requireFrame()
+  if artist.passes.len < 2:
+    return
+  let previous = artist.passes[^2]
+  if previous.windowPixels.isSome:
+    artist.setWindowPixelTarget(previous.windowPixels.get,
+                                previous.deviceScale, none(chroma.Color))
+  else:
+    artist.setTarget(previous.target, none(chroma.Color), previous.logical,
+                     previous.scaling, origin = previous.origin)
+
 proc beginCanvasFrame*(artist: Artist2D; canvas: Canvas; clear: chroma.Color;
                        logicalSize, origin: Vec2) =
   artist.beginFrame(clear)
