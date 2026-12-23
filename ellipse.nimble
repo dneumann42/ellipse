@@ -67,7 +67,7 @@ task ecsArchetypeTest, "Check ECS archetypes: catalog, builder, spawner (headles
 
 task ecsPluginTest, "Check ECS ellipse plugin integration (states, Ecs plugin, sample app compiles)":
   exec "nim c -r -o:bin/testEcsPlugin tests/testEcsPlugin.nim"
-  exec "nim check tests/testEcsPluginApp.nim"
+  exec "nim check tests/ecsPluginAppCheck.nim"
 
 task dockTest, "Check dock zones, splitters, tabs, undock/redock and corner painting":
   exec "nim c -r -o:bin/testDock tests/testDock.nim"

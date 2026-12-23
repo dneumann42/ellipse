@@ -472,8 +472,6 @@ suite "incremental runtime":
     discard ui.frame(page)
     discard ui.frame(page)
     let add = widgetBounds(widgetId("counter/add")).get
-    let label = widgetBounds(widgetId("counter/add")).get
-    discard label
     let press = vec2(add.x + 3, add.y + 3)
     discard ui.frame(WidgetInput(pointer: press, pressed: some(press), held: true), page)
     check count == 1

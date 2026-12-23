@@ -4,26 +4,23 @@ import ./state
 import ./builders
 import ../../ui/widgets
 
-proc ellipse_label*(app: pointer; key: cstring; text: cstring;
+proc ellipse_label*(app: pointer; _: cstring; text: cstring;
                     size: cfloat; height: cfloat; muted: cint): pointer {.exportc, dynlib.} =
   guarded(app):
-    discard key
     let h = hostOf(app)
     checkBuild(h)
     result = h.addNode(Label( cs(text), size = float32(size),
       height = float32(height), muted = muted != 0))
 
-proc ellipse_badge*(app: pointer; key: cstring; text: cstring): pointer {.exportc, dynlib.} =
+proc ellipse_badge*(app: pointer; _: cstring; text: cstring): pointer {.exportc, dynlib.} =
   guarded(app):
-    discard key
     let h = hostOf(app)
     checkBuild(h)
     result = h.addNode(Badge( cs(text)))
 
-proc ellipse_stat_card*(app: pointer; key: cstring; label: cstring;
+proc ellipse_stat_card*(app: pointer; _: cstring; label: cstring;
                         value: cstring; hint: cstring): pointer {.exportc, dynlib.} =
   guarded(app):
-    discard key
     let h = hostOf(app)
     checkBuild(h)
     result = h.addNode(StatCard( cs(label), cs(value), cs(hint)))
@@ -51,10 +48,9 @@ proc ellipse_icon_button*(app: pointer; key: cstring; codepoint: cint;
       IconGlyph(Rune(uint32(codepoint))), selected = selected != 0,
       enabled = enabled != 0, padding = float32(padding)))
 
-proc ellipse_icon*(app: pointer; key: cstring; codepoint: cint;
+proc ellipse_icon*(app: pointer; _: cstring; codepoint: cint;
                    size: cfloat; muted: cint): pointer {.exportc, dynlib.} =
   guarded(app):
-    discard key
     let h = hostOf(app)
     checkBuild(h)
     result = h.addNode(Icon( IconGlyph(Rune(uint32(codepoint))),

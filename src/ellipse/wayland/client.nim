@@ -139,8 +139,6 @@ proc marshalConstructor*(proxy: ptr WlProxy; opcode: uint32;
   if proxy == nil: return nil
   when defined(linux):
     result = wlProxyMarshalArrayConstructor(proxy, opcode, argsPtr(args), iface)
-  else:
-    discard iface
 
 proc marshalConstructorVersioned*(proxy: ptr WlProxy; opcode: uint32;
     iface: ptr WlInterface; version: uint32;

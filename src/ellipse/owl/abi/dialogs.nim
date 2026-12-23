@@ -53,7 +53,7 @@ proc ellipse_tooltip*(app: pointer; key: cstring; text: cstring;
     h.ui.tooltip(widgetId(cs(key)), cs(text), cs(shortcut))
     result = 1
 
-proc ellipse_tooltip_rows*(app: pointer; key: cstring; title: cstring;
+proc ellipse_tooltip_rows*(app: pointer; key: cstring; _: cstring;
                            rowsB: pointer): cint {.exportc, dynlib.} =
   guarded(app):
     let h = hostOf(app)
@@ -67,7 +67,6 @@ proc ellipse_tooltip_rows*(app: pointer; key: cstring; title: cstring;
     let bodyNode = tooltipRows(h.ui, rows)
     let captured = bodyNode
     let anchor = widgetId(cs(key))
-    discard title
     h.ui.tooltipBody(anchor, proc(): WidgetNode =
       captured)
     result = 1

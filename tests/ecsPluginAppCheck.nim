@@ -1,6 +1,9 @@
 ## Sample ellipse project plugin using the ECS/catalog states provided
 ## by ellipse/applications. Compile-checked by `nimble ecsPluginTest`
-## (nim check); run normally with a display via startApplication.
+## (nim check only -- never build/run it as a test binary: it starts
+## the full GUI app). Named without the test.* prefix so nimble test
+## discovery does not execute it. Run normally with a display via
+## startApplication.
 import ellipse/applications
 import ellipse/streaming/serverPlugin
 import ellipse/ui/widgets

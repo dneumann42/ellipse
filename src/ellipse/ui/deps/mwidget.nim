@@ -170,7 +170,7 @@ proc withClosure(t: NimNode): NimNode =
             hasGcsafe = true
         if not hasGcsafe:
           pragmas.add newIdent("gcsafe")
-        return result
+        return
     pragmas.add newIdent("closure")
     pragmas.add newIdent("gcsafe")
   elif result.len > 1:

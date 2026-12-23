@@ -999,7 +999,7 @@ proc expandUi(node, state: NimNode; painter = newEmptyNode()): NimNode =
       if hasChildren:
         for i, child in result[^1]:
           result[^1][i] = expandUi(child, state, painter)
-      return result
+      return
     return node
   if hasChildren and isBox and painter.kind == nnkEmpty:
     error("drawing blocks on boxes require gui.build", node[^1])

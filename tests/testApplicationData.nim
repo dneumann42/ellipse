@@ -76,7 +76,6 @@ suite "application data":
       if format == Nif:
         check readFile(data.stateDirectory() / (hexOf("settings") & ext)).startsWith("(nifkit\\2Ddata 2 ")
       for kind, path in walkDir(data.stateDirectory()):
-        discard kind
         check not path.endsWith(".tmp")
 
   test "managers default to Nif":

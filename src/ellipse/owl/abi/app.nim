@@ -7,12 +7,10 @@ import ../../appdata/applicationData
 proc ellipse_owl_abi_version*(): cint {.exportc, dynlib.} =
   abiVersion
 
-proc ellipse_last_error*(app: pointer): cstring {.exportc, dynlib.} =
-  discard app
+proc ellipse_last_error*(_: pointer): cstring {.exportc, dynlib.} =
   retText(abiLastError)
 
-proc ellipse_clear_error*(app: pointer) {.exportc, dynlib.} =
-  discard app
+proc ellipse_clear_error*(_: pointer) {.exportc, dynlib.} =
   abiLastError = ""
 
 proc ellipse_app_new*(appId: cstring; title: cstring; width: cint;
@@ -84,9 +82,8 @@ proc ellipse_texture_from_rgba*(app: pointer; width: cint; height: cint;
     s.textures[s.nextTexture] = tex
     result = cast[pointer](s.nextTexture)
 
-proc ellipse_app_new_headless*(title: cstring; width: cint;
+proc ellipse_app_new_headless*(_: cstring; width: cint;
                                height: cint): pointer {.exportc, dynlib.} =
-  discard title
   try:
     let h = newOwlHostHeadless(float32(width), float32(height))
     result = registerHost(h)

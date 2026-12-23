@@ -207,7 +207,6 @@ suite "game profiles":
     check fileExists(aliceDir / (hexOf("player") & ".nif"))
     check readFile(aliceDir / (hexOf("player") & ".nif")).startsWith("(nifkit\\2Ddata 2 ")
     for kind, path in walkDir(aliceDir):
-      discard kind
       check not path.endsWith(".tmp")
 
   test "on-disk layout uses hex segments and the literal metadata name":
@@ -224,7 +223,6 @@ suite "game profiles":
       check fileExists(aliceDir / ("profile" & ext))
       check fileExists(aliceDir / (hexOf("player") & ext))
       for kind, path in walkDir(aliceDir):
-        discard kind
         check not path.endsWith(".tmp")
 
   test "existence and creation consult disk instead of the cache":

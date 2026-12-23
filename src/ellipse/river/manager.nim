@@ -656,8 +656,7 @@ proc dispatchRiverPending*(wm: RiverWM): int =
   ## fd readable forever (fdwatch wake storm).
   if wm == nil or wm.display == nil: return 0
   var total = 0
-  for iter in 0 ..< 1000:
-    discard iter
+  for _ in 0 ..< 1000:
     let dispatched = dispatchPending(wm.display)
     if dispatched < 0: break
     total += dispatched

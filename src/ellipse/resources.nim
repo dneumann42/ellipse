@@ -914,7 +914,7 @@ proc poll*(res: ResourceManager, maxFinalize = high(int)): int {.discardable.} =
       res.removePending(job)
       res.finalizeJob(job, res.outcomeFromBuild(job, "", false))
       inc result
-  if res.worker == nil: return result
+  if res.worker == nil: return
   let state = res.worker
   while result < maxFinalize:
     acquire(state.lock)

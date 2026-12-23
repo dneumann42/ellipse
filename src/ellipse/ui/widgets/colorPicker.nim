@@ -147,13 +147,11 @@ widget ColorPicker(key: string, value: var Color,
                    palette: var Palette, pickerWidth = 320'f32,
                    squareSize = 0'f32, squareHeight = 0'f32,
                    paletteColumns = 8, swatchSize = 22'f32,
-                   showAlpha = true, showChroma = true,
-                   showNumbers = true, showPalette = true) -> WidgetNode {.category = "input", Region.}:
+                   showAlpha = true, showNumbers = true,
+                   showPalette = true) -> WidgetNode {.category = "input", Region.}:
   ## edits value in place, emits ColorChanged. squareSize 0 = derived
   ## from pickerWidth (capped at 200); squareHeight is an old alias.
-  ## showChroma deprecated/ignored — no chroma control any more.
   emits ColorChanged
-  discard showChroma
   value = sanitizeColor(value)
   let original = value
   let derived = srgbToHsl(value)

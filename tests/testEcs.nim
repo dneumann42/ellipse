@@ -226,19 +226,15 @@ suite "ecs views":
     # A held view variable iterates the same way.
     let held = w.view(Position, Velocity)
     var seenHeld: seq[Entity]
-    for (e, p, v) in held:
+    for (e, _, _) in held:
       seenHeld.add(e)
-      discard p
-      discard v
     check seenHeld == seen
     # require/exclude preserve the typed wrapper.
     let heldExcl = held.exclude(Health)
     check heldExcl.len == 3
     var seenExcl = 0
-    for (e, p, v) in w.view(Position, Velocity).exclude(Health):
+    for (e, _, _) in w.view(Position, Velocity).exclude(Health):
       inc seenExcl
-      discard p
-      discard v
     check seenExcl == 3
     check w.get(ids[0], Position).x == 10
     check w.get(ids[1], Position).x == 1
@@ -247,9 +243,8 @@ suite "ecs views":
       sum += p.x + v.x
     check sum == (10.0 + 12.0 + 14.0) + 30.0
     var count = 0
-    for e in w.view(Position).entities:
+    for _ in w.view(Position).entities:
       inc count
-      discard e
     check count == 5
 
   test "direct view iteration works at any arity (0, 1, 6 components)":
@@ -261,13 +256,12 @@ suite "ecs views":
     discard w.add(e, Inventory(items: @["a"]))
     discard w.addDefault(e, Tag)
     var seen = 0
-    for (ent, p, v, h, lab, inv, tag) in
+    for (ent, p, v, h, lab, inv, _) in
         w.view(Position, Velocity, Health, Label, Inventory, Tag):
       inc seen
       check ent == e
       check p.x == 1 and v.x == 2 and h.hp == 3 and lab.text == "x"
       check inv.items == @["a"]
-      discard tag
     check seen == 1
     var allCount = 0
     for ent in w.view():
