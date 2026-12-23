@@ -104,6 +104,12 @@ task treeEditorTest, "Check input simulation and the tree editor, incl. Nim edit
 task widgetCatalogTest, "Check widget macro catalog registration and categories (headless)":
   exec "nim c -r -o:bin/testWidgetCatalog tests/testWidgetCatalog.nim"
 
+task collapserTest, "Check collapser toggle, fills and triangle paint (needs a GPU)":
+  exec "nim c -r -o:bin/testCollapser tests/testCollapser.nim"
+
+task actionInputTest, "Check application action input: bindings, edges, SDL handler":
+  exec "nim c -r -o:bin/testActions tests/testActions.nim"
+
 task nimnifTest, "Check nimnif parse-only Nim<->NIF roundtrip over corpus (headless)":
   exec "nim c -r --hints:off --path:src -o:bin/testNimNif tests/testNimNif.nim"
 

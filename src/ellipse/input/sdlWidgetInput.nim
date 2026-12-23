@@ -1,5 +1,6 @@
 import sdl3
 import ./sdlKeyEvents
+import ./actions
 import ../ui/widgets/context
 
 func isPointerEvent*(event: Event): bool =
@@ -61,6 +62,8 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
         else: pbOther
       input.pointer = location
       input.timestamp = event.button.timestamp
+      handleActionMouseSdl(event.button.button,
+                           event.type == EVENT_MOUSE_BUTTON_DOWN)
       if event.type == EVENT_MOUSE_BUTTON_DOWN: input.pointerOutside = false
       if event.type == EVENT_MOUSE_BUTTON_DOWN:
         input.pressedButton = button
@@ -157,13 +160,35 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
       return true
   of EVENT_KEY_DOWN:
     if event.key.windowID == target:
+      # Application actions update immediately in the event handler,
+      # same frame, no UI routing offset (see input/actions.nim).
+      let (actionKey, found) = keyOfScancode(event.key.scancode)
+      if found:
+        handleActionKey(actionKey, true, event.key.repeat)
       let ev = keyEventFor(event.key.scancode, event.key.mod)
       input.keys.add ev
       return true
   of EVENT_KEY_UP:
     if event.key.windowID == target:
+      let (actionKey, found) = keyOfScancode(event.key.scancode)
+      if found:
+        handleActionKey(actionKey, false)
       let ev = keyEventFor(event.key.scancode, event.key.mod)
       input.released.add ev
       return true
+  of EVENT_GAMEPAD_ADDED:
+    handlePadAdded(int(event.gdevice.which))
+    return true
+  of EVENT_GAMEPAD_REMOVED:
+    handlePadRemoved(int(event.gdevice.which))
+    return true
+  of EVENT_GAMEPAD_BUTTON_DOWN, EVENT_GAMEPAD_BUTTON_UP:
+    handleActionPadButtonSdl(event.gbutton.button, event.gbutton.down,
+                             int(event.gbutton.which))
+    return true
+  of EVENT_GAMEPAD_AXIS_MOTION:
+    handleActionPadAxisSdl(event.gaxis.axis, event.gaxis.value,
+                           int(event.gaxis.which))
+    return true
   else: discard
 

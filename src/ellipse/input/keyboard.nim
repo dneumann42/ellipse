@@ -104,6 +104,12 @@ proc scancodeOf(key: Key): Scancode =
   of LGui: SCANCODE_LGUI
   of RGui: SCANCODE_RGUI
 
+proc keyOfScancode*(scancode: Scancode): tuple[key: Key, found: bool] =
+  for k in Key:
+    if scancodeOf(k) == scancode:
+      return (k, true)
+  (A, false)
+
 proc keyHeld*(key: Key): bool =
   ## False if no keyboard state to read.
   var numkeys: cint

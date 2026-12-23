@@ -253,6 +253,17 @@ widget AnimDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
       PaintCircle(fill: ink, area: localArea(rect(x, 8, 28, 28)))
     toggle
 
+widget CollapserDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
+  watches g.collapserOpen
+  var open = g.collapserOpen.value
+  let node = Collapser(widgetId("controls/collapser"), "Collapser", open,
+                       250'f32,
+                       proc(): WidgetNode =
+                         Label("Body shown while open.", size = 14, height = 22))
+  if open != g.collapserOpen.value:
+    g.collapserOpen := open
+  node
+
 widget MixSummary(g: Gallery) -> WidgetNode {.category = "display", Region.}:
   watches g.quantity, g.volume
   hint(&"{g.quantity.value} × {g.volume.value:.2f} = {float(g.quantity.value) * g.volume.value:.2f}")
@@ -494,6 +505,7 @@ widget ControlsPage(g: var Gallery) -> WidgetNode {.category = "pages", Region.}
     row(gap = 24'px, align = AlignCenter):
       Counter( g)
       LargeCountToggle( g)
+  let collapser = CollapserDemo(g)
   let dropdowns = currentUi().gui.build:
     row(gap = 16'px, align = AlignStart):
       BackendPicker( g)
@@ -551,6 +563,9 @@ widget ControlsPage(g: var Gallery) -> WidgetNode {.category = "pages", Region.}
     Section(  "Dropdowns"):
       dropdowns
       RendererSummary( g)
+    Section(  "Collapser"):
+      collapser
+      hint("Section header, not a dropdown: combobox-style triangle, centred, on its own tinted fill.")
     Section(  "Tabs and menus"):
       tabs
       menus

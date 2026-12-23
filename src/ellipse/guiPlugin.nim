@@ -7,6 +7,7 @@ import ./ui/widgets/[context, tooltip, debugOverlay]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
 import ./input/sdlWidgetInput
+import ./input/actions
 export sdlWidgetInput
 import ./platform/cursors
 import ./platform/fdwatch
@@ -74,6 +75,24 @@ proc processEvents*(app: var Application) =
   while pollEvent(event):
     if event.type == EVENT_QUIT:
       app.stop()
+    if event.type in [EVENT_KEY_DOWN, EVENT_KEY_UP]:
+      let (k, found) = keyOfScancode(event.key.scancode)
+      if found:
+        handleActionKey(k, event.type == EVENT_KEY_DOWN,
+                        event.type == EVENT_KEY_DOWN and event.key.repeat)
+    if event.type in [EVENT_MOUSE_BUTTON_DOWN, EVENT_MOUSE_BUTTON_UP]:
+      handleActionMouseSdl(event.button.button,
+                           event.type == EVENT_MOUSE_BUTTON_DOWN)
+    if event.type == EVENT_GAMEPAD_ADDED:
+      handlePadAdded(int(event.gdevice.which))
+    if event.type == EVENT_GAMEPAD_REMOVED:
+      handlePadRemoved(int(event.gdevice.which))
+    if event.type in [EVENT_GAMEPAD_BUTTON_DOWN, EVENT_GAMEPAD_BUTTON_UP]:
+      handleActionPadButtonSdl(event.gbutton.button, event.gbutton.down,
+                               int(event.gbutton.which))
+    if event.type == EVENT_GAMEPAD_AXIS_MOTION:
+      handleActionPadAxisSdl(event.gaxis.axis, event.gaxis.value,
+                             int(event.gaxis.which))
 
 const
   GuiFallbackSize = vec2(1280.0'f32, 720.0'f32)
@@ -361,6 +380,7 @@ plugin GUI:
     when not defined(windows):
       if not guiPumpStarted: startEventPump()
     clearGuiEdges(uiInput)
+    beginActionFrame()
     guiResizeEvents = 0
     var changed = false
     var event: Event

@@ -38,6 +38,7 @@ type
     volume*: Watched[float]
     animOn*: Watched[bool]
     animSpeed*: Watched[float]
+    collapserOpen*: Watched[bool]
     artistName*, notes*: Watched[string]
     filter*: Watched[string]
     category*: Watched[int]
@@ -121,6 +122,7 @@ proc initGallery*(): Gallery =
     backend: watched(1), controlState: watched(0),
     modules: watched[Selection]({0, 2}), quantity: watched(2),
     volume: watched(0.5), animOn: watched(false), animSpeed: watched(1.0),
+    collapserOpen: watched(true),
     artistName: watched("Ada Lovelace"), notes: watched(""),
     filter: watched(""), category: watched(0), sort: watched(TableSort()),
     selected: watched(-1), order: watched(newSeq[OrderLine]()),
