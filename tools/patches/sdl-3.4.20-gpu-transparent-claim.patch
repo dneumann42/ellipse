@@ -1,0 +1,24 @@
+# Ellipse downstream patch for SDL 3.4.20: allow transparent GPU
+# windows on Vulkan (backend already implements alpha swapchains;
+# the generic claim check in SDL_gpu.c rejects all drivers).
+# Applied by tools/build-wayland-runtime.sh when building SDL.
+# See docs/transparent-windows.md.
+--- a/src/gpu/SDL_gpu.c
++++ b/src/gpu/SDL_gpu.c
+@@ -3243,7 +3243,15 @@
+     }
+ 
+     if ((window->flags & SDL_WINDOW_TRANSPARENT) != 0) {
+-        return SDL_SetError("The GPU API doesn't support transparent windows");
++        /* Ellipse downstream patch: the Vulkan backend implements
++           pre-multiplied alpha swapchains (see compositeAlpha
++           selection in SDL_gpu_vulkan.c), so only reject transparent
++           windows on drivers without that support. Other drivers
++           keep the upstream error. */
++        const char *driver = SDL_GetGPUDeviceDriver(device);
++        if (!driver || SDL_strcasecmp(driver, "vulkan") != 0) {
++            return SDL_SetError("The GPU API doesn't support transparent windows");
++        }
+     }
+ 
+     return device->ClaimWindow(

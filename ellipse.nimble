@@ -186,3 +186,15 @@ task genRiver, "Regenerate river protocol Nim modules from vendored XML":
   exec "python3 tools/gen_river.py src/protocol/river-window-management-v1.xml src/ellipse/river/protocol/riverWindowManagement.nim"
   exec "python3 tools/gen_river.py src/protocol/river-xkb-bindings-v1.xml src/ellipse/river/protocol/riverXkbBindings.nim --module ellipse/river/protocol/riverWindowManagement"
   exec "python3 tools/gen_river.py src/protocol/river-layer-shell-v1.xml src/ellipse/river/protocol/riverLayerShell.nim --module ellipse/river/protocol/riverWindowManagement"
+
+task genWayland, "Regenerate Wayland protocol Nim modules (xdg-shell/dialog/activation, fractional-scale, viewporter, xdg-output, xdg-foreign) from vendored XML":
+  exec "python3 tools/gen_river.py src/protocol/xdg-shell.xml src/ellipse/wayland/protocol/xdgShell.nim --client-import ../client --regen-task genWayland"
+  exec "python3 tools/gen_river.py src/protocol/xdg-dialog-v1.xml src/ellipse/wayland/protocol/xdgDialog.nim --client-import ../client --regen-task genWayland --module ellipse/wayland/protocol/xdgShell"
+  exec "python3 tools/gen_river.py src/protocol/xdg-activation-v1.xml src/ellipse/wayland/protocol/xdgActivation.nim --client-import ../client --regen-task genWayland"
+  exec "python3 tools/gen_river.py src/protocol/fractional-scale-v1.xml src/ellipse/wayland/protocol/fractionalScale.nim --client-import ../client --regen-task genWayland"
+  exec "python3 tools/gen_river.py src/protocol/viewporter.xml src/ellipse/wayland/protocol/viewporter.nim --client-import ../client --regen-task genWayland"
+  exec "python3 tools/gen_river.py src/protocol/xdg-output-unstable-v1.xml src/ellipse/wayland/protocol/xdgOutput.nim --client-import ../client --regen-task genWayland"
+  exec "python3 tools/gen_river.py src/protocol/xdg-foreign-unstable-v2.xml src/ellipse/wayland/protocol/xdgForeign.nim --client-import ../client --regen-task genWayland"
+
+task waylandProtocolTest, "Check Wayland protocol tables and helper nil-safety (headless)":
+  exec "nim c -r -o:bin/testWaylandProtocols tests/testWaylandProtocols.nim"

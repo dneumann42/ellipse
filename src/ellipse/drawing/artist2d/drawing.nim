@@ -68,7 +68,10 @@ proc drawPixelTexture*(artist: Artist2D; texture: Texture2D; extent: Vec2;
 
 proc presentPixelCanvas*(artist: Artist2D; canvas: Canvas; pixels: Vec2;
                          scale: float32; background: chroma.Color) =
-  let clear = if background.a >= 1: some(background) else: none(chroma.Color)
+  # alpha < 1 (transparent windows): clear to transparent black so
+  # undrawn pixels present alpha 0 instead of undefined contents
+  let clear = if background.a >= 1: some(background)
+              else: some(transparent2D)
   artist.setWindowPixelTarget(pixels, scale, clear)
   let footprint = min(canvas.size, pixels)
   artist.draw(canvas.texture.sprite(bumpy.rect(0, 0, footprint.x, footprint.y)),

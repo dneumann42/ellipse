@@ -403,6 +403,14 @@ proc requestAppLayerSize*(app: Application; width, height: int32): bool =
   if ls == nil: return false
   requestLayerSize(ls, width, height)
 
+proc resizeAppLayer*(app: var Application; width, height: int32): bool =
+  ## var-Application form of requestAppLayerSize for callers that
+  ## hold the app by pointer (plugin widget bodies resizing a
+  ## tray-menu/dock surface as its content height changes).
+  let ls = app.sdlApplication.layerShell
+  if ls == nil: return false
+  requestLayerSize(ls, width, height)
+
 proc docked*(app: Application): bool =
   app.sdlApplication.layerShell != nil and
     layerAttached(app.sdlApplication.layerShell)

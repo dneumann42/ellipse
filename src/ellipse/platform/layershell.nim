@@ -30,7 +30,9 @@ type
     anchorEnd*: bool = false
     marginEnd*: int32 = 0
     output*: string = ""
-    transparent*: bool = false
+    transparent*: bool = false ## alpha-preserving present via wl_shm
+                              ## (SDL GPU cannot claim transparent windows;
+                              ## see docs/transparent-windows.md)
     deferAttach*: bool = false ## attach role later; river WM must bind
                               ## its layer-shell global first
 

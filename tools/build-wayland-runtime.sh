@@ -19,6 +19,17 @@ build() {
         tar -xzf "$archive" -C "$work"
         mv "$work/$project-release-$version" "$source"
     fi
+    if [ "$project" = SDL ]; then
+        # Downstream patch: allow transparent GPU windows on Vulkan.
+        # Applied once per extracted source tree (marker file); to
+        # rebuild without it, remove the marker + patch block below
+        # and delete $source. See docs/transparent-windows.md.
+        patch_marker="$source/.ellipse-gpu-transparent-claim.patch"
+        if [ ! -f "$patch_marker" ]; then
+            patch -p1 -d "$source" < "$root/tools/patches/sdl-3.4.20-gpu-transparent-claim.patch"
+            touch "$patch_marker"
+        fi
+    fi
     cmake -S "$source" -B "$work/$project-build" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
         -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$prefix" \
