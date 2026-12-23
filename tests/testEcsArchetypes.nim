@@ -23,7 +23,7 @@ proc buildSoldier(b: EntityBuilder) =
 
 suite "ecs archetypes":
   test "define and spawn a cataloged class with defaults":
-    var w = newWorld()
+    var w = newEcs()
     var cat = newArchetypeCatalog()
     cat.define("enemy") do (b):
       b.add(Position(x: 0, y: 0))
@@ -44,7 +44,7 @@ suite "ecs archetypes":
     check w.get(e2, Health).hp == 30
 
   test "spawn-time overrides: set, add, remove, add-after-remove":
-    var w = newWorld()
+    var w = newEcs()
     var cat = newArchetypeCatalog()
     cat.define("enemy") do (b):
       b.add(Position(x: 0, y: 0))
@@ -71,7 +71,7 @@ suite "ecs archetypes":
     check w.get(swift, Velocity).x == 7
 
   test "remove ArchetypeRef and addIf conditionals":
-    var w = newWorld()
+    var w = newEcs()
     var cat = newArchetypeCatalog()
     var bossFight = true
     cat.define("enemy") do (b):
@@ -91,7 +91,7 @@ suite "ecs archetypes":
     check not w.has(calm, Label)
 
   test "values are captured at build time, factories run per spawn":
-    var w = newWorld()
+    var w = newEcs()
     var cat = newArchetypeCatalog()
     var baseHp = 10
     cat.define("dummy") do (b):
@@ -109,7 +109,7 @@ suite "ecs archetypes":
     check w.get(p2, Position).x == 2
 
   test "standalone builder, apply to existing entity, catalog builder":
-    var w = newWorld()
+    var w = newEcs()
     var cat = newArchetypeCatalog()
     cat.define("soldier", buildSoldier)
     let b = cat.builder("soldier")
@@ -131,8 +131,8 @@ suite "ecs archetypes":
     expect(EcsError):
       adhoc.apply(w, InvalidEntity)
 
-  test "spawner interface binds catalog and world":
-    var w = newWorld()
+  test "spawner interface binds catalog and ecs":
+    var w = newEcs()
     var cat = newArchetypeCatalog()
     cat.define("enemy") do (b):
       b.add(Health(hp: 30))
@@ -145,7 +145,7 @@ suite "ecs archetypes":
     check spawner.builder("enemy").opCount >= 2
 
   test "catalog management: unknown names, redefine, remove, clear":
-    var w = newWorld()
+    var w = newEcs()
     var cat = newArchetypeCatalog()
     expect(EcsError):
       discard cat.get("ghost")
@@ -171,7 +171,7 @@ suite "ecs archetypes":
     check cat.names.len == 0
 
   test "archetypes integrate with views and serialization":
-    var w = newWorld()
+    var w = newEcs()
     var cat = newArchetypeCatalog()
     cat.define("enemy") do (b):
       b.add(Health(hp: 30))
@@ -185,7 +185,7 @@ suite "ecs archetypes":
       r.name == "enemy"
     check foes.len == 2
     let snap = w.snapshot()
-    var w2 = newWorld()
+    var w2 = newEcs()
     w2.restoreComponents(snap, Health, Tags, ArchetypeRef)
     check w2.view(ArchetypeRef).len == 3
     check w2.componentCount(Tags) == 2

@@ -1,10 +1,10 @@
 ## Core types for the Ellipse ECS (see docs/ecs.md for the design).
 ##
 ## An entity is nothing but a packed integer id. All component data lives
-## in dense per-type columns owned by the world; there is no per-entity
+## in dense per-type columns owned by the ecs; there is no per-entity
 ## allocation and no user-side registration anywhere in this API.
 
-import std/hashes
+import std/[hashes, tables]
 import nifkit
 import ../serialization/errors
 import ../serialization/types as serTypes
@@ -33,7 +33,7 @@ type
     ## erased bookkeeping: a sparse index (slot -> dense row + 1, 0 =
     ## absent), the dense slot list, and a structural version that view
     ## invalidation compares against.
-    typeId*: uint32
+    denseId*: uint32
     typeName*: string
     elemSize*: int
     sparse*: seq[int32]
@@ -51,7 +51,7 @@ type
     moveRow*: proc(dst, src: int) {.closure, raises: [SerializationError].}
     resizeValues*: proc(n: int) {.closure, raises: [SerializationError].}
 
-  World* = ref object
+  Ecs* = ref object
     ## The entity/component universe. A plain ref object with no cycles
     ## back from its stores, so dropping the last reference frees every
     ## buffer (values are destroyed through their type destructor).
@@ -64,6 +64,8 @@ type
     stores*: seq[ComponentStore] ## by global type id; nil holes allowed
     entityVersion*: uint64     ## bumped by spawn/destroy/restore/clear
     storeEpoch*: uint64        ## bumped when a component store appears
+    views*: Table[string, View] ## interned structural views by signature
+                                ## key; see views.makeView
 
   View* = ref object
     ## A cached query: entity ids matching required components, minus
@@ -71,10 +73,10 @@ type
     ## The cached list is rebuilt automatically when the entity version,
     ## the store epoch, or any relevant component store version changes;
     ## unrelated component changes do not invalidate the view.
-    world*: World
+    ecs*: Ecs
     required*: seq[uint32]
     excluded*: seq[uint32]
-    predicate*: proc(e: Entity, w: World): bool {.closure.}
+    predicate*: proc(e: Entity, w: Ecs): bool {.closure.}
     cached*: seq[Entity]
     cachedEntityVersion*: uint64
     cachedStoreEpoch*: uint64
@@ -105,7 +107,7 @@ type
 
   EcsRestoreOptions* = object
     skipUnknown*: bool       ## drop snapshot components with no store
-                             ## in this world instead of failing
+                             ## in this ecs instead of failing
 
 const
   InvalidEntity* = Entity(0)

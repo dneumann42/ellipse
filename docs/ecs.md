@@ -22,30 +22,30 @@ type
   Health = object
     hp: int
 
-var world = newWorld()
-let hero = world.spawnWith(Position(x: 1, y: 2))   # no registration, ever
-discard world.add(hero, Velocity(x: 3, y: 0))
-discard world.add(hero, Health(hp: 10))
+var ecs = newEcs()
+let hero = ecs.spawnWith(Position(x: 1, y: 2))   # no registration, ever
+discard ecs.add(hero, Velocity(x: 3, y: 0))
+discard ecs.add(hero, Health(hp: 10))
 
-world.get(hero, Position).x = 4                     # borrowed var Position
-if world.has(hero, Velocity):
-  world.get(hero, Velocity).x = 5
+ecs.get(hero, Position).x = 4                     # borrowed var Position
+if ecs.has(hero, Velocity):
+  ecs.get(hero, Velocity).x = 5
 
-for (e, pos, vel) in world.view(Position, Velocity).typed:
+for (e, pos, vel) in ecs.view(Position, Velocity):
   pos.x += vel.x
 
-world.forEach(Position, Health) do (e, pos, hp):
+ecs.forEach(Position, Health) do (e, pos, hp):
   hp.hp -= 1
 
-let strong = world.withPredicate(Health) do (e, h):
+let strong = ecs.withPredicate(Health) do (e, h):
   h.hp > 5
 check strong.len == 1                               # cached, auto-invalidated
 
-world.saveToManager(manager)                        # snapshot to disk
+ecs.saveToManager(manager)                        # snapshot to disk
 # ... later session ...
-world2.ensureComponent(Position)                    # teach decoder (see below)
-world2.ensureComponent(Health)
-discard world2.loadFromManager(manager)             # ids round-trip exactly
+ecs2.ensureComponent(Position)                    # teach decoder (see below)
+ecs2.ensureComponent(Health)
+discard ecs2.loadFromManager(manager)             # ids round-trip exactly
 ```
 
 ## Entities are integers, nothing else
@@ -67,20 +67,26 @@ Snapshots preserve packed ids, generations, the free list and
 `nextIndex` exactly, so handles taken before a snapshot remain valid —
 and stale handles remain stale — after a restore.
 
-## Zero registration, compile-time type ids (macrocache)
+## Zero registration, deterministic component keys
 
-There is no `registerComponent[T]()` anywhere. The first time a type is
-mentioned in an operation (`add`, `get`, `view`, …) the operation macro
-injects a compile-time id produced by the `typeId` macro:
+There is no `registerComponent[T]()` anywhere, and no id registration
+of any kind. The macro behind every typed operation (`add`, `get`,
+`view`, ...) injects a (hash, key) pair produced by `componentKey`:
 
-- Ids come from `std/macrocache` (`CacheTable`/`CacheCounter`
-  `"ellipseEcsTypeIds.v1"`), keyed by the type's name, its definition
-  site (`getImpl(kind).lineInfo`) and its normalized instantiation
-  repr. Same-named types in different modules, and different generic
-  instantiations, never collide; the same type always gets the same id
-  in every module, and ids survive incremental builds.
-- The public operations are macros (`get(world, e, Position)`,
-  `add(world, e, value)`, `view(world, Position, Velocity)`, … — the
+- The key is a deterministic compile-time string: the type's name,
+  its definition site (`getImpl(kind).lineInfo`) and its normalized
+  instantiation repr. Same-named types in different modules, and
+  different generic instantiations, never collide; the same type
+  always produces the same key in every module, process and build --
+  no macrocache involved (under ic:nifmake, module-group processes
+  have divergent macrocache snapshots, which is exactly the failure
+  deterministic keys remove).
+- At runtime the key is interned (`denseIdForKey`) to a dense
+  process-local id indexing the stores seq. Ids are never written by
+  user code and never appear in snapshots (which store type names).
+
+- The public operations are macros (`get(ecs, e, Position)`,
+  `add(ecs, e, value)`, `view(ecs, Position, Velocity)`, … — the
   same typedesc-as-argument shape as `bundle.get(section, T)`, because
   Nim method calls cannot carry generic brackets). They expand to
   typed `*For` implementations with the id as a literal, so the hot
@@ -119,8 +125,8 @@ Each component type gets one `ComponentStore` column, created lazily:
 - Removing/destroying a component assigns `default(T)` (through the
   typed path) or the erased `destroyAt` closure, so managed fields
   (strings, seqs, refs) are released — nothing leaks per component.
-  Dropping the last `World` reference frees everything: stores never
-  reference the world and views are the only referrers of it, so there
+  Dropping the last `Ecs` reference frees everything: stores never
+  reference the ecs and views are the only referrers of it, so there
   are no cycles.
 
 Borrowed `var T` results are valid until the next structural change to
@@ -146,7 +152,7 @@ tuples) cannot be interned at compile time; use a named type.
 
 ## Views: cached, automatically and precisely invalidated
 
-`world.view(Position, Velocity)` returns a `View` caching matching
+`ecs.view(Position, Velocity)` returns a `View` caching matching
 entity ids. Validation uses stamps — entity version, store epoch, and
 the version of every store the view mentions (`required` and
 `excluded`):
@@ -156,31 +162,33 @@ the version of every store the view mentions (`required` and
 - Changes to unmentioned components do **not** rebuild the view
   (observable via `view.rebuilds`), and neither does a bare
   spawn/destroy for views that require components. The all-entities
-  view (`view(world)`) tracks the entity version.
+  view (`view(ecs)`) tracks the entity version.
 - Rebuild scans the **smallest** dense column among required types and
   probes the rest through sparse indexes: O(smallest column + matches),
   never O(all entities).
 - Value writes through `var T` do not change membership, so structural
   views stay correct without rebuilds.
 
-Iteration: `for e in view`, `view.entities` (the cached seq),
-`view(A, B).typed` (no repeated type list; `view` returns a typed
-wrapper for 1-3 components) or `world.typed(A, B)` yielding
-`(entity, var A, var B)`, and
-`forEach` callbacks over a world or a view. Do not structurally mutate
-the world during iteration; writing component values is fine.
-`view.exclude(T)` / `view.require(T)` are chainable builders.
+Iteration: `for e in view.entities` (the cached seq), or directly
+`for (e, a, b) in ecs.view(A, B)` yielding `(entity, var A, var B)`
+at any arity -- `view` returns a typed wrapper whose `items` iterator
+builds the yield tuple for the exact component list, so there is no
+`.typed` suffix and no repeated type list. `forEach` callbacks over a
+ecs or a view also exist. Do not structurally mutate the ecs
+during iteration; writing component values is fine.
+`view(A).exclude(T)` / `view(A).require(T)` are chainable builders
+that preserve the typed wrapper.
 `view.rebuilds` is a diagnostic counter.
 
 ## Predicates: cached views and live filters
 
-- `world.withPredicate(Types…) do (e, …): bool` — a cached view whose
+- `ecs.withPredicate(Types…) do (e, …): bool` — a cached view whose
   members additionally satisfy the predicate. Structural changes
   invalidate it automatically; **value** changes that could flip the
   predicate do not (existing borrowed vars make membership detection
   impossible), so call `view.invalidate()` after such writes. This
   trade-off is deliberate: steady-state predicate views cost O(1).
-- `world.filter(Types…) do (e, …): bool` — always-live scan returning
+- `ecs.filter(Types…) do (e, …): bool` — always-live scan returning
   matching ids, O(smallest column) per call, no invalidation semantics
   to reason about. Use it when correctness-under-mutation matters more
   than caching.
@@ -199,8 +207,8 @@ catalog.define("enemy") do (b):
   b.add(Health(hp: 30))
   b.tag("hostile")
 
-let e = catalog.spawn(world, "enemy")           # plain spawn
-let boss = catalog.spawn(world, "enemy") do (b): # spawn-time overrides
+let e = catalog.spawn(ecs, "enemy")           # plain spawn
+let boss = catalog.spawn(ecs, "enemy") do (b): # spawn-time overrides
   b.set(Health(hp: 99))                          # replace inherited
   b.remove(Velocity)                             # detach inherited
   b.add(Label(text: "boss"))                     # add new
@@ -225,13 +233,13 @@ Builder operations (all captured at build time, copied per spawn):
 
 Interfaces, from most to least bound:
 
-- `catalog.spawn(world, name[, overrides])` and
-  `archetype.spawn(world[, overrides])` (via `catalog.get(name)`).
-- `let spawner = catalog.spawner(world)` then
+- `catalog.spawn(ecs, name[, overrides])` and
+  `archetype.spawn(ecs[, overrides])` (via `catalog.get(name)`).
+- `let spawner = catalog.spawner(ecs)` then
   `spawner.spawn("enemy")` / `spawner.spawn("enemy") do (b): …`.
 - `catalog.builder(name)` / `archetype.builder()` — a mutable clone
-  you can tweak imperatively, then `builder.spawn(world)` or
-  `builder.apply(world, existingEntity)`.
+  you can tweak imperatively, then `builder.spawn(ecs)` or
+  `builder.apply(ecs, existingEntity)`.
 - `newEntityBuilder()` — ad-hoc blueprints with no catalog.
 
 Catalog management: `define` (redefining a name replaces),
@@ -245,11 +253,10 @@ are not serialized; spawned entities serialize as usual (including
 Projects that `import ellipse/applications` get the ECS and archetype
 catalog with no further imports or wiring:
 
-- The ECS modules are re-exported (`World`, `ArchetypeCatalog`,
-  `Spawner`, builders, views, snapshot helpers, and the `typeId`
-  macrocache machinery), so component types, `define`, `spawn`,
+- The ECS modules are re-exported (`Ecs`, `ArchetypeCatalog`,
+  `Spawner`, builders, views, snapshot helpers, and `componentKey`), so component types, `define`, `spawn`,
   `view`, `get`, … are all available in plugin code immediately.
-- `applicationStates` now includes `world: World`,
+- `applicationStates` now includes `ecs: Ecs`,
   `catalog: ArchetypeCatalog` and `spawner: Spawner`, so plugin hooks
   can simply declare them as parameters (matched by name, like `ui`
   or `appData`):
@@ -263,20 +270,20 @@ catalog with no further imports or wiring:
         b.add(Health(hp: 30))
       discard spawner.spawn("enemy")
 
-    proc update(world: World) =
-      world.forEach(Position, Velocity) do (e, pos, vel):
+    proc update(ecs: Ecs) =
+      ecs.forEach(Position, Velocity) do (e, pos, vel):
         pos.x += vel.x
 
-    proc buildUi(ui: var WidgetUi, root: var WidgetNode, world: World) =
+    proc buildUi(ui: var WidgetUi, root: var WidgetNode, ecs: Ecs) =
       root = ui.build:
-        Label("entities: " & $world.entityCount)
+        Label("entities: " & $ecs.entityCount)
   ```
 
 - A built-in `Ecs` plugin owns the lifecycle: it initializes the
   states at order -200 (with `Profiles`/`AppData`), and — when
   `ApplicationConfig.ecsSection` is non-empty — restores the ECS
   snapshot from that appData section at load order 200 (after app
-  `load` hooks have defined archetypes; `catalog.touchAll(world)`
+  `load` hooks have defined archetypes; `catalog.touchAll(ecs)`
   prepares decoders for every archetype component type), and saves
   the snapshot on `unload` (which also covers reload-request
   restarts). With `ecsSection = ""` (default) there is no automatic
@@ -293,8 +300,8 @@ catalog with no further imports or wiring:
   200; otherwise restore fails loudly with `seUnregisteredSchema`
   instead of silently dropping data. Prefer static plugins for ECS
   state (dynamic-plugin parameters form a shared context struct);
-  manual control is always available via `world.saveToManager` /
-  `world.loadFromManager` in your own hooks.
+  manual control is always available via `ecs.saveToManager` /
+  `ecs.loadFromManager` in your own hooks.
 
 - New Nim projects forged from the blank template ship a minimal ECS
   demo plugin (define + spawn in `load`, count in `buildUi`).
@@ -305,12 +312,12 @@ A snapshot is a single `EcsSnapshot` DTO — the only type ever
 registered with the ellipse schema registry, via
 `registerEcsSchema(registry, section = "ecs")` (idempotent):
 
-- `saveToBundle(world, bundle)` / `loadFromBundle(world, bundle)` —
+- `saveToBundle(ecs, bundle)` / `loadFromBundle(ecs, bundle)` —
   versioned-envelope bundle sections (`ecsSnapshotVersion = 1`;
   migrations plug into the normal registry when the DTO evolves).
-- `saveToManager(world, manager)` / `loadFromManager(world, manager)` —
+- `saveToManager(ecs, manager)` / `loadFromManager(ecs, manager)` —
   atomic application-data section files, readable next session.
-- `snapshot(world, format, limits)` / `restore(world, snap, options,
+- `snapshot(ecs, format, limits)` / `restore(ecs, snap, options,
   limits, codecOptions)` — in-memory DTO; `encodeSnapshot` /
   `decodeSnapshot` for standalone payloads.
 
@@ -326,27 +333,27 @@ inside the DTO in both NIF and BIF bundles.
 Restore is **atomic**: slot tables are validated (generation/alive
 consistency, free-list integrity), every entity reference checked
 against the snapshot, and every payload decoded once and discarded —
-all before the world changes. A type this world has never touched has
+all before the ecs changes. A type this ecs has never touched has
 no decoder, so restore fails with `seUnregisteredSchema` naming the
-type instead of silently dropping data. Teach a fresh world the types
+type instead of silently dropping data. Teach a fresh ecs the types
 first — zero registration still, just naming the types this session
 already uses:
 
 ```nim
-world2.restoreComponents(snap, Position, Velocity)  # macro: ensure + restore
-# or: world2.ensureComponent(Position); world2.restore(snap)
+ecs2.restoreComponents(snap, Position, Velocity)  # macro: ensure + restore
+# or: ecs2.ensureComponent(Position); ecs2.restore(snap)
 # or: restore(snap, EcsRestoreOptions(skipUnknown: true)) to drop unknowns
 ```
 
 `loadFromBundle`/`loadFromManager` restore in place and return the
 snapshot DTO. Codec limits/options come from the bundle/manager when
-using those helpers. Restoring replaces the world exactly (ids,
+using those helpers. Restoring replaces the ecs exactly (ids,
 generations, free list); columns not present in the snapshot are
 cleared, buffers retained.
 
 ## Threading, limits, non-goals
 
-- One world is single-threaded; do not share or mutate it concurrently
+- One ecs is single-threaded; do not share or mutate it concurrently
   (the macrocache is compile-time only). The runtime name registry is
   process-global by design (it is just the inverse of compile-time ids).
 - Max 1,048,575 slots, 4096 generations per slot (retired after wrap).
@@ -362,7 +369,7 @@ cleared, buffers retained.
 
 ## Files
 
-- `src/ellipse/ecs/types.nim` — `Entity`, `World`, `View`, snapshot DTOs.
+- `src/ellipse/ecs/types.nim` — `Entity`, `Ecs`, `View`, snapshot DTOs.
 - `src/ellipse/ecs/core.nim` — interning (macrocache `typeId`),
   entities, sparse-set columns, component ops + macros.
 - `src/ellipse/ecs/views.nim` — cached views, predicates, filters.

@@ -26,17 +26,17 @@ plugin App:
     discard spawner.spawn("enemy") do (b):
       b.set(Health(hp: 99))
 
-  proc update(world: World) =
-    world.forEach(Position, Velocity) do (e, pos, vel):
+  proc update(ecs: Ecs) =
+    ecs.forEach(Position, Velocity) do (e, pos, vel):
       pos.x += vel.x
 
-  proc buildUi(ui: var WidgetUi, root: var WidgetNode, world: World) =
-    let foes = world.withPredicate(Health) do (e, h):
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode, ecs: Ecs) =
+    let foes = ecs.withPredicate(Health) do (e, h):
       h.hp > 50
     root = ui.build:
       column(gap = 12'px, padding = 20'px):
         Label("ecs plugin sample", size = 26, height = 40)
-        Label("entities: " & $world.entityCount, size = 16)
+        Label("entities: " & $ecs.entityCount, size = 16)
         Label("strong foes: " & $foes.len, size = 16)
 
 when isMainModule:

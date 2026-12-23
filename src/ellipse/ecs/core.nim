@@ -1,13 +1,14 @@
-## World, entities and component columns: the zero-registration core.
+## Ecs, entities and component columns: the zero-registration core.
 ##
 ## "Zero registration" means there is no registerComponent call, ever.
-## Component type ids are assigned at compile time by the typeId macro
-## (std/macrocache, keyed by the type's defining module and definition
-## site, so same-named types in different modules never collide) and
-## the public operations are thin macros that inject that id into the
-## typed *For implementations below. A world's stores are a plain seq
-## indexed by id, so a hot-path lookup is one array load plus one
-## sparse probe -- no hashing, no allocation, no pointers in the API
+## Component identity is a deterministic compile-time key (the
+## componentKey macro: type name + defining site + instantiation repr,
+## so same-named types in different modules never collide), interned
+## at runtime to a dense id; the public operations are thin macros
+## that inject that dense id into the typed Impl implementations
+## below. A ecs's stores are a plain seq indexed by dense id, so a
+## hot-path lookup is one array load plus one sparse probe -- no
+## hashing, no allocation, no pointers in the API
 ## (borrowed access is var T, never ptr T).
 ##
 ## Each column is a sparse set:
@@ -18,7 +19,7 @@
 ## only ever shrink via setLen truncation of the logical length;
 ## capacity is retained for reuse until release drops the column.
 
-import std/[macrocache, macros, strutils, tables]
+import std/[macros, strutils, tables]
 import typetraits
 import nifkit
 import ../serialization/codec
@@ -27,40 +28,77 @@ import ./types
 export types
 
 # ---------------------------------------------------------------------------
-# Compile-time type ids (macrocache) + runtime name registry.
-# Ids live only inside this process: snapshots store type names, and
-# restore maps names back through the registry populated on first use.
+# Compile-time component keys + runtime dense ids.
+#
+# A component type's identity is a deterministic key string computed
+# by componentKey from the resolved type node (name + defining site +
+# instantiation repr): the same string in every module, process and
+# build, with no cache and no registration. At runtime the key is
+# interned to a dense process-local id (denseIdForKey) indexing the
+# stores seq. Ids never appear in snapshots (which store type names)
+# and are never written by user code: every public op takes the type
+# itself and the macros inject (hash, key) -> dense id.
+#
+# This replaces macrocache-assigned ids: under ic:nifmake, module
+# groups compile in separate processes with divergent macrocache
+# snapshots, so one type could receive different ids in different
+# modules and its columns silently split. Explicit stable-id
+# registration papered over that; deterministic keys remove the
+# failure mode entirely.
 # ---------------------------------------------------------------------------
 
-const
-  ecsTypeIdTable = CacheTable"ellipseEcsTypeIds.v1"
-  ecsTypeIdCounter = CacheCounter"ellipseEcsTypeIds.v1"
-
-proc compileTypeId*(typeNode: NimNode): NimNode =
-  ## Macrocache id literal for an already-resolved type node.
+proc typeKeyOf(typeNode: NimNode): string =
+  ## Deterministic identity key for an already-resolved type node.
   var t = typeNode
   while t.kind == nnkBracketExpr and t[0].strVal.toLowerAscii == "typedesc":
     t = t[1]
   if t.kind notin {nnkSym, nnkBracketExpr}:
-    error("typeId: expected a named type, got " & $t.kind, typeNode)
+    error("componentKey: expected a named type, got " & $t.kind, typeNode)
   var inst = t.getTypeInst
   while inst.kind == nnkBracketExpr and inst[0].strVal.toLowerAscii == "typedesc":
     inst = inst[1]
-  let key = t.strVal & "@" &
-            getImpl(t).lineInfo & "|" & inst.treeRepr
-  if key in ecsTypeIdTable:
-    result = ecsTypeIdTable[key]
-  else:
-    let id = ecsTypeIdCounter.value
-    inc(ecsTypeIdCounter)
-    result = newLit(uint32(id))
-    ecsTypeIdTable[key] = result
+  result = t.strVal & "@" &
+           getImpl(t).lineInfo & "|" & inst.treeRepr
 
-macro typeId*(kind: typedesc): untyped =
-  ## The compile-time id of a component type. Same type, same id, in
-  ## every module (the macrocache is program-wide and survives
-  ## incremental builds); different types never share an id.
-  result = compileTypeId(kind)
+proc componentKeyHash(key: string): uint32 =
+  ## FNV-1a 32 over the key bytes. Only a fast-path bucket for
+  ## denseIdForKey; equality is always verified against the full key.
+  result = 0x811c9dc5'u32
+  for c in key:
+    result = (result xor uint32(c)) * 0x01000193'u32
+
+var gKeyIds: Table[uint32, uint32]
+var gKeys: seq[string]
+
+proc denseIdForKey*(hash: uint32; key: string): uint32 =
+  ## Intern a component key to its dense process-local id (allocated
+  ## sequentially on first sight). Internal plumbing for the typed
+  ## macros -- user code never sees ids.
+  let hit = gKeyIds.getOrDefault(hash, high(uint32))
+  if hit != high(uint32) and int(hit) < gKeys.len and
+      gKeys[int(hit)] == key:
+    return hit
+  for i, k in gKeys:
+    if k == key:
+      return uint32(i)
+  result = uint32(gKeys.len)
+  gKeys.add(key)
+  if hit == high(uint32):
+    gKeyIds[hash] = result
+
+macro componentKey*(kind: typedesc): untyped =
+  ## The deterministic compile-time identity key of a component type.
+  ## Same type, same key, in every module/process/build; distinct
+  ## types (including same-named types in different modules and
+  ## distinct generic instantiations) never share a key.
+  result = newLit(typeKeyOf(kind))
+
+macro denseId*(kind: typedesc): untyped =
+  ## Internal: runtime dense id for a component type (macro target
+  ## for erased builder ops). Not part of the typed API surface.
+  let key = typeKeyOf(kind)
+  result = newCall(newIdentNode("denseIdForKey"),
+                   newLit(componentKeyHash(key)), newLit(key))
 
 var gTypeNames: seq[string]
 var gTypeIds: Table[string, uint32]
@@ -94,17 +132,17 @@ type
   TypedStore[T] = ref object of HolderBase
     values: seq[T]
 
-proc storeForId*(w: World, typeId: uint32): ComponentStore {.inline.} =
+proc storeForId*(w: Ecs, typeId: uint32): ComponentStore {.inline.} =
   if int(typeId) < w.stores.len: w.stores[int(typeId)] else: nil
 
-proc ensureStoreFor[T](w: World, id: uint32): tuple[store: ComponentStore,
+proc ensureStore[T](w: Ecs, id: uint32): tuple[store: ComponentStore,
                                                     typed: TypedStore[T]] =
   if int(id) < w.stores.len and not w.stores[int(id)].isNil:
     let store = w.stores[int(id)]
     return (store, TypedStore[T](store.holder))
   registerTypeId(name(T), id)
   let holder = TypedStore[T](values: newSeq[T]())
-  let store = ComponentStore(typeId: id, typeName: name(T),
+  let store = ComponentStore(denseId: id, typeName: name(T),
                              elemSize: sizeof(T), holder: holder)
   store.encodeAt = proc(pos: int, format: SerializationFormat,
                         limits: CodecLimits): string {.closure.} =
@@ -133,7 +171,7 @@ proc ensureStoreFor[T](w: World, id: uint32): tuple[store: ComponentStore,
   inc w.storeEpoch
   result = (store, holder)
 
-proc lookupStoreFor[T](w: World, id: uint32): tuple[store: ComponentStore,
+proc lookupStore[T](w: Ecs, id: uint32): tuple[store: ComponentStore,
                                                     typed: TypedStore[T]] {.inline.} =
   if int(id) < w.stores.len and not w.stores[int(id)].isNil:
     let store = w.stores[int(id)]
@@ -185,34 +223,34 @@ proc clearStore*(store: ComponentStore) =
 # Entities
 # ---------------------------------------------------------------------------
 
-proc newWorld*(): World =
-  ## An empty world. Dropping the last World reference (and any views of
+proc newEcs*(): Ecs =
+  ## An empty ecs. Dropping the last Ecs reference (and any views of
   ## it) frees every column; there are no cycles to leak through.
-  World(slotGen: newSeq[uint32](), slotAlive: newSeq[uint8](),
+  Ecs(slotGen: newSeq[uint32](), slotAlive: newSeq[uint8](),
         aliveSlots: newSeq[uint32](), alivePos: newSeq[int32](),
         freeList: newSeq[uint32](), nextIndex: 0,
         stores: newSeq[ComponentStore]())
 
-proc isAliveExact(w: World, e: Entity): bool {.inline.} =
+proc isAliveExact(w: Ecs, e: Entity): bool {.inline.} =
   let slot = entitySlot(e)
   slot >= 0 and slot < int(w.nextIndex) and
     w.slotAlive[slot] != 0 and w.slotGen[slot] == entityGeneration(e)
 
-proc alive*(w: World, e: Entity): bool {.inline.} =
+proc alive*(w: Ecs, e: Entity): bool {.inline.} =
   ## True iff e is a live handle (right slot, right generation). A stale
   ## handle whose slot was recycled reports false.
   w.isAliveExact(e)
 
-proc isAlive*(w: World, e: Entity): bool {.inline.} = w.alive(e)
+proc isAlive*(w: Ecs, e: Entity): bool {.inline.} = w.alive(e)
 
-proc entityCount*(w: World): int {.inline.} =
+proc entityCount*(w: Ecs): int {.inline.} =
   w.aliveSlots.len
 
-proc entityCapacity*(w: World): int {.inline.} =
+proc entityCapacity*(w: Ecs): int {.inline.} =
   ## Slot-table capacity currently allocated (reuse headroom).
   w.slotGen.capacity
 
-proc spawn*(w: World): Entity =
+proc spawn*(w: Ecs): Entity =
   ## A fresh entity id. Recycled slots bump their generation, so an old
   ## handle to the same slot stays recognisably stale.
   var slot: uint32
@@ -227,7 +265,7 @@ proc spawn*(w: World): Entity =
     w.slotGen[int(slot)] = gen
   else:
     if int(w.nextIndex) >= maxEntitySlots:
-      failEcs("ecs world entity capacity exhausted (" &
+      failEcs("ecs ecs entity capacity exhausted (" &
               $maxEntitySlots & " slots)")
     slot = w.nextIndex
     inc w.nextIndex
@@ -240,12 +278,12 @@ proc spawn*(w: World): Entity =
   inc w.entityVersion
   result = packEntity(slot, w.slotGen[int(slot)])
 
-proc checkedSlot(w: World, e: Entity, op: string): int {.inline.} =
+proc checkedSlot(w: Ecs, e: Entity, op: string): int {.inline.} =
   if not w.isAliveExact(e):
-    failEcs(op & ": entity " & $e & " is not alive in this world")
+    failEcs(op & ": entity " & $e & " is not alive in this ecs")
   entitySlot(e)
 
-proc destroyEntity*(w: World, e: Entity): bool =
+proc destroyEntity*(w: Ecs, e: Entity): bool =
   ## Remove every component of e, retire the handle, recycle the slot.
   ## Component buffers keep their capacity for the next tenant.
   ## Returns false (no-op) for stale/invalid handles.
@@ -267,16 +305,16 @@ proc destroyEntity*(w: World, e: Entity): bool =
   inc w.entityVersion
   result = true
 
-proc despawn*(w: World, e: Entity): bool {.inline.} =
+proc despawn*(w: Ecs, e: Entity): bool {.inline.} =
   w.destroyEntity(e)
 
-proc clear*(w: World) =
+proc clear*(w: Ecs) =
   ## Destroy every entity and component. Buffers retain capacity.
   var slots = w.aliveSlots
   for slot in slots:
     discard w.destroyEntity(packEntity(slot, w.slotGen[int(slot)]))
 
-proc reserveEntities*(w: World, n: int) =
+proc reserveEntities*(w: Ecs, n: int) =
   ## Grow slot-table capacity by n without changing the logical size.
   if n <= 0:
     return
@@ -289,16 +327,16 @@ proc reserveEntities*(w: World, n: int) =
   w.alivePos.setLen(base)
 
 # ---------------------------------------------------------------------------
-# Typed component implementations (called by the macros below; the *For
+# Typed component implementations (called by the macros below; the *Impl
 # names are internal plumbing -- use the macro forms in the comments).
 # ---------------------------------------------------------------------------
 
-proc addFor*[T](w: World, e: Entity, value: T, id: uint32): var T =
-  ## add(world, entity, value): attach value (creating the column on
+proc addImpl*[T](w: Ecs, e: Entity, value: T, id: uint32): var T =
+  ## add(ecs, entity, value): attach value (creating the column on
   ## first use); replaces in place if already present. The returned
   ## var is borrowed until the next structural change to this column.
-  let slot = w.checkedSlot(e, "add[" & name(T) & "]")
-  let (store, typed) = ensureStoreFor[T](w, id)
+  let slot = w.checkedSlot(e, "addImpl[" & name(T) & "]")
+  let (store, typed) = ensureStore[T](w, id)
   ensureSparse(store, uint32(slot))
   let cur = store.sparse[slot]
   if cur != 0:
@@ -312,25 +350,25 @@ proc addFor*[T](w: World, e: Entity, value: T, id: uint32): var T =
     inc store.version
     result = typed.values[pos]
 
-proc getFor*[T](w: World, e: Entity, id: uint32): var T =
-  ## get(world, entity, T): borrowed var to e's T. Raises EcsError if
+proc getImpl*[T](w: Ecs, e: Entity, id: uint32): var T =
+  ## get(ecs, entity, T): borrowed var to e's T. Raises EcsError if
   ## e is dead/stale or lacks T -- test with has(...) first when the
   ## component is optional, or use withComponent/tryGet.
   if not w.isAliveExact(e):
-    failEcs("get[" & name(T) & "]: entity " & $e & " is not alive")
-  let (store, typed) = lookupStoreFor[T](w, id)
+    failEcs("getImpl[" & name(T) & "]: entity " & $e & " is not alive")
+  let (store, typed) = lookupStore[T](w, id)
   if store.isNil:
-    failEcs("get[" & name(T) & "]: entity has no such component")
+    failEcs("getImpl[" & name(T) & "]: entity has no such component")
   let pos = store.densePos(entitySlot(e))
   if pos < 0:
-    failEcs("get[" & name(T) & "]: entity " & $e & " lacks the component")
+    failEcs("getImpl[" & name(T) & "]: entity " & $e & " lacks the component")
   result = typed.values[pos]
 
-proc tryGetFor*[T](w: World, e: Entity, id: uint32, outVal: var T): bool =
-  ## tryGet(world, entity, T, outVal): copy e's T into outVal.
+proc tryGetImpl*[T](w: Ecs, e: Entity, id: uint32, outVal: var T): bool =
+  ## tryGet(ecs, entity, T, outVal): copy e's T into outVal.
   if not w.isAliveExact(e):
     return false
-  let (store, typed) = lookupStoreFor[T](w, id)
+  let (store, typed) = lookupStore[T](w, id)
   if store.isNil:
     return false
   let pos = store.densePos(entitySlot(e))
@@ -339,39 +377,15 @@ proc tryGetFor*[T](w: World, e: Entity, id: uint32, outVal: var T): bool =
   outVal = typed.values[pos]
   result = true
 
-proc hasFor*[T](w: World, e: Entity, id: uint32): bool {.inline.} =
+proc hasImpl*[T](w: Ecs, e: Entity, id: uint32): bool {.inline.} =
   if not w.isAliveExact(e):
     return false
-  let (store, _) = lookupStoreFor[T](w, id)
+  let (store, _) = lookupStore[T](w, id)
   if store.isNil:
     return false
   store.densePos(entitySlot(e)) >= 0
 
-proc removeFor*[T](w: World, e: Entity, id: uint32): bool =
-  ## remove(world, entity, T): detach (swap-remove). False if absent.
-  if not w.isAliveExact(e):
-    return false
-  let (store, typed) = lookupStoreFor[T](w, id)
-  if store.isNil:
-    return false
-  let slot = entitySlot(e)
-  let pos = store.densePos(slot)
-  if pos < 0:
-    return false
-  let last = store.dense.len - 1
-  let lastSlot = store.dense[last]
-  typed.values[pos] = default(T)
-  if pos != last:
-    typed.values[pos] = typed.values[last]
-    store.sparse[int(lastSlot)] = int32(pos + 1)
-    store.dense[uint32(pos)] = lastSlot
-  store.dense.setLen(last)
-  typed.values.setLen(last)
-  store.sparse[slot] = 0
-  inc store.version
-  result = true
-
-proc removeById*(w: World, e: Entity, id: uint32): bool =
+proc removeImpl*(w: Ecs, e: Entity, id: uint32): bool =
   ## Erased remove by compile-time id (builder/archetype apply path).
   if not w.isAliveExact(e):
     return false
@@ -384,29 +398,29 @@ proc removeById*(w: World, e: Entity, id: uint32): bool =
   erasedRemoveRow(store, slot)
   result = true
 
-proc ensureComponentFor*[T](w: World, id: uint32) =
-  ## ensureComponent(world, T): create T's column (decoder) if needed.
-  discard ensureStoreFor[T](w, id)
+proc ensureComponentImpl*[T](w: Ecs, id: uint32) =
+  ## ensureComponent(ecs, T): create T's column (decoder) if needed.
+  discard ensureStore[T](w, id)
 
-proc spawnWithFor*[T](w: World, value: T, id: uint32): Entity =
+proc spawnWithImpl*[T](w: Ecs, value: T, id: uint32): Entity =
   result = w.spawn()
-  discard w.addFor(result, value, id)
+  discard w.addImpl(result, value, id)
 
-proc spawnWithDefaultFor*[T](w: World, id: uint32): Entity =
-  w.spawnWithFor(default(T), id)
+proc spawnWithDefaultImpl*[T](w: Ecs, id: uint32): Entity =
+  w.spawnWithImpl(default(T), id)
 
-proc componentCountFor*(w: World, id: uint32): int {.inline.} =
+proc componentCount*(w: Ecs, id: uint32): int {.inline.} =
   let store = w.storeForId(id)
   if store.isNil: 0 else: store.dense.len
 
-proc componentCapacityFor*[T](w: World, id: uint32): int {.inline.} =
-  let (store, typed) = lookupStoreFor[T](w, id)
+proc componentCapacityImpl*[T](w: Ecs, id: uint32): int {.inline.} =
+  let (store, typed) = lookupStore[T](w, id)
   if store.isNil: 0 else: typed.values.capacity
 
-proc reserveComponentsFor*[T](w: World, id: uint32, n: int) =
+proc reserveComponentsImpl*[T](w: Ecs, id: uint32, n: int) =
   if n <= 0:
     return
-  let (store, typed) = ensureStoreFor[T](w, id)
+  let (store, typed) = ensureStore[T](w, id)
   let base = typed.values.len
   typed.values.setLen(base + n)
   typed.values.setLen(base)
@@ -414,8 +428,8 @@ proc reserveComponentsFor*[T](w: World, id: uint32, n: int) =
   store.dense.setLen(dbase + n)
   store.dense.setLen(dbase)
 
-proc releaseFor*(w: World, id: uint32): bool =
-  ## release(world, T): destroy all values, free the column entirely.
+proc release*(w: Ecs, id: uint32): bool =
+  ## release(ecs, T): destroy all values, free the column entirely.
   let store = w.storeForId(id)
   if store.isNil:
     return false
@@ -424,21 +438,21 @@ proc releaseFor*(w: World, id: uint32): bool =
   inc w.storeEpoch
   result = true
 
-proc clearComponentsFor*(w: World, id: uint32): bool =
-  ## clearComponents(world, T): destroy values, keep buffers.
+proc clearComponents*(w: Ecs, id: uint32): bool =
+  ## clearComponents(ecs, T): destroy values, keep buffers.
   let store = w.storeForId(id)
   if store.isNil:
     return false
   clearStore(store)
   result = true
 
-proc withComponentFor*[T](w: World, e: Entity, id: uint32,
+proc withComponentImpl*[T](w: Ecs, e: Entity, id: uint32,
     body: proc(e: Entity, c: var T) {.closure.}): bool =
-  ## withComponent(world, entity, T) do (e, c): ... -- runs body with a
+  ## withComponent(ecs, entity, T) do (e, c): ... -- runs body with a
   ## borrowed var iff e (alive) has T. Returns whether it ran.
   if not w.isAliveExact(e):
     return false
-  let (store, typed) = lookupStoreFor[T](w, id)
+  let (store, typed) = lookupStore[T](w, id)
   if store.isNil:
     return false
   let pos = store.densePos(entitySlot(e))
@@ -520,7 +534,19 @@ proc typedLambda*(body: NimNode, types: seq[NimNode],
   result = body
 
 proc idCall*(kind: NimNode): NimNode =
-  newCall(newIdentNode("typeId"), kind)
+  ## Dense-id expression for a component type. Resolved type nodes
+  ## (syms from typedesc params / getTypeInst) are keyed right here
+  ## into a denseIdForKey(hash, key) call; syntactic kinds (idents /
+  ## dot-exprs from varargs[untyped] callers like view/forEach) are
+  ## emitted as a denseId macro call, which resolves them in the
+  ## caller's context (re-emitting a getTypeInst sym as a typedesc
+  ## macro argument does not type-check).
+  if kind.kind in {nnkSym, nnkBracketExpr}:
+    let key = typeKeyOf(kind)
+    result = newCall(newIdentNode("denseIdForKey"),
+                     newLit(componentKeyHash(key)), newLit(key))
+  else:
+    result = newCall(newIdentNode("denseId"), kind)
 
 proc bracketCall*(name: string, kind: NimNode,
                  args: varargs[NimNode]): NimNode =
@@ -535,75 +561,78 @@ proc typeOfValue*(value: NimNode): NimNode =
     result = result[1]
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # Public macro forms.
 # ---------------------------------------------------------------------------
 
-macro get*(w: World, e: Entity, kind: typedesc): untyped =
-  ## get(world, entity, Position): borrowed var Position (raises if absent).
-  result = bracketCall("getFor", kind, w, e, idCall(kind))
+macro get*(w: Ecs, e: Entity, kind: typedesc): untyped =
+  ## get(ecs, entity, Position): borrowed var Position (raises if absent).
+  result = bracketCall("getImpl", kind, w, e, idCall(kind))
 
-macro has*(w: World, e: Entity, kind: typedesc): untyped =
-  ## has(world, entity, Position): bool.
-  result = bracketCall("hasFor", kind, w, e, idCall(kind))
+macro has*(w: Ecs, e: Entity, kind: typedesc): untyped =
+  ## has(ecs, entity, Position): bool.
+  result = bracketCall("hasImpl", kind, w, e, idCall(kind))
 
-macro remove*(w: World, e: Entity, kind: typedesc): untyped =
-  ## remove(world, entity, Position): bool (swap-remove detach).
-  result = bracketCall("removeFor", kind, w, e, idCall(kind))
+macro remove*(w: Ecs, e: Entity, kind: typedesc): untyped =
+  ## remove(ecs, entity, Position): bool (swap-remove detach).
+  result = newCall(newIdentNode("removeImpl"), w, e, idCall(kind))
 
-macro add*(w: World, e: Entity, value: typed): untyped =
-  ## add(world, entity, Position(x: 1, y: 2)): attach (replace if present);
+macro add*(w: Ecs, e: Entity, value: typed): untyped =
+  ## add(ecs, entity, Position(x: 1, y: 2)): attach (replace if present);
   ## returns a borrowed var Position.
   let t = typeOfValue(value)
-  result = bracketCall("addFor", t, w, e, value, compileTypeId(t))
+  result = bracketCall("addImpl", t, w, e, value, idCall(t))
 
-macro addDefault*(w: World, e: Entity, kind: typedesc): untyped =
-  ## addDefault(world, entity, Position): attach a default Position.
+macro addDefault*(w: Ecs, e: Entity, kind: typedesc): untyped =
+  ## addDefault(ecs, entity, Position): attach a default Position.
   let dflt = newCall(newIdentNode("default"), kind)
-  result = bracketCall("addFor", kind, w, e, dflt, idCall(kind))
+  result = bracketCall("addImpl", kind, w, e, dflt, idCall(kind))
 
-macro tryGet*(w: World, e: Entity, kind: typedesc,
+macro tryGet*(w: Ecs, e: Entity, kind: typedesc,
               outVal: untyped): untyped =
-  ## tryGet(world, entity, Position, outVal): copy-out, false if absent.
-  result = bracketCall("tryGetFor", kind, w, e, idCall(kind), outVal)
+  ## tryGet(ecs, entity, Position, outVal): copy-out, false if absent.
+  result = bracketCall("tryGetImpl", kind, w, e, idCall(kind), outVal)
 
-macro ensureComponent*(w: World, kind: typedesc): untyped =
-  ## ensureComponent(world, Position): create Position's column/decoder.
+macro ensureComponent*(w: Ecs, kind: typedesc): untyped =
+  ## ensureComponent(ecs, Position): create Position's column/decoder.
   ## Normally unnecessary (every op lazily creates it); needed before
-  ## restoring snapshots into a fresh world (see restoreComponents).
-  result = bracketCall("ensureComponentFor", kind, w, idCall(kind))
+  ## restoring snapshots into a fresh ecs (see restoreComponents).
+  result = bracketCall("ensureComponentImpl", kind, w, idCall(kind))
 
-macro spawnWith*(w: World, value: typed): untyped =
-  ## spawnWith(world, Position(x: 1, y: 2)): spawn + add.
+macro spawnWith*(w: Ecs, value: typed): untyped =
+  ## spawnWith(ecs, Position(x: 1, y: 2)): spawn + add.
   let t = typeOfValue(value)
-  result = bracketCall("spawnWithFor", t, w, value, compileTypeId(t))
+  result = bracketCall("spawnWithImpl", t, w, value, idCall(t))
 
-macro spawnWithDefault*(w: World, kind: typedesc): untyped =
-  ## spawnWithDefault(world, Position): spawn + add default Position.
-  result = bracketCall("spawnWithDefaultFor", kind, w, idCall(kind))
+macro spawnWithDefault*(w: Ecs, kind: typedesc): untyped =
+  ## spawnWithDefault(ecs, Position): spawn + add default Position.
+  result = bracketCall("spawnWithDefaultImpl", kind, w, idCall(kind))
 
-macro componentCount*(w: World, kind: typedesc): untyped =
-  ## componentCount(world, Position): live entities carrying Position.
-  result = newCall(newIdentNode("componentCountFor"), w, idCall(kind))
+macro componentCount*(w: Ecs, kind: typedesc): untyped =
+  ## componentCount(ecs, Position): live entities carrying Position.
+  result = newCall(newIdentNode("componentCount"), w, idCall(kind))
 
-macro componentCapacity*(w: World, kind: typedesc): untyped =
-  ## componentCapacity(world, Position): dense buffer capacity.
-  result = bracketCall("componentCapacityFor", kind, w, idCall(kind))
+macro componentCapacity*(w: Ecs, kind: typedesc): untyped =
+  ## componentCapacity(ecs, Position): dense buffer capacity.
+  result = bracketCall("componentCapacityImpl", kind, w, idCall(kind))
 
-macro reserveComponents*(w: World, kind: typedesc, n: untyped): untyped =
-  ## reserveComponents(world, Position, 1024): grow dense buffers.
-  result = bracketCall("reserveComponentsFor", kind, w, idCall(kind), n)
+macro reserveComponents*(w: Ecs, kind: typedesc, n: untyped): untyped =
+  ## reserveComponents(ecs, Position, 1024): grow dense buffers.
+  result = bracketCall("reserveComponentsImpl", kind, w, idCall(kind), n)
 
-macro release*(w: World, kind: typedesc): untyped =
-  ## release(world, Position): destroy all values, free the column.
-  result = newCall(newIdentNode("releaseFor"), w, idCall(kind))
+macro release*(w: Ecs, kind: typedesc): untyped =
+  ## release(ecs, Position): destroy all values, free the column.
+  result = newCall(newIdentNode("release"), w, idCall(kind))
 
-macro clearComponents*(w: World, kind: typedesc): untyped =
-  ## clearComponents(world, Position): destroy values, keep buffers.
-  result = newCall(newIdentNode("clearComponentsFor"), w, idCall(kind))
+macro clearComponents*(w: Ecs, kind: typedesc): untyped =
+  ## clearComponents(ecs, Position): destroy values, keep buffers.
+  result = newCall(newIdentNode("clearComponents"), w, idCall(kind))
 
-macro withComponent*(w: World, e: Entity, kind: typedesc,
+macro withComponent*(w: Ecs, e: Entity, kind: typedesc,
                      body: untyped): untyped =
-  ## withComponent(world, entity, Position) do (ent, p): ...
+  ## withComponent(ecs, entity, Position) do (ent, p): ...
   ## Runs the body with a borrowed var iff the entity has Position.
+  ## (Macro, not a generic proc: typedLambda must inject the do-block
+  ## parameter types, which expected-type propagation does not.)
   let typed = typedLambda(body, @[kind], false)
-  result = bracketCall("withComponentFor", kind, w, e, idCall(kind), typed)
+  result = bracketCall("withComponentImpl", kind, w, e, idCall(kind), typed)

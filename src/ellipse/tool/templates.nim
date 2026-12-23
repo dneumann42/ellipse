@@ -68,7 +68,7 @@ widget BlankView(count: int) -> WidgetNode {.Region.}:
       Label( "ecs entities: " & $count, size = 16, muted = true)
 
 plugin App:
-  ## world/catalog/spawner states and the ECS itself come from
+  ## ecs/catalog/spawner states and the ECS itself come from
   ## ellipse/applications with no extra imports or registration:
   ## define archetypes and spawn in load, query in buildUi/update.
   proc load(app: var Application, catalog: var ArchetypeCatalog,
@@ -82,9 +82,9 @@ plugin App:
     discard spawner.spawn("enemy") do (b):
       b.set(Health(hp: 99))
 
-  proc buildUi(ui: var WidgetUi, root: var WidgetNode, world: World) =
+  proc buildUi(ui: var WidgetUi, root: var WidgetNode, ecs: Ecs) =
     root = ui.build:
-      BlankView(world.view(Health).len)
+      BlankView(ecs.view(Health).len)
 
 when isMainModule:
   startApplication(ApplicationConfig(applicationId: "__NAME__",

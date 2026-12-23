@@ -2,6 +2,7 @@ import std/[algorithm, os, strutils, unittest]
 import ellipse/appdata/applicationData
 import ellipse/ecs
 import ellipse/serialization/serialization
+import ./ecsKeyOther as otherEcs
 
 type
   Position = object
@@ -36,7 +37,7 @@ proc cleanupDirs() =
 
 suite "ecs entities and zero-registration components":
   test "spawn, add, get, has, remove with no registration anywhere":
-    var w = newWorld()
+    var w = newEcs()
     let e = w.spawnWith(Position(x: 1, y: 2))
     check w.alive(e)
     check w.entityCount == 1
@@ -53,7 +54,7 @@ suite "ecs entities and zero-registration components":
     check w.componentCount(Velocity) == 0
 
   test "add replaces in place, addDefault and tryGet copy-out work":
-    var w = newWorld()
+    var w = newEcs()
     let e = w.spawn()
     discard w.add(e, Health(hp: 5))
     discard w.add(e, Health(hp: 9))
@@ -68,7 +69,7 @@ suite "ecs entities and zero-registration components":
     check not w.tryGet(e, Label, lab)
 
   test "get on missing or stale entity raises, has stays false":
-    var w = newWorld()
+    var w = newEcs()
     let e = w.spawnWith(Position(x: 1, y: 2))
     expect(EcsError):
       discard w.get(e, Velocity)
@@ -81,7 +82,7 @@ suite "ecs entities and zero-registration components":
       discard w.add(e, Velocity(x: 1, y: 1))
 
   test "destroyed slots recycle with a new generation":
-    var w = newWorld()
+    var w = newEcs()
     let a = w.spawn()
     let b = w.spawn()
     let slotA = entitySlot(a)
@@ -97,7 +98,7 @@ suite "ecs entities and zero-registration components":
     check not w.alive(InvalidEntity)
 
   test "empty components and managed components work":
-    var w = newWorld()
+    var w = newEcs()
     let e = w.spawnWith(Tag())
     check w.has(e, Tag)
     check w.componentCount(Tag) == 1
@@ -107,7 +108,7 @@ suite "ecs entities and zero-registration components":
     check not w.has(e, Inventory)
 
   test "withComponent runs iff present":
-    var w = newWorld()
+    var w = newEcs()
     let e = w.spawnWith(Position(x: 1, y: 1))
     var ran = 0
     check w.withComponent(e, Position) do (ent, p):
@@ -121,14 +122,19 @@ suite "ecs entities and zero-registration components":
     check not ranVel
     check ran == 1
 
-  test "typeId macro is stable per type and distinct across types":
-    check typeId(Position) == typeId(Position)
-    check typeId(Position) != typeId(Velocity)
-    check typeId(Position) != typeId(Health)
+  test "componentKey is stable per type and distinct across types":
+    check componentKey(Position) == componentKey(Position)
+    check componentKey(Position) != componentKey(Velocity)
+    check componentKey(Position) != componentKey(Health)
+    # Same-named type from another module is a different component:
+    # distinct key and distinct dense id, no registration anywhere.
+    check componentKey(otherEcs.Position) != componentKey(Position)
+    check denseId(otherEcs.Position) != denseId(Position)
+    check denseId(Position) == denseId(Position)
 
 suite "ecs views":
   test "views match required components and exclude others":
-    var w = newWorld()
+    var w = newEcs()
     let a = w.spawnWith(Position(x: 0, y: 0))
     discard w.add(a, Velocity(x: 1, y: 0))
     let b = w.spawnWith(Position(x: 0, y: 0))
@@ -148,8 +154,34 @@ suite "ecs views":
     let aliveOnly = w.view(Position).exclude(Health)
     check aliveOnly.len == 1
 
+  test "structural views are interned per ecs by signature":
+    var w = newEcs()
+    let a = w.spawnWith(Position(x: 0, y: 0))
+    discard w.add(a, Velocity(x: 1, y: 0))
+    let v1 = w.view(Position, Velocity)
+    let v2 = w.view(Position, Velocity)
+    check v1.base == v2.base
+    check v1.len == 1
+    let r0 = v1.rebuilds
+    check v2.len == 1
+    check v1.rebuilds == r0
+    check w.view(Position).base != v1.base
+    let ext = w.view(Position).require(Velocity)
+    check ext.base == v1.base
+    check w.view(Position).base.required.len == 1
+    let excl = w.view(Position).exclude(Health)
+    check excl == w.view(Position).exclude(Health)
+    check w.view(Position).base.excluded.len == 0
+    let p1 = w.withPredicate(Position) do (e, p):
+      p.x > -1.0'f32
+    let p2 = w.withPredicate(Position) do (e, p):
+      p.x > -1.0'f32
+    check p1 != p2
+    check p1.len == 1
+    check w.view(Position).len == 1
+
   test "views invalidate automatically and precisely (rebuild counter)":
-    var w = newWorld()
+    var w = newEcs()
     let a = w.spawnWith(Position(x: 0, y: 0))
     discard w.add(a, Velocity(x: 1, y: 1))
     let v = w.view(Position)
@@ -175,7 +207,7 @@ suite "ecs views":
     check v.len == 0
 
   test "typed iteration and forEach see the same matching set":
-    var w = newWorld()
+    var w = newEcs()
     var ids: seq[Entity]
     for i in 0 ..< 5:
       let e = w.spawnWith(Position(x: float(i), y: 0))
@@ -183,14 +215,31 @@ suite "ecs views":
         discard w.add(e, Velocity(x: 10, y: 0))
       ids.add(e)
     var seen: seq[Entity]
-    for (e, p, v) in w.view(Position, Velocity).typed:
+    for (e, p, v) in w.view(Position, Velocity):
       seen.add(e)
       p.x += v.x
     check seen.len == 3
     var seenWorld: seq[Entity]
-    for (e, p, v) in w.typed(Position, Velocity):
+    for (e, p, v) in w.view(Position, Velocity):
       seenWorld.add(e)
     check seenWorld == seen
+    # A held view variable iterates the same way.
+    let held = w.view(Position, Velocity)
+    var seenHeld: seq[Entity]
+    for (e, p, v) in held:
+      seenHeld.add(e)
+      discard p
+      discard v
+    check seenHeld == seen
+    # require/exclude preserve the typed wrapper.
+    let heldExcl = held.exclude(Health)
+    check heldExcl.len == 3
+    var seenExcl = 0
+    for (e, p, v) in w.view(Position, Velocity).exclude(Health):
+      inc seenExcl
+      discard p
+      discard v
+    check seenExcl == 3
     check w.get(ids[0], Position).x == 10
     check w.get(ids[1], Position).x == 1
     var sum = 0.0
@@ -198,14 +247,37 @@ suite "ecs views":
       sum += p.x + v.x
     check sum == (10.0 + 12.0 + 14.0) + 30.0
     var count = 0
-    for e in w.view(Position):
+    for e in w.view(Position).entities:
       inc count
       discard e
     check count == 5
 
+  test "direct view iteration works at any arity (0, 1, 6 components)":
+    var w = newEcs()
+    let e = w.spawnWith(Position(x: 1))
+    discard w.add(e, Velocity(x: 2))
+    discard w.add(e, Health(hp: 3))
+    discard w.add(e, Label(text: "x"))
+    discard w.add(e, Inventory(items: @["a"]))
+    discard w.addDefault(e, Tag)
+    var seen = 0
+    for (ent, p, v, h, lab, inv, tag) in
+        w.view(Position, Velocity, Health, Label, Inventory, Tag):
+      inc seen
+      check ent == e
+      check p.x == 1 and v.x == 2 and h.hp == 3 and lab.text == "x"
+      check inv.items == @["a"]
+      discard tag
+    check seen == 1
+    var allCount = 0
+    for ent in w.view():
+      inc allCount
+      check ent == e
+    check allCount == 1
+
 suite "ecs predicates":
   test "cached predicate views: structural auto-invalidate, values need invalidate":
-    var w = newWorld()
+    var w = newEcs()
     let a = w.spawnWith(Health(hp: 10))
     let b = w.spawnWith(Health(hp: 1))
     let strong = w.withPredicate(Health) do (e, h):
@@ -227,7 +299,7 @@ suite "ecs predicates":
     check strong.len == 2
 
   test "live filter always reflects current values":
-    var w = newWorld()
+    var w = newEcs()
     let a = w.spawnWith(Health(hp: 10))
     let b = w.spawnWith(Health(hp: 1))
     w.get(b, Health).hp = 50
@@ -238,7 +310,7 @@ suite "ecs predicates":
     check b in hits
 
   test "multi-component predicates":
-    var w = newWorld()
+    var w = newEcs()
     let a = w.spawnWith(Position(x: 100, y: 0))
     discard w.add(a, Velocity(x: 1, y: 0))
     discard w.add(a, Health(hp: 10))
@@ -252,7 +324,7 @@ suite "ecs predicates":
 
 suite "ecs memory reuse":
   test "buffers retain capacity across destroy-all; release frees":
-    var w = newWorld()
+    var w = newEcs()
     w.reserveComponents(Position, 128)
     check w.componentCapacity(Position) >= 128
     var ids: seq[Entity]
@@ -270,7 +342,7 @@ suite "ecs memory reuse":
     check w.has(e, Position)
 
   test "clear destroys entities but keeps buffers":
-    var w = newWorld()
+    var w = newEcs()
     for i in 0 ..< 20:
       discard w.spawnWith(Health(hp: i))
     let capBefore = w.componentCapacity(Health)
@@ -280,8 +352,8 @@ suite "ecs memory reuse":
     check w.componentCapacity(Health) == capBefore
     check w.view(Health).len == 0
 
-  test "large world stays correct":
-    var w = newWorld()
+  test "large ecs stays correct":
+    var w = newEcs()
     w.reserveEntities(4096)
     w.reserveComponents(Position, 4096)
     var expected = 0
@@ -299,7 +371,7 @@ suite "ecs memory reuse":
 
 suite "ecs serialization":
   test "snapshot/restore round-trips ids, generations and managed values":
-    var w = newWorld()
+    var w = newEcs()
     let a = w.spawnWith(Position(x: 1, y: 2))
     discard w.add(a, Label(text: "hero"))
     discard w.add(a, Inventory(items: @["sword"]))
@@ -313,7 +385,7 @@ suite "ecs serialization":
     var sortedNames = names
     sortedNames.sort()
     check names == sortedNames
-    var w2 = newWorld()
+    var w2 = newEcs()
     w2.restoreComponents(snap, Position, Label, Inventory)
     check w2.alive(a)
     check w2.alive(b)
@@ -325,26 +397,26 @@ suite "ecs serialization":
     # Next spawn reuses the same slot with the same next generation.
     check w2.spawn() == w.spawn()
 
-  test "restore into untouched world fails loudly, skipUnknown drops":
-    var w = newWorld()
+  test "restore into untouched ecs fails loudly, skipUnknown drops":
+    var w = newEcs()
     let a = w.spawnWith(Position(x: 1, y: 1))
     discard w.add(a, Health(hp: 7))
     let snap = w.snapshot()
-    var fresh = newWorld()
+    var fresh = newEcs()
     try:
       fresh.restore(snap)
       fail()
     except SerializationError as error:
       check error.kind == seUnregisteredSchema
     check fresh.entityCount == 0
-    var skipping = newWorld()
+    var skipping = newEcs()
     skipping.ensureComponent(Position)
     skipping.restore(snap, EcsRestoreOptions(skipUnknown: true))
     check skipping.has(a, Position)
     check not skipping.has(a, Health)
 
-  test "corrupt payload restore is atomic (world unchanged)":
-    var w = newWorld()
+  test "corrupt payload restore is atomic (ecs unchanged)":
+    var w = newEcs()
     let a = w.spawnWith(Position(x: 1, y: 1))
     discard w.add(a, Health(hp: 5))
     var snap = w.snapshot()
@@ -362,22 +434,22 @@ suite "ecs serialization":
 
   test "bundle sections round-trip in NIF and BIF with version envelope":
     for format in [Nif, Bif]:
-      var w = newWorld()
+      var w = newEcs()
       let a = w.spawnWith(Position(x: 8, y: 9))
       discard w.add(a, Label(text: "boxed"))
       var bundle = SerializedBundle.init(format)
       w.saveToBundle(bundle)
       check bundle.hasSection("ecs")
       check bundle.sectionPayload("ecs").contains("VersionedEnvelope")
-      var w2 = newWorld()
+      var w2 = newEcs()
       w2.ensureComponent(Position)
       w2.ensureComponent(Label)
       discard w2.loadFromBundle(bundle)
       check w2.alive(a)
       check w2.get(a, Position).x == 8
       check w2.get(a, Label).text == "boxed"
-      # Touch-then-load path also works on a fresh world.
-      var w3 = newWorld()
+      # Touch-then-load path also works on a fresh ecs.
+      var w3 = newEcs()
       w3.ensureComponent(Position)
       w3.ensureComponent(Label)
       discard w3.loadFromBundle(bundle)
@@ -387,12 +459,12 @@ suite "ecs serialization":
     for format in [Nif, Bif]:
       var data = ApplicationDataManager.init(uniqueAppId(), format)
       track(data.applicationId())
-      var w = newWorld()
+      var w = newEcs()
       let a = w.spawnWith(Position(x: 4, y: 5))
       discard w.add(a, Health(hp: 42))
       w.saveToManager(data)
       check data.hasSection("ecs")
-      var w2 = newWorld()
+      var w2 = newEcs()
       w2.ensureComponent(Position)
       w2.ensureComponent(Health)
       discard w2.loadFromManager(data)
@@ -401,27 +473,27 @@ suite "ecs serialization":
       # And through a fresh manager instance (new process analogue).
       var data2 = ApplicationDataManager.init(data.applicationId(), format)
       registerEcsSchema(data2.schemas())
-      var w3 = newWorld()
+      var w3 = newEcs()
       w3.restoreComponents(data2.loadSection("ecs", EcsSnapshot),
                            Position, Health)
       check w3.get(a, Position).y == 5
     cleanupDirs()
 
-  test "empty world snapshot round-trips":
-    var w = newWorld()
+  test "empty ecs snapshot round-trips":
+    var w = newEcs()
     let snap = w.snapshot()
     check snap.components.len == 0
-    var w2 = newWorld()
+    var w2 = newEcs()
     w2.restore(snap)
     check w2.entityCount == 0
     let e = w2.spawnWith(Position(x: 1, y: 1))
     check w2.has(e, Position)
 
   test "standalone snapshot encode/decode":
-    var w = newWorld()
+    var w = newEcs()
     let a = w.spawnWith(Health(hp: 3))
     let encoded = encodeSnapshot(w.snapshot())
     let decoded = decodeSnapshot(encoded, Nif)
-    var w2 = newWorld()
+    var w2 = newEcs()
     w2.restoreComponents(decoded, Health)
     check w2.get(a, Health).hp == 3

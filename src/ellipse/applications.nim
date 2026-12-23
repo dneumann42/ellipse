@@ -53,6 +53,8 @@ type
     ecsSection*: string ## appData section for automatic ECS snapshot save/restore ("" = disabled)
     palette*: seq[chroma.Color] ## enforced 2D palette: builtin-shader draws and clears snap to the
                          ## nearest entry (any count); empty = off. See Artist2D.setPalette
+    fixedDt*: float32 ## fixed simulation tick seconds; 0 = realtime
+                      ## (damage-driven loop, dt = measured frame time)
 
   Application* = object
     state: ApplicationState
@@ -492,29 +494,29 @@ plugin AppData:
   proc load*(appData: var ApplicationDataManager, config: ApplicationConfig) {.order: ellipseLoadInit.} =
     appData = ApplicationDataManager.init(config.applicationId)
 
-# ECS world/catalog/spawner states (see applicationStates below).
+# ECS state vars: ecs/catalog/spawner (see applicationStates below).
 # Init runs first (order -200, with Profiles/AppData); snapshot
 # restore runs at order 200 -- after app plugins' load hooks have
 # defined archetypes / touched component types -- and saving happens
 # on unload. Both only when config.ecsSection != "".
 plugin Ecs:
-  proc load*(world: var World, catalog: var ArchetypeCatalog,
+  proc load*(ecs: var Ecs, catalog: var ArchetypeCatalog,
              spawner: var Spawner) {.order: ellipseLoadInit.} =
-    world = newWorld()
+    ecs = newEcs()
     catalog = newArchetypeCatalog()
-    spawner = catalog.spawner(world)
+    spawner = catalog.spawner(ecs)
 
-  proc load*(world: var World, catalog: var ArchetypeCatalog,
+  proc load*(ecs: var Ecs, catalog: var ArchetypeCatalog,
              appData: var ApplicationDataManager,
              config: ApplicationConfig) {.order: ellipseEcsRestore.} =
     if config.ecsSection.len > 0 and appData.hasSection(config.ecsSection):
-      catalog.touchAll(world)
-      discard world.loadFromManager(appData, config.ecsSection)
+      catalog.touchAll(ecs)
+      discard ecs.loadFromManager(appData, config.ecsSection)
 
-  proc unload*(world: World, appData: var ApplicationDataManager,
+  proc unload*(ecs: Ecs, appData: var ApplicationDataManager,
                config: ApplicationConfig) =
     if config.ecsSection.len > 0:
-      world.saveToManager(appData, config.ecsSection)
+      ecs.saveToManager(appData, config.ecsSection)
 
 applicationStates:
   var ui: WidgetUi = newWidgetUi()
@@ -522,7 +524,7 @@ applicationStates:
   var root: WidgetNode = WidgetNode()
   var profiles: GameProfileManager
   var appData: ApplicationDataManager
-  var world: World
+  var ecs: Ecs
   var catalog: ArchetypeCatalog
   var spawner: Spawner
   var scenes: SceneStack = SceneStack.init()
@@ -542,6 +544,11 @@ template startApplication*(applicationConfig: ApplicationConfig) =
     app.start()
     generateApplicationStates()
     config = applicationConfig
+    var ellipseLastIterNs = getMonoTime().ticks
+    var ellipseTickDeadlineNs: int64 = 0
+    let ellipseFixedStepNs = if applicationConfig.fixedDt > 0:
+                               int64(applicationConfig.fixedDt.float64 * 1_000_000_000.0 + 0.5)
+                             else: 0'i64
     var ellipsePendingReload = readReloadRequest(applicationConfig.applicationId)
     var ellipseLoadCompleted = false
     var ellipseUnloadDispatched = false
@@ -557,12 +564,32 @@ template startApplication*(applicationConfig: ApplicationConfig) =
     while not app.stopped:
       if ellipseSignalQuitRequested():
         app.stop()
+      if ellipseFixedStepNs > 0:
+        var tickNowNs = getMonoTime().ticks
+        if ellipseTickDeadlineNs == 0:
+          ellipseTickDeadlineNs = tickNowNs
+        while tickNowNs < ellipseTickDeadlineNs:
+          delayNS(uint64(ellipseTickDeadlineNs - tickNowNs))
+          tickNowNs = getMonoTime().ticks
+        ellipseTickDeadlineNs += ellipseFixedStepNs
+        if ellipseTickDeadlineNs < tickNowNs:
+          ellipseTickDeadlineNs = tickNowNs + ellipseFixedStepNs
       if guiDiagnostics.enabled(): guiDiagnostics.stampIterStart = getMonoTime().ticks
       scenes.resolve()
       dispatchPluginHook("unloadScene")
       discard scenes.handleUnload()
       dispatchPluginHook("loadScene")
       discard scenes.handleLoad()
+      block:
+        let iterNowNs = getMonoTime().ticks
+        let measuredDt = clamp(float32(iterNowNs - ellipseLastIterNs) / 1_000_000_000'f32,
+                               0'f32, 0.25'f32)
+        ellipseLastIterNs = iterNowNs
+        when declared(frameDt):
+          frameDt = measuredDt
+        when declared(dt):
+          dt = if ellipseFixedStepNs > 0: applicationConfig.fixedDt
+               else: measuredDt
       dispatchPluginHook("update")
       let timing = guiDiagnostics.enabled()
       if timing: guiDiagnostics.stageBuildNs = 0

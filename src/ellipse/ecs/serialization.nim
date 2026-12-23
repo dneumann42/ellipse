@@ -8,15 +8,15 @@
 ## types are never registered: each entry payload is the component
 ## value encoded with ellipse's typed codec (encodePayload), tagged
 ## with the format it was encoded in, and decoded on restore by the
-## store that the receiving world created lazily for that type name.
+## store that the receiving ecs created lazily for that type name.
 ##
 ## Restore is atomic: every payload is validated (decoded once,
 ## discarded) and every entity reference checked against the snapshot
-## slot tables before anything in the world changes. A snapshot naming
-## a component type this world has never touched fails loudly
+## slot tables before anything in the ecs changes. A snapshot naming
+## a component type this ecs has never touched fails loudly
 ## (seUnregisteredSchema) instead of silently dropping data, unless
 ## EcsRestoreOptions.skipUnknown is set. Touch types first with
-## ensureComponent[T] (or the restoreComponents macro below).
+## ensureComponentImpl[T] (or the restoreComponents macro below).
 
 import std/[algorithm, hashes, sets]
 import std/macros
@@ -43,9 +43,9 @@ proc registerEcsSchema*(registry: SchemaRegistry, section = "ecs") {.raises: [Se
 # Snapshot creation
 # ---------------------------------------------------------------------------
 
-proc snapshot*(w: World, format = Nif,
+proc snapshot*(w: Ecs, format = Nif,
                limits = defaultCodecLimits()): EcsSnapshot {.raises: [SerializationError].} =
-  ## Freeze the world: slot tables plus, per component type, every
+  ## Freeze the ecs: slot tables plus, per component type, every
   ## (packed entity id, encoded value) pair in dense order. Component
   ## columns are emitted sorted by type name so equal worlds with equal
   ## histories produce byte-identical snapshots.
@@ -102,11 +102,11 @@ proc snapFail(kind: SerializationErrorKind, message: string,
   err.storedVersion = storedVersion
   raise err
 
-proc restore*(w: World, snap: EcsSnapshot,
+proc restore*(w: Ecs, snap: EcsSnapshot,
               options = defaultRestoreOptions(),
               limits = defaultCodecLimits(),
               codecOptions = defaultTypedCodecOptions()) {.raises: [SerializationError].} =
-  ## Replace the world's contents with the snapshot, byte for byte at
+  ## Replace the ecs's contents with the snapshot, byte for byte at
   ## the id level: entity ids, generations and the free list round-trip
   ## exactly, so handles taken before the snapshot stay valid (and
   ## stale ones stay stale) after the restore.
@@ -132,7 +132,7 @@ proc restore*(w: World, snap: EcsSnapshot,
     freeSeen[int(slot)] = true
 
   # Phase 1: resolve stores, validate every reference and payload.
-  # Nothing in the world has changed yet if this fails.
+  # Nothing in the ecs has changed yet if this fails.
   var plans: seq[RestorePlan]
   var seenTypes = initHashSet[string]()
   for comp in snap.components:
@@ -154,8 +154,8 @@ proc restore*(w: World, snap: EcsSnapshot,
         continue
       snapFail(seUnregisteredSchema,
                "ecs snapshot component '" & comp.typeName &
-                 "' has no store in this world; touch it first " &
-                 "(ensureComponent(world, T) / restoreComponents) or set " &
+                 "' has no store in this ecs; touch it first " &
+                 "(ensureComponent(ecs, T) / restoreComponents) or set " &
                  "skipUnknown", comp.typeName)
     var seenEntities = initHashSet[uint32]()
     for entry in comp.entries:
@@ -210,12 +210,12 @@ proc restore*(w: World, snap: EcsSnapshot,
   inc w.entityVersion
   inc w.storeEpoch
 
-macro restoreComponents*(w: World, snap: EcsSnapshot,
+macro restoreComponents*(w: Ecs, snap: EcsSnapshot,
                          types: varargs[untyped]): untyped =
-  ## restoreComponents(world, snap, Position, Velocity): touch each
+  ## restoreComponents(ecs, snap, Position, Velocity): touch each
   ## listed component type (creating its decoder), then restore. The
   ## type list is not registration -- it is simply naming the types
-  ## this session's code already uses, so a fresh world can decode a
+  ## this session's code already uses, so a fresh ecs can decode a
   ## snapshot written by an earlier session.
   result = newStmtList()
   for t in types:
@@ -226,14 +226,14 @@ macro restoreComponents*(w: World, snap: EcsSnapshot,
 # Bundle / manager integration (versioned envelope via ellipse schema)
 # ---------------------------------------------------------------------------
 
-proc saveToBundle*(w: World, bundle: var SerializedBundle,
+proc saveToBundle*(w: Ecs, bundle: var SerializedBundle,
                    section = "ecs") {.raises: [SerializationError].} =
   ## Store the snapshot as a versioned bundle section.
   registerEcsSchema(bundle.schemas(), section)
   bundle.add(section, w.snapshot(format = bundle.format(),
                                  limits = bundle.codecLimits()))
 
-proc loadFromBundle*(w: World, bundle: SerializedBundle, section = "ecs",
+proc loadFromBundle*(w: Ecs, bundle: SerializedBundle, section = "ecs",
                      options = defaultRestoreOptions()): EcsSnapshot {.raises: [SerializationError].} =
   ## Load and restore a bundle section written by saveToBundle.
   registerEcsSchema(bundle.schemas(), section)
@@ -241,7 +241,7 @@ proc loadFromBundle*(w: World, bundle: SerializedBundle, section = "ecs",
   w.restore(result, options, limits = bundle.codecLimits(),
             codecOptions = bundle.codecOptions())
 
-proc saveToManager*(w: World, mgr: appTypes.ApplicationDataManager,
+proc saveToManager*(w: Ecs, mgr: appTypes.ApplicationDataManager,
                     section = "ecs") {.raises: [SerializationError].} =
   ## Persist the snapshot as an application-data section file (atomic
   ## write via the manager), readable in a later session.
@@ -249,7 +249,7 @@ proc saveToManager*(w: World, mgr: appTypes.ApplicationDataManager,
   mgr.saveSection(section, w.snapshot(format = mgr.format(),
                                       limits = mgr.codecLimits()))
 
-proc loadFromManager*(w: World, mgr: appTypes.ApplicationDataManager,
+proc loadFromManager*(w: Ecs, mgr: appTypes.ApplicationDataManager,
                       section = "ecs",
                       options = defaultRestoreOptions()): EcsSnapshot {.raises: [SerializationError].} =
   registerEcsSchema(mgr.schemas(), section)

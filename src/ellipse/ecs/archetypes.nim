@@ -1,5 +1,5 @@
 ## Entity classes (archetypes): named, cataloged blueprints built with
-## a fluent EntityBuilder, plus world-bound Spawner interfaces.
+## a fluent EntityBuilder, plus ecs-bound Spawner interfaces.
 ##
 ## An archetype is an ordered list of erased component operations
 ## (add-with-value, add-default, remove, factory) captured closures.
@@ -7,7 +7,7 @@
 ## on the clone, then spawns the entity and applies the ops in order --
 ## so `add` after `remove` re-adds, `set`/`add` of a present type
 ## replaces, remove of an absent type is a no-op. Zero registration
-## still holds: component ids come from the typeId macro exactly as in
+## still holds: component dense ids are interned from deterministic keys exactly as in
 ## ecs/core, and columns/ decoders are created lazily on first spawn.
 ##
 ## Every archetype spawn also records the class itself:
@@ -33,9 +33,9 @@ type
   ComponentOp* = object
     ## One erased blueprint step (internal plumbing, kept public so
     ## Archetype values can be inspected/moved between catalogs).
-    id*: uint32
-    apply*: proc(w: World, e: Entity) {.closure.}
-    touch*: proc(w: World) {.closure.}  ## ensure the typed column exists
+    componentId*: uint32
+    apply*: proc(w: Ecs, e: Entity) {.closure.}
+    touch*: proc(w: Ecs) {.closure.}  ## ensure the typed column exists
 
   Archetype* = object
     name*: string
@@ -51,19 +51,19 @@ type
     order: seq[string]
 
   Spawner* = ref object
-    ## A catalog+world spawn interface: spawner.spawn("enemy").
+    ## A catalog+ecs spawn interface: spawner.spawn("enemy").
     catalog*: ArchetypeCatalog
-    world*: World
+    ecs*: Ecs
 
 proc newEntityBuilder*(): EntityBuilder =
   ## An empty blueprint, usable without any catalog.
   EntityBuilder(ops: newSeq[ComponentOp](), tags: newSeq[string]())
 
-proc addOp*(b: EntityBuilder, id: uint32,
-            op: proc(w: World, e: Entity) {.closure.},
-            touch: proc(w: World) {.closure.} = nil) =
+proc addOp*(b: EntityBuilder, componentId: uint32,
+            op: proc(w: Ecs, e: Entity) {.closure.},
+            touch: proc(w: Ecs) {.closure.} = nil) =
   ## Internal: append an erased operation (macro expansion target).
-  b.ops.add(ComponentOp(id: id, apply: op, touch: touch))
+  b.ops.add(ComponentOp(componentId: componentId, apply: op, touch: touch))
 
 proc tag*(b: EntityBuilder, value: string) =
   ## Attach a string tag (applied as Tags on spawn/apply).
@@ -72,23 +72,23 @@ proc tag*(b: EntityBuilder, value: string) =
 proc opCount*(b: EntityBuilder): int {.inline.} =
   b.ops.len
 
-proc componentTypeIds*(b: EntityBuilder): seq[uint32] =
+proc componentIds*(b: EntityBuilder): seq[uint32] =
   ## Ids of all recorded ops, in application order (diagnostics).
   result = newSeqOfCap[uint32](b.ops.len)
   for op in b.ops:
-    result.add(op.id)
+    result.add(op.componentId)
 
-proc apply*(b: EntityBuilder, w: World, e: Entity) =
+proc apply*(b: EntityBuilder, w: Ecs, e: Entity) =
   ## Apply this blueprint to an existing live entity: tags first,
   ## then ops in order (later ops win on conflicts).
   if not w.alive(e):
-    failEcs("builder.apply: entity " & $e & " is not alive in this world")
+    failEcs("builder.apply: entity " & $e & " is not alive in this ecs")
   if b.tags.len > 0:
-    discard addFor[Tags](w, e, Tags(values: b.tags), typeId(Tags))
+    discard addImpl[Tags](w, e, Tags(values: b.tags), denseId(Tags))
   for op in b.ops:
     op.apply(w, e)
 
-proc spawn*(b: EntityBuilder, w: World): Entity =
+proc spawn*(b: EntityBuilder, w: Ecs): Entity =
   ## Spawn a fresh entity from this blueprint.
   result = w.spawn()
   b.apply(w, result)
@@ -102,53 +102,53 @@ proc builderAddExpansion(b: NimNode, value: NimNode, t: NimNode,
   result = quote do:
     block:
       let capturedValue = `value`
-      `b`.addOp(`id`, proc(w: World, e: Entity) {.closure.} =
-          discard addFor[`t`](w, e, capturedValue, `id`),
-        proc(w: World) {.closure.} =
-          ensureComponentFor[`t`](w, `id`))
+      `b`.addOp(`id`, proc(w: Ecs, e: Entity) {.closure.} =
+          discard addImpl[`t`](w, e, capturedValue, `id`),
+        proc(w: Ecs) {.closure.} =
+          ensureComponentImpl[`t`](w, `id`))
 
 macro add*(b: EntityBuilder, value: typed): untyped =
   ## b.add(Position(x: 1, y: 2)): append an add/replace operation.
   ## The value is evaluated once, now; each spawn copies it in.
   let t = typeOfValue(value)
-  result = builderAddExpansion(b, value, t, compileTypeId(t))
+  result = builderAddExpansion(b, value, t, idCall(t))
 
 macro set*(b: EntityBuilder, value: typed): untyped =
   ## b.set(Health(hp: 99)): like add (replace semantics) -- named for
   ## overriding an inherited component at spawn time.
   let t = typeOfValue(value)
-  result = builderAddExpansion(b, value, t, compileTypeId(t))
+  result = builderAddExpansion(b, value, t, idCall(t))
 
 macro addDefault*(b: EntityBuilder, kind: typedesc): untyped =
   ## b.addDefault(Position): append add of default(Position).
-  let id = compileTypeId(kind)
+  let id = idCall(kind)
   let dflt = newCall(newIdentNode("default"), kind)
   result = builderAddExpansion(b, dflt, kind, id)
 
 macro remove*(b: EntityBuilder, kind: typedesc): untyped =
   ## b.remove(Velocity): append a detach operation (no-op if absent).
-  let id = compileTypeId(kind)
-  let id2 = compileTypeId(kind)
+  let id = idCall(kind)
+  let id2 = idCall(kind)
   result = quote do:
-    `b`.addOp(`id`, proc(w: World, e: Entity) {.closure.} =
-        discard removeById(w, e, `id2`),
-      proc(w: World) {.closure.} =
-        ensureComponentFor[`kind`](w, `id2`))
+    `b`.addOp(`id`, proc(w: Ecs, e: Entity) {.closure.} =
+        discard removeImpl(w, e, `id2`),
+      proc(w: Ecs) {.closure.} =
+        ensureComponentImpl[`kind`](w, `id2`))
 
 macro addIf*(b: EntityBuilder, cond: typed, value: typed): untyped =
   ## b.addIf(isBoss, Health(hp: 99)): append add only when cond held at
   ## build time.
   let t = typeOfValue(value)
-  let id = compileTypeId(t)
+  let id = idCall(t)
   result = quote do:
     block:
       let capturedCond = `cond`
       let capturedValue = `value`
-      `b`.addOp(`id`, proc(w: World, e: Entity) {.closure.} =
+      `b`.addOp(`id`, proc(w: Ecs, e: Entity) {.closure.} =
           if capturedCond:
-            discard addFor[`t`](w, e, capturedValue, `id`),
-        proc(w: World) {.closure.} =
-          ensureComponentFor[`t`](w, `id`))
+            discard addImpl[`t`](w, e, capturedValue, `id`),
+        proc(w: Ecs) {.closure.} =
+          ensureComponentImpl[`t`](w, `id`))
 
 proc factoryLambda(body: NimNode, kind: NimNode): NimNode =
   ## Rewrite a no-parameter do-block `do: expr` to proc(): Kind.
@@ -183,15 +183,15 @@ proc factoryLambda(body: NimNode, kind: NimNode): NimNode =
 macro addFactory*(b: EntityBuilder, kind: typedesc, body: untyped): untyped =
   ## b.addFactory(Position) do: Position(x: float(rand(10)))
   ## The factory runs fresh on every spawn/apply.
-  let id = compileTypeId(kind)
+  let id = idCall(kind)
   let f = factoryLambda(body, kind)
   result = quote do:
     block:
       let factory: proc(): `kind` {.closure.} = `f`
-      `b`.addOp(`id`, proc(w: World, e: Entity) {.closure.} =
-          discard addFor[`kind`](w, e, factory(), `id`),
-        proc(w: World) {.closure.} =
-          ensureComponentFor[`kind`](w, `id`))
+      `b`.addOp(`id`, proc(w: Ecs, e: Entity) {.closure.} =
+          discard addImpl[`kind`](w, e, factory(), `id`),
+        proc(w: Ecs) {.closure.} =
+          ensureComponentImpl[`kind`](w, `id`))
 
 proc builderLambda(body: NimNode, context: string): NimNode =
   ## Rewrite a do-block taking the builder: set its (single) parameter
@@ -251,11 +251,11 @@ proc defineFrom*(cat: ArchetypeCatalog, name: string,
   ## any previous definition of the same name.
   let b = newEntityBuilder()
   let archetypeName = name
-  b.addOp(typeId(ArchetypeRef), proc(w: World, e: Entity) {.closure.} =
-      discard addFor[ArchetypeRef](w, e, ArchetypeRef(name: archetypeName),
-                                   typeId(ArchetypeRef)),
-    proc(w: World) {.closure.} =
-      ensureComponentFor[ArchetypeRef](w, typeId(ArchetypeRef)))
+  b.addOp(denseId(ArchetypeRef), proc(w: Ecs, e: Entity) {.closure.} =
+      discard addImpl[ArchetypeRef](w, e, ArchetypeRef(name: archetypeName),
+                                   denseId(ArchetypeRef)),
+    proc(w: Ecs) {.closure.} =
+      ensureComponentImpl[ArchetypeRef](w, denseId(ArchetypeRef)))
   build(b)
   let archetype = Archetype(name: name, ops: b.ops, tags: b.tags)
   if name notin cat.archetypes:
@@ -311,7 +311,7 @@ proc builder*(a: Archetype): EntityBuilder =
 proc builder*(cat: ArchetypeCatalog, name: string): EntityBuilder =
   cat.get(name).builder()
 
-proc touchAll*(cat: ArchetypeCatalog, w: World) =
+proc touchAll*(cat: ArchetypeCatalog, w: Ecs) =
   ## Create the typed column (and decoder) for every component type
   ## used by any cataloged archetype, plus Tags/ArchetypeRef. Call
   ## before restoring a snapshot so archetype-driven components
@@ -321,49 +321,49 @@ proc touchAll*(cat: ArchetypeCatalog, w: World) =
     for op in cat.archetypes[archetypeName].ops:
       if not op.touch.isNil:
         op.touch(w)
-  ensureComponentFor[Tags](w, typeId(Tags))
-  ensureComponentFor[ArchetypeRef](w, typeId(ArchetypeRef))
+  ensureComponentImpl[Tags](w, denseId(Tags))
+  ensureComponentImpl[ArchetypeRef](w, denseId(ArchetypeRef))
 
-proc spawn*(a: Archetype, w: World): Entity =
+proc spawn*(a: Archetype, w: Ecs): Entity =
   ## Spawn a plain instance of this archetype.
   a.builder().spawn(w)
 
-proc spawnWithOverrides(a: Archetype, w: World,
+proc spawnWithOverrides(a: Archetype, w: Ecs,
                         overrides: proc(b: EntityBuilder) {.closure.}): Entity =
   let b = a.builder()
   overrides(b)
   result = b.spawn(w)
 
-proc spawnWithOverrides(cat: ArchetypeCatalog, w: World, name: string,
+proc spawnWithOverrides(cat: ArchetypeCatalog, w: Ecs, name: string,
                         overrides: proc(b: EntityBuilder) {.closure.}): Entity =
   cat.get(name).spawnWithOverrides(w, overrides)
 
-proc spawn*(cat: ArchetypeCatalog, w: World, name: string): Entity =
+proc spawn*(cat: ArchetypeCatalog, w: Ecs, name: string): Entity =
   ## Spawn a cataloged archetype by name (EcsError if unknown).
   cat.get(name).spawn(w)
 
-macro spawn*(cat: ArchetypeCatalog, w: World, name: string,
+macro spawn*(cat: ArchetypeCatalog, w: Ecs, name: string,
              body: untyped): Entity =
-  ## spawn(catalog, world, "enemy") do (b):
+  ## spawn(catalog, ecs, "enemy") do (b):
   ##   b.set(Health(hp: 99))   # spawn-time overrides on a clone
   let typedBody = builderLambda(body, "spawn overrides")
   result = quote do: `cat`.spawnWithOverrides(`w`, `name`, `typedBody`)
 
-macro spawn*(a: Archetype, w: World, body: untyped): Entity =
-  ## spawn(archetype, world) do (b): ...  (overrides on a clone)
+macro spawn*(a: Archetype, w: Ecs, body: untyped): Entity =
+  ## spawn(archetype, ecs) do (b): ...  (overrides on a clone)
   let typedBody = builderLambda(body, "spawn overrides")
   result = quote do: `a`.spawnWithOverrides(`w`, `typedBody`)
 
-proc spawner*(cat: ArchetypeCatalog, w: World): Spawner =
-  ## Bind catalog+world into a spawn interface: spawner.spawn("enemy").
-  Spawner(catalog: cat, world: w)
+proc spawner*(cat: ArchetypeCatalog, w: Ecs): Spawner =
+  ## Bind catalog+ecs into a spawn interface: spawner.spawn("enemy").
+  Spawner(catalog: cat, ecs: w)
 
 proc spawn*(s: Spawner, name: string): Entity =
-  s.catalog.spawn(s.world, name)
+  s.catalog.spawn(s.ecs, name)
 
 proc spawnWithOverrides(s: Spawner, name: string,
                         overrides: proc(b: EntityBuilder) {.closure.}): Entity =
-  s.catalog.spawnWithOverrides(s.world, name, overrides)
+  s.catalog.spawnWithOverrides(s.ecs, name, overrides)
 
 macro spawn*(s: Spawner, name: string, body: untyped): Entity =
   ## spawner.spawn("enemy") do (b): b.set(Health(hp: 99))
