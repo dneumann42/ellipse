@@ -580,16 +580,15 @@ template startApplication*(applicationConfig: ApplicationConfig) =
       discard scenes.handleUnload()
       dispatchPluginHook("loadScene")
       discard scenes.handleLoad()
-      block:
-        let iterNowNs = getMonoTime().ticks
-        let measuredDt = clamp(float32(iterNowNs - ellipseLastIterNs) / 1_000_000_000'f32,
-                               0'f32, 0.25'f32)
-        ellipseLastIterNs = iterNowNs
-        when declared(frameDt):
-          frameDt = measuredDt
-        when declared(dt):
-          dt = if ellipseFixedStepNs > 0: applicationConfig.fixedDt
-               else: measuredDt
+      # Per-frame timing inputs, let-bound for this iteration: hooks
+      # receive them by value; a var param cannot bind a let, so no
+      # plugin can rewrite the timestep for later plugins.
+      let iterNowNs = getMonoTime().ticks
+      let frameDt {.inject.} = clamp(float32(iterNowNs - ellipseLastIterNs) / 1_000_000_000'f32,
+                          0'f32, 0.25'f32)
+      ellipseLastIterNs = iterNowNs
+      let dt {.inject.} = if ellipseFixedStepNs > 0: applicationConfig.fixedDt
+               else: frameDt
       dispatchPluginHook("update")
       let timing = guiDiagnostics.enabled()
       if timing: guiDiagnostics.stageBuildNs = 0
