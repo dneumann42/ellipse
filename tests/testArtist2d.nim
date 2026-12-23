@@ -24,6 +24,8 @@ proc testScaling() =
   doAssert fitted.viewport == rect(0, 80, 2560, 1440)
   doAssert fitted.windowToLogical(vec2(640, 400), logical, vec2(2560, 1600)).x == 640
   doAssert scalingTransform(logical, vec2(640, 360), IntegerFit).scale == vec2(0.5, 0.5)
+  doAssert scalingTransform(vec2(320, 244), vec2(1280, 720), IntegerCover).scale == vec2(4, 4)
+  doAssert scalingTransform(vec2(320, 244), vec2(1280, 720), IntegerCover).offset == vec2(0, -128)
   # A HUD pass stretches its window-sized logical frame over the whole
   # drawable: no bars, no cropping, whatever the game pass does.
   let hud = scalingTransform(vec2(800, 600), vec2(1600, 1200), Stretch)

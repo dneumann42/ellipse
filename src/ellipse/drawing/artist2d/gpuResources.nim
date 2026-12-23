@@ -175,6 +175,18 @@ proc resize*(artist: Artist2D; canvas: Canvas; width, height: int) =
   artist.destroyTexture(canvas.texture)
   canvas.texture = replacement
 
+proc fitCanvas*(artist: Artist2D; canvas: Canvas; width, height: int;
+                  filter = Nearest): Canvas =
+  ## Creates the canvas when nil (applying filter) or resizes
+  ## it to the exact texel size when mismatched; returns the
+  ## canvas to keep. Idle-artist only, like create/resize.
+  if canvas.isNil:
+    result = artist.createCanvas(width, height, filter)
+  else:
+    result = canvas
+    if canvas.texture.width != width or canvas.texture.height != height:
+      artist.resize(canvas, width, height)
+
 proc destroyCanvas*(artist: Artist2D; canvas: Canvas) =
   if canvas == nil: raise newException(SDLError, "Expected a canvas")
   artist.destroyTexture(canvas.texture)

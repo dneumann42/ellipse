@@ -3,7 +3,7 @@ export bumpy, vmath
 
 type
   ScalingMode* = enum
-    FillCrop, Fit, Stretch, IntegerFit, NativePixels
+    FillCrop, Fit, Stretch, IntegerFit, IntegerCover, NativePixels
   ScalingTransform* = object
     viewport*: bumpy.Rect
     scale*, offset*: Vec2
@@ -18,6 +18,7 @@ func scalingTransform*(logical, drawable: Vec2; mode = Fit): ScalingTransform =
     of FillCrop: max(ratio.x, ratio.y)
     of Fit, Stretch: fitted
     of IntegerFit: (if fitted >= 1: floor(fitted) else: fitted)
+    of IntegerCover: max(1.0'f32, ceil(max(ratio.x, ratio.y)))
     of NativePixels: 1'f32
   result.scale = if mode == Stretch: ratio else: vec2(uniform)
   let scaledSize = logical * result.scale
