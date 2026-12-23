@@ -106,16 +106,22 @@ proc matches*(ev: KeyEvent, c: Chord): bool =
   of None:
     false
   of Letter:
-    if ev.kind != Letter or ev.ctrl != c.ctrl or ev.alt != c.alt:
-      false
-    elif c.ch == '+':
-      ev.ch == '+' or ev.ch == '='
+    case ev:
+    of Letter(ch):
+      if ev.ctrl != c.ctrl or ev.alt != c.alt:
+        false
+      elif c.ch == '+':
+        ch == '+' or ch == '='
+      else:
+        ch == c.ch and ev.shift == c.shift
     else:
-      ev.ch == c.ch and ev.shift == c.shift
+      false
   of Text:
-    ev.kind == Text and ev.text.len == 1 and ev.text[0] == c.ch
+    (case ev:
+     of Text(text): text.len == 1 and text[0] == c.ch
+     else: false)
   else:
-    ev.kind == c.kind and ev.ctrl == c.ctrl and ev.alt == c.alt and
+    ev.kindOf == c.kind and ev.ctrl == c.ctrl and ev.alt == c.alt and
       ev.shift == c.shift
 
 proc parseKeys*(spec: string): seq[Chord] =

@@ -37,11 +37,15 @@ defineEvent DockLayoutLoaded(name: string)
 defineEvent DockPresetApplied(preset: string)
 
 type
-  DockEventKind = enum dekClosed, dekUndocked, dekDocked
   DockEvent = object
-    kind: DockEventKind
     pane: string
-    zone: DockZone
+    case
+    of Closed:
+      discard
+    of Undocked:
+      discard
+    of Docked:
+      zone: DockZone
 
 const allZones = [dzLeft, dzTop, dzRight, dzBottom, dzCenter]
 const minZoneSize = 110'f32
@@ -174,7 +178,7 @@ proc closePane(st: var DockState; events: var seq[DockEvent]; paneId: string) =
     st.closed.add paneId
   st.removeFromOrder(paneId)
   if st.menuFor == paneId: st.menuFor = ""
-  events.add DockEvent(kind: dekClosed, pane: paneId)
+  events.add Closed(pane: paneId)
 
 proc undockPane(ui: var WidgetUi; st: var DockState;
                 events: var seq[DockEvent]; key, paneId: string) =
@@ -212,7 +216,7 @@ proc undockPane(ui: var WidgetUi; st: var DockState;
   st.queuePanelInvalidate(paneId)
   st.removeFromOrder(paneId)
   if st.menuFor == paneId: st.menuFor = ""
-  events.add DockEvent(kind: dekUndocked, pane: paneId)
+  events.add Undocked(pane: paneId)
 
 proc redockPane(st: var DockState; events: var seq[DockEvent];
                 paneId: string; zone: DockZone; replace: bool) =
@@ -234,7 +238,7 @@ proc redockPane(st: var DockState; events: var seq[DockEvent];
   st.appendToOrder(paneId, zone)
   st.active[zone] = paneId
   st.menuFor = ""
-  events.add DockEvent(kind: dekDocked, pane: paneId, zone: zone)
+  events.add Docked(pane: paneId, zone: zone)
 
 proc seedDock(ui: var WidgetUi; st: var DockState;
               panes: openArray[DockPaneDecl]) =
@@ -427,8 +431,10 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
       if ui.focused(tabId):
         var kept: typeof(ui.input.keys)
         for stroke in ui.input.keys:
-          if stroke.kind == Enter or
-              (stroke.kind == Text and stroke.text == " "):
+          if (case stroke:
+              of Enter: true
+              of Text(text): text == " "
+              else: false):
             st.active[zone] = pid
           else:
             kept.add stroke
@@ -488,7 +494,7 @@ proc paneInteractions(ui: var WidgetUi; st: var DockState;
     var cancelDrag = false
     var keptKeys: typeof(ui.input.keys)
     for stroke in ui.input.keys:
-      if stroke.kind == Escape: cancelDrag = true
+      if stroke.kindOf == Escape: cancelDrag = true
       else: keptKeys.add stroke
     if cancelDrag:
       ui.input.keys = keptKeys
@@ -1265,10 +1271,10 @@ proc DockView*(ui: var WidgetUi; key: string; panes: openArray[DockPaneDecl];
   ## DockPaneUndocked / DockPaneDocked as the user rearranges panes.
   let rendered = renderDock(ui, key, panes, gap, radius)
   for ev in rendered.events:
-    case ev.kind
-    of dekClosed: emit DockPaneClosed(id: ev.pane)
-    of dekUndocked: emit DockPaneUndocked(id: ev.pane)
-    of dekDocked: emit DockPaneDocked(id: ev.pane, zone: ev.zone)
+    case ev:
+    of Closed: emit DockPaneClosed(id: ev.pane)
+    of Undocked: emit DockPaneUndocked(id: ev.pane)
+    of Docked(zone): emit DockPaneDocked(id: ev.pane, zone: zone)
   rendered.node
 
 proc dockSnapshot*(ui: var WidgetUi; key: string): DockState =

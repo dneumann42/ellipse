@@ -17,18 +17,18 @@ type
   FileDialogKind* = enum
     fdOpenFile, fdSaveFile, fdOpenFolder
 
-  FileDialogOutcome* = enum
-    fdPicked, fdCancelled, fdFailed
-
   FileDialogResult* = object
     kind*: FileDialogKind
-    outcome*: FileDialogOutcome
-    paths*: seq[string]
-      ## Chosen paths; empty unless outcome == fdPicked.
     filter*: int
       ## Index of the filter the user picked, or -1 when unknown.
-    message*: string
-      ## Failure detail; empty unless outcome == fdFailed.
+    case
+    of Picked:
+      paths*: seq[string]
+    of Cancelled:
+      discard
+    of Failed:
+      ## Failure detail.
+      message*: string
 
   DialogRequest = ref object
     kind: FileDialogKind
@@ -79,21 +79,22 @@ proc fileDialogCallback(userdata: pointer; filelist: cstringArray;
   ensureDialogMutex()
   lockMutex(dialogMutex)
   if userdata in activeDialogs:
-    var result = FileDialogResult(kind: activeDialogs[userdata].kind,
-                                  filter: int(filter))
+    let kind = activeDialogs[userdata].kind
+    var result: FileDialogResult
     if filelist.isNil:
-      result.outcome = fdFailed
-      result.message = $getError()
-      if result.message.len == 0:
-        result.message = "file dialog failed"
+      var message = $getError()
+      if message.len == 0:
+        message = "file dialog failed"
+      result = Failed(kind: kind, filter: int(filter), message: message)
     elif filelist[0].isNil:
-      result.outcome = fdCancelled
+      result = Cancelled(kind: kind, filter: int(filter))
     else:
+      var paths: seq[string]
       var i = 0
       while not filelist[i].isNil:
-        result.paths.add($filelist[i])
+        paths.add($filelist[i])
         inc i
-      result.outcome = fdPicked
+      result = Picked(kind: kind, filter: int(filter), paths: paths)
     activeDialogs.del(userdata)
     dialogResults.add(result)
   unlockMutex(dialogMutex)

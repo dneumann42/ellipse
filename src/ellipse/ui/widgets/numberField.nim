@@ -25,7 +25,7 @@ widget NumberField(key: string, value: var float,
       except ValueError: discard
     for stroke in input.keys:
       let unit = step * (if stroke.shift: 10.0 else: 1.0)
-      case stroke.kind
+      case stroke
       of Up: value = clamp(value + unit, minimum, maximum)
       of Down: value = clamp(value - unit, minimum, maximum)
       else: discard

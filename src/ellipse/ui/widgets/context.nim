@@ -401,7 +401,9 @@ proc released*(input: var TrackedInput): seq[KeyEvent] =
 proc text*(input: var TrackedInput): string =
   input.reads.incl TextAny
   for ev in input.state.keys:
-    if ev.kind == Text: result.add ev.text
+    case ev:
+    of Text(text): result.add text
+    else: discard
 
 template field(name, backing: untyped; T: typedesc; which: ContextField) =
   proc name*(ui: var WidgetUi): T =
@@ -642,7 +644,11 @@ proc runIslands(ui: var WidgetUi) =
 
 func hasText(input: WidgetInput): bool =
   for ev in input.keys:
-    if ev.kind == Text and ev.text.len > 0: return true
+    case ev:
+    of Text(text):
+      if text.len > 0: return true
+    else:
+      discard
 
 proc routeInputOf(input: WidgetInput; focusBefore, surface: WidgetId): RouteInput =
   RouteInput(pointer: input.pointer, pressed: input.pressed,
@@ -714,14 +720,14 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
     let point = input.pressed.get
     ui.gui.focusPress(point.x, point.y)
   for key in input.keys:
-    case key.kind
+    case key:
     of Tab:
       if not key.ctrl and not key.alt and not ui.tabClaimed:
         ui.gui.applyFocusInput([if key.shift: FocusPrevious else: FocusNext])
     of Enter:
       ui.gui.applyFocusInput([FocusActivate])
-    of Text:
-      if key.text == " ": ui.gui.applyFocusInput([FocusActivate])
+    of Text(text):
+      if text == " ": ui.gui.applyFocusInput([FocusActivate])
     else: discard
   if ui.routed:
     ui.gui.runtime.routeFocus(focusBefore, ui.gui.focusedId)
@@ -886,7 +892,7 @@ proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): Interaction
 
 func hasKey*(input: WidgetInput; kind: KeyEventKind): bool =
   for stroke in input.keys:
-    if stroke.kind == kind: return true
+    if stroke.kindOf == kind: return true
 
 proc hasKey*(input: var TrackedInput; kind: KeyEventKind): bool =
   input.reads.incl KeysAny
@@ -1050,7 +1056,7 @@ proc requestOverlayWindowAction*(ui: var WidgetUi; key: WidgetId; action: string
 proc takeKey*(ui: var WidgetUi; kind: KeyEventKind): bool =
   ui.gui.runtime.note(KeysAny)
   for i, stroke in ui.input.state.keys:
-    if stroke.kind == kind:
+    if stroke.kindOf == kind:
       ui.input.state.keys.delete(i)
       return true
 

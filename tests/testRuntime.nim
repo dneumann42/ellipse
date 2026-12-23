@@ -198,7 +198,7 @@ suite "incremental runtime":
         let card = island(widgetId("card")):
           inc childRuns
           let face = fixed("card/face", 100, 50)
-          discard over(face.id, vec2(-1, -1))
+          discard over(id(face), vec2(-1, -1))
           face
         column([card, fixed("page/rest", 100, 50)])
     discard ui.frame(page)
@@ -324,7 +324,7 @@ suite "incremental runtime":
                 Button(widgetId("third"), "Third")])
       column([first, form, Button(widgetId("fourth"), "Fourth")])
     proc tab(): WidgetInput =
-      WidgetInput(pointer: vec2(-1, -1), keys: @[KeyEvent(kind: Tab)])
+      WidgetInput(pointer: vec2(-1, -1), keys: @[Tab()])
     discard ui.frame(page)
     var order: seq[WidgetId]
     for i in 0 ..< 4:
@@ -973,7 +973,7 @@ proc gpuScene(): WidgetNode =
       node
     let hover = island(widgetId("scene/hover")):
       let node = fixed("scene/hover/face", 140, 50)
-      let over = over(node.id, input.pointer)
+      let over = over(id(node), input.pointer)
       paint(node, PaintRoundedRect(roundedFill:
         if over: color(0.9, 0.5, 0.1) else: color(0.1, 0.3, 0.8), radius: 12))
       node
@@ -983,7 +983,7 @@ proc gpuScene(): WidgetNode =
       if showPopover:
         let item = fixed("scene/menu/item", 100, 40)
         paint(item, PaintRect(fill: color(0.9, 0.9, 0.2)))
-        popover(widgetId("scene/menu/layer"), anchor.id, item)
+        popover(widgetId("scene/menu/layer"), id(anchor), item)
       anchor
     column([row([still, blink], gap = 12'px, align = AlignStart), hover, menu],
            gap = 10'px, padding = 8'px, align = AlignStart, justify = SpaceBetween)

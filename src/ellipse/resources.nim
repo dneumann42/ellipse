@@ -45,7 +45,6 @@ type
     cancelled*: bool
     rolledBack*: bool
   ResourceError* = object of CatchableError
-    kind*: ResourceErrorKind
     resourceKey*: string
     path*: string
     typeName*: string
@@ -54,6 +53,33 @@ type
     cause*: string
     packResult*: PackLoadResult
     hasPackResult*: bool
+    case
+    of NoLoader:
+      discard
+    of NotFound:
+      discard
+    of Duplicate:
+      discard
+    of TypeMismatch:
+      discard
+    of LoadPending:
+      discard
+    of LoadFailed:
+      discard
+    of UnloadFailed:
+      discard
+    of PackFailed:
+      discard
+    of InvalidArgument:
+      discard
+    of QueueFull:
+      discard
+    of Cancelled:
+      discard
+    of Closed:
+      discard
+    of Unsupported:
+      discard
   LoadState* = enum
     NotLoaded
     Pending
@@ -159,8 +185,63 @@ const
   workerResultCapacity = 256
 
 proc newResourceError*(kind: ResourceErrorKind, message: string): ref ResourceError =
-  result = newException(ResourceError, message)
-  result.kind = kind
+  case kind:
+  of NoLoader:
+    new(result)
+    result[] = NoLoader()
+  of NotFound:
+    new(result)
+    result[] = NotFound()
+  of Duplicate:
+    new(result)
+    result[] = Duplicate()
+  of TypeMismatch:
+    new(result)
+    result[] = TypeMismatch()
+  of LoadPending:
+    new(result)
+    result[] = LoadPending()
+  of LoadFailed:
+    new(result)
+    result[] = LoadFailed()
+  of UnloadFailed:
+    new(result)
+    result[] = UnloadFailed()
+  of PackFailed:
+    new(result)
+    result[] = PackFailed()
+  of InvalidArgument:
+    new(result)
+    result[] = InvalidArgument()
+  of QueueFull:
+    new(result)
+    result[] = QueueFull()
+  of Cancelled:
+    new(result)
+    result[] = Cancelled()
+  of Closed:
+    new(result)
+    result[] = Closed()
+  of Unsupported:
+    new(result)
+    result[] = Unsupported()
+  result.msg = message
+
+proc kindOf*(e: ref ResourceError): ResourceErrorKind =
+  case e:
+  of NoLoader: result = NoLoader
+  of NotFound: result = NotFound
+  of Duplicate: result = Duplicate
+  of TypeMismatch: result = TypeMismatch
+  of LoadPending: result = LoadPending
+  of LoadFailed: result = LoadFailed
+  of UnloadFailed: result = UnloadFailed
+  of PackFailed: result = PackFailed
+  of InvalidArgument: result = InvalidArgument
+  of QueueFull: result = QueueFull
+  of Cancelled: result = Cancelled
+  of Closed: result = Closed
+  of Unsupported: result = Unsupported
 
 proc failResource*(kind: ResourceErrorKind, message: string)
     {.noreturn, raises: [ResourceError].} =
@@ -176,6 +257,17 @@ func formatResourceError*(e: ref ResourceError): string =
   if ctx.len > 0: result &= " [" & ctx.join(", ") & "]"
   if e.cause.len > 0 and e.cause != e.msg:
     result &= " (cause: " & e.cause & ")"
+
+proc asUnloadFailed(e: ref ResourceError): ref ResourceError =
+  result = newResourceError(UnloadFailed, e.msg)
+  result.resourceKey = e.resourceKey
+  result.path = e.path
+  result.typeName = e.typeName
+  result.pack = e.pack
+  result.jobId = e.jobId
+  result.cause = e.cause
+  result.packResult = e.packResult
+  result.hasPackResult = e.hasPackResult
 
 proc enrichError(e: ref ResourceError, spec: ResourceSpec, jobId: int64 = 0): ref ResourceError =
   result = e
@@ -254,8 +346,7 @@ proc destroyLoadedEntry(res: ResourceManager, entry: AbstractResource) =
     except CatchableError as e:
       var err = wrapError(e, ResourceSpec(key: entry.key, path: entry.path,
         typeName: entry.typeName, pack: entry.pack))
-      err.kind = UnloadFailed
-      raise err
+      raise asUnloadFailed(err)
 
 proc releaseOnce(res: ResourceManager, key: string): ResourceFailure =
   if key notin res.entries:

@@ -30,26 +30,30 @@ proc pollFolderDialogs*(ui: var WidgetUi; tool: var Tool;
     if result.isNone: break
     let intent = tool.intent
     tool.intent = IntentNone
-    if result.get.outcome != fdPicked or result.get.paths.len == 0:
-      continue
-    let picked = result.get.paths[0]
-    case intent
-    of IntentAddExisting:
-      let detected = detectProject(picked)
-      if detected.ok:
-        tool.projects.change(projects):
-          upsertProject(projects, detected.record)
-        tool.persist(data)
-        let message = "Added " & detected.record.name
-        tool.note(message)
-        toast(currentUi(), message)
-      else:
-        tool.note(detected.error)
-        toast(currentUi(), detected.error)
-    of IntentWizardParent:
-      tool.form.change(form):
-        form.parent = picked
-    of IntentNone:
+    case result.get:
+    of Picked(paths):
+      if paths.len == 0:
+        continue
+      let picked = paths[0]
+      case intent
+      of IntentAddExisting:
+        let detected = detectProject(picked)
+        if detected.ok:
+          tool.projects.change(projects):
+            upsertProject(projects, detected.record)
+          tool.persist(data)
+          let message = "Added " & detected.record.name
+          tool.note(message)
+          toast(currentUi(), message)
+        else:
+          tool.note(detected.error)
+          toast(currentUi(), detected.error)
+      of IntentWizardParent:
+        tool.form.change(form):
+          form.parent = picked
+      of IntentNone:
+        discard
+    else:
       discard
 
 widget Header(tool: var Tool) -> WidgetNode {.Region.}:

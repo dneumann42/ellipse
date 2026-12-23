@@ -27,12 +27,12 @@ pending = @[]
 func describe(ev: KeyEvent): string =
   if ev.ctrl: result.add "Ctrl+"
   if ev.alt: result.add "Alt+"
-  if ev.shift and ev.kind != Text: result.add "Shift+"
-  case ev.kind
-  of Letter: result.add (if ev.ch in {'a'..'z'}: char(ord(ev.ch) - 32) else: ev.ch)
-  of Text: result.add ev.text
+  if ev.shift and ev.kindOf != Text: result.add "Shift+"
+  case ev:
+  of Letter(ch): result.add (if ch in {'a'..'z'}: char(ord(ch) - 32) else: ch)
+  of Text(text): result.add text
   else:
-    result.add $ev.kind
+    result.add $ev.kindOf
 
 proc pendingKeys*(): string =
   for i, ev in pending:

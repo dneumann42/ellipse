@@ -164,7 +164,7 @@ suite "immediate-mode layouts":
       for label in labels:
         let child = state.box(label, width = 20, height = 8).withSizing(grow = 1)
         children.add child
-        result.ids.add child.id
+        result.ids.add layouts.id(child)
       result.tree = row(children, gap = 4)
     var state: LayoutState
     state.beginFrame()
@@ -239,7 +239,7 @@ suite "immediate-mode layouts":
     expect ValueError:
       discard widgetId("")
     expect ValueError:
-      discard row([child]).id
+      discard layouts.id(row([child]))
     expect ValueError:
       discard row([child]).preferredSize
 
@@ -263,12 +263,12 @@ suite "layout units and limits":
     let viewport = rect(5, 6, 240, 120)
     state.beginFrame(viewport, fontSize = 20)
     let widget = state.box(1, width = fraction(1, 3), height = pt(1.5))
-    check state.widgetSize(widget.id).get == (80'f32, 30'f32)
+    check state.widgetSize(layouts.id(widget)).get == (80'f32, 30'f32)
     check widget.preferredSize(viewport, fontSize = 20) == (80'f32, 30'f32)
     let tree = row([widget], align = AlignStart)
-    check state.resolve(tree)[widget.id].bounds == rect(5, 6, 80, 30)
+    check state.resolve(tree)[layouts.id(widget)].bounds == rect(5, 6, 80, 30)
     state.beginFrame(rect(5, 6, 300, 120), fontSize = 24)
-    check state.resolve(tree)[widget.id].bounds == rect(5, 6, 100, 36)
+    check state.resolve(tree)[layouts.id(widget)].bounds == rect(5, 6, 100, 36)
 
   test "mixed-unit size limits resolve along the parent's main axis":
     let horizontal = row([box(1, width = 10).withSizing(grow = 1,

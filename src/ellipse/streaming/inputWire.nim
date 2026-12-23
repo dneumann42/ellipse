@@ -1,11 +1,20 @@
 import std/options
 import vmath
 import ./protocol
+import ../input/keyevents
 import ../ui/widgets/context
 
 proc keyToWire*(key: KeyEvent): KeyMsg =
-  KeyMsg(kind: uint8(ord(key.kind)), shift: key.shift, ctrl: key.ctrl, alt: key.alt,
-    ch: int32(key.ch), text: key.text)
+  case key:
+  of Letter(ch):
+    result = Letter(shift: key.shift, ctrl: key.ctrl, alt: key.alt,
+                    ch: int32(ch))
+  of Text(text):
+    result = Text(shift: key.shift, ctrl: key.ctrl, alt: key.alt,
+                  text: text)
+  else:
+    result = protocol.fromKind(key.kindOf, shift = key.shift, ctrl = key.ctrl,
+                      alt = key.alt)
 
 proc inputToWire*(input: WidgetInput): InputMsg =
   result = InputMsg(
@@ -26,11 +35,16 @@ proc inputToWire*(input: WidgetInput): InputMsg =
   for key in input.released: result.released.add keyToWire(key)
 
 proc keyFromWire(wire: KeyMsg): KeyEvent =
-  result = KeyEvent(
-    kind: (if wire.kind <= uint8(ord(KeyEventKind.Insert)): KeyEventKind(wire.kind) else: None),
-    shift: wire.shift, ctrl: wire.ctrl, alt: wire.alt,
-    ch: (if wire.ch >= 0 and wire.ch <= 255: char(wire.ch) else: '\0'),
-    text: wire.text)
+  case wire:
+  of Letter(ch):
+    result = Letter(shift: wire.shift, ctrl: wire.ctrl, alt: wire.alt,
+                    ch: if ch >= 0 and ch <= 255: char(ch) else: '\0')
+  of Text(text):
+    result = Text(shift: wire.shift, ctrl: wire.ctrl, alt: wire.alt,
+                  text: text)
+  else:
+    result = keyevents.fromKind(wire.kindOf, shift = wire.shift, ctrl = wire.ctrl,
+                      alt = wire.alt)
 
 proc buttonFromWire(wire: uint8): PointerButton {.inline.} =
   if wire <= uint8(ord(pbOther)): PointerButton(wire) else: pbNone

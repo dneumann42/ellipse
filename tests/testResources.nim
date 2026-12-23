@@ -48,7 +48,7 @@ template checkFails(expectedKind: ResourceErrorKind, body: untyped): ref Resourc
     check false
   except ResourceError as e:
     err = e
-    check e.kind == expectedKind
+    check e.kindOf == expectedKind
   err
 let tmpDir = getTempDir() / "ellipse-resources-test"
 createDir(tmpDir)
@@ -291,7 +291,7 @@ suite "packs (synchronous)":
     discard res.loadPack(pack)
     let failures = res.unloadPack("p")
     check failures.len == 1
-    check failures[0].error.kind == UnloadFailed
+    check failures[0].error.kindOf == UnloadFailed
     check not res.has("boom") and not res.has("good")
     discard res.close()
 suite "async loads":
@@ -313,7 +313,7 @@ suite "async loads":
     let h = res.loadAsync(string, "d", tmpDir / "missing-async.txt")
     check not res.wait(h, 5000)
     check h.failed
-    check h.failure.kind == LoadFailed
+    check h.failure.kindOf == LoadFailed
     check h.failure.resourceKey == "d"
     discard checkFails(LoadFailed):
       discard h.get
@@ -389,7 +389,7 @@ suite "async loads":
       check value == "data"
     let onFail = proc(res: ResourceManager, key: string, error: ref ResourceError) {.closure.} =
       inc failCount
-      failKind = error.kind
+      failKind = error.kindOf
     let h = res.loadAsync(string, "d", path, onSuccess = onOk, onFailure = onFail)
     check res.wait(h, 5000)
     check okCount == 1 and failCount == 0
@@ -490,7 +490,7 @@ suite "close":
     let pending = res.loadAsync(string, "p", tmpFile("close.txt", "v"))
     let failures = res.close()
     check failures.len == 1
-    check failures[0].error.kind == UnloadFailed
+    check failures[0].error.kindOf == UnloadFailed
     check not res.has("good") and not res.has("boom")
     check pending.state == Cancelled
     check res.close().len == 0

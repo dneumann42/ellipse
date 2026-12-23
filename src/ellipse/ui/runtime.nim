@@ -1,5 +1,6 @@
 import std/[algorithm, deques, hashes, monotimes, options, sequtils, sets, tables, times]
 import ./animation
+import ./layouts
 import ./drawQueue
 import ./runtime/[clock, damage, interest, refresh, regions, schedule, spatial, scrolling]
 
@@ -573,7 +574,9 @@ proc measureRegion(rt: var Runtime; slot: int) =
   let placeholder = if shape.isBox: region.content
                     else: placeholderFor(region.id, region.content, size,
                       intrinsicOf(region.memo), region.inset)
-  region.anchor = if shape.isBox: region.content.id else: region.id
+  region.anchor = region.id
+  if shape.isBox:
+    region.anchor = layouts.id(region.content)
   region.changedShape = region.placeholder.isEmpty or size != region.size or
     placeholder.nodeShape != region.placeholder.nodeShape
   region.size = size

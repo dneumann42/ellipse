@@ -51,43 +51,44 @@ proc keyEventFor*(scancode: Scancode; modifiers: Keymod): KeyEvent =
   ## separately via EVENT_TEXT_INPUT, already layout-applied.
   let m = uint32(modifiers)
   let mode = (m and KMOD_MODE) != 0
-  result = KeyEvent(kind: None,
-    shift: (m and KMOD_SHIFT) != 0,
-    ctrl: (m and KMOD_CTRL) != 0,
-    alt: (m and KMOD_ALT) != 0 and not mode)
+  let shift = (m and KMOD_SHIFT) != 0
+  let ctrl = (m and KMOD_CTRL) != 0
+  let alt = (m and KMOD_ALT) != 0 and not mode
+  var kind: KeyEventKind = None
+  var ch = '\0'
   case scancode
-  of SCANCODE_RETURN, SCANCODE_KP_ENTER: result.kind = Enter
-  of SCANCODE_ESCAPE: result.kind = Escape
-  of SCANCODE_TAB: result.kind = Tab
-  of SCANCODE_BACKSPACE: result.kind = Backspace
-  of SCANCODE_DELETE: result.kind = Delete
-  of SCANCODE_INSERT: result.kind = Insert
-  of SCANCODE_HOME: result.kind = Home
-  of SCANCODE_END: result.kind = End
-  of SCANCODE_PAGEUP: result.kind = PageUp
-  of SCANCODE_PAGEDOWN: result.kind = PageDown
-  of SCANCODE_RIGHT: result.kind = Right
-  of SCANCODE_LEFT: result.kind = Left
-  of SCANCODE_DOWN: result.kind = Down
-  of SCANCODE_UP: result.kind = Up
-  of SCANCODE_F1: result.kind = F1
-  of SCANCODE_F2: result.kind = F2
-  of SCANCODE_F3: result.kind = F3
-  of SCANCODE_F4: result.kind = F4
-  of SCANCODE_F5: result.kind = F5
-  of SCANCODE_F6: result.kind = F6
-  of SCANCODE_F7: result.kind = F7
-  of SCANCODE_F8: result.kind = F8
-  of SCANCODE_F9: result.kind = F9
-  of SCANCODE_F10: result.kind = F10
-  of SCANCODE_F11: result.kind = F11
-  of SCANCODE_F12: result.kind = F12
+  of SCANCODE_RETURN, SCANCODE_KP_ENTER: kind = Enter
+  of SCANCODE_ESCAPE: kind = Escape
+  of SCANCODE_TAB: kind = Tab
+  of SCANCODE_BACKSPACE: kind = Backspace
+  of SCANCODE_DELETE: kind = Delete
+  of SCANCODE_INSERT: kind = Insert
+  of SCANCODE_HOME: kind = Home
+  of SCANCODE_END: kind = End
+  of SCANCODE_PAGEUP: kind = PageUp
+  of SCANCODE_PAGEDOWN: kind = PageDown
+  of SCANCODE_RIGHT: kind = Right
+  of SCANCODE_LEFT: kind = Left
+  of SCANCODE_DOWN: kind = Down
+  of SCANCODE_UP: kind = Up
+  of SCANCODE_F1: kind = F1
+  of SCANCODE_F2: kind = F2
+  of SCANCODE_F3: kind = F3
+  of SCANCODE_F4: kind = F4
+  of SCANCODE_F5: kind = F5
+  of SCANCODE_F6: kind = F6
+  of SCANCODE_F7: kind = F7
+  of SCANCODE_F8: kind = F8
+  of SCANCODE_F9: kind = F9
+  of SCANCODE_F10: kind = F10
+  of SCANCODE_F11: kind = F11
+  of SCANCODE_F12: kind = F12
   else:
     let pad = keypadKey(scancode, (m and KMOD_NUM) != 0)
     if pad.kind != None and pad.kind != Text:
-      result.kind = pad.kind
-    elif result.ctrl or result.alt:
-      let ch = if pad.kind == Text: pad.ch else: chordChar(scancode)
+      kind = pad.kind
+    elif ctrl or alt:
+      ch = if pad.kind == Text: pad.ch else: chordChar(scancode)
       if ch != '\0':
-        result.kind = Letter
-        result.ch = ch
+        kind = Letter
+  result = fromKind(kind, shift = shift, ctrl = ctrl, alt = alt, ch = ch)

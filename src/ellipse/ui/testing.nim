@@ -125,12 +125,12 @@ proc parseEmacsKey*(spec: string): KeyEvent =
   let lk = key.toLowerAscii()
   if lk == "spc" or lk == "space":
     if ctrl or alt:
-      return KeyEvent(kind: Letter, ch: ' ', ctrl: ctrl, alt: alt,
+      return Letter(ch: ' ', ctrl: ctrl, alt: alt,
         shift: shift)
-    return KeyEvent(kind: Text, text: " ")
+    return Text(text: " ")
   let named = namedKind(lk)
   if named != None:
-    return KeyEvent(kind: named, ctrl: ctrl, alt: alt, shift: shift)
+    return fromKind(named, ctrl = ctrl, alt = alt, shift = shift)
   if key.len != 1:
     raise newException(ValueError, "unknown key spec: " & spec)
   if ctrl or alt:
@@ -145,11 +145,11 @@ proc parseEmacsKey*(spec: string): KeyEvent =
     elif chord == '>':
       chord = '.'
       chordShift = true
-    return KeyEvent(kind: Letter, ch: chord,
+    return Letter(ch: chord,
       ctrl: ctrl, alt: alt, shift: chordShift)
   let ch = if shift and key[0] in {'a' .. 'z'}:
     char(ord(key[0]) - 32) else: key[0]
-  KeyEvent(kind: Text, text: $ch)
+  Text(text: $ch)
 
 proc hasModifierPrefix(token: string): bool =
   token.len > 2 and token[1] == '-' and
@@ -168,7 +168,7 @@ proc parseEmacsKeys*(spec: string): seq[KeyEvent] =
   for token in spec.splitWhitespace():
     if isTextToken(token):
       for c in token:
-        result.add KeyEvent(kind: Text, text: $c)
+        result.add Text(text: $c)
     else:
       result.add parseEmacsKey(token)
 
@@ -186,13 +186,13 @@ proc typeText*(s: UiSim; text: string): HashSet[string] =
   for c in text:
     var ev: KeyEvent
     if c == '\n':
-      ev = KeyEvent(kind: Enter)
+      ev = Enter()
     elif c == '\t':
-      ev = KeyEvent(kind: Tab)
+      ev = Tab()
     elif c == '\r':
       continue
     else:
-      ev = KeyEvent(kind: Text, text: $c)
+      ev = Text(text: $c)
     for name in s.sendKey(ev): result.incl name
 
 proc bounds*(s: UiSim; id: WidgetId): Rect =

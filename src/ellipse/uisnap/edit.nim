@@ -29,7 +29,7 @@ proc trailingIdx(e: UiElem): int =
   -1
 
 proc setProp*(e: var UiElem; name: string; value: NifNode) =
-  doAssert e.kind == ueCall
+  doAssert e.isCall
   for i, c in e.nif.children:
     if i > 0 and c.tag in ["vv", "kv"] and c.children.len >= 2 and
         c.children[0].tag == "ident" and c.children[0].atom == name:
@@ -60,7 +60,7 @@ proc setEventBody*(e: var UiElem; event, bodyText: string):
     tuple[ok: bool, errors: seq[string]] =
   ## replace (or create) an `event <event>: <body>` handler in the
   ## call's trailing block; bodyText is plain Nim statements
-  doAssert e.kind == ueCall
+  doAssert e.isCall
   let (stmts, errors) = snippetStmts(bodyText)
   if errors.len > 0:
     return (false, errors)
@@ -78,7 +78,7 @@ proc setEventBody*(e: var UiElem; event, bodyText: string):
   (true, @[])
 
 proc makeWidgetCall*(name: string; args: varargs[NifNode]): UiElem =
-  UiElem(kind: ueCall, nif: callNode(name, args), callName: name)
+  Call(nif: callNode(name, args), callName: name)
 
 proc insertElem*(w: var UiWidget; pos: int; e: UiElem) =
   w.body.insert(e, pos)

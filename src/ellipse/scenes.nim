@@ -46,8 +46,8 @@ proc shouldUnload*(scenes: SceneStack, scene: EllipseScene): bool =
 proc pushingScene*(scenes: SceneStack): bool =
   for op in scenes.pending:
     if op.kind == opPush:
-      return true
-  false
+      result = true
+      return
 
 proc hasPreviousScene*(scenes: SceneStack): bool =
   scenes.stack.len > 1

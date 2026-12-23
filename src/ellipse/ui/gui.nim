@@ -29,7 +29,11 @@ proc paint*(gui: var Gui; id: WidgetId; command: sink DrawCommand) =
 
 proc paint*[Widget](gui: var Gui; widget: LayoutNode[Widget];
                     command: sink DrawCommand) =
-  gui.paint(widget.id, command)
+  case widget:
+  of Box(id, _, _, _):
+    gui.paint(id, command)
+  else:
+    raise newException(ValueError, "paint: only boxes have widget ids")
 
 proc freshId*(gui: var Gui; label: string): WidgetId =
   gui.runtime.freshId(label)

@@ -1,5 +1,6 @@
 import std/[math, options]
 import ./codec
+import ../input/keyevents
 
 const
   protocolMagic* = 0x50534C45'u32
@@ -41,10 +42,66 @@ type
     pixels*: seq[byte]
 
   KeyMsg* = object
-    kind*: uint8
     shift*, ctrl*, alt*: bool
-    ch*: int32
-    text*: string
+    case
+    of Text:
+      text*: string
+    of Letter:
+      ch*: int32
+    of None:
+      discard
+    of Backspace:
+      discard
+    of Delete:
+      discard
+    of Left:
+      discard
+    of Right:
+      discard
+    of Up:
+      discard
+    of Down:
+      discard
+    of Home:
+      discard
+    of End:
+      discard
+    of Enter:
+      discard
+    of Escape:
+      discard
+    of PageUp:
+      discard
+    of PageDown:
+      discard
+    of F1:
+      discard
+    of F2:
+      discard
+    of F3:
+      discard
+    of F4:
+      discard
+    of F5:
+      discard
+    of F6:
+      discard
+    of F7:
+      discard
+    of F8:
+      discard
+    of F9:
+      discard
+    of F10:
+      discard
+    of F11:
+      discard
+    of F12:
+      discard
+    of Tab:
+      discard
+    of Insert:
+      discard
 
   InputMsg* = object
     pointerX*, pointerY*: float32
@@ -74,10 +131,15 @@ type
     isContainer*: bool
 
   EditorCmdMsg* = object
-    kind*: EditorCmdKind
-    x*, y*: float32 ## canvas-local logical coords (ecSelectAt)
-    path*: seq[int] ## selection path (ecSetSelection)
-    map*: seq[EditorMapEntry] ## bounds registry (ecSetMap)
+    case
+    of SelectAt:
+      x*, y*: float32 ## canvas-local logical coords
+    of SetMap:
+      map*: seq[EditorMapEntry] ## bounds registry
+    of SetSelection:
+      path*: seq[int] ## selection path
+    of ReloadStop:
+      discard
 
   EditorStateMsg* = object
     hasSelection*: bool
@@ -88,6 +150,79 @@ type
     kind*: MessageKind
     seq*: uint32
     payload*: seq[byte]
+
+proc kindOf*(msg: EditorCmdMsg): EditorCmdKind =
+  case msg:
+  of SelectAt: result = ecSelectAt
+  of SetMap: result = ecSetMap
+  of SetSelection: result = ecSetSelection
+  of ReloadStop: result = ecReloadStop
+
+proc kindOf*(key: KeyMsg): KeyEventKind =
+  case key:
+  of None: result = None
+  of Text: result = Text
+  of Letter: result = Letter
+  of Backspace: result = Backspace
+  of Delete: result = Delete
+  of Left: result = Left
+  of Right: result = Right
+  of Up: result = Up
+  of Down: result = Down
+  of Home: result = Home
+  of End: result = End
+  of Enter: result = Enter
+  of Escape: result = Escape
+  of PageUp: result = PageUp
+  of PageDown: result = PageDown
+  of F1: result = F1
+  of F2: result = F2
+  of F3: result = F3
+  of F4: result = F4
+  of F5: result = F5
+  of F6: result = F6
+  of F7: result = F7
+  of F8: result = F8
+  of F9: result = F9
+  of F10: result = F10
+  of F11: result = F11
+  of F12: result = F12
+  of Tab: result = Tab
+  of Insert: result = Insert
+
+proc fromKind*(kind: KeyEventKind; shift: bool = false;
+               ctrl: bool = false; alt: bool = false;
+               ch: int32 = 0; text: string = ""): KeyMsg =
+  case kind:
+  of None: result = None(shift: shift, ctrl: ctrl, alt: alt)
+  of Text: result = Text(shift: shift, ctrl: ctrl, alt: alt, text: text)
+  of Letter: result = Letter(shift: shift, ctrl: ctrl, alt: alt, ch: ch)
+  of Backspace: result = Backspace(shift: shift, ctrl: ctrl, alt: alt)
+  of Delete: result = Delete(shift: shift, ctrl: ctrl, alt: alt)
+  of Left: result = Left(shift: shift, ctrl: ctrl, alt: alt)
+  of Right: result = Right(shift: shift, ctrl: ctrl, alt: alt)
+  of Up: result = Up(shift: shift, ctrl: ctrl, alt: alt)
+  of Down: result = Down(shift: shift, ctrl: ctrl, alt: alt)
+  of Home: result = Home(shift: shift, ctrl: ctrl, alt: alt)
+  of End: result = End(shift: shift, ctrl: ctrl, alt: alt)
+  of Enter: result = Enter(shift: shift, ctrl: ctrl, alt: alt)
+  of Escape: result = Escape(shift: shift, ctrl: ctrl, alt: alt)
+  of PageUp: result = PageUp(shift: shift, ctrl: ctrl, alt: alt)
+  of PageDown: result = PageDown(shift: shift, ctrl: ctrl, alt: alt)
+  of F1: result = F1(shift: shift, ctrl: ctrl, alt: alt)
+  of F2: result = F2(shift: shift, ctrl: ctrl, alt: alt)
+  of F3: result = F3(shift: shift, ctrl: ctrl, alt: alt)
+  of F4: result = F4(shift: shift, ctrl: ctrl, alt: alt)
+  of F5: result = F5(shift: shift, ctrl: ctrl, alt: alt)
+  of F6: result = F6(shift: shift, ctrl: ctrl, alt: alt)
+  of F7: result = F7(shift: shift, ctrl: ctrl, alt: alt)
+  of F8: result = F8(shift: shift, ctrl: ctrl, alt: alt)
+  of F9: result = F9(shift: shift, ctrl: ctrl, alt: alt)
+  of F10: result = F10(shift: shift, ctrl: ctrl, alt: alt)
+  of F11: result = F11(shift: shift, ctrl: ctrl, alt: alt)
+  of F12: result = F12(shift: shift, ctrl: ctrl, alt: alt)
+  of Tab: result = Tab(shift: shift, ctrl: ctrl, alt: alt)
+  of Insert: result = Insert(shift: shift, ctrl: ctrl, alt: alt)
 
 proc fail(msg: string) {.noreturn.} =
   raise newException(StreamError, msg)
@@ -369,23 +504,30 @@ proc decodeViewport*(payload: openArray[byte]): tuple[w, h, scale: float32] =
     fail("invalid stream viewport")
 
 proc encodeKey(s: var seq[byte]; key: KeyMsg) =
-  putU8(s, key.kind)
+  putU8(s, uint8(ord(key.kindOf)))
   var flags: uint8 = 0
   if key.shift: flags = flags or 1
   if key.ctrl: flags = flags or 2
   if key.alt: flags = flags or 4
   putU8(s, flags)
-  putI32(s, key.ch)
-  putStr(s, key.text)
+  let ch = case key:
+    of Letter(ch): ch
+    else: 0
+  putI32(s, ch)
+  let text = case key:
+    of Text(text): text
+    else: ""
+  putStr(s, text)
 
 proc decodeKey(r: var Reader): KeyMsg =
-  result.kind = getU8(r)
+  let kindByte = getU8(r)
   let flags = getU8(r)
-  result.shift = (flags and 1) != 0
-  result.ctrl = (flags and 2) != 0
-  result.alt = (flags and 4) != 0
-  result.ch = getI32(r)
-  result.text = getStr(r)
+  let ch = getI32(r)
+  let text = getStr(r)
+  result = fromKind(
+    if kindByte <= uint8(ord(Insert)): KeyEventKind(kindByte) else: None,
+    shift = (flags and 1) != 0, ctrl = (flags and 2) != 0,
+    alt = (flags and 4) != 0, ch = ch, text = text)
 
 proc encodeInput*(msg: InputMsg): seq[byte] =
   putF32(result, msg.pointerX)
@@ -463,12 +605,21 @@ proc decodePath(r: var Reader): seq[int] =
   for _ in 0 ..< n: result.add int(getI32(r))
 
 proc encodeEditorCmd*(msg: EditorCmdMsg): seq[byte] =
-  putU8(result, uint8(msg.kind))
-  putF32(result, msg.x)
-  putF32(result, msg.y)
-  encodePath(result, msg.path)
-  putU32(result, uint32(msg.map.len))
-  for e in msg.map:
+  putU8(result, uint8(ord(msg.kindOf)))
+  let (x, y) = case msg:
+    of SelectAt(x, y): (x, y)
+    else: (0.0'f32, 0.0'f32)
+  putF32(result, x)
+  putF32(result, y)
+  let path = case msg:
+    of SetSelection(path): path
+    else: @[]
+  encodePath(result, path)
+  let map = case msg:
+    of SetMap(map): map
+    else: @[]
+  putU32(result, uint32(map.len))
+  for e in map:
     encodePath(result, e.path)
     putStr(result, e.widgetId)
     putStr(result, e.name)
@@ -476,20 +627,26 @@ proc encodeEditorCmd*(msg: EditorCmdMsg): seq[byte] =
 
 proc decodeEditorCmd*(payload: openArray[byte]): EditorCmdMsg =
   var r = reader(payload)
-  result.kind = EditorCmdKind(getU8(r))
-  result.x = getF32(r)
-  result.y = getF32(r)
-  result.path = decodePath(r)
+  let kind = EditorCmdKind(getU8(r))
+  let x = getF32(r)
+  let y = getF32(r)
+  let path = decodePath(r)
   let n = int(getU32(r))
   if n < 0 or n > 100_000: fail("editor map count invalid: " & $n)
+  var map: seq[EditorMapEntry]
   for _ in 0 ..< n:
     var e: EditorMapEntry
     e.path = decodePath(r)
     e.widgetId = getStr(r)
     e.name = getStr(r)
     e.isContainer = getBool(r)
-    result.map.add e
+    map.add e
   if not atEnd(r): fail("editor cmd payload has trailing bytes")
+  case kind:
+  of ecSelectAt: result = SelectAt(x: x, y: y)
+  of ecSetMap: result = SetMap(map: map)
+  of ecSetSelection: result = SetSelection(path: path)
+  of ecReloadStop: result = ReloadStop()
 
 proc encodeEditorState*(msg: EditorStateMsg): seq[byte] =
   putBool(result, msg.hasSelection)

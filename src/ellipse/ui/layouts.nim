@@ -334,12 +334,12 @@ type
     limits: SizeLimits
     when defined(ellipseEditorPreview):
       previewContainer: bool
-    case isBox: bool
-    of true:
+    case
+    of Box:
       id: WidgetId
       widget: Widget
       width, height: Length
-    of false:
+    of Container:
       style: LineStyle
       children: seq[LayoutNode[Widget]]
 
@@ -353,10 +353,17 @@ type
     when defined(ellipseEditorPreview):
       containers*: seq[Rect]
 
+func isBox*[Widget](node: LayoutNode[Widget]): bool =
+  case node:
+  of Box: result = true
+  else: discard
+
 func isEmpty*[Widget](node: LayoutNode[Widget]): bool =
   when defined(ellipseEditorPreview):
     if node.previewContainer: return false
-  not node.isBox and node.children.len == 0
+  case node:
+  of Container(_, children): result = children.len == 0
+  else: discard
 
 when defined(ellipseEditorPreview):
   const previewEmptySize = 24'f32
@@ -373,7 +380,7 @@ func box*[Widget](widget: sink Widget; width = px(0);
   ## pass measured size when it depends on content (e.g. a button label)
   width.amount.checkSize("box width")
   height.amount.checkSize("box height")
-  LayoutNode[Widget](isBox: true, id: id, widget: widget, width: width, height: height)
+  Box(id: id, widget: widget, width: width, height: height)
 
 func resolveOverflow(overflow, overflowX, overflowY: OverflowMode):
     tuple[x, y: OverflowMode] =
@@ -390,7 +397,7 @@ func row*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
   width.amount.checkSize("row width")
   height.amount.checkSize("row height")
   let resolved = resolveOverflow(overflow, overflowX, overflowY)
-  result = LayoutNode[Widget](isBox: false, children: move(children), style: LineStyle(
+  result = Container(children: move(children), style: LineStyle(
     direction: RowDirection, gap: gap, padding: padding, justify: justify,
     align: align, width: width, height: height,
     overflowX: resolved.x, overflowY: resolved.y))
@@ -419,7 +426,7 @@ func column*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
   width.amount.checkSize("column width")
   height.amount.checkSize("column height")
   let resolved = resolveOverflow(overflow, overflowX, overflowY)
-  result = LayoutNode[Widget](isBox: false, children: move(children), style: LineStyle(
+  result = Container(children: move(children), style: LineStyle(
     direction: ColumnDirection, gap: gap, padding: padding, justify: justify,
     align: align, width: width, height: height,
     overflowX: resolved.x, overflowY: resolved.y))
@@ -467,24 +474,33 @@ proc setNodeSize*[Widget](node: var LayoutNode[Widget];
   ## Owl ABI hosts build node first, set sizes after: boxes direct, lines own-size
   width.amount.checkSize("node width")
   height.amount.checkSize("node height")
-  if node.isBox:
-    node.width = width
-    node.height = height
-  else:
-    node.style.width = width
-    node.style.height = height
+  case node:
+  of Box(_, _, w, h):
+    w = width
+    h = height
+  of Container(style, _):
+    style.width = width
+    style.height = height
 
 proc setNodeGap*[Widget](node: var LayoutNode[Widget]; gap: Length) =
-  if not node.isBox: node.style.gap = gap
+  case node:
+  of Container(style, _): style.gap = gap
+  else: discard
 
 proc setNodePadding*[Widget](node: var LayoutNode[Widget]; padding: Insets) =
-  if not node.isBox: node.style.padding = padding
+  case node:
+  of Container(style, _): style.padding = padding
+  else: discard
 
 proc setNodeJustify*[Widget](node: var LayoutNode[Widget]; justify: Justify) =
-  if not node.isBox: node.style.justify = justify
+  case node:
+  of Container(style, _): style.justify = justify
+  else: discard
 
 proc setNodeAlign*[Widget](node: var LayoutNode[Widget]; align: Align) =
-  if not node.isBox: node.style.align = align
+  case node:
+  of Container(style, _): style.align = align
+  else: discard
 
 type
   FocusInput* = enum
@@ -542,12 +558,15 @@ type
   MeasuredLayout = ref object
     width, height: float32
     intrinsicWidth, intrinsicHeight: float32
-    isBox: bool
-    style: PixelStyle
-    items: seq[LineItem]
-    children: seq[MeasuredLayout]
-    solvedBounds: Option[Rect]
-    rectangles: seq[Rect]
+    case
+    of Leaf:
+      discard
+    of Branch:
+      style: PixelStyle
+      items: seq[LineItem]
+      children: seq[MeasuredLayout]
+      solvedBounds: Option[Rect]
+      rectangles: seq[Rect]
 
   LayoutState* = object
     measured: MeasuredLayout
@@ -597,16 +616,23 @@ proc widgetTrace*(state: LayoutState): seq[WidgetTrace] =
 
 func itemOverflow[Widget](node: LayoutNode[Widget]; horizontal: bool):
     OverflowMode =
-  if node.isBox: OvVisible
-  else:
-    let computed = computedOverflow(node.style.overflowX, node.style.overflowY)
-    if horizontal: computed.x else: computed.y
+  case node:
+  of Box: result = OvVisible
+  of Container(style, _):
+    let computed = computedOverflow(style.overflowX, style.overflowY)
+    result = if horizontal: computed.x else: computed.y
+
+func isBox(m: MeasuredLayout): bool =
+  case m:
+  of Leaf: result = true
+  else: discard
 
 func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
                      metrics: LayoutMetrics):
     MeasuredLayout =
-  if node.isBox:
-    var (width, height) = pixelSize(node.width, node.height, metrics)
+  case node:
+  of Box(_, _, widthLen, heightLen):
+    var (width, height) = pixelSize(widthLen, heightLen, metrics)
     when defined(ellipseEditorPreview):
       if node.previewContainer:
         if width == 0: width = previewEmptySize
@@ -616,111 +642,137 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
       return previous
     ## a fraction length is a definite size, not content: its
     ## automatic minimum is 0, like CSS min-content of an empty box
-    return MeasuredLayout(isBox: true, width: width, height: height,
-      intrinsicWidth: if node.width.unit in {ContainerFraction,
+    return Leaf(width: width, height: height,
+      intrinsicWidth: if widthLen.unit in {ContainerFraction,
         ViewportFraction}: 0 else: width,
-      intrinsicHeight: if node.height.unit in {ContainerFraction,
+      intrinsicHeight: if heightLen.unit in {ContainerFraction,
         ViewportFraction}: 0 else: height)
-
-  let style = pixelStyle(node.style, metrics)
-  let wasContainer = previous != nil and not previous.isBox
-  let horizontal = style.direction == RowDirection
-  let extent = if horizontal: metrics.viewport.w else: metrics.viewport.h
-  var children: seq[MeasuredLayout]
-  var items: seq[LineItem]
-  var unchanged = wasContainer and previous.style == style and
-    previous.children.len == node.children.len
-  for i in 0 ..< node.children.len:
-    let child {.cursor.} = node.children[i]
-    let prior = if wasContainer and i < previous.children.len:
-                  previous.children[i]
-                else: nil
-    let measured = measure(child, prior, metrics)
-    let basis = if horizontal: measured.width else: measured.height
-    let crossSize = if horizontal: measured.height else: measured.width
-    let (childWidth, childHeight) = if child.isBox:
-      (child.width, child.height)
-    else:
-      (child.style.width, child.style.height)
-    let mainLength = if horizontal: childWidth else: childHeight
-    let crossLength = if horizontal: childHeight else: childWidth
-    let crossSet = not child.isBox and
-      (crossLength.unit != Pixels or crossLength.amount > 0)
-    let mainFraction = if mainLength.unit == ContainerFraction: mainLength.amount
-                       else: 0
-    let crossFraction = if crossLength.unit == ContainerFraction: crossLength.amount
-                        else: 0
-    let maximum = child.limits.max.pixels(extent, metrics.fontSize)
-    let minimum =
-      if child.limits.min.unit == Automatic:
-        ## CSS automatic minimum size: content size, but 0 when the
-        ## item's computed overflow on this axis is not Visible (a
-        ## scroll/clip container may shrink below its content)
-        if itemOverflow(child, horizontal) != OvVisible: 0'f32
-        else: min(if horizontal: measured.intrinsicWidth
-                  else: measured.intrinsicHeight, maximum)
+  of Container(nodeStyle, childNodes):
+    let style = pixelStyle(nodeStyle, metrics)
+    var wasContainer = false
+    var prevStyle: PixelStyle
+    var prevItems: seq[LineItem]
+    var prevChildren: seq[MeasuredLayout]
+    var prevSolved: Option[Rect]
+    var prevRectangles: seq[Rect]
+    if previous != nil:
+      case previous:
+      of Branch(style, items, children, solved, rects):
+        wasContainer = true
+        prevStyle = style
+        prevItems = items
+        prevChildren = children
+        prevSolved = solved
+        prevRectangles = rects
       else:
-        child.limits.min.pixels(extent, metrics.fontSize)
-    checkLimits(minimum, maximum)
-    let item = LineItem(basis: basis, crossSize: crossSize, crossSet: crossSet,
-      mainFraction: mainFraction, crossFraction: crossFraction,
-      grow: child.grow, shrink: child.shrink, minSize: minimum, maxSize: maximum)
+        discard
+    let horizontal = style.direction == RowDirection
+    let extent = if horizontal: metrics.viewport.w else: metrics.viewport.h
+    var measuredChildren: seq[MeasuredLayout]
+    var items: seq[LineItem]
+    var unchanged = wasContainer and prevStyle == style and
+      prevChildren.len == childNodes.len
+    for i in 0 ..< childNodes.len:
+      let child {.cursor.} = childNodes[i]
+      let prior = if wasContainer and i < prevChildren.len:
+                    prevChildren[i]
+                  else: nil
+      let measured = measure(child, prior, metrics)
+      let basis = if horizontal: measured.width else: measured.height
+      let crossSize = if horizontal: measured.height else: measured.width
+      var childWidth, childHeight: Length
+      case child:
+      of Box(_, _, w, h):
+        childWidth = w
+        childHeight = h
+      of Container(style, _):
+        childWidth = style.width
+        childHeight = style.height
+      let mainLength = if horizontal: childWidth else: childHeight
+      let crossLength = if horizontal: childHeight else: childWidth
+      let crossSet = not child.isBox and
+        (crossLength.unit != Pixels or crossLength.amount > 0)
+      let mainFraction = if mainLength.unit == ContainerFraction: mainLength.amount
+                         else: 0
+      let crossFraction = if crossLength.unit == ContainerFraction: crossLength.amount
+                          else: 0
+      let maximum = child.limits.max.pixels(extent, metrics.fontSize)
+      let minimum =
+        if child.limits.min.unit == Automatic:
+          ## CSS automatic minimum size: content size, but 0 when the
+          ## item's computed overflow on this axis is not Visible (a
+          ## scroll/clip container may shrink below its content)
+          if itemOverflow(child, horizontal) != OvVisible: 0'f32
+          else: min(if horizontal: measured.intrinsicWidth
+                    else: measured.intrinsicHeight, maximum)
+        else:
+          child.limits.min.pixels(extent, metrics.fontSize)
+      checkLimits(minimum, maximum)
+      let item = LineItem(basis: basis, crossSize: crossSize, crossSet: crossSet,
+        mainFraction: mainFraction, crossFraction: crossFraction,
+        grow: child.grow, shrink: child.shrink, minSize: minimum, maxSize: maximum)
+      if unchanged:
+        if measured == prior and item == prevItems[i]:
+          continue
+        unchanged = false
+        measuredChildren = prevChildren[0 ..< i]
+        items = prevItems[0 ..< i]
+      measuredChildren.add measured
+      items.add item
     if unchanged:
-      if measured == prior and item == previous.items[i]:
-        continue
-      unchanged = false
-      children = previous.children[0 ..< i]
-      items = previous.items[0 ..< i]
-    children.add measured
-    items.add item
-  if unchanged:
-    return previous
-
-  var main = style.gap * max(0, items.len - 1).float32
-  var cross = 0'f32
-  for item in items:
-    main += clamp(item.basis, item.minSize, item.maxSize)
-    cross = max(cross, item.crossSize)
-  var intrinsicWidth = (if horizontal: main else: cross) + style.left + style.right
-  var intrinsicHeight = (if horizontal: cross else: main) + style.top + style.bottom
-  when defined(ellipseEditorPreview):
-    if node.previewContainer and node.children.len == 0:
-      intrinsicWidth = max(intrinsicWidth, previewEmptySize)
-      intrinsicHeight = max(intrinsicHeight, previewEmptySize)
-  result = MeasuredLayout(style: style, items: items, children: children,
-    width: intrinsicWidth, height: intrinsicHeight,
-    intrinsicWidth: intrinsicWidth, intrinsicHeight: intrinsicHeight)
-  if style.width > 0:
-    result.width = style.width + style.left + style.right
-  if style.height > 0:
-    result.height = style.height + style.top + style.bottom
-  if wasContainer and previous.style == style and previous.items == items:
-    result.solvedBounds = previous.solvedBounds
-    result.rectangles = previous.rectangles
+      return previous
+    var main = style.gap * max(0, items.len - 1).float32
+    var cross = 0'f32
+    for item in items:
+      main += clamp(item.basis, item.minSize, item.maxSize)
+      cross = max(cross, item.crossSize)
+    var intrinsicWidth = (if horizontal: main else: cross) + style.left + style.right
+    var intrinsicHeight = (if horizontal: cross else: main) + style.top + style.bottom
+    when defined(ellipseEditorPreview):
+      if node.previewContainer and childNodes.len == 0:
+        intrinsicWidth = max(intrinsicWidth, previewEmptySize)
+        intrinsicHeight = max(intrinsicHeight, previewEmptySize)
+    let carrySolved = wasContainer and prevStyle == style and prevItems == items
+    result = Branch(style: style, items: items, children: measuredChildren,
+      solvedBounds: (if carrySolved: prevSolved else: none(Rect)),
+      rectangles: (if carrySolved: prevRectangles else: @[]),
+      width: intrinsicWidth, height: intrinsicHeight,
+      intrinsicWidth: intrinsicWidth, intrinsicHeight: intrinsicHeight)
+    if style.width > 0:
+      result.width = style.width + style.left + style.right
+    if style.height > 0:
+      result.height = style.height + style.top + style.bottom
 
 proc place[Widget](node: LayoutNode[Widget]; measured: MeasuredLayout;
                    bounds: Rect; placement: var LayoutPlacement[Widget]) =
   when defined(ellipseEditorPreview):
     if node.previewContainer:
       placement.containers.add bounds
-  if node.isBox:
-    placement.boxes.add PlacedBox[Widget](id: node.id, widget: node.widget, bounds: bounds)
-  else:
-    if measured.solvedBounds != some(bounds):
-      measured.rectangles = solveLine(bounds, measured.items, measured.style)
-      measured.solvedBounds = some(bounds)
-    for i, rectangle in measured.rectangles:
-      place(node.children[i], measured.children[i], rectangle, placement)
+  case node:
+  of Box(id, widget, _, _):
+    placement.boxes.add PlacedBox[Widget](id: id, widget: widget, bounds: bounds)
+  of Container(_, children):
+    case measured:
+    of Branch(style, items, measuredChildren, solvedBounds, rectangles):
+      if solvedBounds != some(bounds):
+        rectangles = solveLine(bounds, items, style)
+        solvedBounds = some(bounds)
+      for i, rectangle in rectangles:
+        place(children[i], measuredChildren[i], rectangle, placement)
+    else:
+      discard
 
 func rootBounds[Widget](node: LayoutNode[Widget]; measured: MeasuredLayout;
                         bounds: Rect): Rect =
-  if node.isBox:
-    return bounds
-  result = bounds
-  if node.style.width.unit != ContainerFraction and node.style.width.amount > 0:
-    result.w = measured.width
-  if node.style.height.unit != ContainerFraction and node.style.height.amount > 0:
-    result.h = measured.height
+  case node:
+  of Box:
+    result = bounds
+  of Container(style, _):
+    result = bounds
+    if style.width.unit != ContainerFraction and style.width.amount > 0:
+      result.w = measured.width
+    if style.height.unit != ContainerFraction and style.height.amount > 0:
+      result.h = measured.height
 
 proc beginFrame*(state: var LayoutState) =
   ## prev resolved bounds stay valid til next successful resolve
@@ -1131,9 +1183,11 @@ macro ui*(state, painter, body: untyped): untyped =
   expandStateUi(state, body, painter)
 
 func id*[Widget](node: LayoutNode[Widget]): WidgetId =
-  if not node.isBox:
+  case node:
+  of Box(id, _, _, _):
+    result = id
+  else:
     raise newException(ValueError, "only boxes have widget IDs")
-  node.id
 
 func layoutResolved*(state: LayoutState): bool =
   state.frameResolved
@@ -1145,11 +1199,14 @@ func widgetBounds*(state: LayoutState; id: WidgetId): Option[Rect] =
 func preferredSize*[Widget](node: LayoutNode[Widget]; viewport = Rect();
                             fontSize = 16'f32): WidgetSize =
   ## supply viewport if using fractional lengths
-  if not node.isBox:
+  case node:
+  of Box(_, _, width, height):
+    checkBounds(viewport)
+    fontSize.checkSize("font size")
+    result = pixelSize(width, height,
+      LayoutMetrics(viewport: viewport, fontSize: fontSize))
+  else:
     raise newException(ValueError, "only boxes have a preferred widget size")
-  checkBounds(viewport)
-  fontSize.checkSize("font size")
-  pixelSize(node.width, node.height, LayoutMetrics(viewport: viewport, fontSize: fontSize))
 
 func contentSize*[Widget](node: LayoutNode[Widget]; viewport: Rect;
                           fontSize = 16'f32): WidgetSize =
@@ -1491,37 +1548,42 @@ func insetPixels*(insets: Insets; viewport: Rect; fontSize: float32):
 func nodeShape*[Widget](node: LayoutNode[Widget]): NodeShape =
   result = NodeShape(isBox: node.isBox, grow: node.grow, shrink: node.shrink,
     limits: node.limits)
-  let (width, height) = if node.isBox: (node.width, node.height)
-                        else: (node.style.width, node.style.height)
+  let (width, height) = case node:
+    of Box(_, _, w, h): (w, h)
+    of Container(style, _): (style.width, style.height)
   result.width = width
   result.height = height
   result.widthFraction = width.unit == ContainerFraction
   result.heightFraction = height.unit == ContainerFraction
   result.widthSet = width.unit != Pixels or width.amount > 0
   result.heightSet = height.unit != Pixels or height.amount > 0
-  if not node.isBox:
-    result.padding = node.style.padding
-    result.overflowX = node.style.overflowX
-    result.overflowY = node.style.overflowY
+  case node:
+  of Container(style, _):
+    result.padding = style.padding
+    result.overflowX = style.overflowX
+    result.overflowY = style.overflowY
+  else:
+    discard
 
 func usesViewport*[Widget](node: LayoutNode[Widget]): bool =
   if node.limits.min.unit == ViewportFraction or
       node.limits.max.unit == ViewportFraction:
     return true
-  if node.isBox:
-    return node.width.unit == ViewportFraction or
-      node.height.unit == ViewportFraction
-  let style = node.style
-  if style.width.unit == ViewportFraction or
-      style.height.unit == ViewportFraction or
-      style.gap.unit == ViewportFraction or
-      style.padding.left.unit == ViewportFraction or
-      style.padding.right.unit == ViewportFraction or
-      style.padding.top.unit == ViewportFraction or
-      style.padding.bottom.unit == ViewportFraction:
-    return true
-  for i in 0 ..< node.children.len:
-    if node.children[i].usesViewport: return true
+  case node:
+  of Box(_, _, w, h):
+    if w.unit == ViewportFraction or h.unit == ViewportFraction:
+      return true
+  of Container(style, children):
+    if style.width.unit == ViewportFraction or
+        style.height.unit == ViewportFraction or
+        style.gap.unit == ViewportFraction or
+        style.padding.left.unit == ViewportFraction or
+        style.padding.right.unit == ViewportFraction or
+        style.padding.top.unit == ViewportFraction or
+        style.padding.bottom.unit == ViewportFraction:
+      return true
+    for child in children:
+      if child.usesViewport: return true
   false
 
 func intrinsicOf*(memo: LayoutMemo): WidgetSize =
@@ -1562,17 +1624,28 @@ proc rootInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect;
 
 func replacePlaceholder*[Widget](node: var LayoutNode[Widget]; id: WidgetId;
                                  replacement: LayoutNode[Widget]): bool =
-  if node.isBox:
+  case node:
+  of Box:
     return false
-  for child in node.children.mitems:
-    let direct = child.isBox and child.id == id
-    let wrapped = not child.isBox and child.children.len == 1 and
-      child.children[0].isBox and child.children[0].id == id
-    if direct or wrapped:
-      child = replacement
-      return true
-    if replacePlaceholder(child, id, replacement):
-      return true
+  of Container(_, children):
+    for child in children.mitems:
+      var direct = false
+      var wrapped = false
+      case child:
+      of Box(cid, _, _, _):
+        direct = cid == id
+      of Container(_, grandchildren):
+        if grandchildren.len == 1:
+          case grandchildren[0]:
+          of Box(gid, _, _, _):
+            wrapped = gid == id
+          else:
+            discard
+      if direct or wrapped:
+        child = replacement
+        return true
+      if replacePlaceholder(child, id, replacement):
+        return true
 
 func idScope*(state: LayoutState): string = state.idScope
 
@@ -1649,12 +1722,13 @@ proc setFocusOrder*(state: var LayoutState; stops: sink seq[FocusStop]) =
 
 proc hash*[Widget](node: LayoutNode[Widget]): Hash =
   var h: Hash = hash((node.grow, node.shrink)) !& hash(node.limits)
-  if node.isBox:
-    h = h !& 1 !& hash(node.id) !& hash(node.width) !& hash(node.height)
-    when compiles(hash(node.widget)):
-      h = h !& hash(node.widget)
-  else:
-    h = h !& 2 !& hash(node.style)
-    for i in 0 ..< node.children.len:
-      h = h !& hash(node.children[i])
+  case node:
+  of Box(id, widget, w, hgt):
+    h = h !& 1 !& hash(id) !& hash(w) !& hash(hgt)
+    when compiles(hash(widget)):
+      h = h !& hash(widget)
+  of Container(style, children):
+    h = h !& 2 !& hash(style)
+    for child in children:
+      h = h !& hash(child)
   !$h

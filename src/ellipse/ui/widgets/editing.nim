@@ -90,7 +90,7 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
     let caret = edit.caret
     var destination = caret
     var movement = true
-    case stroke.kind
+    case stroke
     of Escape:
       if not code:
         value = edit.original
@@ -122,25 +122,25 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
     of Up, Down:
       let first = chars.lineStart(caret)
       let last = chars.lineEnd(caret)
-      if stroke.kind == Up and first > 0:
+      if stroke.kindOf == Up and first > 0:
         destination = min(first - 1, chars.lineStart(first - 1) + caret - first)
-      elif stroke.kind == Down and last < chars.len:
+      elif stroke.kindOf == Down and last < chars.len:
         destination = min(chars.lineEnd(last + 1), last + 1 + caret - first)
     of Backspace, Delete:
       movement = false
       if edit.anchor == caret:
-        edit.anchor = if stroke.kind == Backspace: max(0, caret - 1)
+        edit.anchor = if stroke.kindOf == Backspace: max(0, caret - 1)
                       else: min(chars.len, caret + 1)
       chars.replace(edit, "", dirty)
-    of Letter:
-      case stroke.ch
+    of Letter(ch):
+      case ch
       of 'p', 'n':
         if ctrl:
           let first = chars.lineStart(caret)
           let last = chars.lineEnd(caret)
-          if stroke.ch == 'p' and first > 0:
+          if ch == 'p' and first > 0:
             destination = min(first - 1, chars.lineStart(first - 1) + caret - first)
-          elif stroke.ch == 'n' and last < chars.len:
+          elif ch == 'n' and last < chars.len:
             destination = min(chars.lineEnd(last + 1), last + 1 + caret - first)
       of 'o':
         if ctrl:
@@ -162,14 +162,14 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
       of 'c', 'v', 'x':
         movement = false
         if ctrl and code:
-          if stroke.ch == 'v' and sdl3.hasClipboardText():
+          if ch == 'v' and sdl3.hasClipboardText():
             let raw = sdl3.getClipboardText()
             if raw != nil:
               chars.replace(edit, ($raw).replace("\r\n", "\n"), dirty)
               sdl3.sdlFree(raw)
-          elif stroke.ch != 'v' and edit.anchor != caret:
+          elif ch != 'v' and edit.anchor != caret:
             let selected = chars[min(edit.anchor, caret) ..< max(edit.anchor, caret)]
-            if sdl3.setClipboardText(selected.runeString().cstring) and stroke.ch == 'x':
+            if sdl3.setClipboardText(selected.runeString().cstring) and ch == 'x':
               chars.replace(edit, "", dirty)
       of 'e':
         if ctrl: destination = chars.lineEnd(caret)
@@ -189,15 +189,15 @@ proc editField*(ui: var WidgetUi; id: WidgetId; value: var string; multiline: bo
           return (value != initial, false)
       of 'h', 'k', 'u', 'w', 'd':
         movement = false
-        if ctrl or (alt and stroke.ch == 'd'):
+        if ctrl or (alt and ch == 'd'):
           if edit.anchor == caret:
-            case stroke.ch
+            case ch
             of 'h': edit.anchor = max(0, caret - 1)
             of 'k': edit.anchor = chars.lineEnd(caret)
             of 'u': edit.anchor = chars.lineStart(caret)
             of 'w': edit.anchor = chars.wordEdge(caret, -1)
             else: edit.anchor = if alt: chars.wordEdge(caret, 1) else: min(chars.len, caret + 1)
-          if stroke.ch in {'k', 'u', 'w'} or (alt and stroke.ch == 'd'):
+          if ch in {'k', 'u', 'w'} or (alt and ch == 'd'):
             edit.kill = chars[min(edit.anchor, caret) ..< max(edit.anchor, caret)].runeString()
           chars.replace(edit, "", dirty)
       of 'y':

@@ -20,7 +20,6 @@ type
     seIoFailed
 
   SerializationError* = object of CatchableError
-    kind*: SerializationErrorKind
     section*: string
     profileName*: string
     filePath*: string
@@ -33,11 +32,105 @@ type
     codecPath*: string
     codecOffset*: int
     cause*: string
+    case
+    of Unknown:
+      discard
+    of InvalidName:
+      discard
+    of InvalidSchema:
+      discard
+    of UnregisteredSchema:
+      discard
+    of MissingVersion:
+      discard
+    of InvalidEnvelope:
+      discard
+    of UnsupportedVersion:
+      discard
+    of MissingMigration:
+      discard
+    of MigrationFailed:
+      discard
+    of SectionNotFound:
+      discard
+    of FormatMismatch:
+      discard
+    of AlreadyExists:
+      discard
+    of EncodeFailed:
+      discard
+    of DecodeFailed:
+      discard
+    of IoFailed:
+      discard
 
 proc newSerializationError*(kind: SerializationErrorKind, message: string): ref SerializationError =
-  result = newException(SerializationError, message)
-  result.kind = kind
+  case kind:
+  of seUnknown:
+    new(result)
+    result[] = Unknown()
+  of seInvalidName:
+    new(result)
+    result[] = InvalidName()
+  of seInvalidSchema:
+    new(result)
+    result[] = InvalidSchema()
+  of seUnregisteredSchema:
+    new(result)
+    result[] = UnregisteredSchema()
+  of seMissingVersion:
+    new(result)
+    result[] = MissingVersion()
+  of seInvalidEnvelope:
+    new(result)
+    result[] = InvalidEnvelope()
+  of seUnsupportedVersion:
+    new(result)
+    result[] = UnsupportedVersion()
+  of seMissingMigration:
+    new(result)
+    result[] = MissingMigration()
+  of seMigrationFailed:
+    new(result)
+    result[] = MigrationFailed()
+  of seSectionNotFound:
+    new(result)
+    result[] = SectionNotFound()
+  of seFormatMismatch:
+    new(result)
+    result[] = FormatMismatch()
+  of seAlreadyExists:
+    new(result)
+    result[] = AlreadyExists()
+  of seEncodeFailed:
+    new(result)
+    result[] = EncodeFailed()
+  of seDecodeFailed:
+    new(result)
+    result[] = DecodeFailed()
+  of seIoFailed:
+    new(result)
+    result[] = IoFailed()
+  result.msg = message
   result.cause = message
+
+proc kindOf*(e: ref SerializationError): SerializationErrorKind =
+  case e:
+  of Unknown: result = seUnknown
+  of InvalidName: result = seInvalidName
+  of InvalidSchema: result = seInvalidSchema
+  of UnregisteredSchema: result = seUnregisteredSchema
+  of MissingVersion: result = seMissingVersion
+  of InvalidEnvelope: result = seInvalidEnvelope
+  of UnsupportedVersion: result = seUnsupportedVersion
+  of MissingMigration: result = seMissingMigration
+  of MigrationFailed: result = seMigrationFailed
+  of SectionNotFound: result = seSectionNotFound
+  of FormatMismatch: result = seFormatMismatch
+  of AlreadyExists: result = seAlreadyExists
+  of EncodeFailed: result = seEncodeFailed
+  of DecodeFailed: result = seDecodeFailed
+  of IoFailed: result = seIoFailed
 
 proc failSerialization*(kind: SerializationErrorKind, message: string) {.noreturn, raises: [SerializationError].} =
   raise newSerializationError(kind, message)
@@ -100,10 +193,15 @@ proc formatSerializationError*(e: ref SerializationError): string =
     detail.add("current version " & $e.currentVersion)
   if detail.len > 0:
     result.add("\n  " & detail.join(", "))
-  if e.kind == seMigrationFailed and e.migrationFrom > 0:
-    result.add("\n  migration " & $e.migrationFrom & "->" & $(e.migrationFrom + 1) & " failed")
-  if e.kind == seMissingMigration and e.migrationFrom > 0:
-    result.add("\n  missing migration " & $e.migrationFrom & "->" & $(e.migrationFrom + 1))
+  case e:
+  of MigrationFailed:
+    if e.migrationFrom > 0:
+      result.add("\n  migration " & $e.migrationFrom & "->" & $(e.migrationFrom + 1) & " failed")
+  of MissingMigration:
+    if e.migrationFrom > 0:
+      result.add("\n  missing migration " & $e.migrationFrom & "->" & $(e.migrationFrom + 1))
+  else:
+    discard
   if e.hasCodecKind:
     result.add("\n  codec: " & $e.codecKind & " at " & e.codecPath & " (offset " & $e.codecOffset & ")")
     if e.cause.len > 0 and e.cause != e.msg:

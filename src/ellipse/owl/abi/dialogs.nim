@@ -193,13 +193,18 @@ proc ellipse_file_dialog_poll*(app: pointer): cint {.exportc, dynlib.} =
     let s = stateOf(hostOf(app))
     let r = takeFileDialogResult()
     if r.isSome:
-      s.fdPaths = r.get.paths
+      s.fdPaths = @[]
+      s.fdMessage = ""
       s.fdFilter = int64(r.get.filter)
-      s.fdMessage = r.get.message
-      s.fdOutcome = case r.get.outcome
-        of fdPicked: 1
-        of fdCancelled: 2
-        of fdFailed: 3
+      case r.get:
+      of Picked(paths):
+        s.fdPaths = paths
+        s.fdOutcome = 1
+      of Cancelled:
+        s.fdOutcome = 2
+      of Failed(message):
+        s.fdMessage = message
+        s.fdOutcome = 3
       result = 1
 
 proc ellipse_file_dialog_count*(app: pointer): int64 {.exportc, dynlib.} =

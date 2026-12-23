@@ -18,16 +18,14 @@ type
     tops*: seq[TopNode]
     emptySource*: string ## whitespace in files without a syntax tree
 
-  UiElemKind* = enum ueRaw, ueCall
-
   UiElem* = object
     nif*: NifNode ## authoritative subtree; children below are views
-    case kind*: UiElemKind
-    of ueCall:
+    case
+    of Call:
       callName*: string
       children*: seq[UiElem] ## classified nested elems (bracket or trailing block)
       childFromBracket*: bool ## children came from a [...] arg, not trailing stmts
-    of ueRaw:
+    of Raw:
       discard
 
   UiParam* = object
@@ -69,6 +67,11 @@ type
 
 const layoutNames* = ["row", "column", "box", "grid", "stack", "island",
                       "spacer", "layer"]
+
+proc isCall*(e: UiElem): bool =
+  case e:
+  of Call: true
+  else: false
 
 proc parseDoc*(src: string; filename = "input.nim"):
     tuple[doc: Doc, errors: seq[string]] =
@@ -178,37 +181,41 @@ proc classifyElems*(stmts: NifNode; knownWidgets: seq[string]): seq[UiElem]
 
 proc classifyCall(n: NifNode; knownWidgets: seq[string]): UiElem =
   let name = isCallShaped(n)
-  result = UiElem(kind: ueCall, nif: n, callName: name)
-  # children source: trailing stmts block (minus event stmts) or [...] arg
-  var srcIdx = -1
-  for i, c in n.children:
-    if i > 0 and c.tag == "bracket":
-      srcIdx = i
-      result.childFromBracket = true
-      break
-  if srcIdx < 0:
-    for i in countdown(n.children.len - 1, 0):
-      if i > 0 and n.children[i].tag == "stmts":
+  result = Call(nif: n, callName: name)
+  case result:
+  of Call(callName, children, childFromBracket):
+    # children source: trailing stmts block (minus event stmts) or [...] arg
+    var srcIdx = -1
+    for i, c in n.children:
+      if i > 0 and c.tag == "bracket":
         srcIdx = i
+        childFromBracket = true
         break
-  if srcIdx >= 0:
-    let src = n.children[srcIdx]
-    if src.tag == "bracket":
-      for item in src.children:
-        let h = isCallShaped(item)
-        if h.len > 0 and isWidgetCallName(h, knownWidgets):
-          result.children.add classifyCall(item, knownWidgets)
-        else:
-          result.children.add UiElem(kind: ueRaw, nif: item)
-    else:
-      for item in src.children:
-        if isCallShaped(item) == "event":
-          continue ## events are not layout elems; see callEvents
-        let h = isCallShaped(item)
-        if h.len > 0 and isWidgetCallName(h, knownWidgets):
-          result.children.add classifyCall(item, knownWidgets)
-        else:
-          result.children.add UiElem(kind: ueRaw, nif: item)
+    if srcIdx < 0:
+      for i in countdown(n.children.len - 1, 0):
+        if i > 0 and n.children[i].tag == "stmts":
+          srcIdx = i
+          break
+    if srcIdx >= 0:
+      let src = n.children[srcIdx]
+      if src.tag == "bracket":
+        for item in src.children:
+          let h = isCallShaped(item)
+          if h.len > 0 and isWidgetCallName(h, knownWidgets):
+            children.add classifyCall(item, knownWidgets)
+          else:
+            children.add Raw(nif: item)
+      else:
+        for item in src.children:
+          if isCallShaped(item) == "event":
+            continue ## events are not layout elems; see callEvents
+          let h = isCallShaped(item)
+          if h.len > 0 and isWidgetCallName(h, knownWidgets):
+            children.add classifyCall(item, knownWidgets)
+          else:
+            children.add Raw(nif: item)
+  else:
+    discard
 
 proc classifyOne*(n: NifNode; knownWidgets: seq[string]): UiElem =
   ## classify a single statement node as an element (call or raw)
@@ -217,13 +224,13 @@ proc classifyOne*(n: NifNode; knownWidgets: seq[string]): UiElem =
 
 proc classifyElems*(stmts: NifNode; knownWidgets: seq[string]): seq[UiElem] =
   if stmts.tag != "stmts":
-    return @[UiElem(kind: ueRaw, nif: stmts)]
+    return @[Raw(nif: stmts)]
   for item in stmts.children:
     let h = isCallShaped(item)
     if h.len > 0 and isWidgetCallName(h, knownWidgets):
       result.add classifyCall(item, knownWidgets)
     else:
-      result.add UiElem(kind: ueRaw, nif: item)
+      result.add Raw(nif: item)
 
 const rowColumnNames* = ["Row", "Column"]
 
@@ -236,69 +243,75 @@ const blockExprTags* = ["call", "dot", "infix", "prefix", "par",
 proc blockChildOk(e: UiElem): bool =
   ## every child can stand as one line of a trailing block: a widget
   ## call, or a raw expression (never a control-flow statement)
-  for ch in e.children:
-    if ch.kind == ueCall:
-      continue
-    if ch.nif.tag in blockExprTags:
-      continue
-    return false
-  true
+  case e:
+  of Call(_, children, _):
+    for ch in children:
+      if ch.isCall:
+        continue
+      if ch.nif.tag in blockExprTags:
+        continue
+      return false
+    true
+  else:
+    true
 
 proc rebuildElemNif(e: UiElem): NifNode =
   result = e.nif
-  if e.kind != ueCall:
-    return
-  let isRowColumn = e.callName in rowColumnNames
-  ## Row/Column always generate in block form: a [...] children arg
-  ## becomes the trailing stmts block (moved last, after named args).
-  ## An empty block drops the stmts node entirely, so a childless
-  ## Row renders as a plain call instead of a dangling colon.
-  let convert = isRowColumn and e.childFromBracket and blockChildOk(e)
-  if convert:
-    var kept: seq[NifNode]
-    for ch in e.children:
-      kept.add rebuildElemNif(ch)
-    var pruned: seq[NifNode]
-    for c in result.children:
-      if c.tag != "bracket":
-        pruned.add c
-    if kept.len > 0:
-      pruned.add NifNode(tag: "stmts", children: kept)
-    result.children = pruned
-    return
-  let wantTag = if e.childFromBracket: "bracket" else: "stmts"
-  var found = false
-  for i, c in result.children:
-    if i > 0 and c.tag == wantTag:
-      found = true
+  case e:
+  of Call(callName, children, childFromBracket):
+    let isRowColumn = callName in rowColumnNames
+    ## Row/Column always generate in block form: a [...] children arg
+    ## becomes the trailing stmts block (moved last, after named args).
+    ## An empty block drops the stmts node entirely, so a childless
+    ## Row renders as a plain call instead of a dangling colon.
+    let convert = isRowColumn and childFromBracket and blockChildOk(e)
+    if convert:
       var kept: seq[NifNode]
-      if not e.childFromBracket:
-        for s in c.children: ## preserve event stmts, they lead the block
-          if isCallShaped(s) == "event":
-            kept.add s
-      for ch in e.children:
+      for ch in children:
         kept.add rebuildElemNif(ch)
-      if kept.len == 0 and not e.childFromBracket:
-        if e.callName in ["Row", "Column", "row", "column"]:
-          ## emptied layout containers keep their children slot as an
-          ## empty bracket: Row([]) is valid, a bare "Row:" is not
-          result.children[i].tag = "bracket"
-        else:
-          result.children[i].children = @[NifNode(tag: "discard")]
-          break
-      result.children[i].children = kept
-      break
-  if not found and not e.childFromBracket and e.children.len > 0:
-    ## no stmts node yet (freshly built call): append the block
-    var kept: seq[NifNode]
-    for ch in e.children:
-      kept.add rebuildElemNif(ch)
-    if kept.len > 0:
-      result.children.add NifNode(tag: "stmts", children: kept)
+      var pruned: seq[NifNode]
+      for c in result.children:
+        if c.tag != "bracket":
+          pruned.add c
+      if kept.len > 0:
+        pruned.add NifNode(tag: "stmts", children: kept)
+      result.children = pruned
+      return
+    let wantTag = if childFromBracket: "bracket" else: "stmts"
+    var found = false
+    for i, c in result.children:
+      if i > 0 and c.tag == wantTag:
+        found = true
+        var kept: seq[NifNode]
+        if not childFromBracket:
+          for s in c.children: ## preserve event stmts, they lead the block
+            if isCallShaped(s) == "event":
+              kept.add s
+        for ch in children:
+          kept.add rebuildElemNif(ch)
+        if kept.len == 0 and not childFromBracket:
+          if callName in ["Row", "Column", "row", "column"]:
+            ## emptied layout containers keep their children slot as an
+            ## empty bracket: Row([]) is valid, a bare "Row:" is not
+            result.children[i].tag = "bracket"
+          else:
+            result.children[i].children = @[NifNode(tag: "discard")]
+            break
+        result.children[i].children = kept
+        break
+    if not found and not childFromBracket and children.len > 0:
+      ## no stmts node yet (freshly built call): append the block
+      var kept: seq[NifNode]
+      for ch in children:
+        kept.add rebuildElemNif(ch)
+      if kept.len > 0:
+        result.children.add NifNode(tag: "stmts", children: kept)
+  else:
+    discard
 
 proc callEvents*(e: UiElem): seq[UiEvent] =
   ## `event Pressed: body` stmts in the call's trailing block
-  if e.kind != ueCall:
+  if not e.isCall:
     return
   for c in e.nif.children:
     if c.tag == "stmts":

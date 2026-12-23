@@ -9,7 +9,7 @@ export codec.encodePayload, codec.decodePayload, codec.encodeVersioned,
   codec.decodeVersioned
 export errors.SerializationError, errors.SerializationErrorKind,
   errors.failSerialization, errors.formatSerializationError,
-  errors.newSerializationError, errors.annotate,
+  errors.kindOf, errors.newSerializationError, errors.annotate,
   errors.serializationErrorFromCodec
 export files.ensureDirectory, files.readWrapped, files.writeFileAtomic,
   files.listSectionFiles

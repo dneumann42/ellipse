@@ -222,7 +222,7 @@ widget MenuTree(key: string, title: string,
       for stroke in input.keys:
         let open = currentPopup() == id
         var used = true
-        case stroke.kind
+        case stroke
         of Enter:
           if not open:
             setCurrentPopup(id)
@@ -232,8 +232,8 @@ widget MenuTree(key: string, title: string,
             if at >= 0 and items[at].children.len == 0:
               picked = if items[at].id.len > 0: items[at].id else: items[at].label
           else: closeMenu(currentUi(), )
-        of Text:
-          if stroke.text == " " and not open:
+        of Text(text):
+          if text == " " and not open:
             setCurrentPopup(id)
             setCurrentMenuCursor(0)
         of Down:

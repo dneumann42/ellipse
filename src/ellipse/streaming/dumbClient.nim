@@ -229,7 +229,7 @@ plugin DumbClient:
           ui.gui.requestFrame()
       if dumbSession != nil and not dumbSession.closed:
         supervisor.onBeforeRestart = proc() =
-          dumbSession.sendEditorCmd(EditorCmdMsg(kind: ecReloadStop))
+          dumbSession.sendEditorCmd(ReloadStop())
       else:
         supervisor.onBeforeRestart = nil
       let waitingForFrame = running and dumbSession != nil and

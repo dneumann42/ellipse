@@ -131,7 +131,7 @@ widget Slider(key: string, value: var float,
     if focused(id):
       for stroke in input.keys:
         let unit = keyUnit * (if stroke.shift: 10.0 else: 1.0)
-        case stroke.kind
+        case stroke
         of Left, Down: value = quantize(value - unit)
         of Right, Up: value = quantize(value + unit)
         of PageDown: value = quantize(value - range / 10)

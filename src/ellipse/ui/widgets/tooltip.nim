@@ -9,6 +9,7 @@
 
 import std/[macros, monotimes, strutils, tables, times, unicode]
 import ./[context, label, button, popover]
+import ../layouts
 
 const
   defaultTipDelay* = initDuration(milliseconds = 450)
@@ -170,7 +171,7 @@ proc tipBody*(node: WidgetNode; ui: var WidgetUi; anchor: WidgetId;
 
 proc tipAnchor(node: WidgetNode; shape: string): WidgetId =
   try:
-    node.id
+    result = layouts.id(node)
   except ValueError:
     raise newException(ValueError,
       shape & ": this node is a container and has no widget id; " &

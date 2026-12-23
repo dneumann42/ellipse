@@ -2718,9 +2718,9 @@ proc processPendingKey(s: TreeEditorState; stroke: KeyEvent; frame: int):
   ## non-text/enter/backspace/esc keys: try to materialize, discard
   ## pending if incomplete, then fall through to normal handling
   if not s.pending: return (false, "")
-  case stroke.kind
-  of Text:
-    s.insertPendingText(stroke.text.replace("\n", " ").replace("\r", ""))
+  case stroke:
+  of Text(text):
+    s.insertPendingText(text.replace("\n", " ").replace("\r", ""))
     return (true, "")
   of Enter:
     if s.tryMaterialize():
@@ -2733,10 +2733,10 @@ proc processPendingKey(s: TreeEditorState; stroke: KeyEvent; frame: int):
   of Escape:
     s.cancelPending()
     return (true, "")
-  of Letter:
+  of Letter(ch):
     if not stroke.ctrl and not stroke.alt:
       return (true, "")
-    if stroke.ctrl and not stroke.alt and stroke.ch == 'g':
+    if stroke.ctrl and not stroke.alt and ch == 'g':
       s.cancelPending()
       return (true, "")
   else: discard
@@ -3270,22 +3270,27 @@ proc processCompletionKey(s: TreeEditorState; stroke: KeyEvent;
                          frame: int): tuple[handled: bool, msg: string] =
   ## handled=false -> close popup, let key fall through normally
   if not s.complActive: return (false, "")
-  if stroke.kind == Letter and stroke.ch in ['n', 'p'] and
-      (stroke.ctrl xor stroke.alt):
-    # both mods: fall through, keeps C-M-n/p list-motion meaning
-    if s.complItems.len > 0:
-      let dir = if stroke.ch == 'n': 1 else: -1
-      s.complNavigated = true
-      s.complSelected = (s.complSelected + dir) mod s.complItems.len
-      if s.complSelected < 0:
-        s.complSelected += s.complItems.len
-    return (true, "")
-  let isBackspace = stroke.kind == Backspace or
-    (stroke.kind == Letter and stroke.ch == 'h' and stroke.ctrl and
-     not stroke.alt)
-  let isCancel = stroke.kind == Escape or
-    (stroke.kind == Letter and stroke.ch == 'g' and stroke.ctrl and
-     not stroke.alt)
+  case stroke:
+  of Letter(ch):
+    if ch in ['n', 'p'] and (stroke.ctrl xor stroke.alt):
+      # both mods: fall through, keeps C-M-n/p list-motion meaning
+      if s.complItems.len > 0:
+        let dir = if ch == 'n': 1 else: -1
+        s.complNavigated = true
+        s.complSelected = (s.complSelected + dir) mod s.complItems.len
+        if s.complSelected < 0:
+          s.complSelected += s.complItems.len
+      return (true, "")
+  else:
+    discard
+  let isBackspace = case stroke:
+    of Backspace: true
+    of Letter(ch): ch == 'h' and stroke.ctrl and not stroke.alt
+    else: false
+  let isCancel = case stroke:
+    of Escape: true
+    of Letter(ch): ch == 'g' and stroke.ctrl and not stroke.alt
+    else: false
   if isBackspace:
     if s.complFilter.len > 0:
       let rs = s.complFilter.toRunes()
@@ -3305,12 +3310,12 @@ proc processCompletionKey(s: TreeEditorState; stroke: KeyEvent;
     # pending: Esc cancels the line too, not just popup
     if wasPending: return (false, "")
     return (true, "")
-  case stroke.kind
-  of Text:
+  case stroke:
+  of Text(text):
     if not stroke.ctrl and not stroke.alt:
-      s.complFilter &= stroke.text
+      s.complFilter &= text
       if s.complSlot == skStatement and s.pending:
-        s.insertPendingText(stroke.text)
+        s.insertPendingText(text)
       s.complSelected = 0
       s.complNavigated = false
       s.complRefilter()
@@ -3332,8 +3337,8 @@ proc processCompletionKey(s: TreeEditorState; stroke: KeyEvent;
     # (filter already mirrors into pending text)
     s.closeCompletion()
     return (false, "")
-  of Letter:
-    if stroke.ch == '/' and (stroke.ctrl or stroke.alt):
+  of Letter(ch):
+    if ch == '/' and (stroke.ctrl or stroke.alt):
       if s.complItems.len > 0:
         return (true, s.acceptSelectedCompletion(frame))
       s.closeCompletion()
@@ -3347,13 +3352,13 @@ proc processCompletionKey(s: TreeEditorState; stroke: KeyEvent;
 proc classifyHistoryInput(s: TreeEditorState; stroke: KeyEvent): HistoryInput =
   if s.pending or s.selActive or s.markActive or stroke.alt:
     return HistorySeparate
-  case stroke.kind
+  case stroke:
   of Text: HistoryTyping
   of Backspace: HistoryBackspace
   of Delete: HistoryDelete
-  of Letter:
-    if stroke.ctrl and stroke.ch == 'h': HistoryBackspace
-    elif stroke.ctrl and stroke.ch == 'd': HistoryDelete
+  of Letter(ch):
+    if stroke.ctrl and ch == 'h': HistoryBackspace
+    elif stroke.ctrl and ch == 'd': HistoryDelete
     else: HistorySeparate
   else: HistorySeparate
 
@@ -3383,24 +3388,30 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
     else: result.rejected = sanitizeMsg(r.msg)
   for stroke in ui.input.keys:
     # SDL emits a letter key before its text event for ordinary typing.
-    if stroke.kind != Letter or stroke.ctrl or stroke.alt:
+    if stroke.kindOf != Letter or stroke.ctrl or stroke.alt:
       s.beginHistoryInput(stroke)
     let ck = s.processCompletionKey(stroke, frame)
     if ck.handled:
       if ck.msg.len > 0: result.rejected = sanitizeMsg(ck.msg)
       else: result.changed = true
       continue
-    if s.pending and not s.complActive and stroke.kind == Text and
-        not stroke.ctrl and not stroke.alt:
-      # first char of fresh pending line: open forms, char filters them
-      # instead of just extending the line
-      let trs = stroke.text.toRunes()
-      if trs.len == 1 and isWordRune(trs[0]) and s.pendingText.len == 0:
-        if s.openCompletion(stroke.text):
-          result.changed = true
-          continue
-    if s.pending and not s.complActive and stroke.kind == Letter and
-        stroke.ch == '/' and (stroke.ctrl or stroke.alt):
+    case stroke:
+    of Text(text):
+      if s.pending and not s.complActive and
+          not stroke.ctrl and not stroke.alt:
+        # first char of fresh pending line: open forms, char filters them
+        # instead of just extending the line
+        let trs = text.toRunes()
+        if trs.len == 1 and isWordRune(trs[0]) and s.pendingText.len == 0:
+          if s.openCompletion(text):
+            result.changed = true
+            continue
+    else:
+      discard
+    if s.pending and not s.complActive and
+        (case stroke:
+         of Letter(ch): ch == '/' and (stroke.ctrl or stroke.alt)
+         else: false):
       # open completion before processPendingKey can discard empty pending line
       if s.openCompletion(""):
         result.changed = true
@@ -3409,11 +3420,11 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
     if pk.handled:
       if pk.msg.len > 0: result.rejected = pk.msg else: result.changed = true
       continue
-    case stroke.kind
-    of Letter:
+    case stroke:
+    of Letter(ch):
       if stroke.ctrl and stroke.alt:
         ## shift = structural ops (dup/swap) on same letters, not list motions
-        case stroke.ch
+        case ch
         of 'f':
           if not stroke.shift: discard s.siblingSel(1, false)
         of 'b':
@@ -3440,7 +3451,7 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
             discard s.siblingSel(-1, true)
         else: discard
       elif stroke.ctrl:
-        case stroke.ch
+        case ch
         of 'f': discard s.moveChar(1)
         of 'b': discard s.moveChar(-1)
         of 'n': s.moveLineBy(1)
@@ -3515,7 +3526,7 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
             result.rejected = sanitizeMsg(s.message)
         else: discard
       elif stroke.alt:
-        case stroke.ch
+        case ch
         of 'b': discard s.moveWord(-1)
         of 'f': discard s.moveWord(1)
         of 'd':
@@ -3543,8 +3554,8 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
             result.rejected = sanitizeMsg(s.message)
         else: discard
       else: discard
-    of Text:
-      let typed = stroke.text.replace("\n", " ").replace("\r", "")
+    of Text(text):
+      let typed = text.replace("\n", " ").replace("\r", "")
       let (ra, rb, rActive) = s.regionRange()
       if rActive and rb > ra:
         note(s.applyDisplayRange(ra, rb, typed, frame, false))
