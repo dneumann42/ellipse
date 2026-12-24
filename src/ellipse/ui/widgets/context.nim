@@ -102,15 +102,27 @@ type
 
   IslandBody* = proc(): WidgetNode {.closure.}
 
-  TooltipBody* = proc(): WidgetNode {.closure.}
-    ## built only while shown — no hover/focus registered while hidden
+  TipContent* = object
+    ## registered tip payload; rendered only while shown
+    shortcut*: string
+    title*: string
+    foot*: string
+    case
+    of Text:
+      text*: string
+    of Card:
+      body*: string
+    of Rows:
+      rows*: seq[tuple[key, val: string]]
+    of Custom:
+      node*: WidgetNode
 
   HelpResolver* = proc(anchor: WidgetId): tuple[topic, title: string] {.closure.}
     ## app-installed hook: maps a tip anchor to its help topic id and
     ## title (both empty = no help footer on the tip)
 
   TooltipEntry* = object
-    body*: TooltipBody
+    content*: TipContent
     since*: Option[MonoTime]
     owner*: WidgetId
     declaredAt*: int

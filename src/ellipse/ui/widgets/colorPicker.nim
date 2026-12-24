@@ -253,11 +253,10 @@ widget ColorPicker(key: string, value: var Color,
       rowCells.add cell
       let swatchTip = snapped
       let swatchName = pico8ColorName(snapped)
-      tooltipBody(swatchId, proc(): WidgetNode {.closure.} =
-        column([tooltipRows(currentUi(), [("Hex", formatHex(swatchTip)),
-                               ("Name", if swatchName.len > 0: swatchName else: "-")]),
-                Label("Click to pick - Alt+click to store here",
-                      size = 13, height = 21, muted = true)], gap = 4'px))
+      tooltipContent(swatchId, TipContent(Rows(
+        rows: @[("Hex", formatHex(swatchTip)),
+               ("Name", if swatchName.len > 0: swatchName else: "-")],
+        foot: "Click to pick - Alt+click to store here")))
       if clicked(swatchId):
         if keyHeld(LAlt) or keyHeld(RAlt):
           swatchAssign = i

@@ -168,7 +168,7 @@ proc parseEmacsKeys*(spec: string): seq[KeyEvent] =
   for token in spec.splitWhitespace():
     if isTextToken(token):
       for c in token:
-        result.add Text(text: $c)
+        result.add KeyEvent(Text(text: $c))
     else:
       result.add parseEmacsKey(token)
 

@@ -538,10 +538,8 @@ widget ControlsPage(g: var Gallery) -> WidgetNode {.category = "pages", Region.}
     box(widgetId("gallery/tip/swatch"), id = widgetId("gallery/tip/swatch"),
         width = 36'px, height = 28'px, shrink = 0):
       fill(theme.danger, 4)
-  withTip(widgetId("gallery/tip/swatch")):
-    column([Label( "A swatch tip", size = 13, height = 21),
-            Label( "Any widget tree can be a tip.", size = 13,
-                  height = 21, muted = true)], gap = 4'px)
+  discard tipSwatch.tipCard(widgetId("gallery/tip/swatch"),
+    "A swatch tip", "Any widget tree can be a tip.")
   forcedState = none(WidgetState)
   column(gap = 10'px):
     Section(  "Widget state"):

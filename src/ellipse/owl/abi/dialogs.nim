@@ -64,11 +64,8 @@ proc ellipse_tooltip_rows*(app: pointer; key: cstring; _: cstring;
     while i + 1 < flat.len:
       rows.add (flat[i], flat[i + 1])
       i += 2
-    let bodyNode = tooltipRows(h.ui, rows)
-    let captured = bodyNode
     let anchor = widgetId(cs(key))
-    h.ui.tooltipBody(anchor, proc(): WidgetNode =
-      captured)
+    h.ui.tooltipContent(anchor, TipContent(Rows(rows: rows)))
     result = 1
 
 proc ellipse_tip_begin*(app: pointer; key: cstring): cint {.exportc, dynlib.} =
@@ -90,10 +87,8 @@ proc ellipse_tip_end*(app: pointer): cint {.exportc, dynlib.} =
       h.ui.gui.leaveRegion(f.entry, h.singleOrColumn(f.nodes))
     else:
       h.ui.gui.abortRegion(f.entry)
-    let bodyNode = h.ui.gui.placeholder(f.entry)
-    let captured = bodyNode
-    h.ui.tooltipBody(widgetId(f.key), proc(): WidgetNode =
-      captured)
+    h.ui.tooltipContent(widgetId(f.key),
+      TipContent(Custom(node: h.ui.gui.placeholder(f.entry))))
     result = 1
 
 proc ellipse_toast*(app: pointer; message: cstring; seconds: cfloat): cint {.exportc, dynlib.} =

@@ -4,7 +4,7 @@
 ## register hover/focus early. call `tooltipLayer` at end of draw.
 ##
 ##   save.tip(ui, "Save", shortcut = "Ctrl+S")  # chained onto node
-##   ui.withTip(id): column([...])             # lazy rich body
+##   save.tipCard(ui, "Save", "Saves the project", "Ctrl+S")
 ##   ui.tooltip(id, "text")                     # call every frame
 
 import std/[macros, monotimes, strutils, tables, times, unicode]
@@ -98,14 +98,50 @@ proc tooltipRows*(ui: var WidgetUi;
                    Label( entry.val, size = 13, height = 21)], gap = 12'px)
   column(cells, gap = 2'px)
 
+func isEmptyTip(content: TipContent): bool =
+  case content:
+  of Text(text): text.strip.len == 0 and content.shortcut.strip.len == 0
+  of Card(body): content.title.strip.len == 0 and body.strip.len == 0 and
+      content.shortcut.strip.len == 0
+  of Rows(rows): rows.len == 0 and content.title.strip.len == 0 and
+      content.foot.strip.len == 0
+  of Custom(node): node.isEmpty
+
+proc appendTipFoot(node: WidgetNode; foot: string): WidgetNode =
+  if foot.len == 0:
+    result = node
+  else:
+    result = column([node,
+      Label(foot, size = 13, height = 21, muted = true)], gap = 4'px)
+
+proc renderTipContent(ui: var WidgetUi; content: TipContent): WidgetNode =
+  ## built only while shown — no hover/focus registered while hidden
+  case content:
+  of Text(text):
+    result = appendTipFoot(tooltipCard(body = text,
+      shortcut = content.shortcut), content.foot)
+  of Card(body):
+    result = appendTipFoot(tooltipCard(title = content.title, body = body,
+      shortcut = content.shortcut), content.foot)
+  of Rows(rows):
+    var cells: seq[WidgetNode]
+    if content.title.len > 0:
+      cells.add Label(content.title, size = 15, height = 24)
+    cells.add tooltipRows(ui, rows)
+    if content.foot.len > 0:
+      cells.add Label(content.foot, size = 13, height = 21, muted = true)
+    result = column(cells, gap = 3'px)
+  of Custom(node):
+    result = node
+
 proc registerTip(ui: var WidgetUi; key, anchor: WidgetId;
-                   body: TooltipBody; clipRect = Rect(); useRect = false) =
-  if body == nil or anchor == WidgetId() or key == WidgetId():
+                   content: TipContent; clipRect = Rect(); useRect = false) =
+  if isEmptyTip(content) or anchor == WidgetId() or key == WidgetId():
     return
   inc ui.tipSeq
   let isNew = not ui.tips.hasKey(key)
   var entry = ui.tips.mgetOrPut(key, TooltipEntry()).addr
-  entry.body = body
+  entry.content = content
   entry.seq = ui.tipSeq
   entry.owner = ui.gui.runtime.currentRegion()
   entry.declaredAt = ui.gui.frameIndex()
@@ -127,10 +163,8 @@ proc tooltip*(ui: var WidgetUi; anchor: WidgetId; text: string;
   ## call every frame after building the widget. empty text+shortcut = no tip
   if text.strip.len == 0 and shortcut.strip.len == 0:
     return
-  let tipText = text
-  let tipShortcut = shortcut
-  ui.registerTip(anchor, anchor, proc(): WidgetNode {.closure.} =
-    tooltipCard(body = tipText, shortcut = tipShortcut))
+  ui.registerTip(anchor, anchor,
+    TipContent(Text(text: text, shortcut: shortcut)))
 
 proc tooltipRect*(ui: var WidgetUi; anchor, zone: WidgetId; hitRect: Rect;
                   text: string; shortcut = "") =
@@ -142,31 +176,17 @@ proc tooltipRect*(ui: var WidgetUi; anchor, zone: WidgetId; hitRect: Rect;
     return
   if hitRect.w <= 0 or hitRect.h <= 0:
     return
-  let tipText = text
-  let tipShortcut = shortcut
-  ui.registerTip(zone, anchor, proc(): WidgetNode {.closure.} =
-    tooltipCard(body = tipText, shortcut = tipShortcut),
+  ui.registerTip(zone, anchor,
+    TipContent(Text(text: text, shortcut: shortcut)),
     clipRect = hitRect, useRect = true)
 
-proc tooltipBody*(ui: var WidgetUi; anchor: WidgetId; body: TooltipBody) =
-  ui.registerTip(anchor, anchor, body)
-
-macro withTip*(ui: untyped; anchor: untyped; body: untyped): untyped =
-  ## block form. `ui` inside is the closure's param, not a capture —
-  ## rename your ui var freely
-  let param = if ui.kind == nnkIdent: ui else: ident("ui")
-  result = quote do:
-    tooltipBody(`ui`, `anchor`,
-                proc(`param`: var WidgetUi): WidgetNode {.closure.} = `body`)
+proc tooltipContent*(ui: var WidgetUi; anchor: WidgetId;
+                     content: TipContent) =
+  ui.registerTip(anchor, anchor, content)
 
 proc tip*(node: WidgetNode; ui: var WidgetUi; anchor: WidgetId;
           text: string; shortcut = ""): WidgetNode =
   ui.tooltip(anchor, text, shortcut)
-  node
-
-proc tipBody*(node: WidgetNode; ui: var WidgetUi; anchor: WidgetId;
-          body: TooltipBody): WidgetNode =
-  ui.tooltipBody(anchor, body)
   node
 
 proc tipAnchor(node: WidgetNode; shape: string): WidgetId =
@@ -183,19 +203,17 @@ proc tip*(node: WidgetNode; ui: var WidgetUi; text: string;
   ui.tooltip(node.tipAnchor("tip"), text, shortcut)
   node
 
-proc tipBody*(node: WidgetNode; ui: var WidgetUi; body: TooltipBody): WidgetNode =
-  ui.tooltipBody(node.tipAnchor("tipBody"), body)
+proc tipCard*(node: WidgetNode; ui: var WidgetUi; anchor: WidgetId;
+              title, body, shortcut = ""): WidgetNode =
+  ui.tooltipContent(anchor,
+    TipContent(Card(title: title, body: body, shortcut: shortcut)))
   node
 
-macro withTip*(node: untyped; ui: untyped; anchor: untyped;
-             body: untyped): untyped =
-  let param = if ui.kind == nnkIdent: ui else: ident("ui")
-  result = quote do:
-    block:
-      let tipNode = `node`
-      tipNode.tooltipBody(`ui`, `anchor`,
-        proc(`param`: var WidgetUi): WidgetNode {.closure.} = `body`)
-      tipNode
+proc tipCard*(node: WidgetNode; ui: var WidgetUi;
+              title, body, shortcut = ""): WidgetNode =
+  ui.tooltipContent(node.tipAnchor("tipCard"),
+    TipContent(Card(title: title, body: body, shortcut: shortcut)))
+  node
 
 proc tooltipLayer*(ui: var WidgetUi) =
   ## floating the winner; call once per frame at end of draw. the winner
@@ -215,7 +233,8 @@ proc tooltipLayer*(ui: var WidgetUi) =
   let focusLive = ui.activeForced().isNone
   var winnerKey = WidgetId()
   var winnerAnchor = WidgetId()
-  var winnerBody: TooltipBody
+  var winnerContent: TipContent
+  var winnerSet = false
   var winnerHelpTopic = ""
   var winnerHelpTitle = ""
   var winnerFocus = false
@@ -241,7 +260,7 @@ proc tooltipLayer*(ui: var WidgetUi) =
       ui.gui.runtime.isLive(entry.owner)
     let ownerRanNow = ownerLive and
       ui.gui.runtime.regionCompletedFrame(entry.owner) == frameNow
-    if entry.body == nil or
+    if isEmptyTip(entry.content) or
         (ownerRanNow and entry.declaredAt != frameNow) or
         (entry.declaredAt != frameNow and not boundsOk and not ownerLive):
       gone.add key
@@ -288,13 +307,14 @@ proc tooltipLayer*(ui: var WidgetUi) =
       if wake.isNone or remaining < wake.get:
         wake = some(remaining)
       continue
-    let better = winnerBody == nil or (foc and not winnerFocus) or
+    let better = not winnerSet or (foc and not winnerFocus) or
       (foc == winnerFocus and (area < winnerArea or
         (area == winnerArea and entry.seq > bestSeq)))
     if better:
       winnerKey = key
       winnerAnchor = anchor
-      winnerBody = entry.body
+      winnerContent = entry.content
+      winnerSet = true
       winnerHelpTopic = entry.helpTopic
       winnerHelpTitle = entry.helpTitle
       winnerFocus = foc
@@ -306,8 +326,8 @@ proc tooltipLayer*(ui: var WidgetUi) =
   ui.tipWinnerKey = winnerKey
   if wake.isSome:
     ui.gui.wakeIn(wake.get)
-  if winnerBody != nil:
-    var content = winnerBody()
+  if winnerSet:
+    var content = renderTipContent(ui, winnerContent)
     var passThrough = true
     if winnerHelpTopic.len > 0 and not content.isEmpty:
       passThrough = false
@@ -346,8 +366,8 @@ proc takeHelpRequest*(): string =
 proc tooltip*(anchor: WidgetId; text: string; shortcut = "") =
   currentUi().tooltip(anchor, text, shortcut)
 
-proc tooltipBody*(anchor: WidgetId; body: TooltipBody) =
-  currentUi().tooltipBody(anchor, body)
+proc tooltipContent*(anchor: WidgetId; content: TipContent) =
+  currentUi().tooltipContent(anchor, content)
 
 proc tooltipRect*(anchor, zone: WidgetId; hitRect: Rect; text: string;
                 shortcut = "") =
@@ -365,22 +385,13 @@ proc tip*(node: WidgetNode; text: string; shortcut = ""): WidgetNode =
   tooltip(node.tipAnchor("tip"), text, shortcut)
   node
 
-proc tipBody*(node: WidgetNode; anchor: WidgetId;
-              body: TooltipBody): WidgetNode =
-  tooltipBody(anchor, body)
+proc tipCard*(node: WidgetNode; anchor: WidgetId;
+              title, body, shortcut = ""): WidgetNode =
+  tooltipContent(anchor,
+    TipContent(Card(title: title, body: body, shortcut: shortcut)))
   node
 
-proc tipBody*(node: WidgetNode; body: TooltipBody): WidgetNode =
-  tooltipBody(node.tipAnchor("tipBody"), body)
+proc tipCard*(node: WidgetNode; title, body, shortcut = ""): WidgetNode =
+  tooltipContent(node.tipAnchor("tipCard"),
+    TipContent(Card(title: title, body: body, shortcut: shortcut)))
   node
-
-macro withTip*(anchor: untyped; body: untyped): untyped =
-  result = quote do:
-    tooltipBody(`anchor`, proc(): WidgetNode {.closure.} = `body`)
-
-macro withTip*(node: untyped; anchor: untyped; body: untyped): untyped =
-  result = quote do:
-    block:
-      let tipNode = `node`
-      tipNode.tipBody(`anchor`, proc(): WidgetNode {.closure.} = `body`)
-      tipNode

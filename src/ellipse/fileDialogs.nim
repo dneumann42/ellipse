@@ -22,10 +22,10 @@ type
     filter*: int
       ## Index of the filter the user picked, or -1 when unknown.
     case
-    of Picked:
-      paths*: seq[string]
     of Cancelled:
       discard
+    of Picked:
+      paths*: seq[string]
     of Failed:
       ## Failure detail.
       message*: string

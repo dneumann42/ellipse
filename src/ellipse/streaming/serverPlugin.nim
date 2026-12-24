@@ -96,6 +96,8 @@ proc processEditorCmds(app: var Application; ui: var WidgetUi;
                        host: StreamServerHost) =
   for cmd in host.takeEditorCmds():
     case cmd:
+    of None:
+      discard
     of SetMap(map):
       when defined(ellipseEditorPreview):
         editorConnected = true

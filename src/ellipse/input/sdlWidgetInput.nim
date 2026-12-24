@@ -156,7 +156,7 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
     if event.text.windowID == target and not event.text.text.isNil:
       let text = $event.text.text
       if text.len > 0:
-        input.keys.add Text(text: text)
+        input.keys.add KeyEvent(Text(text: text))
       return true
   of EVENT_KEY_DOWN:
     if event.key.windowID == target:

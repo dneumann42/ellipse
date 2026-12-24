@@ -62,22 +62,16 @@ suite "tooltips":
     discard sim.idle()
     check sim.panelOf(saveId).isSome
 
-  test "arbitrary widgets build lazily, only while shown":
-    var builds = 0
+  test "three-line card tip shows on hover":
     let sim = newUiSim(proc(): WidgetNode =
       let btn = Button(saveId, "Style")
-      withTip(saveId):
-        inc builds
-        column([Label( "Fill colour"), Label( "#FF004D pink"),
-                Label( "Click to pick")], gap = 4'px)
+      tooltip(saveId, "Fill colour\n#FF004D pink\nClick to pick")
       tooltipLayer()
       currentUi().gui.build:
         column([btn], gap = 8'px))
     discard sim.idle()
-    check builds == 0
     discard sim.moveTo(sim.bounds(saveId).xy +
       sim.bounds(saveId).wh * 0.5'f32)
-    check builds == 1
     let shown = sim.panelOf(saveId)
     check shown.isSome
     check shown.get.h > 60'f32  ## three arbitrary rows, not one line
@@ -374,3 +368,23 @@ suite "tooltips":
 
   test "wrap honours explicit newlines":
     check wrapTipText(nil, "one\ntwo", 13, 300) == @["one", "two"]
+
+  test "tipCard in a loop keeps per-iteration text":
+    let ids = [widgetId("test/loop-a"), widgetId("test/loop-b"),
+               widgetId("test/loop-c")]
+    let descs = ["one", "one\ntwo\nthree", "one\ntwo\nthree\nfour\nfive"]
+    let sim = newUiSim(proc(): WidgetNode =
+      var btns: seq[WidgetNode]
+      for i, id in ids:
+        btns.add Button(id, "B" & $i).tipCard("T" & $i, descs[i])
+      tooltipLayer()
+      currentUi().build:
+        row(btns, gap = 8'px))
+    discard sim.idle()
+    var heights: seq[float32]
+    for id in ids:
+      discard sim.moveTo(sim.bounds(id).xy + sim.bounds(id).wh * 0.5'f32)
+      let shown = sim.panelOf(id)
+      check shown.isSome
+      heights.add shown.get.h
+    check heights[0] < heights[1] and heights[1] < heights[2]

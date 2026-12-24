@@ -51,6 +51,7 @@ type
     width, height: Length
     overflowX: OverflowMode
     overflowY: OverflowMode
+    wrap: bool
 
   PixelStyle = object
     direction: Direction
@@ -60,6 +61,7 @@ type
     width, height: float32
     overflowX: OverflowMode
     overflowY: OverflowMode
+    wrap: bool
 
   LineItem = object
     basis: float32
@@ -197,7 +199,8 @@ func pixelStyle(style: LineStyle; metrics: LayoutMetrics): PixelStyle =
     top: padding.top.pixels(viewport.h, font), bottom: padding.bottom.pixels(viewport.h, font),
     gap: style.gap.pixels(extent, font),
     width: style.width.pixels(viewport.w, font), height: style.height.pixels(viewport.h, font),
-    overflowX: style.overflowX, overflowY: style.overflowY)
+    overflowX: style.overflowX, overflowY: style.overflowY,
+    wrap: style.wrap)
   result.gap.checkSize("gap")
   result.left.checkSize("left padding")
   result.top.checkSize("top padding")
@@ -335,13 +338,13 @@ type
     when defined(ellipseEditorPreview):
       previewContainer: bool
     case
+    of Container:
+      style: LineStyle
+      children: seq[LayoutNode[Widget]]
     of Box:
       id: WidgetId
       widget: Widget
       width, height: Length
-    of Container:
-      style: LineStyle
-      children: seq[LayoutNode[Widget]]
 
   PlacedBox*[Widget] = object
     id*: WidgetId
@@ -391,7 +394,8 @@ func row*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
                   padding = Insets(); justify = JustifyStart;
                   align = AlignStretch; width = px(0);
                   height = px(0); overflow = OverflowMode.Visible;
-                  overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit):
+                  overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit;
+                  wrap = false):
     LayoutNode[Widget] =
   ## 0 width/height = size from children+gap+padding; nonzero fixes it
   width.amount.checkSize("row width")
@@ -400,7 +404,7 @@ func row*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
   result = Container(children: move(children), style: LineStyle(
     direction: RowDirection, gap: gap, padding: padding, justify: justify,
     align: align, width: width, height: height,
-    overflowX: resolved.x, overflowY: resolved.y))
+    overflowX: resolved.x, overflowY: resolved.y, wrap: wrap))
   when defined(ellipseEditorPreview):
     result.previewContainer = true
 
@@ -408,19 +412,21 @@ func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                   padding = Insets(); justify = JustifyStart;
                   align = AlignStretch; width = px(0);
                   height = px(0); overflow = OverflowMode.Visible;
-                  overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit):
+                  overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit;
+                  wrap = false):
     LayoutNode[Widget] =
   ## Array/openArray callers copy once into the sink-seq core below;
   ## seq callers bind the sink overload directly and move.
   row(@children, gap = gap, padding = padding, justify = justify,
       align = align, width = width, height = height, overflow = overflow,
-      overflowX = overflowX, overflowY = overflowY)
+      overflowX = overflowX, overflowY = overflowY, wrap = wrap)
 
 func column*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
                      padding = Insets(); justify = JustifyStart;
                      align = AlignStretch; width = px(0);
                      height = px(0); overflow = OverflowMode.Visible;
-                     overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit):
+                     overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit;
+                     wrap = false):
     LayoutNode[Widget] =
   ## 0 width/height = size from children+gap+padding; nonzero fixes it
   width.amount.checkSize("column width")
@@ -429,7 +435,7 @@ func column*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
   result = Container(children: move(children), style: LineStyle(
     direction: ColumnDirection, gap: gap, padding: padding, justify: justify,
     align: align, width: width, height: height,
-    overflowX: resolved.x, overflowY: resolved.y))
+    overflowX: resolved.x, overflowY: resolved.y, wrap: wrap))
   when defined(ellipseEditorPreview):
     result.previewContainer = true
 
@@ -437,11 +443,12 @@ func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                      padding = Insets(); justify = JustifyStart;
                      align = AlignStretch; width = px(0);
                      height = px(0); overflow = OverflowMode.Visible;
-                     overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit):
+                     overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit;
+                     wrap = false):
     LayoutNode[Widget] =
   column(@children, gap = gap, padding = padding, justify = justify,
          align = align, width = width, height = height, overflow = overflow,
-         overflowX = overflowX, overflowY = overflowY)
+         overflowX = overflowX, overflowY = overflowY, wrap = wrap)
 
 func withSizing*[Widget](node: sink LayoutNode[Widget]; grow = 0'f32;
                          shrink = 1'f32; limits = SizeLimits()): LayoutNode[Widget] =
@@ -555,6 +562,8 @@ type
     parentPosition*: Vec2
     surface*: WidgetId  ## external surface this layer is anchored in; empty = main window
 
+  LineBreak = tuple[start, count: int, cross: float32]
+
   MeasuredLayout = ref object
     width, height: float32
     intrinsicWidth, intrinsicHeight: float32
@@ -567,6 +576,7 @@ type
       children: seq[MeasuredLayout]
       solvedBounds: Option[Rect]
       rectangles: seq[Rect]
+      lines: seq[LineBreak]
 
   LayoutState* = object
     measured: MeasuredLayout
@@ -657,7 +667,7 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
     var prevRectangles: seq[Rect]
     if previous != nil:
       case previous:
-      of Branch(style, items, children, solved, rects):
+      of Branch(style, items, children, solved, rects, _):
         wasContainer = true
         prevStyle = style
         prevItems = items
@@ -721,11 +731,42 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
       items.add item
     if unchanged:
       return previous
-    var main = style.gap * max(0, items.len - 1).float32
+    let definiteMain = if horizontal: style.width else: style.height
+    var lines: seq[LineBreak]
+    if items.len > 0:
+      if style.wrap and definiteMain > 0:
+        var lineStart = 0
+        var lineMain = 0'f32
+        var lineCross = 0'f32
+        for i, item in items:
+          let itemMain = clamp(item.basis, item.minSize, item.maxSize)
+          let needed = if i == lineStart: itemMain
+                       else: lineMain + style.gap + itemMain
+          if i > lineStart and needed > definiteMain:
+            lines.add (start: lineStart, count: i - lineStart, cross: lineCross)
+            lineStart = i
+            lineMain = itemMain
+            lineCross = item.crossSize
+          else:
+            lineMain = needed
+            lineCross = max(lineCross, item.crossSize)
+        lines.add (start: lineStart, count: items.len - lineStart,
+                   cross: lineCross)
+      else:
+        var cross = 0'f32
+        for item in items:
+          cross = max(cross, item.crossSize)
+        lines.add (start: 0, count: items.len, cross: cross)
+    var main = 0'f32
     var cross = 0'f32
-    for item in items:
-      main += clamp(item.basis, item.minSize, item.maxSize)
-      cross = max(cross, item.crossSize)
+    for line in lines:
+      var lineMain = style.gap * max(0, line.count - 1).float32
+      for i in line.start ..< line.start + line.count:
+        lineMain += clamp(items[i].basis, items[i].minSize, items[i].maxSize)
+      main = max(main, lineMain)
+      cross += line.cross
+    if lines.len > 1:
+      cross += style.gap * (lines.len - 1).float32
     var intrinsicWidth = (if horizontal: main else: cross) + style.left + style.right
     var intrinsicHeight = (if horizontal: cross else: main) + style.top + style.bottom
     when defined(ellipseEditorPreview):
@@ -736,6 +777,7 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
     result = Branch(style: style, items: items, children: measuredChildren,
       solvedBounds: (if carrySolved: prevSolved else: none(Rect)),
       rectangles: (if carrySolved: prevRectangles else: @[]),
+      lines: lines,
       width: intrinsicWidth, height: intrinsicHeight,
       intrinsicWidth: intrinsicWidth, intrinsicHeight: intrinsicHeight)
     if style.width > 0:
@@ -753,9 +795,25 @@ proc place[Widget](node: LayoutNode[Widget]; measured: MeasuredLayout;
     placement.boxes.add PlacedBox[Widget](id: id, widget: widget, bounds: bounds)
   of Container(_, children):
     case measured:
-    of Branch(style, items, measuredChildren, solvedBounds, rectangles):
+    of Branch(style, items, measuredChildren, solvedBounds, rectangles, lines):
       if solvedBounds != some(bounds):
-        rectangles = solveLine(bounds, items, style)
+        if lines.len <= 1:
+          rectangles = solveLine(bounds, items, style)
+        else:
+          rectangles = newSeq[Rect](items.len)
+          var crossOffset = 0'f32
+          for line in lines:
+            let lineBounds = if style.direction == RowDirection:
+              rect(bounds.x, bounds.y + crossOffset, bounds.w,
+                   line.cross + style.top + style.bottom)
+            else:
+              rect(bounds.x + crossOffset, bounds.y,
+                   line.cross + style.left + style.right, bounds.h)
+            let lineRects = solveLine(lineBounds,
+              items[line.start ..< line.start + line.count], style)
+            for j, r in lineRects:
+              rectangles[line.start + j] = r
+            crossOffset += line.cross + style.gap
         solvedBounds = some(bounds)
       for i, rectangle in rectangles:
         place(children[i], measuredChildren[i], rectangle, placement)

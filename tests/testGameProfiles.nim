@@ -3,7 +3,7 @@ import ellipse/profiles/gameProfiles
 import ellipse/serialization/[codec, names]
 
 type
-  Mood = enum moodCalm, moodCurious, moodBold
+  Mood = enum Calm, Curious, Bold
 
   Companion = object
     name: string
@@ -21,14 +21,14 @@ type
     volume: int
     muted: bool
 
-  ChoiceKind = enum Text, ckCount
+  ChoiceKind = enum Text, Count
 
   Choice = object
     id: string
     case kind: ChoiceKind
     of Text:
       text: string
-    of ckCount:
+    of Count:
       count: int
 
   UserId = distinct uint64
@@ -94,7 +94,7 @@ proc waitNextSecond() =
 
 proc samplePlayer(): Player =
   Player(hp: 12, level: 3, companion: Companion(name: "dot", level: 2),
-    mood: moodBold, note: some("ready"), inventory: @["key", "map"])
+    mood: Bold, note: some("ready"), inventory: @["key", "map"])
 
 suite "profile names":
   test "segment encoding is lowercase hex and round-trips":
@@ -371,7 +371,7 @@ suite "game profiles":
       check profiles.loadSection(active, "player", Player) == player
       check profiles.sections(active) == @["player"]
       let updated = Player(hp: 9, level: 4, companion: Companion(name: "dot", level: 3),
-        mood: moodCalm, note: none(string), inventory: @["rope"])
+        mood: Calm, note: none(string), inventory: @["rope"])
       active = profiles.saveSection(active, "player", updated)
       check profiles.loadSection(active, "player", Player) == updated
       expect GameProfileError:
@@ -394,8 +394,8 @@ suite "game profiles":
       let setValue = ["x", "y"].toHashSet
       let arrayValue = [1, 2, 3]
       let tupleValue = (name: "n", count: 2)
-      let choiceValue = Choice(id: "c1", kind: ckCount, count: 12)
-      let textChoice = Choice(id: "c2", kind: CursorKind.Text, text: "hello")
+      let choiceValue = Choice(id: "c1", kind: Count, count: 12)
+      let textChoice = Choice(id: "c2", kind: Text, text: "hello")
       let bytesValue = initNifBytes("\x00\xFFabc")
       let treeValue = Node(name: "root", child: Node(name: "leaf"))
       active = profiles.saveSection(active, "table", tableValue)
@@ -414,11 +414,11 @@ suite "game profiles":
       check profiles.loadSection(active, "tuple", type(tupleValue)) == tupleValue
       let loadedChoice = profiles.loadSection(active, "choice", Choice)
       check loadedChoice.id == "c1"
-      check loadedChoice.kind == ckCount
+      check loadedChoice.kind == Count
       check loadedChoice.count == 12
       let loadedText = profiles.loadSection(active, "textChoice", Choice)
       check loadedText.id == "c2"
-      check loadedText.kind == CursorKind.Text
+      check loadedText.kind == Text
       check loadedText.text == "hello"
       check profiles.loadSection(active, "bytes", NifBytes).data == bytesValue.data
       check uint64(profiles.loadSection(active, "userId", UserId)) == 42'u64

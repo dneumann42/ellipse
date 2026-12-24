@@ -156,6 +156,31 @@ suite "UI layouts":
     check row([child], align = AlignEnd).layout(bounds)[0].bounds ==
       rect(0, -10, 12, 20)
 
+  test "wrapped row breaks into lines at definite width":
+    let placed = row([
+      box(1, width = 30, height = 10), box(2, width = 30, height = 10),
+      box(3, width = 30, height = 10), box(4, width = 30, height = 10)],
+      width = 100, wrap = true).layout(rect(0, 0, 200, 100))
+    check placed[0].bounds == rect(0, 0, 30, 10)
+    check placed[1].bounds == rect(30, 0, 30, 10)
+    check placed[2].bounds == rect(60, 0, 30, 10)
+    check placed[3].bounds == rect(0, 10, 30, 10)
+
+  test "wrapped column breaks into columns at definite height":
+    let placed = column([
+      box(1, width = 10, height = 30), box(2, width = 10, height = 30),
+      box(3, width = 10, height = 30), box(4, width = 10, height = 30)],
+      height = 100, wrap = true).layout(rect(0, 0, 100, 200))
+    check placed[0].bounds == rect(0, 0, 10, 30)
+    check placed[3].bounds == rect(10, 0, 10, 30)
+
+  test "wrap without definite main size stays single line":
+    let placed = row([
+      box(1, width = 30, height = 10), box(2, width = 30, height = 10),
+      box(3, width = 30, height = 10), box(4, width = 30, height = 10)],
+      wrap = true).layout(rect(0, 0, 200, 100))
+    check placed[3].bounds == rect(90, 0, 30, 100)
+
 suite "immediate-mode layouts":
   test "automatic IDs survive rebuilds and resizes, including loop call sites":
     proc build(state: var LayoutState; labels: openArray[string]):

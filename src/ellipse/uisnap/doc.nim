@@ -21,12 +21,12 @@ type
   UiElem* = object
     nif*: NifNode ## authoritative subtree; children below are views
     case
+    of Raw:
+      discard
     of Call:
       callName*: string
       children*: seq[UiElem] ## classified nested elems (bracket or trailing block)
       childFromBracket*: bool ## children came from a [...] arg, not trailing stmts
-    of Raw:
-      discard
 
   UiParam* = object
     name*: string

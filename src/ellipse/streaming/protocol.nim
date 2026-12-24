@@ -44,12 +44,12 @@ type
   KeyMsg* = object
     shift*, ctrl*, alt*: bool
     case
+    of None:
+      discard
     of Text:
       text*: string
     of Letter:
       ch*: int32
-    of None:
-      discard
     of Backspace:
       discard
     of Delete:
@@ -122,7 +122,7 @@ type
     windowFocused*, viewFocused*, pointerInside*: bool
 
   EditorCmdKind* = enum
-    SelectAt = 0, SetMap, SetSelection, ReloadStop
+    SelectAt = 0, SetMap, SetSelection, ReloadStop, None
 
   EditorMapEntry* = object
     path*: seq[int] ## indexes into the widget body element tree
@@ -132,6 +132,8 @@ type
 
   EditorCmdMsg* = object
     case
+    of None:
+      discard
     of SelectAt:
       x*, y*: float32 ## canvas-local logical coords
     of SetMap:
@@ -153,6 +155,7 @@ type
 
 proc kindOf*(msg: EditorCmdMsg): EditorCmdKind =
   case msg:
+  of None: result = None
   of SelectAt: result = SelectAt
   of SetMap: result = SetMap
   of SetSelection: result = SetSelection
@@ -643,6 +646,7 @@ proc decodeEditorCmd*(payload: openArray[byte]): EditorCmdMsg =
     map.add e
   if not atEnd(r): fail("editor cmd payload has trailing bytes")
   case kind:
+  of None: result = None()
   of SelectAt: result = SelectAt(x: x, y: y)
   of SetMap: result = SetMap(map: map)
   of SetSelection: result = SetSelection(path: path)
