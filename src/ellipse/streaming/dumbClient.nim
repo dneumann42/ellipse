@@ -9,7 +9,7 @@ import ./protocol
 import ./remoteView
 
 type ClientMode = enum
-  ClientMode.Plain, ClientMode.Hotload
+  Plain, Hotload
 
 var clientMode = ClientMode.Plain
 var dumbSession: RemoteSession
@@ -210,7 +210,7 @@ plugin DumbClient:
       let running = supervisor.serverRunning()
       let replacedPeer = sessionGeneration != supervisor.serverGeneration
       let waitingForConnection = running and (dumbSession == nil or
-        (dumbSession.closed and dumbSession.canReconnect(replacedPeer)))
+        (dumbSession.Closed and dumbSession.canReconnect(replacedPeer)))
       if waitingForConnection and now - lastReconnectTicks >= 25_000_000:
         lastReconnectTicks = now
         var connected: bool
@@ -227,13 +227,13 @@ plugin DumbClient:
           registerRemoteSession(widgetId("remote"), dumbSession)
           ui.gui.invalidate(widgetId("remote"))
           ui.gui.requestFrame()
-      if dumbSession != nil and not dumbSession.closed:
+      if dumbSession != nil and not dumbSession.Closed:
         supervisor.onBeforeRestart = proc() =
           dumbSession.sendEditorCmd(ReloadStop())
       else:
         supervisor.onBeforeRestart = nil
       let waitingForFrame = running and dumbSession != nil and
-        not dumbSession.closed and not dumbSession.hasFrame
+        not dumbSession.Closed and not dumbSession.hasFrame
       if supervisor.needsPoll() or waitingForConnection or waitingForFrame:
         let delay = if waitingForConnection: 25 else: 100
         ui.gui.wakeAt(getMonoTime() + initDuration(milliseconds = delay))
@@ -242,7 +242,7 @@ plugin DumbClient:
       dumbSession.poll(artist)
       if dumbSession.terminal:
         app.stop()
-      elif dumbSession.closed:
+      elif dumbSession.Closed:
         let now = getMonoTime().ticks
         if now - lastReconnectTicks >= 25_000_000:
           lastReconnectTicks = now
@@ -250,7 +250,7 @@ plugin DumbClient:
             registerRemoteSession(widgetId("remote"), dumbSession)
             ui.gui.invalidate(widgetId("remote"))
             ui.gui.requestFrame()
-        if dumbSession.closed:
+        if dumbSession.Closed:
           ui.gui.wakeAt(getMonoTime() + initDuration(milliseconds = 25))
       if dumbSession.frameSeq() != lastFrameCounter:
         lastFrameCounter = dumbSession.frameSeq()
