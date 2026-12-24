@@ -36,5 +36,5 @@ widget ScrollView(id: WidgetId, width: float32, height: float32,
     content()
   let track = scrollBarNode(trackId, measured, effHeight, position)
   Row([window, track], id = id,
-    width = px(width + scrollbarWidth + scrollbarGap),
-    gap = px(scrollbarGap), align = AlignStart)
+    width = px(width + ScrollbarWidth + ScrollbarGap),
+    gap = px(ScrollbarGap), align = AlignStart)

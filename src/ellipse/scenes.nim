@@ -13,7 +13,7 @@ proc `==`*(a, b: EllipseScene): bool = string(a) == string(b)
 proc hash*(scene: EllipseScene): Hash = hash(string(scene))
 
 type
-  SceneOpKind = enum opPush, opPop
+  SceneOpKind = enum Push, Pop
 
   SceneOp = object
     kind: SceneOpKind
@@ -45,7 +45,7 @@ proc shouldUnload*(scenes: SceneStack, scene: EllipseScene): bool =
 
 proc pushingScene*(scenes: SceneStack): bool =
   for op in scenes.pending:
-    if op.kind == opPush:
+    if op.kind == SceneOpKind.Push:
       result = true
       return
 
@@ -55,21 +55,21 @@ proc hasPreviousScene*(scenes: SceneStack): bool =
 proc pushScene*(scenes: var SceneStack, scene: EllipseScene) =
   if scene == InvalidScene:
     return
-  scenes.pending.add SceneOp(kind: opPush, scene: scene)
+  scenes.pending.add SceneOp(kind: SceneOpKind.Push, scene: scene)
 
 proc popScene*(scenes: var SceneStack): EllipseScene {.discardable.} =
   var effective = scenes.stack
   for op in scenes.pending:
     case op.kind
-    of opPush: effective.add op.scene
-    of opPop:
+    of Push: effective.add op.scene
+    of Pop:
       if effective.len > 0:
         effective.setLen(effective.len - 1)
   if effective.len > 0:
     result = effective[^1]
   else:
     result = InvalidScene
-  scenes.pending.add SceneOp(kind: opPop)
+  scenes.pending.add SceneOp(kind: SceneOpKind.Pop)
 
 proc gotoScene*(scenes: var SceneStack, scene: EllipseScene) =
   discard scenes.popScene()
@@ -85,11 +85,11 @@ proc resolve*(scenes: var SceneStack) =
   var addedThisResolve: seq[EllipseScene]
   for op in scenes.pending:
     case op.kind
-    of opPush:
+    of Push:
       scenes.stack.add op.scene
       scenes.loadQueue.add op.scene
       addedThisResolve.add op.scene
-    of opPop:
+    of Pop:
       if scenes.stack.len == 0:
         continue
       let removed = scenes.stack[^1]

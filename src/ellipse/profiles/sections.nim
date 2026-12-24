@@ -3,7 +3,7 @@ import ../serialization/[codec, files, names, schema]
 import ./[errors, metadata, paths, types]
 
 proc sectionNotFound(profileName: string, section: string, path: string): ref SerializationError =
-  result = newSerializationError(seSectionNotFound,
+  result = newSerializationError(SerializationErrorKind.SectionNotFound,
     "Section '" & section & "' does not exist for profile '" & profileName & "': '" & path & "'")
   result.section = section
   result.profileName = profileName
@@ -61,7 +61,7 @@ proc hasSection*(self: GameProfileManager, profile: GameProfile, section: string
   except GameProfileError:
     raise
   except CatchableError as error:
-    var wrapped = newSerializationError(seIoFailed,
+    var wrapped = newSerializationError(SerializationErrorKind.IoFailed,
       "Failed to check section '" & section & "' for profile '" &
         profile.name & "': " & error.msg)
     wrapped.section = section
@@ -78,7 +78,7 @@ proc deleteSection*(self: var GameProfileManager, profile: GameProfile,
   try:
     removeFile(path)
   except CatchableError as error:
-    var wrapped = newSerializationError(seIoFailed,
+    var wrapped = newSerializationError(SerializationErrorKind.IoFailed,
       "Failed to delete section '" & section & "' for profile '" &
         profile.name & "' at '" & path & "': " & error.msg)
     wrapped.section = section
@@ -110,7 +110,7 @@ proc loadAll*(self: GameProfileManager, profile: GameProfile): ProfileData {.rai
 proc saveAll*(self: var GameProfileManager, profile: GameProfile,
               data: ProfileData): GameProfile {.discardable, raises: [GameProfileError].} =
   if data.format() != self.format():
-    var error = newSerializationError(seFormatMismatch,
+    var error = newSerializationError(SerializationErrorKind.FormatMismatch,
       "Profile data format does not match manager format for profile '" &
         profile.name & "'")
     error.profileName = profile.name

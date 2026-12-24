@@ -6,10 +6,13 @@ import ellipse/uisnap/uisnap
 import ./[types, lookup, inspector, catalog, previewHarness]
 
 proc flattenInto(e: UiElem; path: seq[int]; depth: int; dest: var seq[FlatCall]) =
-  if e.kind == ueCall:
-    dest.add FlatCall(name: e.callName, depth: depth, path: path)
-    for i, c in e.children:
+  case e:
+  of Call(name, children, _):
+    dest.add FlatCall(name: name, depth: depth, path: path)
+    for i, c in children:
       flattenInto(c, path & i, depth + 1, dest)
+  else:
+    discard
 
 proc refreshFlat*(m: var EditorModel) =
   m.flatCalls = @[]

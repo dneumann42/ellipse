@@ -3,18 +3,18 @@ import ./codec
 import ../input/keyevents
 
 const
-  protocolMagic* = 0x50534C45'u32
-  protocolVersion* = (1'u32 shl 16) or 5'u32
-  headerSize* = 20
-  maxPayload* = 64 * 1024 * 1024
-  maxText* = 1_000_000
+  ProtocolMagic* = 0x50534C45'u32
+  ProtocolVersion* = (1'u32 shl 16) or 5'u32
+  HeaderSize* = 20
+  MaxPayload* = 64 * 1024 * 1024
+  MaxText* = 1_000_000
 
 proc streamVersionStamp*(binary: string): string =
   binary & ".stream-version"
 
 proc hasCurrentStreamVersion*(binary: string): bool =
   try:
-    readFile(streamVersionStamp(binary)) == $protocolVersion
+    readFile(streamVersionStamp(binary)) == $ProtocolVersion
   except IOError:
     false
 
@@ -22,9 +22,9 @@ type
   StreamError* = object of CatchableError
 
   MessageKind* = enum
-    mkHello = 0, mkConfigure, mkFrame, mkCursor, mkBye,
-    mkViewport, mkInput, mkFocus, mkQuit, mkAck, mkWindowAction,
-    mkEditorCmd, mkEditorState, mkFrameEnd
+    Hello = 0, Configure, Frame, Cursor, Bye,
+    Viewport, Input, Focus, Quit, Ack, WindowAction,
+    EditorCmd, EditorState, FrameEnd
 
   DeviceRect* = object
     x*, y*, w*, h*: uint32
@@ -122,7 +122,7 @@ type
     windowFocused*, viewFocused*, pointerInside*: bool
 
   EditorCmdKind* = enum
-    ecSelectAt = 0, ecSetMap, ecSetSelection, ecReloadStop
+    SelectAt = 0, SetMap, SetSelection, ReloadStop
 
   EditorMapEntry* = object
     path*: seq[int] ## indexes into the widget body element tree
@@ -153,10 +153,10 @@ type
 
 proc kindOf*(msg: EditorCmdMsg): EditorCmdKind =
   case msg:
-  of SelectAt: result = ecSelectAt
-  of SetMap: result = ecSetMap
-  of SetSelection: result = ecSetSelection
-  of ReloadStop: result = ecReloadStop
+  of SelectAt: result = SelectAt
+  of SetMap: result = SetMap
+  of SetSelection: result = SetSelection
+  of ReloadStop: result = ReloadStop
 
 proc kindOf*(key: KeyMsg): KeyEventKind =
   case key:
@@ -254,7 +254,7 @@ proc putBool(s: var seq[byte]; v: bool) {.inline.} =
   putU8(s, if v: 1'u8 else: 0'u8)
 
 proc putStr(s: var seq[byte]; v: string) =
-  if v.len > maxText: fail("stream text too large: " & $v.len)
+  if v.len > MaxText: fail("stream text too large: " & $v.len)
   putU32(s, uint32(v.len))
   for c in v: s.add byte(c)
 
@@ -305,7 +305,7 @@ proc getBool(r: var Reader): bool {.inline.} =
 
 proc getStr(r: var Reader): string =
   let n = int(getU32(r))
-  if n < 0 or n > maxText: fail("stream text length invalid: " & $n)
+  if n < 0 or n > MaxText: fail("stream text length invalid: " & $n)
   r.need(n)
   result = newString(n)
   if n > 0: copyMem(addr result[0], addr r.data[r.pos], n)
@@ -321,8 +321,8 @@ proc atEnd(r: Reader): bool {.inline.} =
   r.pos == r.len
 
 proc encodeMessage*(kind: MessageKind; seq: uint32; payload: openArray[byte]): seq[byte] =
-  putU32(result, protocolMagic)
-  putU32(result, protocolVersion)
+  putU32(result, ProtocolMagic)
+  putU32(result, ProtocolVersion)
   putU32(result, seq)
   putU16(result, uint16(kind))
   putU16(result, 0)
@@ -349,21 +349,21 @@ proc compact(d: var FrameDecoder) =
 
 proc tryTake*(d: var FrameDecoder): Option[WireMessage] =
   let avail = d.buf.len - d.start
-  if avail < headerSize: return none(WireMessage)
+  if avail < HeaderSize: return none(WireMessage)
   var r = reader(d.buf, d.start)
   let magic = getU32(r)
-  if magic != protocolMagic:
+  if magic != ProtocolMagic:
     fail("stream bad magic: " & $magic)
   let version = getU32(r)
-  if version != protocolVersion:
-    fail("stream version mismatch: got " & $version & " want " & $protocolVersion)
+  if version != ProtocolVersion:
+    fail("stream version mismatch: got " & $version & " want " & $ProtocolVersion)
   let msgSeq = getU32(r)
   let kindRaw = getU16(r)
   discard getU16(r)
   let payloadLen = getU32(r)
-  if payloadLen > uint32(maxPayload):
+  if payloadLen > uint32(MaxPayload):
     fail("stream payload too large: " & $payloadLen)
-  if avail < headerSize + int(payloadLen): return none(WireMessage)
+  if avail < HeaderSize + int(payloadLen): return none(WireMessage)
   if kindRaw > uint16(high(MessageKind)):
     fail("stream unknown message kind: " & $kindRaw)
   var payload: seq[byte]
@@ -373,7 +373,7 @@ proc tryTake*(d: var FrameDecoder): Option[WireMessage] =
   some(WireMessage(kind: MessageKind(kindRaw), seq: msgSeq, payload: payload))
 
 proc encodeHello*(title: string): seq[byte] =
-  putU32(result, protocolVersion)
+  putU32(result, ProtocolVersion)
   putStr(result, title)
 
 proc decodeHello*(payload: openArray[byte]): tuple[version: uint32, title: string] =
@@ -416,17 +416,17 @@ proc putU16At(s: var seq[byte]; pos: int; v: uint16) {.inline.} =
 
 proc encodeFrameMessage*(seq: uint32; rects: openArray[DeviceRect];
                          pixels: openArray[byte]): seq[byte] =
-  ## One-allocation framed mkFrame message: header placeholder,
+  ## One-allocation framed MessageKind.Frame message: header placeholder,
   ## payload header (codec byte + rect table), then RLE packets
   ## appended directly into the message buffer. Falls back to raw
   ## pixels (truncating the packets) when RLE is not smaller.
-  ## Bytes are identical to encodeMessage(mkFrame, seq,
+  ## Bytes are identical to encodeMessage(MessageKind.Frame, seq,
   ## encodeFramePayload(codec, rects, data)) for the chosen codec.
-  let capEstimate = headerSize + 5 + rects.len * 8 +
+  let capEstimate = HeaderSize + 5 + rects.len * 8 +
     min(pixels.len, 65536 + pixels.len div 16)
   result = newSeqOfCap[byte](capEstimate)
-  result.setLen(headerSize)
-  result.add codecRle
+  result.setLen(HeaderSize)
+  result.add CodecRle
   putU32(result, uint32(rects.len))
   for rect in rects:
     putU16(result, uint16(rect.x))
@@ -438,13 +438,13 @@ proc encodeFrameMessage*(seq: uint32; rects: openArray[DeviceRect];
   if result.len - payloadStart >= pixels.len:
     result.setLen(payloadStart)
     result.add pixels
-    result[headerSize] = codecRaw
-  putU32At(result, 0, protocolMagic)
-  putU32At(result, 4, protocolVersion)
+    result[HeaderSize] = CodecRaw
+  putU32At(result, 0, ProtocolMagic)
+  putU32At(result, 4, ProtocolVersion)
   putU32At(result, 8, seq)
-  putU16At(result, 12, uint16(mkFrame))
+  putU16At(result, 12, uint16(MessageKind.Frame))
   putU16At(result, 14, 0)
-  putU32At(result, 16, uint32(result.len - headerSize))
+  putU32At(result, 16, uint32(result.len - HeaderSize))
 
 proc encodeFramePayload*(codec: uint8; rects: openArray[DeviceRect];
                         pixels: openArray[byte]): seq[byte] =
@@ -500,7 +500,7 @@ proc decodeViewport*(payload: openArray[byte]): tuple[w, h, scale: float32] =
   let h = ceil(result.h.float64 * result.scale.float64)
   if not (result.w > 0 and result.h > 0 and result.scale > 0 and
            w >= 1 and h >= 1 and w <= 16384 and h <= 16384 and
-           w * h <= float64(maxPayload div 2)):
+           w * h <= float64(MaxPayload div 2)):
     fail("invalid stream viewport")
 
 proc encodeKey(s: var seq[byte]; key: KeyMsg) =
@@ -643,10 +643,10 @@ proc decodeEditorCmd*(payload: openArray[byte]): EditorCmdMsg =
     map.add e
   if not atEnd(r): fail("editor cmd payload has trailing bytes")
   case kind:
-  of ecSelectAt: result = SelectAt(x: x, y: y)
-  of ecSetMap: result = SetMap(map: map)
-  of ecSetSelection: result = SetSelection(path: path)
-  of ecReloadStop: result = ReloadStop()
+  of SelectAt: result = SelectAt(x: x, y: y)
+  of SetMap: result = SetMap(map: map)
+  of SetSelection: result = SetSelection(path: path)
+  of ReloadStop: result = ReloadStop()
 
 proc encodeEditorState*(msg: EditorStateMsg): seq[byte] =
   putBool(result, msg.hasSelection)

@@ -24,8 +24,8 @@ proc scrollBarNode*(id: WidgetId; content, page: float32; position: ScrollPositi
     paint: proc(artist: Artist2D; bounds: Rect; options: DrawOptions) =
       artist.paintScrollbar(bounds, content, page, offset, theme.panel, theme.muted, horizontal))
   ui.gui.build:
-    box(id, id = id, width = px(if horizontal: page else: scrollbarWidth),
-        height = px(if horizontal: scrollbarWidth else: page), shrink = 0):
+    box(id, id = id, width = px(if horizontal: page else: ScrollbarWidth),
+        height = px(if horizontal: ScrollbarWidth else: page), shrink = 0):
       bar
 
 template scrollWindow*(viewId: WidgetId; width, height: float32;

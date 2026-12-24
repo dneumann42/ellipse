@@ -47,5 +47,5 @@ when isMainModule:
   if code != 0:
     stderr.writeLine("default-preview: build failed, exit ", code)
     quit(1)
-  writeFile(stamp, $protocolVersion)
+  writeFile(stamp, $ProtocolVersion)
   echo "default-preview: built ", outBin

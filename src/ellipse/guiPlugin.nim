@@ -17,8 +17,8 @@ export externalOverlays
 proc popPumpEvents(): seq[Event]
 
 const
-  guiPumpCapacity = 4096
-  guiPumpTextCapacity = 4096
+  GuiPumpCapacity = 4096
+  GuiPumpTextCapacity = 4096
 
 var
   guiPumpBuf: ptr UncheckedArray[Event]
@@ -49,7 +49,7 @@ proc freeSharedText(p: cstring) =
 
 proc enqueuePumpTextLocked(p: cstring) =
   guiPumpTextBuf[guiPumpTextTail] = cast[ptr byte](p)
-  guiPumpTextTail = (guiPumpTextTail + 1) mod guiPumpTextCapacity
+  guiPumpTextTail = (guiPumpTextTail + 1) mod GuiPumpTextCapacity
   inc guiPumpTextLen
 
 proc dequeuePumpTextLocked(): cstring =
@@ -57,7 +57,7 @@ proc dequeuePumpTextLocked(): cstring =
     return nil
   result = cast[cstring](guiPumpTextBuf[guiPumpTextHead])
   guiPumpTextBuf[guiPumpTextHead] = nil
-  guiPumpTextHead = (guiPumpTextHead + 1) mod guiPumpTextCapacity
+  guiPumpTextHead = (guiPumpTextHead + 1) mod GuiPumpTextCapacity
   dec guiPumpTextLen
 
 proc takePumpTextLocked(): cstring =
@@ -280,16 +280,16 @@ proc eventPump() {.thread.} =
           textCopy = dupSharedText(ev.text.text)
           ev.text.text = nil
         lockMutex(guiPumpMutex)
-        if guiPumpLen == guiPumpCapacity:
+        if guiPumpLen == GuiPumpCapacity:
           if guiPumpBuf[guiPumpHead].type == EVENT_TEXT_INPUT:
             freeSharedText(dequeuePumpTextLocked())
-          guiPumpHead = (guiPumpHead + 1) mod guiPumpCapacity
+          guiPumpHead = (guiPumpHead + 1) mod GuiPumpCapacity
         else:
           inc guiPumpLen
         if ev.type == EVENT_TEXT_INPUT:
           enqueuePumpTextLocked(textCopy)
         guiPumpBuf[guiPumpTail] = ev
-        guiPumpTail = (guiPumpTail + 1) mod guiPumpCapacity
+        guiPumpTail = (guiPumpTail + 1) mod GuiPumpCapacity
         unlockMutex(guiPumpMutex)
         signalCondition(guiPumpCond)
         if not pollEvent(ev): break
@@ -298,7 +298,7 @@ proc popPumpEvents(): seq[Event] =
   lockMutex(guiPumpMutex)
   result = newSeq[Event](guiPumpLen)
   for i in 0 ..< guiPumpLen:
-    result[i] = guiPumpBuf[(guiPumpHead + i) mod guiPumpCapacity]
+    result[i] = guiPumpBuf[(guiPumpHead + i) mod GuiPumpCapacity]
     if result[i].type == EVENT_TEXT_INPUT:
       result[i].text.text = takePumpTextLocked()
   guiPumpHead = 0
@@ -312,9 +312,9 @@ proc startEventPump() =
   guiPumpMutex = createMutex()
   guiPumpCond = createCondition()
   guiPumpBuf = cast[ptr UncheckedArray[Event]](allocShared0(
-    guiPumpCapacity * sizeof(Event)))
+    GuiPumpCapacity * sizeof(Event)))
   guiPumpTextBuf = cast[ptr UncheckedArray[ptr byte]](allocShared0(
-    guiPumpTextCapacity * sizeof(ptr byte)))
+    GuiPumpTextCapacity * sizeof(ptr byte)))
   guiPumpTextHead = 0
   guiPumpTextTail = 0
   guiPumpTextLen = 0
@@ -336,7 +336,7 @@ proc stopEventPump*() =
   lockMutex(guiPumpMutex)
   for i in 0 ..< guiPumpTextLen:
     freeSharedText(cast[cstring](guiPumpTextBuf[
-      (guiPumpTextHead + i) mod guiPumpTextCapacity]))
+      (guiPumpTextHead + i) mod GuiPumpTextCapacity]))
   guiPumpTextLen = 0
   guiPumpTextHead = 0
   guiPumpTextTail = 0
@@ -345,7 +345,7 @@ proc stopEventPump*() =
   guiPumpStop = false
 
 plugin GUI:
-  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiLoad.} =
+  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: EllipseGuiLoad.} =
     if app.headless: return
     ui.externalOverlays.enabled = true
     ui.externalOverlays.parentWindow = app.window
@@ -360,14 +360,14 @@ plugin GUI:
     if ui.theme == WidgetTheme():
       ui.theme = darkWidgets()
     if ui.tipDelay == initDuration(milliseconds = 0):
-      ui.tipDelay = defaultTipDelay
+      ui.tipDelay = DefaultTipDelay
     updatePresentInterval(app.window)
     discard startTextInput(app.window)
     if getEnv("ELLIPSE_DEBUG").len > 0 and getEnv("ELLIPSE_DEBUG") != "0":
       ui.gui.debug = true
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
-               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: ellipseGuiUpdate.} =
+               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: EllipseGuiUpdate.} =
     if app.headless: return
     let currentScene = scenes.currentScene()
     if currentScene != guiLastScene:
@@ -413,7 +413,7 @@ plugin GUI:
         inc guiDiagnostics.polls
       pendingEvents = newSeq[Event](guiPumpLen)
       for i in 0 ..< guiPumpLen:
-        pendingEvents[i] = guiPumpBuf[(guiPumpHead + i) mod guiPumpCapacity]
+        pendingEvents[i] = guiPumpBuf[(guiPumpHead + i) mod GuiPumpCapacity]
         if pendingEvents[i].type == EVENT_TEXT_INPUT:
           pendingEvents[i].text.text = takePumpTextLocked()
       guiPumpHead = 0
@@ -471,7 +471,7 @@ plugin GUI:
           ui.gui.requestFrame()
           changed = true
       of EVENT_USER:
-        if event.user.code == fdWakeCode:
+        if event.user.code == FdWakeCode:
           runReadyFds()
         else:
           changed = true
@@ -539,7 +539,7 @@ plugin GUI:
         guiDiagnostics.afterBeginTicks = getMonoTime().ticks
         guiDiagnostics.stageBeginNs = guiDiagnostics.afterBeginTicks - beginStart
 
-  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiDraw.} =
+  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: EllipseGuiDraw.} =
     if streamMode: return
     guiPaintedCanvas = false
     syncCursor(ui)
@@ -575,5 +575,5 @@ plugin GUI:
   proc afterPresent*(app: Application, ui: var WidgetUi, artist: Artist2D) =
     ui.renderExternalOverlays(artist, app.window)
 
-  proc unload*(ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiUnload.} =
+  proc unload*(ui: var WidgetUi, artist: Artist2D) {.order: EllipseGuiUnload.} =
     ui.externalOverlays.closeOverlays(artist)

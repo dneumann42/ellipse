@@ -14,7 +14,7 @@
 ## discarded) and every entity reference checked against the snapshot
 ## slot tables before anything in the ecs changes. A snapshot naming
 ## a component type this ecs has never touched fails loudly
-## (seUnregisteredSchema) instead of silently dropping data, unless
+## (SerializationErrorKind.UnregisteredSchema) instead of silently dropping data, unless
 ## EcsRestoreOptions.skipUnknown is set. Touch types first with
 ## ensureComponentImpl[T] (or the restoreComponents macro below).
 
@@ -37,7 +37,7 @@ proc registerEcsSchema*(registry: SchemaRegistry, section = "ecs") {.raises: [Se
   ## Register the (single) snapshot schema. Idempotent: safe to call on
   ## every save/load, in every session.
   if not hasSchema[EcsSnapshot](registry, section):
-    discard registerSchema[EcsSnapshot](registry, section, ecsSnapshotVersion)
+    discard registerSchema[EcsSnapshot](registry, section, EcsSnapshotVersion)
 
 # ---------------------------------------------------------------------------
 # Snapshot creation
@@ -63,7 +63,7 @@ proc snapshot*(w: Ecs, format = Nif,
   stores.sort(proc(a, b: ComponentStore): int = cmp(a.typeName, b.typeName))
   for store in stores:
     var comp = EcsComponentSnapshot(typeName: store.typeName,
-                                    schemaVersion: ecsComponentSchemaVersion,
+                                    schemaVersion: EcsComponentSchemaVersion,
                                     entries: newSeqOfCap[EcsComponentEntry](store.dense.len))
     for pos, slot in store.dense:
       let e = packEntity(slot, w.slotGen[int(slot)])
@@ -111,23 +111,23 @@ proc restore*(w: Ecs, snap: EcsSnapshot,
   ## exactly, so handles taken before the snapshot stay valid (and
   ## stale ones stay stale) after the restore.
   if snap.format notin {0, 1}:
-    snapFail(seFormatMismatch,
+    snapFail(SerializationErrorKind.FormatMismatch,
              "ecs snapshot has invalid payload format " & $snap.format)
   let format = SerializationFormat(snap.format)
   if snap.generations.len != snap.alive.len or
      int(snap.nextIndex) != snap.generations.len:
-    snapFail(seInvalidEnvelope,
+    snapFail(SerializationErrorKind.InvalidEnvelope,
              "ecs snapshot slot tables are inconsistent")
   let slotCount = snap.generations.len
   for i in 0 ..< slotCount:
-    if snap.generations[i] > entityGenMask or snap.alive[i] > 1:
-      snapFail(seInvalidEnvelope,
+    if snap.generations[i] > EntityGenMask or snap.alive[i] > 1:
+      snapFail(SerializationErrorKind.InvalidEnvelope,
                "ecs snapshot slot " & $i & " is corrupt")
   var freeSeen = newSeq[bool](slotCount)
   for slot in snap.freeList:
     if int(slot) >= slotCount or snap.alive[int(slot)] != 0 or
        freeSeen[int(slot)]:
-      snapFail(seInvalidEnvelope,
+      snapFail(SerializationErrorKind.InvalidEnvelope,
                "ecs snapshot free list is corrupt at slot " & $slot)
     freeSeen[int(slot)] = true
 
@@ -137,22 +137,22 @@ proc restore*(w: Ecs, snap: EcsSnapshot,
   var seenTypes = initHashSet[string]()
   for comp in snap.components:
     if comp.typeName in seenTypes:
-      snapFail(seInvalidEnvelope,
+      snapFail(SerializationErrorKind.InvalidEnvelope,
                "ecs snapshot repeats component type '" & comp.typeName & "'",
                comp.typeName)
     seenTypes.incl(comp.typeName)
-    if comp.schemaVersion != ecsComponentSchemaVersion:
-      snapFail(seUnsupportedVersion,
+    if comp.schemaVersion != EcsComponentSchemaVersion:
+      snapFail(SerializationErrorKind.UnsupportedVersion,
                "ecs component '" & comp.typeName & "' payload version " &
                  $comp.schemaVersion & " is not supported (current " &
-                 $ecsComponentSchemaVersion & ")",
+                 $EcsComponentSchemaVersion & ")",
                comp.typeName, comp.schemaVersion)
     let id = findTypeId(comp.typeName)
     let store = if id == high(uint32): nil else: w.storeForId(id)
     if store.isNil:
       if options.skipUnknown:
         continue
-      snapFail(seUnregisteredSchema,
+      snapFail(SerializationErrorKind.UnregisteredSchema,
                "ecs snapshot component '" & comp.typeName &
                  "' has no store in this ecs; touch it first " &
                  "(ensureComponent(ecs, T) / restoreComponents) or set " &
@@ -163,12 +163,12 @@ proc restore*(w: Ecs, snap: EcsSnapshot,
       let slot = entitySlot(e)
       if slot < 0 or slot >= slotCount or snap.alive[slot] != 1 or
          snap.generations[slot] != entityGeneration(e):
-        snapFail(seInvalidEnvelope,
+        snapFail(SerializationErrorKind.InvalidEnvelope,
                  "ecs snapshot component '" & comp.typeName &
                    "' references dead entity " & $entry.entity,
                  comp.typeName)
       if entry.entity in seenEntities:
-        snapFail(seInvalidEnvelope,
+        snapFail(SerializationErrorKind.InvalidEnvelope,
                  "ecs snapshot component '" & comp.typeName &
                    "' repeats entity " & $entry.entity, comp.typeName)
       seenEntities.incl(entry.entity)
@@ -244,7 +244,7 @@ proc loadFromBundle*(w: Ecs, bundle: SerializedBundle, section = "ecs",
 proc saveToManager*(w: Ecs, mgr: appTypes.ApplicationDataManager,
                     section = "ecs") {.raises: [SerializationError].} =
   ## Persist the snapshot as an application-data section file (atomic
-  ## write via the manager), readable in a later session.
+  ## write via the manager), Readable in a later session.
   registerEcsSchema(mgr.schemas(), section)
   mgr.saveSection(section, w.snapshot(format = mgr.format(),
                                       limits = mgr.codecLimits()))

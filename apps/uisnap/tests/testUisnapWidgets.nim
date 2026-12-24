@@ -48,7 +48,7 @@ let viewsRendered = uisnapSources(uisnapRecord("scratch"))[2].source
 # Widgets the editor selection map can never address: the generated
 # call carries no id=widgetId(...) the map could key on (no id param,
 # or a key:string identity instead). Filled from discovery runs.
-const allowNoMapNames = ["Label", "TableCell", "TableHead", "TableBody",
+const AllowNoMapNames = ["Label", "TableCell", "TableHead", "TableBody",
   "Table", "TabStrip", "MenuTree", "Menu", "TabbedView", "Dialog", "Toast",
   "Modal", "PopupLayer", "ScrollPanel", "ScrollTrack", "Icon", "Badge",
   "StatCard", "IntNumberField", "ColorPicker", "Labeled", "Card",
@@ -59,7 +59,7 @@ const allowNoMapNames = ["Label", "TableCell", "TableHead", "TableBody",
 # parent to size them) collapse to zero height, so the selection
 # outline has no area to paint on. They still insert, compile in
 # their batch, and paint a frame without crashing.
-const allowNoSelectNames = ["TableHeaderCell", "TableRow"].toHashSet
+const AllowNoSelectNames = ["TableHeaderCell", "TableRow"].toHashSet
 
 ## Widgets that crash the canvas server when painted with generated
 ## defaults, batched solo so the crash cannot poison batchmates.
@@ -67,7 +67,7 @@ const allowNoSelectNames = ["TableHeaderCell", "TableRow"].toHashSet
 ## the pool slot starts as an empty ref whose nil cursor tree
 ## segfaults ensureCache. Remove from this list when the generator
 ## can mint a valid state (the hygiene check below enforces it).
-const allowCrashNames = ["TreeEditor"].toHashSet
+const AllowCrashNames = ["TreeEditor"].toHashSet
 
 type Harness = object
   ui: WidgetUi
@@ -122,12 +122,12 @@ proc waitForPreview(h: var Harness; previousPid = 0;
           deadSince = getMonoTime().ticks
         elif getMonoTime().ticks - deadSince > 3_000_000_000'i64:
           return false
-    if h.rt.session != nil and h.rt.session.hasFrame and not h.rt.session.closed and
+    if h.rt.session != nil and h.rt.session.hasFrame and not h.rt.session.Closed and
         h.rt.lastReconnectTicks > previousConnection and
         h.rt.session.frameSeq() > previousFrame and
         h.rt.supervisor != nil and h.rt.supervisor.serverRunning() and
         h.rt.supervisor.server.processID() != previousPid and
-        h.ui.gui.widgetBounds(widgetId(canvasKey & "/content")).isSome and
+        h.ui.gui.widgetBounds(widgetId(CanvasKey & "/content")).isSome and
         (matches == nil or matches()):
       return true
     let due = min(deadline, h.ui.gui.nextWake().get(deadline))
@@ -135,7 +135,7 @@ proc waitForPreview(h: var Harness; previousPid = 0;
                   else: max(0'i64, (due - getMonoTime().ticks + 999_999) div 1_000_000)
     var event: Event
     let ready = waitEventTimeout(event, cint(timeout))
-    let fdReady = ready and event.type == EVENT_USER and event.user.code == fdWakeCode
+    let fdReady = ready and event.type == EVENT_USER and event.user.code == FdWakeCode
     if fdReady:
       runReadyFds()
     if fdReady or h.ui.gui.frameWanted():
@@ -214,7 +214,7 @@ proc stopSessionOnly(rt: var HotloadRuntime) =
     except CatchableError:
       discard
     rt.session = nil
-  registerRemoteSession(widgetId(canvasKey), nil)
+  registerRemoteSession(widgetId(CanvasKey), nil)
   rt.socketPath = ""
   rt.lastFrameSeq = 0
   rt.lastEditorSeq = 0
@@ -276,7 +276,7 @@ suite "uisnap every finder widget on canvas":
     var batches: seq[seq[string]]
     var cur: seq[string]
     for n in names:
-      if n in allowCrashNames:
+      if n in AllowCrashNames:
         if cur.len > 0:
           batches.add cur
           cur = @[]
@@ -350,8 +350,8 @@ suite "uisnap every finder widget on canvas":
       if not batchOk:
         let detail = $h.rt.supervisor.state & " / " & h.rt.supervisor.output
         echo "  BATCH FAILED: ", detail
-        if batch.len == 1 and batch[0] in allowCrashNames and
-            h.rt.supervisor.state == hsRunning:
+        if batch.len == 1 and batch[0] in AllowCrashNames and
+            h.rt.supervisor.state == HotloadState.Running:
           failed.add batch[0] & ": crashes canvas server with " &
             "generated defaults (needs Driver + parsed tree state)"
           if not warm:
@@ -410,18 +410,18 @@ suite "uisnap every finder widget on canvas":
     for f in failed:
       echo "  FAIL ", f
     for n in noMap:
-      if n notin allowNoMapNames:
+      if n notin AllowNoMapNames:
         echo "  NO-MAP NOT ALLOWLISTED: ", n
     for f in failed:
       let nm = f.split(":")[0]
-      if nm in allowNoSelectNames:
+      if nm in AllowNoSelectNames:
         echo "  allowlisted no-select: ", f
     check proved.len + noMap.len + failed.len == names.len
-    check noMap.allIt(it in allowNoMapNames)
-    check failed.allIt(it.split(":")[0] in allowNoSelectNames or
-      it.split(":")[0] in allowCrashNames)
-    check allowCrashNames.allIt(it notin proved)
+    check noMap.allIt(it in AllowNoMapNames)
+    check failed.allIt(it.split(":")[0] in AllowNoSelectNames or
+      it.split(":")[0] in AllowCrashNames)
+    check AllowCrashNames.allIt(it notin proved)
     if filter.len == 0:
       check proved.len + noMap.len == allNames.len or
-        failed.allIt(it.split(":")[0] in allowNoSelectNames or
-          it.split(":")[0] in allowCrashNames)
+        failed.allIt(it.split(":")[0] in AllowNoSelectNames or
+          it.split(":")[0] in AllowCrashNames)

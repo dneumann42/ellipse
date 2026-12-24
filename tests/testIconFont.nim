@@ -25,25 +25,25 @@ suite "vendored Lucide icons":
   test "every generated constant exists in the vendored font":
     let font = stack(true)
     defer: font.close()
-    check allIcons.len > 1500
-    for entry in allIcons:
+    check AllIcons.len > 1500
+    for entry in AllIcons:
       check font.hasGlyph(entry.glyph)
 
   test "nomicon toolbar icons by name":
-    check iconByName("mouse-pointer") == iconMousePointer
-    check iconByName("pentagon") == iconPentagon
-    check iconByName("rectangle-horizontal") == iconRectangleHorizontal
-    check iconByName("hexagon") == iconHexagon
-    check iconByName("box") == iconBox
-    check iconByName("door-open") == iconDoorOpen
-    check iconByName("undo") == iconUndo
-    check iconByName("redo") == iconRedo
-    check iconByName("save") == iconSave
-    check iconByName("maximize") == iconMaximize
-    check iconByName("grid-3x3") == iconGrid3x3
-    check iconByName("octagon") == iconOctagon
-    check iconByName("shapes") == iconShapes
-    check iconByName("layers") == iconLayers
+    check iconByName("mouse-pointer") == IconMousePointer
+    check iconByName("pentagon") == IconPentagon
+    check iconByName("rectangle-horizontal") == IconRectangleHorizontal
+    check iconByName("hexagon") == IconHexagon
+    check iconByName("box") == IconBox
+    check iconByName("door-open") == IconDoorOpen
+    check iconByName("undo") == IconUndo
+    check iconByName("redo") == IconRedo
+    check iconByName("save") == IconSave
+    check iconByName("maximize") == IconMaximize
+    check iconByName("grid-3x3") == IconGrid3x3
+    check iconByName("octagon") == IconOctagon
+    check iconByName("shapes") == IconShapes
+    check iconByName("layers") == IconLayers
     check hasIcon("mouse-pointer")
     check not hasIcon("no-such-icon")
     check Rune(iconByName("no-such-icon")) == Rune(0)
@@ -57,7 +57,7 @@ suite "PUA resolution":
     defer: icons.close()
     let plain = stack(false)
     defer: plain.close()
-    for glyph in [iconMousePointer, iconRedo, iconSave]:
+    for glyph in [IconMousePointer, IconRedo, IconSave]:
       check plain.faceOf(Rune(glyph)) == 0
       check icons.faceOf(Rune(glyph)) == 1
 
@@ -71,7 +71,7 @@ suite "PUA resolution":
       readFile(fontDir / "inter" / "Inter-Regular.ttf"))
     defer: plain.close()
     check plain.faceOf(Rune(0x2699)) == -1
-    check not plain.hasGlyph(iconSave) or plain.faceOf(Rune(iconSave)) == 0
+    check not plain.hasGlyph(IconSave) or plain.faceOf(Rune(IconSave)) == 0
 
   test "isPrivateUse boundaries":
     check isPrivateUse(Rune(0xE000))
@@ -93,21 +93,21 @@ suite "icon metrics and inline text":
   test "ink boxes are em-relative and font-true":
     let font = stack(true)
     defer: font.close()
-    let pointer = font.glyphInkBox(iconMousePointer)
+    let pointer = font.glyphInkBox(IconMousePointer)
     check pointer.found
     check abs(pointer.advance - 1.0'f32) < 0.01'f32
     check abs((pointer.right - pointer.left) - 0.794'f32) < 0.03'f32
     check abs((pointer.top - pointer.bottom) - 0.795'f32) < 0.03'f32
-    let rect = font.glyphInkBox(iconRectangleHorizontal)
+    let rect = font.glyphInkBox(IconRectangleHorizontal)
     check rect.right - rect.left > rect.top - rect.bottom
 
   test "icons embed in text and measure one em":
     let font = stack(true)
     defer: font.close()
     var runes: seq[Rune]
-    for ch in iconText(iconSave).runes: runes.add ch
+    for ch in IconText(IconSave).runes: runes.add ch
     check runes == @[Rune(0xE150)]
-    let mixed = "Save " & iconSave & "!"
+    let mixed = "Save " & IconSave & "!"
     var last = Rune(0)
     for ch in mixed.runes: last = ch
     check last == Rune('!')
@@ -118,7 +118,7 @@ suite "icon metrics and inline text":
   test "drawIcon without an artist is a no-op":
     let font = stack(true)
     defer: font.close()
-    font.drawIcon(nil, iconSave, rect(0, 0, 32, 32), color(1, 1, 1))
+    font.drawIcon(nil, IconSave, rect(0, 0, 32, 32), color(1, 1, 1))
     font.drawIcon(nil, Rune(0x10FFFD), rect(0, 0, 32, 32), color(1, 1, 1))
 
 suite "resource packs":

@@ -141,3 +141,19 @@ proc fromKind*(kind: KeyEventKind; shift: bool = false;
   of F12: result = F12(shift: shift, ctrl: ctrl, alt: alt)
   of Tab: result = Tab(shift: shift, ctrl: ctrl, alt: alt)
   of Insert: result = Insert(shift: shift, ctrl: ctrl, alt: alt)
+
+proc `==`*(a, b: KeyEvent): bool =
+  if a.kindOf != b.kindOf or a.shift != b.shift or a.ctrl != b.ctrl or
+      a.alt != b.alt:
+    return false
+  case a:
+  of Letter(ch):
+    case b:
+    of Letter(ch2): result = ch == ch2
+    else: result = false
+  of Text(text):
+    case b:
+    of Text(text2): result = text == text2
+    else: result = false
+  else:
+    result = true

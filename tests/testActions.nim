@@ -63,7 +63,7 @@ suite "application actions":
     setupBindings()
     handleActionKey(Z, true)
     check TaJump.pressed
-    for _ in 0 ..< actionEdgeTtlFrames + 1:
+    for _ in 0 ..< ActionEdgeTtlFrames + 1:
       beginActionFrame()
     check not TaJump.pressed
     check TaJump.down

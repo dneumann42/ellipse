@@ -5,7 +5,7 @@ suite "stream protocol":
   test "message roundtrip survives split feeds":
     let payload = encodeConfigure(ConfigureMsg(
       logicalW: 800, logicalH: 600, pixelScale: 2, canvasW: 1600, canvasH: 1200, full: true))
-    let framed = encodeMessage(mkConfigure, 7, payload)
+    let framed = encodeMessage(MessageKind.Configure, 7, payload)
     var decoder = FrameDecoder()
     var got: Option[WireMessage]
     for i, b in framed:
@@ -14,7 +14,7 @@ suite "stream protocol":
         doAssert got.isNone
       got = decoder.tryTake()
     doAssert got.isSome
-    doAssert got.get.kind == mkConfigure
+    doAssert got.get.kind == MessageKind.Configure
     doAssert got.get.seq == 7
     let decoded = decodeConfigure(got.get.payload)
     doAssert decoded.logicalW == 800 and decoded.pixelScale == 2
@@ -29,11 +29,15 @@ suite "stream protocol":
     let input = decodeInput(encodeInput(InputMsg(
       pointerX: 10, pointerY: 20, hasPressed: true, pressedX: 10, pressedY: 20,
       pressedButton: 1, held: true, wheelX: 0, wheelY: -3,
-      keys: @[KeyMsg(kind: 2, shift: true, ch: ord('a'), text: "A")],
-      released: @[KeyMsg(kind: 6)])))
+      keys: @[protocol.Letter(shift: true, ch: ord('a'))],
+      released: @[protocol.Right()])))
     doAssert input.hasPressed and input.held and input.wheelY == -3
-    doAssert input.keys[0].text == "A" and input.keys[0].shift
-    doAssert input.released[0].kind == 6
+    case input.keys[0]:
+    of protocol.Letter(ch):
+      doAssert ch == ord('a') and input.keys[0].shift
+    else:
+      doAssert false
+    doAssert (case input.released[0]: of Right: true else: false)
 
   test "bad magic and truncation fail":
     var decoder = FrameDecoder()
@@ -54,7 +58,7 @@ suite "stream codec":
     let encoded = encodeRle(pixels)
     doAssert decodeRle(encoded, pixels.len) == pixels
     let (codec, data) = encodePixels(pixels)
-    doAssert codec == codecRle
+    doAssert codec == CodecRle
     doAssert decodePixels(codec, data, pixels.len) == pixels
 
   test "rle rejects corruption":
@@ -73,21 +77,21 @@ suite "stream transport":
     let serverFd = acceptClient(listener, 2000)
     doAssert serverFd >= 0
     defer: closeFd(serverFd)
-    let framed = encodeMessage(mkHello, 0, encodeHello("Gallery"))
+    let framed = encodeMessage(MessageKind.Hello, 0, encodeHello("Gallery"))
     doAssert sendAllBlocking(clientFd, framed)
     var raw: seq[byte]
     var decoder = FrameDecoder()
     var got: Option[WireMessage]
     for _ in 0 ..< 100:
       case tryRecv(serverFd, raw)
-      of rrData:
+      of Data:
         decoder.feed(raw)
         raw.setLen(0)
         got = decoder.tryTake()
         if got.isSome: break
-      of rrEagain:
+      of Eagain:
         discard pollFd(serverFd, 1, 100)
-      of rrEof:
+      of Eof:
         break
     doAssert got.isSome
     doAssert decodeHello(got.get.payload).title == "Gallery"
@@ -120,13 +124,13 @@ suite "stream pixel transactions":
     let cfg = ConfigureMsg(logicalW: 2, logicalH: 2, pixelScale: 1,
       canvasW: 2, canvasH: 2, full: true, revision: 1)
     f.start(0, cfg)
-    let oneRow = FrameMsg(seq: 0, codec: codecRaw,
+    let oneRow = FrameMsg(seq: 0, codec: CodecRaw,
       rects: @[DeviceRect(w: 2, h: 1)], pixels: newSeq[byte](8))
     discard f.apply(oneRow)
     discard f.apply(oneRow)
     expect(StreamError):
       f.commit(0)
-    discard f.apply(FrameMsg(seq: 0, codec: codecRaw,
+    discard f.apply(FrameMsg(seq: 0, codec: CodecRaw,
       rects: @[DeviceRect(y: 1, w: 2, h: 1)], pixels: newSeq[byte](8)))
     f.commit(0)
     var delta = cfg

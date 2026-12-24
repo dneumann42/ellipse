@@ -5,15 +5,15 @@ import bumpy, chroma
 import ../../drawing/artist2d
 
 when defined(windows):
-  const ttfLibrary = "SDL3_ttf.dll"
+  const TtfLibrary = "SDL3_ttf.dll"
 elif defined(macosx):
-  const ttfLibrary = "libSDL3_ttf.dylib"
+  const TtfLibrary = "libSDL3_ttf.dylib"
 else:
-  const ttfLibrary = "libSDL3_ttf.so(|.0)"
+  const TtfLibrary = "libSDL3_ttf.so(|.0)"
 
 type TtfFont = distinct pointer
 
-{.push cdecl, dynlib: ttfLibrary.}
+{.push cdecl, dynlib: TtfLibrary.}
 proc initTtf(): bool {.importc: "TTF_Init".}
 proc openFontIO(source: IOStream; closeSource: bool; size: cfloat): TtfFont
   {.importc: "TTF_OpenFontIO".}
@@ -32,11 +32,11 @@ proc closeFont(font: TtfFont) {.importc: "TTF_CloseFont".}
 {.pop.}
 
 const
-  referencePixels = 512'f32
-  hintingLight = 1'i32
-  hintingNone = 3'i32
-  pageSize = 1024
-  replacement = Rune(0xFFFD)
+  ReferencePixels = 512'f32
+  HintingLight = 1'i32
+  HintingNone = 3'i32
+  PageSize = 1024
+  Replacement = Rune(0xFFFD)
 
 type
   FontFaceRole* = enum
@@ -45,7 +45,7 @@ type
               ## (Inter carries 745) that would silently shadow icon glyphs
 
   IconGlyph* = distinct Rune
-    ## a codepoint, usually PUA. Rune(glyph), or embed via iconText() / &
+    ## a codepoint, usually PUA. Rune(glyph), or embed via IconText() / &
 
   GlyphInkBox* = object
     ## em units: left/right from pen, top/bottom from baseline (bottom negative below it)
@@ -101,17 +101,17 @@ proc openFace(data: string; role = FaceText): FontFace =
   for which in 0 .. 1:
     let source = ioFromConstMem(result.data.cstring, result.data.len.csize_t)
     if source == nil: failSDL("Open widget font data")
-    let font = openFontIO(source, true, referencePixels)
+    let font = openFontIO(source, true, ReferencePixels)
     if pointer(font) == nil: failSDL("Read widget font")
     if which == 0:
-      setFontHinting(font, hintingNone)
+      setFontHinting(font, HintingNone)
       result.metrics = font
     else:
-      setFontHinting(font, hintingLight)
+      setFontHinting(font, HintingLight)
       result.raster = font
-      result.rasterSize = referencePixels
-  result.ascent = fontAscent(result.metrics).float32 / referencePixels
-  result.descent = -fontDescent(result.metrics).float32 / referencePixels
+      result.rasterSize = ReferencePixels
+  result.ascent = fontAscent(result.metrics).float32 / ReferencePixels
+  result.descent = -fontDescent(result.metrics).float32 / ReferencePixels
 
 proc addFace(font: WidgetFont; data: string; role: FontFaceRole) =
   font.faces.add openFace(data, role)
@@ -181,15 +181,15 @@ func `==`*(a, b: IconGlyph): bool =
 func hash*(glyph: IconGlyph): Hash =
   hash(Rune(glyph))
 
-func iconText*(glyph: IconGlyph): string =
+func IconText*(glyph: IconGlyph): string =
   ## one-rune string for labels; sizes at text size, ~1em wide in most icon fonts
   $Rune(glyph)
 
 proc `&`*(text: string; glyph: IconGlyph): string =
-  text & iconText(glyph)
+  text & IconText(glyph)
 
 proc `&`*(glyph: IconGlyph; text: string): string =
-  iconText(glyph) & text
+  IconText(glyph) & text
 
 proc placement(font: WidgetFont; ch: Rune): Placement =
   if uint32(ch) < 128 and font.asciiValid[int32(ch)]:
@@ -211,15 +211,15 @@ proc placement(font: WidgetFont; ch: Rune): Placement =
     if fontHasGlyph(face.metrics, uint32(ch)):
       var minX, maxX, minY, maxY, advance: cint
       if glyphMetrics(face.metrics, uint32(ch), minX, maxX, minY, maxY, advance):
-        result = Placement(face: index, advance: advance.float32 / referencePixels,
+        result = Placement(face: index, advance: advance.float32 / ReferencePixels,
           found: true,
-          inkLeft: minX.float32 / referencePixels,
-          inkRight: maxX.float32 / referencePixels,
-          inkTop: maxY.float32 / referencePixels,
-          inkBottom: minY.float32 / referencePixels)
+          inkLeft: minX.float32 / ReferencePixels,
+          inkRight: maxX.float32 / ReferencePixels,
+          inkTop: maxY.float32 / ReferencePixels,
+          inkBottom: minY.float32 / ReferencePixels)
         break
-  if not result.found and ch != replacement and ch != Rune('?'):
-    let fallback = if font.placement(replacement).found: replacement else: Rune('?')
+  if not result.found and ch != Replacement and ch != Rune('?'):
+    let fallback = if font.placement(Replacement).found: Replacement else: Rune('?')
     result = font.placement(fallback)
     result.found = false
   font.placements[ch] = result
@@ -229,7 +229,7 @@ proc placement(font: WidgetFont; ch: Rune): Placement =
 
 proc shown(font: WidgetFont; ch: Rune): Rune =
   if font.placement(ch).found: ch
-  elif font.placement(replacement).found: replacement
+  elif font.placement(Replacement).found: Replacement
   else: Rune('?')
 
 proc hasGlyph*(font: WidgetFont; ch: Rune): bool =
@@ -245,7 +245,7 @@ proc faceOf*(font: WidgetFont; ch: Rune): int =
   if place.found: place.face else: -1
 
 proc glyphInkBox*(font: WidgetFont; ch: Rune): GlyphInkBox =
-  ## found=false (zero bounds) if no face has it — the replacement
+  ## found=false (zero bounds) if no face has it — the Replacement
   ## glyph drawing would show is not reported
   if font == nil or font.faces.len == 0: return
   let place = font.placement(ch)
@@ -265,7 +265,7 @@ proc kernPlaced(font: WidgetFont; a: Placement; previous: Rune;
   if a.found and b.found and a.face == b.face:
     var amount: cint
     if glyphKerning(font.faces[a.face].metrics, uint32(previous), uint32(ch), amount):
-      result = amount.float32 / referencePixels
+      result = amount.float32 / ReferencePixels
   font.kerning[key] = result
 
 
@@ -279,8 +279,8 @@ proc lineHeight*(font: WidgetFont; size: float32): float32 =
 
 proc textWidthRunes*(font: WidgetFont; chars: openArray[Rune]; size: float32): float32 =
   if font == nil or font.faces.len == 0: return
-  let repl = font.placement(replacement)
-  let fallbackCh = if repl.found: replacement else: Rune('?')
+  let repl = font.placement(Replacement)
+  let fallbackCh = if repl.found: Replacement else: Rune('?')
   let fallbackPlace = if repl.found: repl else: font.placement(Rune('?'))
   var previous = Rune(0)
   var prevPlace = Placement(face: -1)
@@ -298,8 +298,8 @@ proc textWidthRunes*(font: WidgetFont; chars: openArray[Rune]; size: float32): f
 
 proc textWidth*(font: WidgetFont; text: string; size: float32): float32 =
   if font == nil or font.faces.len == 0: return
-  let repl = font.placement(replacement)
-  let fallbackCh = if repl.found: replacement else: Rune('?')
+  let repl = font.placement(Replacement)
+  let fallbackCh = if repl.found: Replacement else: Rune('?')
   let fallbackPlace = if repl.found: repl else: font.placement(Rune('?'))
   var previous = Rune(0)
   var prevPlace = Placement(face: -1)
@@ -316,22 +316,22 @@ proc textWidth*(font: WidgetFont; text: string; size: float32): float32 =
   result *= size
 
 proc reserve(font: WidgetFont; width, height: int): tuple[page, x, y: int] =
-  if width + 2 > pageSize or height + 2 > pageSize: return (-1, 0, 0)
+  if width + 2 > PageSize or height + 2 > PageSize: return (-1, 0, 0)
   for attempt in 0 .. 1:
     if font.pages.len > 0:
       let index = font.pages.high
       template page: untyped = font.pages[index]
-      if page.cursorX + width + 2 > pageSize:
+      if page.cursorX + width + 2 > PageSize:
         page.cursorX = 0
         page.cursorY += page.shelf
         page.shelf = 0
-      if page.cursorY + height + 2 <= pageSize:
+      if page.cursorY + height + 2 <= PageSize:
         result = (index, page.cursorX + 1, page.cursorY + 1)
         page.cursorX += width + 2
         page.shelf = max(page.shelf, height + 2)
         return
-    font.pages.add AtlasPage(pixels: newSeq[ColorRGBA](pageSize * pageSize),
-      dirty: (pageSize, pageSize, 0, 0))
+    font.pages.add AtlasPage(pixels: newSeq[ColorRGBA](PageSize * PageSize),
+      dirty: (PageSize, PageSize, 0, 0))
   (-1, 0, 0)
 
 proc rasterize(font: WidgetFont; ch: Rune; pixels: int32): Glyph =
@@ -360,7 +360,7 @@ proc rasterize(font: WidgetFont; ch: Rune; pixels: int32): Glyph =
   let sourceStride = int(rgba.pitch) div 4
   for row in 0 ..< height:
     let sourceRow = row * sourceStride
-    let destRow = (spot.y + row) * pageSize + spot.x
+    let destRow = (spot.y + row) * PageSize + spot.x
     for col in 0 ..< width:
       page.pixels[destRow + col] = ColorRGBA(r: 255, g: 255, b: 255,
         a: source[sourceRow + col].a)
@@ -388,11 +388,11 @@ proc flush(font: WidgetFont; artist: Artist2D) =
     if page.dirty.x1 <= page.dirty.x0: continue
     inc font.flushes
     if page.texture == nil:
-      page.texture = artist.createTexture(pageSize, pageSize, page.pixels)
+      page.texture = artist.createTexture(PageSize, PageSize, page.pixels)
     else:
       artist.updateTexture(page.texture, (page.dirty.x0, page.dirty.y0,
         page.dirty.x1 - page.dirty.x0, page.dirty.y1 - page.dirty.y0), page.pixels)
-    page.dirty = (pageSize, pageSize, 0, 0)
+    page.dirty = (PageSize, PageSize, 0, 0)
 
 proc blitGlyph(font: WidgetFont; artist: Artist2D; glyph: Glyph;
                destination: bumpy.Rect; ink: chroma.Color) =
@@ -416,8 +416,8 @@ proc drawWidgetRunes*(font: WidgetFont; artist: Artist2D; chars: openArray[Rune]
   font.pendingScratch.setLen(0)
   template pending: untyped = font.pendingScratch
   var pen = bounds.x
-  let repl = font.placement(replacement)
-  let fallbackCh = if repl.found: replacement else: Rune('?')
+  let repl = font.placement(Replacement)
+  let fallbackCh = if repl.found: Replacement else: Rune('?')
   let fallbackPlace = if repl.found: repl else: font.placement(Rune('?'))
   var previous = Rune(0)
   var prevPlace = Placement(face: -1)
@@ -458,7 +458,7 @@ proc drawIcon*(font: WidgetFont; artist: Artist2D; ch: Rune;
                bounds: bumpy.Rect; ink: chroma.Color) =
   ## fits the ink box (not the em square) into bounds, aspect kept,
   ## device-snapped. inline icons: text run instead, at text size.
-  ## missing codepoint draws the replacement glyph; check hasGlyph first.
+  ## missing codepoint draws the Replacement glyph; check hasGlyph first.
   if font == nil or font.faces.len == 0 or artist == nil: return
   if bounds.w <= 0 or bounds.h <= 0: return
   if font.owner != artist:

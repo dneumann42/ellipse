@@ -15,11 +15,11 @@ defineEvent TreeReordered(id: WidgetId, nodeId: string, fromIndex: int,
 defineEvent TreeDroppedOn(id: WidgetId, nodeId: string, targetId: string)
 
 const
-  treeRowHeight* = 24'f32
-  treeScrollbarSpace* = scrollbarWidth + scrollbarGap
-  treeButtonWidth* = 22'f32
-  treeButtonHeight* = 18'f32
-  treeButtonMargin* = 4'f32
+  TreeRowHeight* = 24'f32
+  TreeScrollbarSpace* = ScrollbarWidth + ScrollbarGap
+  TreeButtonWidth* = 22'f32
+  TreeButtonHeight* = 18'f32
+  TreeButtonMargin* = 4'f32
 
 type
   TreeNode* = object
@@ -168,9 +168,9 @@ widget Tree(key: string, items: openArray[TreeNode],
   var ui = currentUi()
   let id = widgetId(key)
   let trackId = childId(key, "scrollbar")
-  let rowHeight = treeRowHeight
+  let RowHeight = TreeRowHeight
   let indentStep = 14'f32
-  let pageRows = max(1, visibleRows)
+  let PageRows = max(1, visibleRows)
 
   # drop stale ids: a dead selection highlights nothing, dead expansion is noise
   let allIds = treeNodeIds(items)
@@ -181,11 +181,11 @@ widget Tree(key: string, items: openArray[TreeNode],
   if selected notin allIds: selected = ""
 
   var rows = visibleTreeRows(items, expanded)
-  let page = pageRows.float32 * rowHeight
-  let content = rows.len.float32 * rowHeight
+  let page = PageRows.float32 * RowHeight
+  let content = rows.len.float32 * RowHeight
   let viewId = childId(key, "viewport")
   let previous = scrollWindowOffset(viewId, trackId, content, page, scroll)
-  let visibleRows = visibleItems(previous, page, rowHeight, rows.len)
+  let visibleRows = visibleItems(previous, page, RowHeight, rows.len)
   let first = visibleRows.a
 
   proc rowKey(index: int): WidgetId =
@@ -201,9 +201,9 @@ widget Tree(key: string, items: openArray[TreeNode],
 
   template ensureVisible(index: int) =
     if index < first:
-      scroll.offset = index.float32 * rowHeight
-    elif index >= first + pageRows:
-      scroll.offset = (index - pageRows + 1).float32 * rowHeight
+      scroll.offset = index.float32 * RowHeight
+    elif index >= first + PageRows:
+      scroll.offset = (index - PageRows + 1).float32 * RowHeight
     scroll.offset = clamp(scroll.offset, 0'f32, max(0'f32, content - page))
 
   # toggles mutate expanded here; rows re-flattened below, so it shows this frame
@@ -218,18 +218,18 @@ widget Tree(key: string, items: openArray[TreeNode],
     let twistyX = 4'f32 + entry.depth.float32 * indentStep
     if tooltips and entry.hasChildren:
       tooltipRect(rowId, childId(rowId.widgetIdLabel, "toggle"),
-        rect(prior.x + twistyX, prior.y, 16'f32, rowHeight),
+        rect(prior.x + twistyX, prior.y, 16'f32, RowHeight),
         if entry.expanded: "Collapse" else: "Expand")
-    let buttonRect = rect(prior.x + width - treeButtonMargin - treeButtonWidth,
-      prior.y + (rowHeight - treeButtonHeight) / 2,
-      treeButtonWidth, treeButtonHeight)
+    let buttonRect = rect(prior.x + width - TreeButtonMargin - TreeButtonWidth,
+      prior.y + (RowHeight - TreeButtonHeight) / 2,
+      TreeButtonWidth, TreeButtonHeight)
     if tooltips and entry.buttonTip.len > 0:
       tooltipRect(rowId, childId(rowId.widgetIdLabel, "button"),
                   buttonRect, entry.buttonTip)
     let press = pressIn(rowId)
     let rowPressed = press.isSome and not pointerUsed
     let onTwisty = entry.hasChildren and rowPressed and
-      rect(prior.x + twistyX, prior.y, 16'f32, rowHeight).contains(press.get)
+      rect(prior.x + twistyX, prior.y, 16'f32, RowHeight).contains(press.get)
     let onButton = entry.button.len > 0 and rowPressed and
       buttonRect.contains(press.get)
     if onButton:
@@ -255,8 +255,8 @@ widget Tree(key: string, items: openArray[TreeNode],
         drag.source = rowId
         drag.label = entry.label
         drag.origin = press.get
-        drag.marker = initAnimated(index.float32 * rowHeight, damp(28))
-        capture(rowId, ckMove)
+        drag.marker = initAnimated(index.float32 * RowHeight, damp(28))
+        capture(rowId, CursorKind.Move)
       if activated(rowId):
         if drag.buttonNode == entry.nodeId:
           drag.buttonNode = ""
@@ -311,12 +311,12 @@ widget Tree(key: string, items: openArray[TreeNode],
       dragging = held.isSome and released.isNone and dragMoved(drag.origin, dragPoint)
       let bounds = widgetBounds(viewId)
       if dragMoved(drag.origin, dragPoint) and bounds.isSome and ui.over(viewId, dragPoint):
-        var position = (dragPoint.y - bounds.get.y + previous) / rowHeight
+        var position = (dragPoint.y - bounds.get.y + previous) / RowHeight
         for visibleIndex in visibleRows:
           if visibleIndex < rows.len:
             let row = widgetBounds(rowKey(visibleIndex))
             if row.isSome:
-              position = visibleIndex.float32 + (dragPoint.y - row.get.y) / rowHeight
+              position = visibleIndex.float32 + (dragPoint.y - row.get.y) / RowHeight
               break
         let index = int(floor(position))
         let fraction = position - index.float32
@@ -356,9 +356,9 @@ widget Tree(key: string, items: openArray[TreeNode],
   if pickedId.len > 0:
     emit TreePicked(id: id, nodeId: pickedId, label: pickedLabel)
 
-  let shownContent = rows.len.float32 * rowHeight
+  let shownContent = rows.len.float32 * RowHeight
   let shown = scrollWindowOffset(viewId, trackId, shownContent, page, scroll)
-  let window = visibleItems(shown, page, rowHeight, rows.len)
+  let window = visibleItems(shown, page, RowHeight, rows.len)
   var knownRows: HashSet[string]
   for entry in rows:
     knownRows.incl entry.nodeId
@@ -373,7 +373,7 @@ widget Tree(key: string, items: openArray[TreeNode],
   drag.previousRows = move knownRows
   drag.entrances = move entrances
 
-  let body = scrollWindow(viewId, width, page, vec2(0, window.a.float32 * rowHeight - shown)):
+  let body = scrollWindow(viewId, width, page, vec2(0, window.a.float32 * RowHeight - shown)):
     var nodes: seq[WidgetNode]
     for index in window:
       let entry = rows[index]
@@ -394,12 +394,12 @@ widget Tree(key: string, items: openArray[TreeNode],
       let textX = twistyX + 16'f32
       let isDragged = dragging and entry.nodeId == drag.nodeId
       let node = region(childId(rowId.widgetIdLabel, "face"), onChange(),
-                        (width, rowHeight, entry.label, entry.hasChildren,
+                        (width, RowHeight, entry.label, entry.hasChildren,
                          isSelected, isDropTarget, isDragged, opacity, twistyX, textX, turn)):
         let theme = theme
         let shade = if isDropTarget: lerp(theme.panel, theme.accent, 0.36'f32)
                     elif isSelected: lerp(theme.panel, theme.accent, 0.18'f32)
-                    elif visualState(rowId) == wsDepressed: lerp(theme.panel, theme.accent, 0.3'f32)
+                    elif visualState(rowId) == WidgetState.Depressed: lerp(theme.panel, theme.accent, 0.3'f32)
                     elif hovered(rowId): theme.border
                     else: theme.panel
         let ink = if isSelected: theme.accent else: theme.text
@@ -408,7 +408,7 @@ widget Tree(key: string, items: openArray[TreeNode],
           if isFocused(rowId) or isDropTarget or isDragged: theme.accent
           else: withAlpha(theme.accent, 0), parent = rowId)
         ui.build:
-          box(rowId, id = rowId, width = px(width), height = px(rowHeight),
+          box(rowId, id = rowId, width = px(width), height = px(RowHeight),
               shrink = 0):
             fill(bg)
             if edge.a > 0.004'f32:
@@ -419,24 +419,24 @@ widget Tree(key: string, items: openArray[TreeNode],
                 area: DrawArea(y: 0.5, width: 0, height: 0,
                   offsetX: twistyX + 3'f32, offsetY: -3'f32,
                   offsetWidth: 7'f32, offsetHeight: 6'f32))
-            textPaint(entry.label, controlTextSize, withAlpha(ink, opacity),
+            textPaint(entry.label, ControlTextSize, withAlpha(ink, opacity),
               insetArea(textX, 0, 8, 0))
             if entry.button.len > 0:
-              let bx = width - treeButtonMargin - treeButtonWidth
-              let by = (rowHeight - treeButtonHeight) / 2
+              let bx = width - TreeButtonMargin - TreeButtonWidth
+              let by = (RowHeight - TreeButtonHeight) / 2
               PaintRect(fill: theme.field,
-                area: localArea(rect(bx, by, treeButtonWidth, treeButtonHeight)))
-              let buttonInkW = ui.font.textWidth(entry.button, controlTextSize)
-              textPaint(entry.button, controlTextSize, ink,
-                insetArea(bx + (treeButtonWidth - buttonInkW) / 2, 0,
-                          treeButtonMargin, 0))
+                area: localArea(rect(bx, by, TreeButtonWidth, TreeButtonHeight)))
+              let buttonInkW = ui.font.textWidth(entry.button, ControlTextSize)
+              textPaint(entry.button, ControlTextSize, ink,
+                insetArea(bx + (TreeButtonWidth - buttonInkW) / 2, 0,
+                          TreeButtonMargin, 0))
       nodes.add node
     if markerVisible:
-      let markerY = ui.animStep(drag.marker, drag.insertAt.float32 * rowHeight) - shown
+      let markerY = ui.animStep(drag.marker, drag.insertAt.float32 * RowHeight) - shown
       ui.gui.paint(viewId, PaintRect(fill: ui.theme.accent,
         area: localArea(rect(0, markerY - 1, width, 2))))
     if rows.len == 0:
       nodes.add Label("No nodes to display.", muted = true)
     column(nodes, gap = 0'px, align = AlignStart)
   let track = scrollBarNode(trackId, shownContent, page, scroll, tip = tooltips)
-  row([body, track], gap = px(scrollbarGap), align = AlignStart, overflowY = OvClip)
+  row([body, track], gap = px(ScrollbarGap), align = AlignStart, overflowY = OverflowMode.Clip)

@@ -2,7 +2,7 @@ import ./[context, button, popover]
 
 widget ComboBox(key: string, labels: openArray[string],
                           selected: var int, placeholder = "Pick one",
-                          width = 250'f32, height = px(controlHeight)) -> WidgetNode {.category = "input", Focusable, Region.}:
+                          width = 250'f32, height = px(ControlHeight)) -> WidgetNode {.category = "input", Focusable, Region.}:
   emits Picked
   let popKey = childId(key, "pop")
   if activated(id):
@@ -13,15 +13,15 @@ widget ComboBox(key: string, labels: openArray[string],
     setCurrentPopup(WidgetId())
   let open = currentPopup() == id
   let vst = visualState(id)
-  let ink = if vst == wsDisabled: theme.muted
-            elif vst == wsDepressed: shade(theme.text, 0.72'f32)
+  let ink = if vst == WidgetState.Disabled: theme.muted
+            elif vst == WidgetState.Depressed: shade(theme.text, 0.72'f32)
             else: theme.text
   let label = if selected in 0 ..< labels.len: labels[selected] else: placeholder
   let trigger = currentUi().gui.build:
     box(id, id = id, width = px(width), height = height):
       fill(controlFill(id, false))
       outline(if open: theme.accent else: controlBorder(id))
-      textPaint(label, controlTextSize, ink, insetArea(8, 0, 22, 0))
+      textPaint(label, ControlTextSize, ink, insetArea(8, 0, 22, 0))
       PaintTriangle(corners: (if open: [vec2(0, 1), vec2(1, 1), vec2(0.5, 0)]
                               else: [vec2(0, 0), vec2(1, 0), vec2(0.5, 1)]),
                     triangleColor: theme.muted,

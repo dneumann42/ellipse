@@ -15,7 +15,7 @@ import ellipse/ui/widgets
 import ../model/properties
 
 proc fractionItems(suffix: string): seq[MenuItem] =
-  for f in commonFractions:
+  for f in CommonFractions:
     result.add menuItem($f.num & "/" & $f.den & " " & suffix,
       fractionHint(f.num, f.den))
 
@@ -57,13 +57,13 @@ widget LengthField(value: var string, width = 170'f32) -> WidgetNode {.Focusable
     draft = boundAmount
   let draftBefore = draft
   var amountNode: WidgetNode
-  if unit == lengthUnitAuto:
-    amountNode = Label("automatic", size = 13, height = controlHeight,
+  if unit == LengthUnitAuto:
+    amountNode = Label("automatic", size = 13, height = ControlHeight,
       muted = true)
   else:
     amountNode = TextField(id, draft, "0",
       width = max(56'f32, width - 64'f32))
-  if focused(id) and unit != lengthUnitAuto and draft != draftBefore:
+  if focused(id) and unit != LengthUnitAuto and draft != draftBefore:
     if isLengthAmountPrefix(draft):
       let amount = parseLengthAmount(draft)
       if amount.ok:
@@ -77,11 +77,11 @@ widget LengthField(value: var string, width = 170'f32) -> WidgetNode {.Focusable
     event MenuPicked(e):
       picked = e.label
     unitButton = MenuTree(id.widgetIdLabel & "/unit",
-      lengthUnitLabels[unit], lengthMenuItems(),
-      height = px(controlHeight))
+      LengthUnitLabels[unit], lengthMenuItems(),
+      height = px(ControlHeight))
   if picked.len > 0:
     let now = parseLengthText(value)
-    let currentAmount = if now.ok and now.unit != lengthUnitAuto:
+    let currentAmount = if now.ok and now.unit != LengthUnitAuto:
                           now.amountText
                         elif parseLengthAmount(draft).ok: draft
                         else: ""

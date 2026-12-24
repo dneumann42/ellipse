@@ -229,8 +229,8 @@ proc widthOf(font: WidgetFont; chars: seq[Rune]; first, last: int;
 proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
                 width: float32; rows, maxLines: int; grow = 0'f32; code = false): WidgetNode =
   let vst = ui.visualState(id)
-  if vst != wsDisabled and not ui.cursorSuppressed():
-    ui.noteCursor(id, ckText)
+  if vst != WidgetState.Disabled and not ui.cursorSuppressed():
+    ui.noteCursor(id, CursorKind.Text)
   var edit = ui.edits.getOrDefault(id)
   let cacheHit = cacheMatches(edit, value)
   var characters = if cacheHit: edit.cachedRunes else: value.toRunes()
@@ -285,8 +285,8 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
   let heightRows = clamp(lines.len, rows, maxLines)
   let singleLine = maxLines == 1
   let lineHeight = if singleLine: 20'f32 else: 22'f32
-  let padY = if singleLine: (controlHeight - lineHeight) / 2 else: 6'f32
-  let textSize = if singleLine: controlTextSize else: 16'f32
+  let padY = if singleLine: (ControlHeight - lineHeight) / 2 else: 6'f32
+  let TextSize = if singleLine: ControlTextSize else: 16'f32
   let area = ui.gui.widgetBounds(id)
   let shownRows = if area.isSome:
     max(heightRows, int((area.get.h - 2 * padY) / lineHeight))
@@ -298,8 +298,8 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
   let first = clamp(edit.scroll, 0, max(0, lines.len - shownRows))
   let theme = ui.theme
   let font = if code and ui.codeFont != nil: ui.codeFont else: ui.font
-  let height = max(controlHeight, lineHeight * heightRows.float32 + 2 * padY)
-  let ink = if vst == wsDisabled: theme.muted
+  let height = max(ControlHeight, lineHeight * heightRows.float32 + 2 * padY)
+  let ink = if vst == WidgetState.Disabled: theme.muted
             elif value.len > 0: theme.text else: theme.muted
   let press = if isFocused and area.isSome and value.len > 0: ui.pressIn(id)
               else: none(Vec2)
@@ -311,9 +311,9 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     let target = max(0'f32, point.x - area.get.x - 10)
     var prefix = ""
     for ch in lines[targetLine].runes:
-      let previous = font.textWidth(prefix, textSize)
+      let previous = font.textWidth(prefix, TextSize)
       prefix.add ch
-      if (previous + font.textWidth(prefix, textSize)) / 2 > target: break
+      if (previous + font.textWidth(prefix, TextSize)) / 2 > target: break
       inc at
     edit.caret = at
     edit.anchor = at
@@ -331,16 +331,16 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
     var hStart = 0
     if value.len > 0:
       while hStart < localCaret and
-          widthOf(font, rowRunes, hStart, localCaret, textSize) > caretAvail - 4:
+          widthOf(font, rowRunes, hStart, localCaret, TextSize) > caretAvail - 4:
         inc hStart
     caretTargetLocal.x = 10 + min(caretAvail,
-      widthOf(font, rowRunes, hStart, localCaret, textSize))
+      widthOf(font, rowRunes, hStart, localCaret, TextSize))
   var caretDrawingPos = caretTargetLocal
   var caretGrowNow = 1'f32
   if isFocused:
     if not edit.caretAnimInit:
-      edit.caretPos = initAnimated(caretTargetLocal, caretGlide)
-      edit.caretGrow = initAnimated(0'f32, caretGrowIn)
+      edit.caretPos = initAnimated(caretTargetLocal, CaretGlide)
+      edit.caretGrow = initAnimated(0'f32, CaretGrowIn)
       edit.caretAnimInit = true
     caretDrawingPos = ui.animStep(edit.caretPos, caretTargetLocal)
     caretGrowNow = ui.animStep(edit.caretGrow, 1'f32)
@@ -371,20 +371,20 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
         if isFocused and value.len > 0 and cursor >= offset and cursor <= offset + count:
           let localCaret = cursor - offset
           while start < localCaret and
-              widthOf(font, chars, start, localCaret, textSize) > bounds.w - 24:
+              widthOf(font, chars, start, localCaret, TextSize) > bounds.w - 24:
             inc start
         let left = bounds.x + 10
         let avail = max(0'f32, bounds.w - 20)
         if isFocused and value.len > 0:
           let a = clamp(selectionStart - offset, start, count)
           let b = clamp(selectionEnd - offset, start, count)
-          let beginX = min(avail, widthOf(font, chars, start, a, textSize))
-          let endX = min(avail, widthOf(font, chars, start, b, textSize))
+          let beginX = min(avail, widthOf(font, chars, start, a, TextSize))
+          let endX = min(avail, widthOf(font, chars, start, b, TextSize))
           if endX > beginX:
             artist.fillRect(rect(left + beginX, top, endX - beginX, lineHeight), theme.border)
         if count > start:
           font.drawWidgetRunes(artist, chars.toOpenArray(start, count - 1),
-            rect(left, top, avail, lineHeight), textSize, ink)
+            rect(left, top, avail, lineHeight), TextSize, ink)
       offset += count + 1
     if isFocused and snapCaretGrow > 0.01'f32 and
         (value.len > 0 or caretLine == 0):
@@ -396,13 +396,13 @@ proc fieldNode*(ui: var WidgetUi; id: WidgetId; value, placeholder: string;
         caretW, caretH), theme.accent))
   let node = ui.build:
     box(id, id = id, width = px(width), height = px(height)):
-      fill(if vst == wsDisabled: withAlpha(theme.field, 0.5'f32)
-           elif vst == wsDepressed: shade(theme.field, 0.82'f32)
+      fill(if vst == WidgetState.Disabled: withAlpha(theme.field, 0.5'f32)
+           elif vst == WidgetState.Depressed: shade(theme.field, 0.82'f32)
            else: theme.field)
       outline(ui.controlBorder(id))
       command
   if grow > 0:
-    node.withSizing(grow = grow, limits = SizeLimits(min: px(if singleLine: controlHeight else: 34'f32)))
+    node.withSizing(grow = grow, limits = SizeLimits(min: px(if singleLine: ControlHeight else: 34'f32)))
   else:
     node
 

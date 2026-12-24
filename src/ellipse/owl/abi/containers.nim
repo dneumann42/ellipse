@@ -321,7 +321,7 @@ proc ellipse_dock_pane_begin*(app: pointer; zone: cint; paneId: cstring;
     checkBuild(h)
     h.pushFrame(Frame(kind: FrameKind.DockPane, key: cs(paneId),
       title: cs(title), width: abiLen(sizeU, sizeA),
-      zone: if zone in 0 .. 4: cast[DockZone](zone) else: dzCenter,
+      zone: if zone in 0 .. 4: cast[DockZone](zone) else: DockZone.Center,
       radiusF: float32(radius)))
     result = 1
 

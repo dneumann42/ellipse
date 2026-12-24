@@ -227,7 +227,7 @@ proc testRenderer() =
 
   artist.beginFrame()
   artist.setTarget(source, some(green))
-  artist.setTarget(target, some(transparent2D))
+  artist.setTarget(target, some(Transparent2D))
   queue.submit(state, artist)
   artist.endFrame()
   let pixels = artist.readPixels(target)
@@ -242,7 +242,7 @@ proc testRenderer() =
     queue.enqueue(widget, PaintRect(fill: white2D,
       area: localArea(rect(float32(i mod 96), float32((i div 96) mod 64), 1, 1))))
   artist.beginFrame()
-  artist.setTarget(target, some(transparent2D))
+  artist.setTarget(target, some(Transparent2D))
   queue.submit(state, artist)
   artist.endFrame()
   doAssert artist.lastFrameStats == FrameStats(draws: 1, uploads: 1, passes: 1)
@@ -255,7 +255,7 @@ proc testRenderer() =
       box("card", id = id, grow = 1):
         PaintRect(fill: green)
   artist.beginFrame()
-  artist.setTarget(target, some(transparent2D))
+  artist.setTarget(target, some(Transparent2D))
   gui.render(artist, tree)
   artist.endFrame()
   let guiPixels = artist.readPixels(target)

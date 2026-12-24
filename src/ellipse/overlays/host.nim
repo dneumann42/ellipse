@@ -21,10 +21,10 @@ type
     pendingActions: seq[string]
 
 const
-  startupTimeout = initDuration(seconds = 3)
-  shutdownTimeout = initDuration(milliseconds = 250)
-  ioChunk = 65536
-  maxInputQueue = 128
+  StartupTimeout = initDuration(seconds = 3)
+  ShutdownTimeout = initDuration(milliseconds = 250)
+  IoChunk = 65536
+  MaxInputQueue = 128
 
 proc publish(process: OverlayProcess; status: OverlayStatus) =
   process.status = status
@@ -45,7 +45,7 @@ proc alive*(process: OverlayProcess): bool =
   process != nil and process.child != nil
 
 proc fail(process: OverlayProcess; message: string) =
-  process.publish(OverlayStatus(placement: overlayFailed, detail: message))
+  process.publish(OverlayStatus(placement: OverlayPlacement.Failed, detail: message))
   process.dismissReason = "external-error"
   process.release()
 
@@ -76,8 +76,8 @@ proc findOverlayHelper*(): string =
   exeDir / exe
 
 proc launchOverlay*(): OverlayProcess =
-  result = OverlayProcess(status: OverlayStatus(placement: overlayPending),
-    inputs: initDeque[InputMsg](), sentCursor: -1, deadline: getMonoTime() + startupTimeout)
+  result = OverlayProcess(status: OverlayStatus(placement: OverlayPlacement.Pending),
+    inputs: initDeque[InputMsg](), sentCursor: -1, deadline: getMonoTime() + StartupTimeout)
   let helper = findOverlayHelper()
   if not helper.isAbsolute or not fileExists(helper):
     result.fail("Ellipse overlay helper was not found at " & helper)
@@ -109,7 +109,7 @@ proc queueFrame*(process: OverlayProcess; spec: OverlayWindowSpec; configure: bo
                  frame: sink seq[byte]) =
   if not process.alive or process.stopRequested: return
   if configure:
-    # A replacement frame must keep any configuration it depends on.
+    # A Replacement frame must keep any configuration it depends on.
     process.nextFrame = command(spec)
     process.nextFrame.add frame
   elif process.nextFrame.len == 0:
@@ -128,7 +128,7 @@ proc queueCursor*(process: OverlayProcess; kind: int) =
 proc requestStop*(process: OverlayProcess) =
   if not process.alive or process.stopRequested: return
   process.stopRequested = true
-  process.closeDeadline = getMonoTime() + shutdownTimeout
+  process.closeDeadline = getMonoTime() + ShutdownTimeout
   process.nextFrame.setLen(0)
 
 proc plainMotion(input: InputMsg): bool =
@@ -142,25 +142,25 @@ proc receive(process: OverlayProcess; message: WireMessage) =
     process.hello = true
     return
   case message.kind
-  of mkConfigure:
+  of Configure:
     let status = message.decodeStatus()
-    if status.placement == overlayFailed: process.fail(status.detail)
-    elif status.placement in {overlayPositioned, overlayLayerAnchored, overlayCompositorPlaced}:
+    if status.placement == OverlayPlacement.Failed: process.fail(status.detail)
+    elif status.placement in {OverlayPlacement.Positioned, OverlayPlacement.LayerAnchored, OverlayPlacement.CompositorPlaced}:
       process.publish(status)
     else: raise newException(StreamError, "Invalid overlay status")
-  of mkBye:
+  of Bye:
     let reason = decodeText(message.payload)
-    process.publish(OverlayStatus(placement: overlayClosed))
+    process.publish(OverlayStatus(placement: OverlayPlacement.Closed))
     process.dismissReason = if reason == "outside": "backdrop" else: "close"
     process.release()
-  of mkFocus:
+  of Focus:
     process.focus = some(decodeFocus(message.payload).windowFocused)
-  of mkInput:
+  of Input:
     let input = decodeInput(message.payload)
     if process.inputs.len > 0 and input.plainMotion and process.inputs.peekLast.plainMotion and
         input.held == process.inputs.peekLast.held and input.middleHeld == process.inputs.peekLast.middleHeld:
       discard process.inputs.popLast()
-    if process.inputs.len >= maxInputQueue:
+    if process.inputs.len >= MaxInputQueue:
       raise newException(StreamError, "Ellipse overlay input queue is full")
     process.inputs.addLast(input)
   else:
@@ -169,7 +169,7 @@ proc receive(process: OverlayProcess; message: WireMessage) =
 proc poll*(process: OverlayProcess) =
   if not process.alive: return
   try:
-    var chunk: array[ioChunk, byte]
+    var chunk: array[IoChunk, byte]
     for _ in 0 ..< 8:
       let count = int(readIO(process.outputPipe, addr chunk[0], chunk.len.csize_t))
       if count == 0: break
@@ -188,7 +188,7 @@ proc poll*(process: OverlayProcess) =
     if process.stopRequested and now >= process.closeDeadline:
       process.release()
       return
-    if process.status.placement == overlayPending and now >= process.deadline and not process.stopRequested:
+    if process.status.placement == OverlayPlacement.Pending and now >= process.deadline and not process.stopRequested:
       process.fail("Ellipse overlay did not open in time")
       return
     if not process.hello: return
@@ -197,7 +197,7 @@ proc poll*(process: OverlayProcess) =
       process.sent = 0
       if process.stopRequested:
         if process.quitSent: return
-        process.sending = encodeMessage(mkQuit, 0, [])
+        process.sending = encodeMessage(MessageKind.Quit, 0, [])
         process.quitSent = true
       elif process.pendingActions.len > 0:
         process.sending = windowActionPacket(process.pendingActions[0])
@@ -205,10 +205,10 @@ proc poll*(process: OverlayProcess) =
       elif process.nextFrame.len > 0:
         process.sending = move(process.nextFrame)
       elif process.cursor != process.sentCursor:
-        process.sending = encodeMessage(mkCursor, 0, encodeCursor(uint8(process.cursor), true))
+        process.sending = encodeMessage(MessageKind.Cursor, 0, encodeCursor(uint8(process.cursor), true))
         process.sentCursor = process.cursor
     for _ in 0 ..< 16:
-      let available = min(ioChunk, process.sending.len - process.sent)
+      let available = min(IoChunk, process.sending.len - process.sent)
       if available <= 0: break
       let count = int(writeIO(process.inputPipe, addr process.sending[process.sent], available.csize_t))
       if count == 0:

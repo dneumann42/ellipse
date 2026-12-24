@@ -2,7 +2,7 @@ import std/[algorithm, os, strutils]
 import ./[errors, names, types]
 
 proc ioError(message: string, path: string, cause: string): ref SerializationError =
-  result = newSerializationError(seIoFailed, message)
+  result = newSerializationError(SerializationErrorKind.IoFailed, message)
   result.filePath = path
   result.cause = cause
 

@@ -11,22 +11,22 @@ type Property* = object
   value*: NifNode
 
 const
-  lengthUnits* = ["px", "pt", "vw", "vh", "cw", "ch"]
-  lengthConstructors = ["px", "pt", "viewportFraction", "viewportFraction",
+  LengthUnits* = ["px", "pt", "vw", "vh", "cw", "ch"]
+  LengthConstructors = ["px", "pt", "viewportFraction", "viewportFraction",
                         "containerFraction", "containerFraction"]
-  lengthUnitAuto* = 6 ## index of "auto" in lengthUnitLabels
-  lengthUnitLabels* = ["px", "pt", "vw", "vh", "cw", "ch", "auto"]
-  commonFractions*: array[6, tuple[num, den: int]] =
+  LengthUnitAuto* = 6 ## index of "auto" in LengthUnitLabels
+  LengthUnitLabels* = ["px", "pt", "vw", "vh", "cw", "ch", "auto"]
+  CommonFractions*: array[6, tuple[num, den: int]] =
     [(1, 4), (1, 3), (1, 2), (2, 3), (3, 4), (1, 1)]
-  justifyNames* = ["JustifyStart", "JustifyCenter", "JustifyEnd",
+  JustifyNames* = ["JustifyStart", "JustifyCenter", "JustifyEnd",
                    "SpaceBetween", "SpaceAround", "SpaceEvenly"]
-  justifyLabels* = ["Start", "Center", "End",
+  JustifyLabels* = ["Start", "Center", "End",
                     "Space between", "Space around", "Space evenly"]
-  alignNames* = ["AlignStretch", "AlignStart", "AlignCenter", "AlignEnd"]
-  alignLabels* = ["Stretch", "Start", "Center", "End"]
-  overflowNames* = ["OvVisible", "OvHidden", "OvClip", "OvScroll",
-                    "OvAuto", "OvInherit"]
-  overflowLabels* = ["Visible", "Hidden", "Clip", "Scroll", "Auto",
+  AlignNames* = ["AlignStretch", "AlignStart", "AlignCenter", "AlignEnd"]
+  AlignLabels* = ["Stretch", "Start", "Center", "End"]
+  OverflowNames* = ["Visible", "Hidden", "Clip", "Scroll",
+                    "Auto", "Inherit"]
+  OverflowLabels* = ["Visible", "Hidden", "Clip", "Scroll", "Auto",
                      "Inherit"]
 
 proc isDigit(c: char): bool = c in '0' .. '9'
@@ -111,15 +111,15 @@ proc isLengthAmountPrefix*(text: string): bool =
 
 proc parseLengthText*(text: string): tuple[ok: bool, unit: int, amountText: string, value: float, num, den: int, isFrac: bool] =
   ## a full inspector length: "120", "12 pt", "0.5vw", "1/2 vh", "auto".
-  ## unit indexes lengthUnitLabels (6 = auto, amount ignored). Bare
+  ## unit indexes LengthUnitLabels (6 = auto, amount ignored). Bare
   ## amounts are px, matching how the source writes them
   let s = text.strip()
   if s == "auto":
-    return (ok: true, unit: lengthUnitAuto, amountText: "",
+    return (ok: true, unit: LengthUnitAuto, amountText: "",
             value: 0.0, num: 0, den: 1, isFrac: false)
   if s.len == 0: return
   var amount = s
-  for i, suffix in lengthUnits:
+  for i, suffix in LengthUnits:
     if s.endsWith(suffix):
       result.unit = i
       amount = s[0 ..< s.len - suffix.len].strip()
@@ -136,11 +136,11 @@ proc parseLengthText*(text: string): tuple[ok: bool, unit: int, amountText: stri
 proc formatLengthText*(amountText: string; unit: int): string =
   ## inverse of parseLengthText's split: px stays bare, auto drops the
   ## amount, every other unit gets "amount suffix"
-  if unit == lengthUnitAuto: return "auto"
+  if unit == LengthUnitAuto: return "auto"
   let amount = amountText.strip()
   if unit == 0: amount
-  elif unit in 1 ..< lengthUnitLabels.len:
-    amount & " " & lengthUnitLabels[unit]
+  elif unit in 1 ..< LengthUnitLabels.len:
+    amount & " " & LengthUnitLabels[unit]
   else: amount
 
 proc fractionHint*(num, den: int): string =
@@ -154,13 +154,13 @@ proc fractionHint*(num, den: int): string =
 
 proc lengthUnit(node: NifNode): int =
   if node.tag == "callstrlit" and node.children.len == 2:
-    return lengthUnits.find(node.children[0].atom.strip(chars = {'\''}))
+    return LengthUnits.find(node.children[0].atom.strip(chars = {'\''}))
   if node.tag == "dot" and node.children.len == 2:
     ## a suffix literal (12'pt) parses as dot(amount, 'pt)
-    let found = lengthUnits.find(node.children[1].atom.strip(chars = {'\''}))
+    let found = LengthUnits.find(node.children[1].atom.strip(chars = {'\''}))
     if found >= 0:
       return found
-  lengthConstructors.find(isCallShaped(node))
+  LengthConstructors.find(isCallShaped(node))
 
 proc isLengthNode(node: NifNode): bool =
   lengthUnit(node) >= 0 or
@@ -201,7 +201,7 @@ proc lengthFieldText(node: NifNode): string =
       of "FontPoints": 1
       of "ViewportFraction": 2
       of "ContainerFraction": 4
-      of "Automatic": lengthUnitAuto
+      of "Automatic": LengthUnitAuto
       else: 0
     return formatLengthText(amount.strip(), mapped)
   nifToNim(node)
@@ -352,7 +352,7 @@ proc insetsFromNode*(node: NifNode): tuple[ok: bool, value: Insets] =
                          right: single.value, bottom: single.value))
 
 proc glyphIdentFor*(kebab: string): string =
-  ## lucide kebab name -> source ident ("circle-help" -> "iconCircleHelp")
+  ## lucide kebab name -> source ident ("circle-help" -> "IconCircleHelp")
   result = "icon"
   for part in kebab.split('-'):
     if part.len == 0: continue
@@ -361,58 +361,64 @@ proc glyphIdentFor*(kebab: string): string =
 
 proc glyphKebabFor*(ident: string): string =
   ## source ident -> lucide kebab name ("" when not a known glyph ident)
-  for entry in allIcons:
+  for entry in AllIcons:
     if glyphIdentFor(entry.name) == ident:
       return entry.name
 
 proc propKind(typ: string; default: NifNode): PropKind =
   case typ
-  of "string": pkText
-  of "IconGlyph": pkGlyph
-  of "bool", "var bool": pkBool
-  of "int": pkInt
-  of "float", "float64": pkFloat
-  of "float32": pkFloat32
-  of "Length": pkLength
-  of "Justify": pkJustify
-  of "Align": pkAlign
-  of "OverflowMode": pkOverflow
-  of "Insets": pkPadding
+  of "string": PropKind.Text
+  of "IconGlyph": PropKind.Glyph
+  of "bool", "var bool": PropKind.Bool
+  of "int": PropKind.Int
+  of "float", "float64": PropKind.Float
+  of "float32": PropKind.Float32
+  of "Length": PropKind.Length
+  of "Justify": PropKind.Justify
+  of "Align": PropKind.Align
+  of "OverflowMode": PropKind.Overflow
+  of "Insets": PropKind.Padding
   else:
     case default.tag
-    of "strlit", "rstrlit", "tristrlit": pkText
-    of "intlit": pkInt
-    of "float32lit": pkFloat32
-    of "floatlit", "float64lit": pkFloat
+    of "strlit", "rstrlit", "tristrlit": PropKind.Text
+    of "intlit": PropKind.Int
+    of "float32lit": PropKind.Float32
+    of "floatlit", "float64lit": PropKind.Float
     of "ident":
-      if default.atom in ["true", "false"]: pkBool
-      elif default.atom in justifyNames: pkJustify
-      elif default.atom in alignNames: pkAlign
-      elif default.atom in overflowNames: pkOverflow
-      else: pkSource
+      if default.atom in ["true", "false"]: PropKind.Bool
+      elif default.atom in JustifyNames: PropKind.Justify
+      elif default.atom in AlignNames: PropKind.Align
+      elif default.atom in OverflowNames: PropKind.Overflow
+      else: PropKind.Source
     of "prefix":
       if default.children.len == 2 and default.children[0].atom in ["-", "+"]:
         propKind("", default.children[1])
       else:
-        pkSource
+        PropKind.Source
     else:
       if headIdent(default) == "Insets" or
           (default.tag == "tup" and default.children.len in {2, 4} and
             default.children.allIt(isLengthNode(it))):
-        pkPadding
+        PropKind.Padding
       elif lengthUnit(default) >= 0 or isCallShaped(default) in ["Length", "autoLength", "fraction"] or headIdent(default) == "Length":
-        pkLength
+        PropKind.Length
       else:
-        pkSource
+        PropKind.Source
 
 proc callProperties*(m: EditorModel; elem: UiElem): seq[Property] =
   var params: seq[WidgetParamSpec]
-  if m.defFileOf.hasKey(elem.callName):
-    for p in projectWidgetParams(m, elem.callName):
+  var cn = ""
+  case elem:
+  of Call(name, _, _):
+    cn = name
+  else:
+    discard
+  if m.defFileOf.hasKey(cn):
+    for p in projectWidgetParams(m, cn):
       params.add WidgetParamSpec(name: p.name, typ: p.typeText,
         defaultText: p.defaultText, hasDefault: p.hasDefault)
   else:
-    let (found, entry) = findWidget(elem.callName)
+    let (found, entry) = findWidget(cn)
     if found:
       params = entry.params
   var arguments = newSeq[int](params.len)
@@ -456,19 +462,20 @@ proc fieldText*(prop: Property): string =
   let node = prop.value
   if node.tag == "empty":
     return ""
-  if prop.kind == pkText and node.tag in ["strlit", "rstrlit", "tristrlit"]:
+  if prop.kind == PropKind.Text and node.tag in ["strlit", "rstrlit", "tristrlit"]:
     return node.atom
-  if prop.kind in {pkFloat, pkFloat32}:
+  if prop.kind in {PropKind.Float, PropKind.Float32}:
     let source = nifToNim(node)
     for suffix in ["'f32", "'f64"]:
       if source.endsWith(suffix):
         return source[0 ..< source.len - suffix.len]
     return source
-  if prop.kind == pkLength:
+  if prop.kind == PropKind.Length:
     return lengthFieldText(node)
-  if prop.kind == pkPadding:
+  if prop.kind == PropKind.Padding:
     return paddingFieldText(node)
-  if prop.kind in {pkJustify, pkAlign, pkOverflow, pkGlyph} and node.tag == "ident":
+  if prop.kind in {PropKind.Justify, PropKind.Align, PropKind.Overflow,
+                      PropKind.Glyph} and node.tag == "ident":
     return node.atom
   nifToNim(node)
 
@@ -479,7 +486,7 @@ proc lengthValueNode(text: string): NifNode =
   let parsed = parseLengthText(text)
   if not parsed.ok:
     return emptyNode()
-  if parsed.unit == lengthUnitAuto:
+  if parsed.unit == LengthUnitAuto:
     return callNode("autoLength")
   if classify(parsed.value) in {fcNan, fcInf, fcNegInf}:
     return emptyNode()
@@ -487,7 +494,7 @@ proc lengthValueNode(text: string): NifNode =
     return emptyNode()
   if parsed.isFrac and parsed.unit in {2, 3}:
     return callNode("fraction", intLitNode(parsed.num), intLitNode(parsed.den))
-  callNode(lengthConstructors[parsed.unit], floatLitNode(parsed.value))
+  callNode(LengthConstructors[parsed.unit], floatLitNode(parsed.value))
 
 proc enumValueNode(text: string; names: openArray[string]): NifNode =
   ## only an exact enum member name is a valid edit
@@ -497,25 +504,25 @@ proc enumValueNode(text: string; names: openArray[string]): NifNode =
 proc propertyValue*(kind: PropKind; text: string): NifNode =
   ## Invalid or unsupported inputs produce no source node.
   case kind
-  of pkSource:
+  of PropKind.Source:
     emptyNode()
-  of pkText:
+  of PropKind.Text:
     strLitNode(text)
-  of pkBool:
+  of PropKind.Bool:
     if text in ["true", "false"]: identNode(text) else: emptyNode()
-  of pkInt:
+  of PropKind.Int:
     try: intLitNode(parseInt(text.strip()))
     except ValueError: emptyNode()
-  of pkLength:
+  of PropKind.Length:
     lengthValueNode(text)
-  of pkJustify:
-    enumValueNode(text, justifyNames)
-  of pkAlign:
-    enumValueNode(text, alignNames)
-  of pkOverflow:
-    enumValueNode(text, overflowNames)
-  of pkGlyph:
-    ## bound text is the source glyph ident ("iconSave"); a bare kebab
+  of PropKind.Justify:
+    enumValueNode(text, JustifyNames)
+  of PropKind.Align:
+    enumValueNode(text, AlignNames)
+  of PropKind.Overflow:
+    enumValueNode(text, OverflowNames)
+  of PropKind.Glyph:
+    ## bound text is the source glyph ident ("IconSave"); a bare kebab
     ## name ("save") is accepted and normalised to the ident
     let name = text.strip()
     if glyphKebabFor(name).len > 0:
@@ -524,7 +531,7 @@ proc propertyValue*(kind: PropKind; text: string): NifNode =
       identNode(glyphIdentFor(name))
     else:
       emptyNode()
-  of pkPadding:
+  of PropKind.Padding:
     let parsed = parsePaddingText(text)
     if not parsed.ok:
       return emptyNode()
@@ -543,15 +550,15 @@ proc propertyValue*(kind: PropKind; text: string): NifNode =
                           ("bottom", nodes[2]), ("left", nodes[3])]:
       insets.children.add treeNode("kv", identNode(name), child)
     insets
-  of pkFloat, pkFloat32:
+  of PropKind.Float, PropKind.Float32:
     try:
       let value = parseFloat(text.strip())
       if classify(value) in {fcNan, fcInf, fcNegInf}:
         return emptyNode()
-      if kind != pkFloat and classify(value.float32) in {fcInf, fcNegInf}:
+      if kind != PropKind.Float and classify(value.float32) in {fcInf, fcNegInf}:
         return emptyNode()
       var node = floatLitNode(value)
-      if kind == pkFloat32:
+      if kind == PropKind.Float32:
         node = floatLitNode(value.float32.float)
         node.tag = "float32lit"
       node
@@ -575,7 +582,7 @@ proc poolBoolCall*(node: NifNode): tuple[ok: bool, slot: int, initial: bool] =
     result.initial = node.children[2].atom == "true"
 
 proc propBoolValue*(prop: Property): bool =
-  ## current boolean for pkBool rows: literal ident, or pool init value
+  ## current boolean for Bool rows: literal ident, or pool init value
   let pool = poolBoolCall(prop.value)
   if pool.ok:
     return pool.initial

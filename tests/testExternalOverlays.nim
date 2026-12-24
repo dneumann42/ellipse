@@ -8,7 +8,7 @@ when defined(linux):
   import std/json
   import ellipse/platform/wayland/swayGeometry
 
-const viewport = rect(0, 0, 640, 480)
+const Viewport = rect(0, 0, 640, 480)
 
 proc fixed(state: var LayoutState; name: string; w, h: float32): LayoutNode[string] =
   state.box(name, width = px(w), height = px(h), id = widgetId(name))
@@ -34,7 +34,7 @@ suite "external overlay placement":
   test "wire spec/status decode tolerates missing and extra keys":
     ## a stale helper (pre-resizable spec, no status size) must not fail
     ## placement: unknown keys ignored, missing keys default
-    let oldSpec = WireMessage(kind: mkConfigure, payload: encodeText(
+    let oldSpec = WireMessage(kind: MessageKind.Configure, payload: encodeText(
       """{"monitor":"DP-1","title":"Canvas","x":10,"y":20,"width":300,"height":200,"windowed":true,"futureKey":1}"""))
     let spec = decodeSpec(oldSpec)
     check spec.monitor == "DP-1"
@@ -42,13 +42,13 @@ suite "external overlay placement":
     check spec.height == 200'i32
     check spec.windowed
     check not spec.resizable
-    let oldStatus = WireMessage(kind: mkConfigure, payload: encodeText(
+    let oldStatus = WireMessage(kind: MessageKind.Configure, payload: encodeText(
       """{"placement":4,"detail":"ok"}"""))
     let st = decodeStatus(oldStatus)
-    check st.placement == overlayCompositorPlaced
+    check st.placement == OverlayPlacement.CompositorPlaced
     check st.detail == "ok"
     check st.width == 0'i32
-    let newStatus = WireMessage(kind: mkConfigure, payload: encodeText(
+    let newStatus = WireMessage(kind: MessageKind.Configure, payload: encodeText(
       """{"placement":2,"detail":"","width":640,"height":480,"monitor":"DP-2"}"""))
     check decodeStatus(newStatus).width == 640'i32
     check decodeStatus(newStatus).height == 480'i32
@@ -56,7 +56,7 @@ suite "external overlay placement":
 
   test "monitor units and exact bounds on a secondary scaled display":
     let monitor = OverlayMonitor(id: "secondary", x: -1920, width: 1920, height: 1080,
-      units: overlayPhysicalPixels, scale: 1.5)
+      units: OverlayMonitorUnits.PhysicalPixels, scale: 1.5)
     var spec = OverlayWindowSpec(x: 1770, y: 930, width: 150, height: 150)
     check monitor.nativeSize(100, 100) == (150'i32, 150'i32)
     check selectMonitor([monitor], "secondary").x == -1920
@@ -66,12 +66,12 @@ suite "external overlay placement":
     check not monitor.overlayFits(spec)
     spec.x = high(int32)
     check not monitor.overlayFits(spec)
-    let wayland = OverlayMonitor(units: overlayLogicalCoordinates, scale: 1.5)
+    let wayland = OverlayMonitor(units: OverlayMonitorUnits.LogicalCoordinates, scale: 1.5)
     check wayland.nativeSize(100, 100) == (100'i32, 100'i32)
 
   test "a native panel is independent of the parent size and owns nested floaters":
     var state: LayoutState
-    state.beginFrame(viewport)
+    state.beginFrame(Viewport)
     let owner = widgetId("external")
     let popup = widgetId("nested")
     let anchor = widgetId("inner")
@@ -131,7 +131,7 @@ suite "external overlay placement":
     for action in ["minimize", "fullscreen"]:
       decoder.feed(windowActionPacket(action))
       let message = decoder.tryTake().get
-      check message.kind == mkWindowAction
+      check message.kind == MessageKind.WindowAction
       check decodeWindowAction(message) == action
 
   test "child pointer and keyboard activate only the child widget":
@@ -152,25 +152,25 @@ suite "external overlay placement":
       widgets.externalOverlays.inputSurface = surface
       widgets.externalOverlays.keyboardSurface = surface
       widgets.routeInput(input)
-      widgets.beginWidgets(viewport, viewport, input)
+      widgets.beginWidgets(Viewport, Viewport, input)
       let root = widgets.gui.build: body()
       widgets.gui.resolveOnly(root)
 
     frame(WidgetInput())
     let bounds = widgets.gui.widgetBounds(child).get
     let point = vec2(bounds.x + 3, bounds.y + 3)
-    frame(WidgetInput(pointer: point, pressed: some(point), pressedButton: pbLeft, held: true), key)
-    frame(WidgetInput(pointer: point, pointerReleased: some(point), releasedButton: pbLeft), key)
+    frame(WidgetInput(pointer: point, pressed: some(point), pressedButton: PointerButton.Left, held: true), key)
+    frame(WidgetInput(pointer: point, pointerReleased: some(point), releasedButton: PointerButton.Left), key)
     check childHits == 1
     check parentHits == 0
     check widgets.gui.focusedId == child
-    frame(WidgetInput(pointer: point, keys: @[KeyEvent(kind: Enter)]), key)
+    frame(WidgetInput(pointer: point, keys: @[Enter()]), key)
     check childHits == 2
     check parentHits == 0
 
   test "a popover anchored in an external surface is its own external layer":
     var state: LayoutState
-    state.beginFrame(viewport)
+    state.beginFrame(Viewport)
     let owner = widgetId("external")
     let popup = widgetId("nested-pop")
     let anchor = widgetId("inner")
@@ -222,22 +222,22 @@ suite "external overlay placement":
       widgets.externalOverlays.inputSurface = surface
       widgets.externalOverlays.keyboardSurface = surface
       widgets.routeInput(input)
-      widgets.beginWidgets(viewport, viewport, input)
+      widgets.beginWidgets(Viewport, Viewport, input)
       let root = widgets.gui.build: body()
       widgets.gui.resolveOnly(root)
     proc click(id: WidgetId; surface: WidgetId) =
       let b = widgets.gui.widgetBounds(id).get
       let point = vec2(b.x + 3, b.y + 3)
       frame(WidgetInput(pointer: point, pressed: some(point),
-        pressedButton: pbLeft, held: true), surface)
+        pressedButton: PointerButton.Left, held: true), surface)
       frame(WidgetInput(pointer: point, pointerReleased: some(point),
-        releasedButton: pbLeft), surface)
+        releasedButton: PointerButton.Left), surface)
 
     frame(WidgetInput(), key)
     # type into the field; the watched value lives in the parent
     click(field, key)
     for ch in "Ada":
-      frame(WidgetInput(keys: @[KeyEvent(kind: Text, text: $ch)]), key)
+      frame(WidgetInput(keys: @[Text(text: $ch)]), key)
     frame(WidgetInput(), key)
     check name.value == "Ada"
     # open the ComboBox: its dropdown becomes its own external layer
@@ -293,16 +293,16 @@ suite "external overlay placement":
       widgets.externalOverlays.inputSurface = surface
       widgets.externalOverlays.keyboardSurface = surface
       widgets.routeInput(input)
-      widgets.beginWidgets(viewport, viewport, input)
+      widgets.beginWidgets(Viewport, Viewport, input)
       let root = widgets.gui.build: body()
       widgets.gui.resolveOnly(root)
     proc click(id: WidgetId; surface: WidgetId) =
       let b = widgets.gui.widgetBounds(id).get
       let point = vec2(b.x + 3, b.y + 3)
       frame(WidgetInput(pointer: point, pressed: some(point),
-        pressedButton: pbLeft, held: true), surface)
+        pressedButton: PointerButton.Left, held: true), surface)
       frame(WidgetInput(pointer: point, pointerReleased: some(point),
-        releasedButton: pbLeft), surface)
+        releasedButton: PointerButton.Left), surface)
 
     frame(WidgetInput(), dialogKey)
     click(combo, dialogKey)
@@ -330,10 +330,10 @@ suite "external overlay placement":
       let popKey = widgetId("form/role/pop")
       widgets.gui.runtime.layout.externalLayers = @[
         ExternalLayer(key: popKey, surface: dialogKey)]
-      let dead = OverlayProcess(status: OverlayStatus(placement: overlayClosed),
+      let dead = OverlayProcess(status: OverlayStatus(placement: OverlayPlacement.Closed),
         dismissReason: "backdrop")
       let entry = ExternalOverlayEntry(process: dead,
-        status: OverlayStatus(placement: overlayPending))
+        status: OverlayStatus(placement: OverlayPlacement.Pending))
       widgets.externalOverlays.entries[popKey] = entry
       widgets.externalOverlays.keyboardSurface =
         if keyboardBack: dialogKey else: WidgetId()
@@ -343,10 +343,10 @@ suite "external overlay placement":
     let kept = scenario(true)
     check kept.dismissed == ""
     check kept.entry.process == nil
-    check kept.placement == overlayPending
+    check kept.placement == OverlayPlacement.Pending
     let gone = scenario(false)
     check gone.dismissed == "backdrop"
-    check gone.placement == overlayClosed
+    check gone.placement == OverlayPlacement.Closed
   when defined(linux):
     test "dock zone menu spec docks below the docktab button in an undocked pane":
       let monitors = overlayMonitors()
@@ -400,9 +400,9 @@ suite "external overlay placement":
           let b = widgets.gui.widgetBounds(id).get
           let point = vec2(b.x + 3, b.y + 3)
           frame(WidgetInput(pointer: point, pressed: some(point),
-            pressedButton: pbLeft, held: true), surface)
+            pressedButton: PointerButton.Left, held: true), surface)
           frame(WidgetInput(pointer: point, pointerReleased: some(point),
-            releasedButton: pbLeft), surface)
+            releasedButton: PointerButton.Left), surface)
         frame(WidgetInput())
         frame(WidgetInput())
         click(widgetId("main/undock/explorer"), WidgetId())
@@ -522,13 +522,13 @@ suite "external overlay placement":
           let b = widgets.gui.widgetBounds(id).get
           let point = vec2(b.x + 3, b.y + 3)
           frame(WidgetInput(pointer: point, pressed: some(point),
-            pressedButton: pbLeft, held: true), surface)
+            pressedButton: PointerButton.Left, held: true), surface)
           frame(WidgetInput(pointer: point, pointerReleased: some(point),
-            releasedButton: pbLeft), surface)
+            releasedButton: PointerButton.Left), surface)
         let centeredX = (monitors[0].width - 760) div 2
         if centeredX == 100: break skipNoMonitors
         widgets.externalOverlays.entries[dialogKey] = ExternalOverlayEntry(
-          status: OverlayStatus(placement: overlayPositioned),
+          status: OverlayStatus(placement: OverlayPlacement.Positioned),
           monitor: monitors[0],
           spec: OverlayWindowSpec(monitor: monitors[0].id,
             title: "Add team member", x: 100, y: 400, width: 760,
@@ -618,9 +618,9 @@ suite "external overlay placement":
           let b = widgets.gui.widgetBounds(id).get
           let point = vec2(b.x + 3, b.y + 3)
           frame(WidgetInput(pointer: point, pressed: some(point),
-            pressedButton: pbLeft, held: true), surface)
+            pressedButton: PointerButton.Left, held: true), surface)
           frame(WidgetInput(pointer: point, pointerReleased: some(point),
-            releasedButton: pbLeft), surface)
+            releasedButton: PointerButton.Left), surface)
         frame(WidgetInput())
         frame(WidgetInput())
         click(combo, dialogKey)

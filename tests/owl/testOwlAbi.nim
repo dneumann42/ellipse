@@ -155,7 +155,7 @@ frame(buildDock)
 doAssert $ellipse_dock_event(app, "main") == ""
 pressKey("main/docktab/canvas")
 pressKey("main/menurow/canvas/right")
-doAssert dockEventsSeen[^1] == "docked:canvas:dzRight"
+doAssert dockEventsSeen[^1] == "docked:canvas:DockZone.Right"
 
 # ComboBox popover docks flush to a stretched trigger (Owl ABI).
 let comboLabels = ellipse_string_list_new(app)

@@ -31,7 +31,7 @@ proc swayGeometryOf*(tree: JsonNode; pid: int; title: string): SwayGeometry =
   visit(tree, "")
   if matches.len == 1: return matches[0]
 
-proc ipcRequest(kind: uint32; payload: string; maxPayload: int): tuple[ok: bool, kind: uint32, payload: string] =
+proc ipcRequest(kind: uint32; payload: string; MaxPayload: int): tuple[ok: bool, kind: uint32, payload: string] =
   let path = getEnv("SWAYSOCK")
   if path.len == 0: return
   try:
@@ -51,7 +51,7 @@ proc ipcRequest(kind: uint32; payload: string; maxPayload: int): tuple[ok: bool,
     var size: uint32
     copyMem(addr size, unsafeAddr reply[6], sizeof(size))
     copyMem(addr result.kind, unsafeAddr reply[10], sizeof(result.kind))
-    if result.kind != kind or size == 0 or int(size) > maxPayload: return
+    if result.kind != kind or size == 0 or int(size) > MaxPayload: return
     result.payload = socket.recv(int(size), 50)
     result.ok = result.payload.len == int(size)
   except CatchableError:

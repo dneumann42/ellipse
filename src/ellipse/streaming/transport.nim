@@ -16,7 +16,7 @@ type
     gid: cuint
 
   RecvResult* = enum
-    rrData, rrEagain, rrEof
+    Data, Eagain, Eof
 
 proc cSocket(domain, ty, protocol: cint): cint {.
   importc: "socket", header: "<sys/socket.h>".}
@@ -49,26 +49,26 @@ proc cStrError(err: cint): cstring {.importc: "strerror", header: "<string.h>".}
 proc cErrno(): ptr cint {.importc: "__errno_location", header: "<errno.h>".}
 
 const
-  afUnix = 1.cint
-  sockStream = 1.cint
-  sockNonblock = 0o4000.cint
-  sockCloexec = 0o2000000.cint
-  fDupfdCloexec = 1030.cint
-  fGetfl = 3.cint
-  fSetfl = 4.cint
-  oNonblock = 0o4000.cint
-  solSocket = 1.cint
-  soPeerCred = 17.cint
-  pollIn* = 1.int16
-  pollOut* = 4.int16
-  pollErr = 8.int16
-  pollHup = 16.int16
-  msgNoSignal = 0x4000.cint
-  eagain = 11.cint
-  einter = 4.cint
-  econnReset = 104.cint
-  ePIPE = 32.cint
-  sockaddrLen = 110.cuint
+  AfUnix = 1.cint
+  SockStream = 1.cint
+  SockNonblock = 0o4000.cint
+  SockCloexec = 0o2000000.cint
+  FDupfdCloexec = 1030.cint
+  FGetfl = 3.cint
+  FSetfl = 4.cint
+  ONonblock = 0o4000.cint
+  SolSocket = 1.cint
+  SoPeerCred = 17.cint
+  PollIn* = 1.int16
+  PollOut* = 4.int16
+  PollErr = 8.int16
+  PollHup = 16.int16
+  MsgNoSignal = 0x4000.cint
+  ErrnoEagain = 11.cint
+  Einter = 4.cint
+  EconnReset = 104.cint
+  EPIPE = 32.cint
+  SockaddrLen = 110.cuint
 
 proc errnoVal(): cint {.inline.} =
   cErrno()[]
@@ -82,8 +82,8 @@ proc fail(op: string) {.noreturn.} =
 proc fillAddr(path: string): ptr SockaddrUn =
   if path.len > 100:
     raise newException(StreamError, "stream socket path too long: " & path)
-  result = cast[ptr SockaddrUn](alloc0(int(sockaddrLen)))
-  result.family = uint16(afUnix)
+  result = cast[ptr SockaddrUn](alloc0(int(SockaddrLen)))
+  result.family = uint16(AfUnix)
   for i, c in path:
     result.path[i] = cchar(c)
 
@@ -91,7 +91,7 @@ proc freeAddr(sockAddr: ptr SockaddrUn) {.inline.} =
   dealloc(sockAddr)
 
 proc duplicateFd*(fd: cint): cint =
-  result = cFcntl(fd, fDupfdCloexec, 0)
+  result = cFcntl(fd, FDupfdCloexec, 0)
   if result < 0: fail("duplicate")
 
 proc closeFd*(fd: cint) =
@@ -101,24 +101,24 @@ proc shutdownFd*(fd: cint) =
   if fd >= 0: discard cShutdown(fd, 2)
 
 proc setNonBlocking*(fd: cint) =
-  let flags = cFcntl(fd, fGetfl, 0)
+  let flags = cFcntl(fd, FGetfl, 0)
   if flags < 0: fail("fcntl getfl")
-  if cFcntl(fd, fSetfl, flags or oNonblock) < 0: fail("fcntl setfl")
+  if cFcntl(fd, FSetfl, flags or ONonblock) < 0: fail("fcntl setfl")
 
 proc pollFd*(fd: cint; events: int16; timeoutMs: int): int16 =
   var pfd = PollFd(fd: fd, events: events)
   while true:
     let rc = cPoll(cast[pointer](addr pfd), 1, cint(timeoutMs))
     if rc >= 0: return pfd.revents
-    if errnoVal() != einter: fail("poll")
+    if errnoVal() != Einter: fail("poll")
 
 proc bindServer*(path: string): cint =
   discard cUnlink(path.cstring)
   let sockAddr = fillAddr(path)
   defer: freeAddr(sockAddr)
-  result = cSocket(afUnix, sockStream or sockNonblock or sockCloexec, 0)
+  result = cSocket(AfUnix, SockStream or SockNonblock or SockCloexec, 0)
   if result < 0: fail("create")
-  if cBind(result, cast[pointer](sockAddr), sockaddrLen) != 0:
+  if cBind(result, cast[pointer](sockAddr), SockaddrLen) != 0:
     let fd = result
     result = -1
     closeFd(fd)
@@ -133,25 +133,25 @@ proc bindServer*(path: string): cint =
 proc peerUid(fd: cint): cuint =
   var cred = UCred()
   var len = cuint(sizeof(UCred))
-  if cGetSockOpt(fd, solSocket, soPeerCred, addr cred, addr len) != 0:
+  if cGetSockOpt(fd, SolSocket, SoPeerCred, addr cred, addr len) != 0:
     fail("getsockopt peercred")
   result = cred.uid
 
 proc acceptClient*(listener: cint; timeoutMs: int): cint =
   result = -1
-  let revents = pollFd(listener, pollIn, timeoutMs)
+  let revents = pollFd(listener, PollIn, timeoutMs)
   if revents == 0: return -1
-  if (revents and (pollErr or pollHup)) != 0:
+  if (revents and (PollErr or PollHup)) != 0:
     fail("listener poll error")
   while true:
-    var addrLen = sockaddrLen
+    var addrLen = SockaddrLen
     let fd = cAccept(listener, nil, addr addrLen)
     if fd >= 0:
       result = fd
       break
     let err = errnoVal()
-    if err == einter: continue
-    if err == eagain: return -1
+    if err == Einter: continue
+    if err == ErrnoEagain: return -1
     fail("accept")
   if peerUid(result) != cGetEuid():
     closeFd(result)
@@ -161,9 +161,9 @@ proc acceptClient*(listener: cint; timeoutMs: int): cint =
 proc connectClient*(path: string): cint =
   let sockAddr = fillAddr(path)
   defer: freeAddr(sockAddr)
-  result = cSocket(afUnix, sockStream or sockNonblock or sockCloexec, 0)
+  result = cSocket(AfUnix, SockStream or SockNonblock or SockCloexec, 0)
   if result < 0: fail("create")
-  if cConnect(result, cast[pointer](sockAddr), sockaddrLen) != 0:
+  if cConnect(result, cast[pointer](sockAddr), SockaddrLen) != 0:
     let fd = result
     result = -1
     closeFd(fd)
@@ -172,44 +172,44 @@ proc connectClient*(path: string): cint =
 proc sendAllBlocking*(fd: cint; data: openArray[byte]): bool =
   var sent = 0
   while sent < data.len:
-    let n = cast[int](cSend(fd, unsafeAddr data[sent], csize_t(data.len - sent), msgNoSignal))
+    let n = cast[int](cSend(fd, unsafeAddr data[sent], csize_t(data.len - sent), MsgNoSignal))
     if n > 0:
       sent += n
       continue
     if n == 0: return false
     let err = errnoVal()
-    if err == einter: continue
-    if err == eagain:
-      discard pollFd(fd, pollOut, 1000)
+    if err == Einter: continue
+    if err == ErrnoEagain:
+      discard pollFd(fd, PollOut, 1000)
       continue
-    if err == econnReset or err == ePIPE: return false
+    if err == EconnReset or err == EPIPE: return false
     fail("send")
   result = true
 
 proc trySend*(fd: cint; data: openArray[byte]; sent: var int): bool =
   if sent >= data.len: return true
-  let n = cast[int](cSend(fd, unsafeAddr data[sent], csize_t(data.len - sent), msgNoSignal))
+  let n = cast[int](cSend(fd, unsafeAddr data[sent], csize_t(data.len - sent), MsgNoSignal))
   if n >= 0:
     sent += n
     return true
   let err = errnoVal()
-  if err == eagain or err == einter: return true
-  if err == econnReset or err == ePIPE: return false
+  if err == ErrnoEagain or err == Einter: return true
+  if err == EconnReset or err == EPIPE: return false
   fail("send")
 
 proc tryRecv*(fd: cint; data: var seq[byte]): RecvResult =
-  const chunk = 65536
+  const Chunk = 65536
   let start = data.len
-  data.setLenUninit(start + chunk)
-  let n = cast[int](cRecv(fd, addr data[start], chunk.csize_t, 0))
+  data.setLenUninit(start + Chunk)
+  let n = cast[int](cRecv(fd, addr data[start], Chunk.csize_t, 0))
   if n > 0:
     data.setLen(start + n)
-    return rrData
+    return RecvResult.Data
   data.setLen(start)
-  if n == 0: return rrEof
+  if n == 0: return RecvResult.Eof
   let err = errnoVal()
-  if err == eagain or err == einter: return rrEagain
-  if err == econnReset: return rrEof
+  if err == ErrnoEagain or err == Einter: return RecvResult.Eagain
+  if err == EconnReset: return RecvResult.Eof
   fail("recv")
 
 proc tryRecv*(fd: cint; decoder: var FrameDecoder): RecvResult =

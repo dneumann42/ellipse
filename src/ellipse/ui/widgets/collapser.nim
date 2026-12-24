@@ -18,21 +18,21 @@ widget Collapser(id: WidgetId, title: string, open: var bool,
     open = not open
     emit Toggled(id: id, on: open)
   let vst = visualState(id)
-  let ink = if vst == wsDisabled: theme.muted
-            elif vst == wsDepressed: shade(theme.text, 0.72'f32)
+  let ink = if vst == WidgetState.Disabled: theme.muted
+            elif vst == WidgetState.Depressed: shade(theme.text, 0.72'f32)
             else: theme.text
   let base = lerp(theme.panel, theme.accent, 0.14'f32)
-  let fillTarget = if vst == wsDisabled: withAlpha(base, 0.45'f32)
-                   elif vst == wsDepressed: shade(base, 0.72'f32)
-                   elif vst == wsHovered: lerp(base, theme.accent, 0.12'f32)
+  let fillTarget = if vst == WidgetState.Disabled: withAlpha(base, 0.45'f32)
+                   elif vst == WidgetState.Depressed: shade(base, 0.72'f32)
+                   elif vst == WidgetState.Hovered: lerp(base, theme.accent, 0.12'f32)
                    else: base
   let headerFill = animColor(widgetId(id.widgetIdLabel & "/fill"),
                              fillTarget, parent = id)
   let header = currentUi().gui.build:
-    box(id, id = id, width = px(width), height = px(controlHeight), shrink = 0):
+    box(id, id = id, width = px(width), height = px(ControlHeight), shrink = 0):
       fill(headerFill)
       outline(controlBorder(id))
-      textPaint(title, controlTextSize, ink, insetArea(24, 0, 8, 0))
+      textPaint(title, ControlTextSize, ink, insetArea(24, 0, 8, 0))
       PaintTriangle(corners: (if open: [vec2(0, 0), vec2(1, 0), vec2(0.5, 1)]
                                else: [vec2(0, 0), vec2(0, 1), vec2(1, 0.5)]),
                     triangleColor: theme.muted,

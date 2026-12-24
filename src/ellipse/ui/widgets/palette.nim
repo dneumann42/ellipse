@@ -10,26 +10,26 @@ type
       ## colors ("" where an entry is unnamed)
 
 const
-  pico8Hex*: array[16, string] = [
+  Pico8Hex*: array[16, string] = [
     "#000000", "#1D2B53", "#7E2553", "#008751",
     "#AB5236", "#5F574F", "#C2C3C7", "#FFF1E8",
     "#FF004D", "#FFA300", "#FFEC27", "#00E436",
     "#29ADFF", "#83769C", "#FF77A8", "#FFCCAA"]
-  pico8Names*: array[16, string] = [
+  Pico8Names*: array[16, string] = [
     "black", "dark blue", "dark purple", "dark green",
     "brown", "dark grey", "light grey", "white",
     "red", "orange", "yellow", "green",
     "blue", "indigo", "pink", "peach"]
 
 proc pico8Colors*(): array[16, Color] =
-  for i, hex in pico8Hex:
+  for i, hex in Pico8Hex:
     result[i] = parseHtmlHex(hex)
 
 proc pico8Palette*(): Palette =
   result.name = "PICO-8"
   for i, ink in pico8Colors():
     result.colors.add ink
-    result.names.add pico8Names[i]
+    result.names.add Pico8Names[i]
 
 proc findColor*(palette: Palette; ink: Color): int =
   ## index on the 8-bit grid, or -1 if not found
@@ -62,7 +62,7 @@ proc pico8ColorName*(ink: Color): string =
   let target = quantize8(ink)
   for i, candidate in pico8Colors():
     if candidate == target:
-      return pico8Names[i]
+      return Pico8Names[i]
   ""
 
 proc formatPalette*(palette: Palette): string =

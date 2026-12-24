@@ -15,7 +15,7 @@ export types.ApplicationDataManager, types.applicationId, types.format,
   types.newSerializedBundle,
   types.SerializationFormat, types.SerializedBundle
 export paths.applicationDirectory, paths.stateDirectory,
-  paths.stateDirectoryName
+  paths.StateDirectoryName
 export manager.init
 export sections.registerSchema
 export sections.saveSection, sections.loadSection,

@@ -2,9 +2,9 @@ import std/[strutils, strformat]
 import ellipse/ui/widgets
 
 const
-  roleNames* = ["Engineer", "Designer", "Product manager", "Support", "Contractor"]
-  teamNames* = ["Platform", "Renderer", "Widgets", "Tooling"]
-  accessNames = ["Source code", "CI pipelines", "Production", "Billing", "Analytics"]
+  RoleNames* = ["Engineer", "Designer", "Product manager", "Support", "Contractor"]
+  TeamNames* = ["Platform", "Renderer", "Widgets", "Tooling"]
+  AccessNames = ["Source code", "CI pipelines", "Production", "Billing", "Analytics"]
 
 type
   Member* = object
@@ -30,7 +30,7 @@ proc validation*(form: MemberForm): seq[string] =
   if at < 1 or person.email.find('.', at + 2) < 0 or
       ' ' in person.email or person.email.endsWith("."):
     result.add "Enter a valid email address."
-  if person.team notin 0 ..< teamNames.len: result.add "Pick a team."
+  if person.team notin 0 ..< TeamNames.len: result.add "Pick a team."
   if person.access == {}: result.add "Grant at least one access area."
   if person.role == 4 and person.hours > 30: result.add "Contractors are capped at 30 hours per week."
   if not form.agreed: result.add "Confirm the member's details."
@@ -42,12 +42,12 @@ widget MemberFields(form: var MemberForm) -> WidgetNode {.Region.}:
          Labeled( "Email", TextField(widgetId("form/email"), form.draft.email, "grace@example.com"))],
         gap = 12'px, align = AlignStart),
     row([Labeled( "Role", ComboBox(widgetId("form/role"), "form/role",
-                                      roleNames, form.draft.role)),
+                                      RoleNames, form.draft.role)),
          Labeled( "Team", ComboBox(widgetId("form/team"), "form/team",
-                                      teamNames, form.draft.team, "Choose a team"))],
+                                      TeamNames, form.draft.team, "Choose a team"))],
         gap = 12'px, align = AlignStart),
     Labeled( "Access areas", MultiSelect(widgetId("form/access"), "form/access",
-                                            accessNames, form.draft.access)),
+                                            AccessNames, form.draft.access)),
     row([Labeled( "Hours / week", IntNumberField(  "form/hours", form.draft.hours, 1, 1, 60)),
          Labeled( "Hourly rate", NumberField(widgetId("form/rate"), "form/rate",
                                                 form.draft.rate, 5.0, 0.0, 500.0)),

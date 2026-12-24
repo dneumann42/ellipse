@@ -8,13 +8,13 @@ import ./context
 defineEvent SliderChanged(id: WidgetId, value: float)
 
 const
-  sliderHeight* = 32'f32
-  trackInset = 9'f32 ## thumb half-width: the track ends inset by this
-  trackHeight = 8'f32
+  SliderHeight* = 32'f32
+  TrackInset = 9'f32 ## thumb half-width: the track ends inset by this
+  TrackHeight = 8'f32
 
 func sliderTrack*(bounds: Rect): Rect {.inline.} =
-  rect(bounds.x + trackInset, bounds.y + (bounds.h - trackHeight) / 2,
-       max(0'f32, bounds.w - 2 * trackInset), trackHeight)
+  rect(bounds.x + TrackInset, bounds.y + (bounds.h - TrackHeight) / 2,
+       max(0'f32, bounds.w - 2 * TrackInset), TrackHeight)
 
 func stoppedColor(stops: openArray[Color]; t: float32): Color =
   if stops.len == 0:
@@ -100,7 +100,7 @@ widget Slider(key: string, value: var float,
               stops = newSeq[Color]()) -> WidgetNode {.category = "input", Focusable, Region.}:
   ## step 0 = continuous, keys move 1% of range. `stops` = gradient track
   emits SliderChanged
-  let enabled = enabled and visualState(id, enabled) != wsDisabled
+  let enabled = enabled and visualState(id, enabled) != WidgetState.Disabled
   let original = value
   if classify(value) in {fcNan, fcInf, fcNegInf}:
     value = minimum
@@ -122,7 +122,7 @@ widget Slider(key: string, value: var float,
     let press = pressIn(id)
     if press.isSome and bounds.isSome:
       pointerUsed = true
-      capture(id, ckEwResize)
+      capture(id, CursorKind.EwResize)
       value = quantize(minimum + fractionAt(press.get) * range)
     else:
       let held = capturing(id)
@@ -151,7 +151,7 @@ widget Slider(key: string, value: var float,
   # after interaction so the thumb moves on the click frame itself,
   # not a frame later (a stationary hold reruns nothing until release).
   let clampedValue = clamp(value, minimum, maximum)
-  if enabled and not cursorSuppressed(): noteCursor(id, ckEwResize)
+  if enabled and not cursorSuppressed(): noteCursor(id, CursorKind.EwResize)
   let fraction = (if range > 0: float32((clampedValue - minimum) / range) else: 0'f32)
   let stopsSnapshot = stops
   var stopsHash = hash(stops.len)
@@ -159,7 +159,7 @@ widget Slider(key: string, value: var float,
     stopsHash = stopsHash !& hash((stop.r, stop.g, stop.b, stop.a))
   let isFocused = focused(id)
   let isHovered = hovered(id)
-  let isDragging = enabled and visualState(id, enabled) == wsDepressed
+  let isDragging = enabled and visualState(id, enabled) == WidgetState.Depressed
   let paintStops = stopsSnapshot
   let themeSnapshot = theme
   let signature = hash((int(fraction * 1000), stopsHash, enabled, isFocused,
@@ -173,7 +173,7 @@ widget Slider(key: string, value: var float,
       artist.sliderPaint(bounds, themeSnapshot, fraction, paintStops, enabled,
                          isFocused, isHovered, isDragging))
   let boxWidth = if width.isSet: width else: px(180)
-  box(id, id = id, width = boxWidth, height = px(sliderHeight), shrink = 0):
+  box(id, id = id, width = boxWidth, height = px(SliderHeight), shrink = 0):
     command
     if isFocused:
       outline(theme.accent)

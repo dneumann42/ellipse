@@ -10,20 +10,20 @@ type
   AsepriteError* = object of CatchableError
 
   AsepriteColorDepth* = enum
-    acIndexed = 8
-    acGrayscale = 16
-    acRgba = 32
+    Indexed = 8
+    Grayscale = 16
+    Rgba = 32
 
   AsepriteLayerType* = enum
-    altNormal = 0
-    altGroup = 1
-    altTilemap = 2
+    Normal = 0
+    Group = 1
+    Tilemap = 2
 
   AsepriteCelType* = enum
-    actRawImage = 0
-    actLinked = 1
-    actCompressedImage = 2
-    actCompressedTilemap = 3
+    RawImage = 0
+    Linked = 1
+    CompressedImage = 2
+    CompressedTilemap = 3
 
   AsepriteColor* = object
     r*, g*, b*, a*: uint8
@@ -182,26 +182,26 @@ proc chunkReader(r: Reader; start, stop: int): Reader =
 
 proc toLayerType(value: uint16; r: Reader): AsepriteLayerType =
   case value
-  of 0: altNormal
-  of 1: altGroup
-  of 2: altTilemap
+  of 0: Normal
+  of 1: Group
+  of 2: Tilemap
   else:
     r.fail(&"unsupported layer type {value}")
 
 proc toCelType(value: uint16; r: Reader): AsepriteCelType =
   case value
-  of 0: actRawImage
-  of 1: actLinked
-  of 2: actCompressedImage
-  of 3: actCompressedTilemap
+  of 0: RawImage
+  of 1: Linked
+  of 2: CompressedImage
+  of 3: CompressedTilemap
   else:
     r.fail(&"unsupported cel type {value}")
 
 proc bytesPerPixel(depth: AsepriteColorDepth): int =
   case depth
-  of acIndexed: 1
-  of acGrayscale: 2
-  of acRgba: 4
+  of Indexed: 1
+  of Grayscale: 2
+  of Rgba: 4
 
 proc uncompressZlib(source: seq[uint8]; expectedLen: int; origin: string): seq[uint8] =
   if expectedLen < 0:
@@ -224,7 +224,7 @@ proc parseLayer(r: var Reader; sprite: var AsepriteFile) =
   layer.opacity = r.readU8()
   r.skip(3)
   layer.name = r.readString()
-  if layer.layerType == altTilemap:
+  if layer.layerType == AsepriteLayerType.Tilemap:
     layer.tilesetIndex = r.readU32()
   if (sprite.flags and 4'u32) != 0:
     for i in 0 ..< layer.uuid.len:
@@ -242,17 +242,17 @@ proc parseCel(r: var Reader; sprite: AsepriteFile; frame: var AsepriteFrame) =
   r.skip(5)
 
   case cel.celType
-  of actRawImage, actCompressedImage:
+  of RawImage, CompressedImage:
     cel.width = r.readU16()
     cel.height = r.readU16()
     let expected = int(cel.width) * int(cel.height) * bytesPerPixel(sprite.colorDepth)
-    if cel.celType == actRawImage:
+    if cel.celType == AsepriteCelType.RawImage:
       cel.pixels = r.readBytes(expected)
     else:
       cel.pixels = uncompressZlib(r.readBytes(r.data.len - r.pos), expected, r.origin)
-  of actLinked:
+  of Linked:
     cel.linkedFrame = r.readU16()
-  of actCompressedTilemap:
+  of CompressedTilemap:
     cel.width = r.readU16()
     cel.height = r.readU16()
     cel.bitsPerTile = r.readU16()
@@ -522,9 +522,9 @@ proc parseAseprite*(data: openArray[uint8]; origin = ""): AsepriteFile {.gcsafe.
   result.height = r.readU16()
   result.colorDepth =
     case r.readU16()
-    of 8: acIndexed
-    of 16: acGrayscale
-    of 32: acRgba
+    of 8: Indexed
+    of 16: Grayscale
+    of 32: Rgba
     else:
       r.fail("unsupported color depth")
   result.flags = r.readU32()
@@ -590,19 +590,19 @@ proc findLinkedCel(sprite: AsepriteFile; cel: AsepriteCel): AsepriteCel =
   if int(cel.linkedFrame) >= sprite.frames.len:
     raise newException(AsepriteError, &"{sprite.path}: linked cel references missing frame {cel.linkedFrame}")
   for candidate in sprite.frames[int(cel.linkedFrame)].cels:
-    if candidate.layerIndex == cel.layerIndex and candidate.celType != actLinked:
+    if candidate.layerIndex == cel.layerIndex and candidate.celType != AsepriteCelType.Linked:
       return candidate
   raise newException(AsepriteError, &"{sprite.path}: linked cel target not found for layer {cel.layerIndex}")
 
 proc pixelRgba(sprite: AsepriteFile; data: seq[uint8]; pixelIndex: int; layer: AsepriteLayer): array[4, uint8] =
   case sprite.colorDepth
-  of acRgba:
+  of Rgba:
     let offset = pixelIndex * 4
     [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]
-  of acGrayscale:
+  of Grayscale:
     let offset = pixelIndex * 2
     [data[offset], data[offset], data[offset], data[offset + 1]]
-  of acIndexed:
+  of Indexed:
     let index = data[pixelIndex]
     if index == sprite.transparentIndex and (layer.flags and 8'u16) == 0:
       [0'u8, 0'u8, 0'u8, 0'u8]
@@ -650,16 +650,16 @@ proc renderFrameRgba*(sprite: AsepriteFile; frameIndex = 0): seq[uint8] {.gcsafe
     let layer = sprite.layers[item.layerIndex]
     if not layer.layerVisible:
       continue
-    if layer.layerType == altTilemap:
+    if layer.layerType == AsepriteLayerType.Tilemap:
       raise newException(AsepriteError, &"{sprite.path}: tilemap rendering is parsed but not implemented")
-    if layer.layerType == altGroup:
+    if layer.layerType == AsepriteLayerType.Group:
       continue
     if layer.blendMode != 0:
       raise newException(AsepriteError, &"{sprite.path}: blend mode {layer.blendMode} rendering is not implemented")
     var cel = item.cel
-    if cel.celType == actLinked:
+    if cel.celType == AsepriteCelType.Linked:
       cel = findLinkedCel(sprite, cel)
-    if cel.celType notin {actRawImage, actCompressedImage}:
+    if cel.celType notin {AsepriteCelType.RawImage, AsepriteCelType.CompressedImage}:
       continue
     let layerOpacity =
       if (sprite.flags and 1'u32) != 0: layer.opacity.float32 / 255'f32 else: 1'f32
@@ -696,7 +696,7 @@ proc paletteIndexRemap*(sprite: AsepriteFile; palette: openArray[AsepriteColor])
   ## nearest color in palette (the enforced palette, say). The sprite's
   ## transparent index maps to -1, as does every entry when palette is
   ## empty. Non-indexed sprites have no embedded indices: empty result.
-  if sprite.colorDepth != acIndexed:
+  if sprite.colorDepth != AsepriteColorDepth.Indexed:
     return @[]
   result = newSeq[int](sprite.palette.entries.len)
   for i, entry in sprite.palette.entries:
@@ -712,7 +712,7 @@ proc renderFrameIndices*(sprite: AsepriteFile; frameIndex = 0): seq[int] {.gcsaf
   ## cel order and visibility rules as renderFrameRgba; a translucent
   ## top pixel still reports its own index even though the rendered
   ## color blends what is beneath it).
-  if sprite.colorDepth != acIndexed:
+  if sprite.colorDepth != AsepriteColorDepth.Indexed:
     raise newException(AsepriteError,
       &"{sprite.path}: palette indices require an indexed sprite, has depth {int(sprite.colorDepth)}")
   if frameIndex < 0 or frameIndex >= sprite.frames.len:
@@ -738,16 +738,16 @@ proc renderFrameIndices*(sprite: AsepriteFile; frameIndex = 0): seq[int] {.gcsaf
     let layer = sprite.layers[item.layerIndex]
     if not layer.layerVisible:
       continue
-    if layer.layerType == altTilemap:
+    if layer.layerType == AsepriteLayerType.Tilemap:
       raise newException(AsepriteError, &"{sprite.path}: tilemap rendering is parsed but not implemented")
-    if layer.layerType == altGroup:
+    if layer.layerType == AsepriteLayerType.Group:
       continue
     if layer.blendMode != 0:
       raise newException(AsepriteError, &"{sprite.path}: blend mode {layer.blendMode} rendering is not implemented")
     var cel = item.cel
-    if cel.celType == actLinked:
+    if cel.celType == AsepriteCelType.Linked:
       cel = findLinkedCel(sprite, cel)
-    if cel.celType notin {actRawImage, actCompressedImage}:
+    if cel.celType notin {AsepriteCelType.RawImage, AsepriteCelType.CompressedImage}:
       continue
     let layerOpacity =
       if (sprite.flags and 1'u32) != 0: layer.opacity.float32 / 255'f32 else: 1'f32
@@ -796,7 +796,7 @@ proc sampleFramePixel*(sprite: AsepriteFile; x, y: int; frameIndex = 0;
   result.rgba = [rgba[offset], rgba[offset + 1], rgba[offset + 2], rgba[offset + 3]]
   result.index = -1
   result.paletteIndex = -1
-  if sprite.colorDepth == acIndexed:
+  if sprite.colorDepth == AsepriteColorDepth.Indexed:
     result.index = sprite.renderFrameIndices(frameIndex)[y * int(sprite.width) + x]
     if result.index >= 0 and result.index < sprite.palette.entries.len:
       result.color = sprite.palette.entries[result.index]

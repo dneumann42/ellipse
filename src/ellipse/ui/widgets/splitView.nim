@@ -34,7 +34,7 @@ widget SplitView(key: string, first: WidgetNode, second: WidgetNode,
                  dividerSize = 6'f32) -> WidgetNode {.category = "layout", Region.}:
   let dividerId = childId(key, "divider")
   let endId = childId(key, "end")
-  let cursor = if vertical: ckNsResize else: ckEwResize
+  let cursor = if vertical: CursorKind.NsResize else: CursorKind.EwResize
   if splitSize <= 0:
     splitSize = defaultSize
   ## measure the container from last layout's boxes: the pinned

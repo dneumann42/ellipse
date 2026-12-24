@@ -41,14 +41,14 @@ defineEvent TreeChanged(id: WidgetId)
 defineEvent EditRejected(id: WidgetId, message: string)
 
 const
-  treeLineHeight* = 22'f32
-  treeFontSize* = 16'f32
+  TreeLineHeight* = 22'f32
+  TreeFontSize* = 16'f32
 
 const
-  treePadX = 10'f32
-  treePadTop = 6'f32
-  pillPadX = 6'f32
-  pillPadY = 2'f32
+  TreePadX = 10'f32
+  TreePadTop = 6'f32
+  PillPadX = 6'f32
+  PillPadY = 2'f32
 
 type
   TreeSeg* = object
@@ -204,7 +204,7 @@ proc hopLeaf(s: TreeEditorState; dir: int): bool {.gcsafe.}
 proc gotoRenderedPoint*(s: TreeEditorState; line, byteCol: int): bool {.gcsafe.}
 proc displayRunes(s: TreeEditorState): seq[Rune] {.gcsafe.}
 proc applyDisplayRange(s: TreeEditorState; firstOff, lastOff: int;
-                       replacement: string; frame: int;
+                       Replacement: string; frame: int;
                        storeKill: bool): string
 proc tagAtCaret*(s: TreeEditorState): string {.gcsafe.}
 proc tagStopAt(s: TreeEditorState; idx: seq[int]): Option[TagStop] {.gcsafe.}
@@ -477,9 +477,9 @@ proc recordHistory(s: TreeEditorState; groupable = false) {.gcsafe.} =
   if h.isNil: return
   let input = if groupable: s.historyInput else: HistorySeparate
   let now = getMonoTime().ticks
-  const groupTimeout = 750_000_000'i64  # 750 ms
+  const GroupTimeout = 750_000_000'i64  # 750 ms
   let amend = input != HistorySeparate and input == s.lastHistoryInput and
-    h.current == s.historyGroupId and now - s.historyInputTime <= groupTimeout
+    h.current == s.historyGroupId and now - s.historyInputTime <= GroupTimeout
   {.cast(gcsafe).}:
     if s.cursor.recordRevision(amend):
       if h.current == s.revisionViews.len:
@@ -1331,7 +1331,7 @@ proc morphPillRects(fromR, toR: seq[Rect]; t: float32): seq[Rect] =
       result.add r
 
 proc pillOutline*(segs: openArray[PillSeg]; lineHeight: float32;
-                  padX = pillPadX; padY = pillPadY): seq[Vec2] =
+                  padX = PillPadX; padY = PillPadY): seq[Vec2] =
   ## union outline, corners rounded with cut <=0.4 of adjoining edge so
   ## cuts sharing an edge never meet/cross. normalize first: sort, merge
   ## same-line, drop zero-width interior segs (blank lines bridge straight,
@@ -1501,13 +1501,13 @@ proc outlineFromRects(rects: seq[RectF]): seq[Vec2] =
 
 type
   SpliceKind = enum
-    skNone, skLeafText, skDelete, skDuplicate, skSwapNext, skSwapPrev,
-    skInsertAfter, skInsertBefore, skTagText
+    None, LeafText, Delete, Duplicate, SwapNext, SwapPrev,
+    InsertAfter, InsertBefore, TagText
 
-proc spliceSpanText(text: string; sp: Span; replacement: string): string =
+proc spliceSpanText(text: string; sp: Span; Replacement: string): string =
   let a = clamp(sp.startByte, 0, text.len)
   let b = clamp(sp.endByte, a, text.len)
-  result = text[0 ..< a] & replacement & text[b ..< text.len]
+  result = text[0 ..< a] & Replacement & text[b ..< text.len]
 
 proc lineStartByteOf(text: string; pos: int): int =
   result = clamp(pos, 0, text.len)
@@ -1594,12 +1594,12 @@ proc isWholeLineSpan(text: string; sp: Span): bool =
 
 proc structuralEdit(s: TreeEditorState; frame: int;
                     op: proc(c: Cursor) {.closure.};
-                    kind: SpliceKind = skNone;
+                    kind: SpliceKind = SpliceKind.None;
                     tagText: string = ""):
     tuple[ok: bool, msg: string] =
   ## splice mode: splice change into display, reparse; any failure rolls
   ## tree+text back. non-splice: cursor's atomic edit
-  if not s.spliceMode or kind == skNone:
+  if not s.spliceMode or kind == SpliceKind.None:
     try:
       op(s.cursor)
       inc s.version
@@ -1616,7 +1616,7 @@ proc structuralEdit(s: TreeEditorState; frame: int;
   let oldTree = deepCopy(s.cursor.rootNode)
   let nodeSpan = s.spanForIndices(oldIndices)
   var tagSpan: Span
-  if kind == skTagText:
+  if kind == SpliceKind.TagText:
     s.ensureCache()
     let stop = s.tagStopAt(oldIndices)
     if stop.isSome:
@@ -1631,9 +1631,9 @@ proc structuralEdit(s: TreeEditorState; frame: int;
       nodeSpan.endByte, " idx=", oldIndices
   var sibSpan: Span
   var hasSib = false
-  if kind in {skSwapNext, skSwapPrev} and oldIndices.len > 0:
+  if kind in {SpliceKind.SwapNext, SpliceKind.SwapPrev} and oldIndices.len > 0:
     let sibIdx = oldIndices[^1] +
-      (if kind == skSwapNext: 1 else: -1)
+      (if kind == SpliceKind.SwapNext: 1 else: -1)
     let parentIdx = oldIndices[0 ..< oldIndices.len - 1]
     let parent = nodeAtIndices(s.cursor.rootNode, parentIdx)
     if not parent.isNil and sibIdx >= 0 and
@@ -1665,12 +1665,12 @@ proc structuralEdit(s: TreeEditorState; frame: int;
   var newDisplay = oldDisplay
   try:
     case kind
-    of skLeafText:
+    of LeafText:
       let rendered = s.renderForSplice(s.cursor.current)
       newDisplay = spliceSpanText(oldDisplay, nodeSpan, rendered)
-    of skDelete:
+    of Delete:
       newDisplay = removeSpanText(oldDisplay, nodeSpan)
-    of skDuplicate:
+    of Duplicate:
       if not isWholeLineSpan(oldDisplay, nodeSpan):
         return rollback("duplicating applies to whole-line nodes only")
       let rendered = s.renderForSplice(s.cursor.current)
@@ -1678,11 +1678,11 @@ proc structuralEdit(s: TreeEditorState; frame: int;
       let at = lineEndByteOf(oldDisplay, nodeSpan.endByte)
       newDisplay = oldDisplay[0 ..< at] & "\n" &
         indentBlock(rendered, indent) & oldDisplay[at ..< oldDisplay.len]
-    of skSwapNext, skSwapPrev:
+    of SwapNext, SwapPrev:
       if not hasSib:
         return rollback("no sibling to swap with")
       newDisplay = swapSpanTexts(oldDisplay, nodeSpan, sibSpan)
-    of skInsertAfter:
+    of InsertAfter:
       if not isWholeLineSpan(oldDisplay, nodeSpan):
         return rollback("inserting after applies to whole-line nodes only")
       let rendered = s.renderForSplice(s.cursor.current)
@@ -1690,9 +1690,9 @@ proc structuralEdit(s: TreeEditorState; frame: int;
       let at = lineEndByteOf(oldDisplay, nodeSpan.endByte)
       newDisplay = oldDisplay[0 ..< at] & "\n" &
         indentBlock(rendered, indent) & oldDisplay[at ..< oldDisplay.len]
-    of skTagText:
+    of TagText:
       newDisplay = spliceSpanText(oldDisplay, tagSpan, tagText)
-    of skInsertBefore:
+    of InsertBefore:
       if not isWholeLineSpan(oldDisplay, nodeSpan):
         return rollback("inserting before applies to whole-line nodes only")
       let rendered = s.renderForSplice(s.cursor.current)
@@ -1700,7 +1700,7 @@ proc structuralEdit(s: TreeEditorState; frame: int;
       let ls = lineStartByteOf(oldDisplay, nodeSpan.startByte)
       newDisplay = oldDisplay[0 ..< ls] &
         indentBlock(rendered, indent) & "\n" & oldDisplay[ls ..< oldDisplay.len]
-    of skNone:
+    of None:
       discard
   except CatchableError as e:
     return rollback("edit could not be applied cleanly: " & e.msg)
@@ -1730,7 +1730,7 @@ proc structuralEdit(s: TreeEditorState; frame: int;
   s.cursor.path = @[res.tree]
   s.displayText = newDisplay
   var idx = newIndices
-  if kind == skLeafText:
+  if kind == SpliceKind.LeafText:
     let remapped = s.findLeafBySpanStart(nodeSpan.startByte, editedKind)
     if remapped.len > 0:
       idx = remapped
@@ -1778,7 +1778,7 @@ proc applyLeafRunes(s: TreeEditorState; newRunes: seq[Rune]; newCaret: int;
                     frame: int): string =
   discard s.cursor.gotoIndices(s.caretIdx)
   let r = s.structuralEdit(frame,
-    proc(c: Cursor) = c.replaceText(runeStringOf(newRunes)), skLeafText)
+    proc(c: Cursor) = c.replaceText(runeStringOf(newRunes)), SpliceKind.LeafText)
   if r.ok:
     s.caretInNode = clamp(newCaret, 0, newRunes.len)
     s.goalCol = -1
@@ -1822,7 +1822,7 @@ proc insertAtCaret(s: TreeEditorState; text: string; frame: int): string =
   if s.onTag:
     # tag typing goes to completion, never char-wise; processKeys routes it.
     # direct callers (Enter) land here instead - safety net only
-    return "press M-/ to complete a replacement keyword"
+    return "press M-/ to complete a Replacement keyword"
   block:
     # opener inserts closer, caret between; closer already there -> step over.
     # not in string/char/comment text - brackets are literal there
@@ -2301,7 +2301,7 @@ proc siblingSel(s: TreeEditorState; dir: int; listLevel = false): bool =
 
 proc deletePillNode(s: TreeEditorState; frame: int):
     tuple[ok: bool, msg: string] =
-  s.structuralOnPill(frame, proc(c: Cursor) = c.deleteCurrent(), skDelete)
+  s.structuralOnPill(frame, proc(c: Cursor) = c.deleteCurrent(), SpliceKind.Delete)
 
 proc lineNodeIndices(s: TreeEditorState): seq[int] =
   ## highest ancestor still on caret's line
@@ -2465,7 +2465,7 @@ proc applyDisplayRanges(s: TreeEditorState;
   ## is two-range case), commit only if result parses+validates. failure
   ## restores tree/text/caret/selection/kill state, returns msg. cross-leaf
   ## kills go here - all or nothing. storeKill: replaced text -> yank,
-  ## killed subtree forgotten. success: caret at end of first replacement,
+  ## killed subtree forgotten. success: caret at end of first Replacement,
   ## gap recorded if that point's between leaves
   s.ensureCache()
   let totalRunes = s.displayText.toRunes().len
@@ -2550,9 +2550,9 @@ proc applyDisplayRanges(s: TreeEditorState;
   result = ""
 
 proc applyDisplayRange(s: TreeEditorState; firstOff, lastOff: int;
-                       replacement: string; frame: int;
+                       Replacement: string; frame: int;
                        storeKill: bool): string =
-  result = s.applyDisplayRanges(@[(firstOff, lastOff)], @[replacement],
+  result = s.applyDisplayRanges(@[(firstOff, lastOff)], @[Replacement],
     frame, storeKill)
 
 proc killToLineEnd(s: TreeEditorState; frame: int): string =
@@ -2677,7 +2677,7 @@ proc yankSubtree(s: TreeEditorState; frame: int): string =
   if not nodeAtIndices(s.cursor.rootNode, anchor).isNil:
     s.selIdx = anchor; s.selActive = true
     let r = s.structuralOnPill(frame,
-      proc(c: Cursor) = c.insertBefore(clone), skInsertBefore)
+      proc(c: Cursor) = c.insertBefore(clone), SpliceKind.InsertBefore)
     return if r.ok: "" else: r.msg
   if anchor.len == 0: return "cannot yank here"
   let parentIdx = anchor[0 ..< anchor.len - 1]
@@ -2686,7 +2686,7 @@ proc yankSubtree(s: TreeEditorState; frame: int): string =
     return "cannot yank here"
   s.selIdx = parentIdx & (parent.children.len - 1); s.selActive = true
   let r = s.structuralOnPill(frame,
-    proc(c: Cursor) = c.insertAfter(clone), skInsertAfter)
+    proc(c: Cursor) = c.insertAfter(clone), SpliceKind.InsertAfter)
   result = if r.ok: "" else: r.msg
 
 proc leafAcceptsNewline(s: TreeEditorState): bool =
@@ -2757,7 +2757,7 @@ proc moveLine(s: TreeEditorState; frame: int; dir: int): string =
       proc(c: Cursor) = c.swapWithNext()
     else:
       proc(c: Cursor) = c.swapWithPrev(),
-    if dir > 0: skSwapNext else: skSwapPrev)
+    if dir > 0: SpliceKind.SwapNext else: SpliceKind.SwapPrev)
   if r.ok:
     var newLineIdx = lineIdx
     newLineIdx[^1] += dir
@@ -2918,7 +2918,7 @@ proc complCacheKey(s: TreeEditorState; idx: seq[int]; what,
   $s.version & "|" & indicesKey(idx) & "|" & what & "|" & key
 
 proc trialTagOk(s: TreeEditorState; idx: seq[int]; tag, label: string): bool =
-  ## tree-copy trial, plus splice trial in splice mode: replacement must
+  ## tree-copy trial, plus splice trial in splice mode: Replacement must
   ## reparse with label as first word (accept splices only the word)
   let key = s.complCacheKey(idx, "tag", tag & "|" & label)
   if s.complTrialCache.hasKey(key):
@@ -2959,10 +2959,10 @@ proc trialLeafCheapOk(s: TreeEditorState; idx: seq[int];
     discard
 
 proc trialSpliceOk(s: TreeEditorState; a, b: int;
-                   replacement: string): bool =
+                   Replacement: string): bool =
   let b0 = s.byteOffsetOfRune(a)
   let b1 = s.byteOffsetOfRune(b)
-  s.trialParseOk(s.displayText[0 ..< b0] & replacement &
+  s.trialParseOk(s.displayText[0 ..< b0] & Replacement &
     s.displayText[b1 ..< s.displayText.len])
 
 proc pendingFormSource(s: TreeEditorState; item: CompletionItem): string =
@@ -3239,7 +3239,7 @@ proc acceptSelectedCompletion(s: TreeEditorState; frame: int): string =
   of ckTag:
     discard s.cursor.gotoIndices(idx)
     let r = s.structuralEdit(frame,
-      proc(c: Cursor) = c.setTag(item.tag), skTagText, item.label)
+      proc(c: Cursor) = c.setTag(item.tag), SpliceKind.TagText, item.label)
     if r.ok:
       s.caretIdx = idx
       s.onTag = true
@@ -3434,19 +3434,19 @@ proc processKeys(ui: var WidgetUi; s: TreeEditorState):
         of 'd':
           if stroke.shift:
             noteOp(s.structuralOnPill(frame,
-              proc(c: Cursor) = c.duplicateCurrent(), skDuplicate))
+              proc(c: Cursor) = c.duplicateCurrent(), SpliceKind.Duplicate))
           else:
             discard s.downList()
         of 'n':
           if stroke.shift:
             noteOp(s.structuralOnPill(frame,
-              proc(c: Cursor) = c.swapWithNext(), skSwapNext))
+              proc(c: Cursor) = c.swapWithNext(), SpliceKind.SwapNext))
           else:
             discard s.siblingSel(1, true)
         of 'p':
           if stroke.shift:
             noteOp(s.structuralOnPill(frame,
-              proc(c: Cursor) = c.swapWithPrev(), skSwapPrev))
+              proc(c: Cursor) = c.swapWithPrev(), SpliceKind.SwapPrev))
           else:
             discard s.siblingSel(-1, true)
         else: discard
@@ -3671,14 +3671,14 @@ proc ensureVisible(s: TreeEditorState; page: float32) =
     target = segs[0].line
   elif not s.selActive:
     target = s.caretRenderedPos().line
-  let top = target.float32 * treeLineHeight
-  let bottom = top + treeLineHeight
+  let top = target.float32 * TreeLineHeight
+  let bottom = top + TreeLineHeight
   if top < s.scroll.offset:
     s.scroll.offset = top
   elif bottom > s.scroll.offset + page:
     s.scroll.offset = bottom - page
   s.scroll.offset = clamp(s.scroll.offset, 0'f32,
-    max(0'f32, s.lines.len.float32 * treeLineHeight - page))
+    max(0'f32, s.lines.len.float32 * TreeLineHeight - page))
 
 proc findIndices(root, target: Node; cur: seq[int]; res: var seq[int]): bool =
   if sameNode(root, target):
@@ -3730,14 +3730,14 @@ proc caretFromPoint(ui: var WidgetUi; s: TreeEditorState; id: WidgetId;
   let area = ui.gui.widgetBounds(id)
   if area.isNone or s.lines.len == 0: return (false, false)
   let line = clamp(int(floor(
-    (point.y - area.get.y - treePadTop + s.scroll.shownOffset) / treeLineHeight)),
+    (point.y - area.get.y - TreePadTop + s.scroll.shownOffset) / TreeLineHeight)),
     0, s.lines.len - 1)
   let runes = s.lineRunes[line]
-  let targetX = max(0'f32, point.x - area.get.x - treePadX)
+  let targetX = max(0'f32, point.x - area.get.x - TreePadX)
   var col = 0
   var best = high(float32)
   for c in 0 .. runes.len:
-    let w = ui.font.textWidthRunes(runes[0 ..< c], treeFontSize)
+    let w = ui.font.textWidthRunes(runes[0 ..< c], TreeFontSize)
     let d = abs(w - targetX)
     if d < best:
       best = d
@@ -3805,7 +3805,7 @@ proc paintCompletionPopup(artist: Artist2D; bounds: Rect;
   var px = bounds.x + caretPos.x
   px = clamp(px, bounds.x + 2'f32,
     max(bounds.x + 2'f32, bounds.x + bounds.w - panelW - 2'f32))
-  var py = bounds.y + caretPos.y + treeLineHeight + 2'f32
+  var py = bounds.y + caretPos.y + TreeLineHeight + 2'f32
   if py + panelH > bounds.y + bounds.h - 2'f32:
     py = max(bounds.y + 2'f32, bounds.y + caretPos.y - panelH - 2'f32)
   artist.fillRect(rect(px, py, panelW, panelH), theme.field)
@@ -3827,12 +3827,12 @@ proc paintCompletionPopup(artist: Artist2D; bounds: Rect;
     if it.label.len > 0:
       font.drawWidgetRunes(artist, it.label.toRunes(),
         rect(px + 8'f32, top, max(0'f32, panelW - 16'f32), rowH),
-        treeFontSize, theme.text)
+        TreeFontSize, theme.text)
     if it.detail.len > 0:
-      let dw = font.textWidthRunes(it.detail.toRunes(), treeFontSize)
+      let dw = font.textWidthRunes(it.detail.toRunes(), TreeFontSize)
       font.drawWidgetRunes(artist, it.detail.toRunes(),
         rect(px + panelW - 8'f32 - dw, top, dw, rowH),
-        treeFontSize, theme.muted)
+        TreeFontSize, theme.muted)
 
 proc captureColor(theme: WidgetTheme; capture: string): Color =
   syntaxColor(theme, capture)
@@ -3846,7 +3846,7 @@ widget TreeEditor(state: var TreeEditorState,
   emits EditRejected
   let s = state
   s.ensureCache()
-  noteCursor(id, ckText)
+  noteCursor(id, CursorKind.Text)
   let isFocused = focused(id)
   var changed = false
   var rejected = ""
@@ -3869,12 +3869,12 @@ widget TreeEditor(state: var TreeEditorState,
   let boxHeight = if height > 0:
     height
   elif grow > 0:
-    max(36'f32, treeLineHeight * minRows.float32 + 12)
+    max(36'f32, TreeLineHeight * minRows.float32 + 12)
   else:
-    max(36'f32, treeLineHeight * clamp(s.lines.len, minRows, 40).float32 + 12)
+    max(36'f32, TreeLineHeight * clamp(s.lines.len, minRows, 40).float32 + 12)
   let area = widgetBounds(id)
-  let page = max(1'f32, area.get(rect(0, 0, width, boxHeight)).h - treePadTop * 2)
-  let content = s.lines.len.float32 * treeLineHeight
+  let page = max(1'f32, area.get(rect(0, 0, width, boxHeight)).h - TreePadTop * 2)
+  let content = s.lines.len.float32 * TreeLineHeight
   if s.scroll.requestedOffset or moved or changed:
     s.ensureVisible(page)
   let shown = scrollWindowOffset(id, WidgetId(), content, page, s.scroll)
@@ -3888,7 +3888,7 @@ widget TreeEditor(state: var TreeEditorState,
   let font = currentUi().font
   let snapRunes = s.lineRunes
   let snapRuns = s.runsByLine
-  let window = visibleItems(shown, page, treeLineHeight, snapRunes.len)
+  let window = visibleItems(shown, page, TreeLineHeight, snapRunes.len)
   let snapLineStarts = s.lineStarts
   let (regA, regB, regActive) = s.regionRange()
   var snapSegs = s.segments.getOrDefault(indicesKey(s.pillIndices()))
@@ -3899,14 +3899,14 @@ widget TreeEditor(state: var TreeEditorState,
     if ts.isSome: snapSegs = @[ts.get.seg]
   var snapSegsPx: seq[PillSeg] = @[]
   if s.pending:
-    snapSegsPx = @[PillSeg(line: s.pendingLine, x0: treePadX, x1: treePadX)]
+    snapSegsPx = @[PillSeg(line: s.pendingLine, x0: TreePadX, x1: TreePadX)]
   for seg in (if s.broken or s.pending: @[] else: snapSegs):
     if seg.line < 0 or seg.line >= snapRunes.len: continue
     let runes = snapRunes[seg.line]
     let c0 = clamp(seg.c0, 0, runes.len)
     let c1 = clamp(seg.c1, c0, runes.len)
-    let x0 = treePadX + font.textWidthRunes(runes[0 ..< c0], treeFontSize)
-    let x1 = treePadX + font.textWidthRunes(runes[0 ..< c1], treeFontSize)
+    let x0 = TreePadX + font.textWidthRunes(runes[0 ..< c0], TreeFontSize)
+    let x1 = TreePadX + font.textWidthRunes(runes[0 ..< c1], TreeFontSize)
     snapSegsPx.add PillSeg(line: seg.line, x0: x0, x1: max(x1, x0))
   let (caretLine, caretCol) =
     if s.pending: (s.pendingLine, s.pendingCaretCol())
@@ -3928,8 +3928,8 @@ widget TreeEditor(state: var TreeEditorState,
         pillFirstLine = seg.line
         firstSeg = false
       pillTargetRects.add rect(seg.x0,
-        (seg.line - pillFirstLine).float32 * treeLineHeight,
-        max(0'f32, seg.x1 - seg.x0), treeLineHeight)
+        (seg.line - pillFirstLine).float32 * TreeLineHeight,
+        max(0'f32, seg.x1 - seg.x0), TreeLineHeight)
   if not s.pillMorphInit:
     s.pillFromRects = pillTargetRects
     s.pillToRects = pillTargetRects
@@ -3965,21 +3965,21 @@ widget TreeEditor(state: var TreeEditorState,
   for r in snapMorphRects:
     morphHash = hash((morphHash, int(r.x * 4), int(r.y * 4),
       int(r.w * 4), int(r.h * 4)))
-  var caretTargetPos = vec2(treePadX, treePadTop)
+  var caretTargetPos = vec2(TreePadX, TreePadTop)
   var caretTargetValid = false
   if caretLine in window and caretCol >= 0:
     let crunes = snapRunes[caretLine]
     let cc = clamp(caretCol, 0, crunes.len)
     caretTargetPos = vec2(
-      treePadX + font.textWidthRunes(crunes[0 ..< cc], treeFontSize),
-      treePadTop + caretLine.float32 * treeLineHeight)
+      TreePadX + font.textWidthRunes(crunes[0 ..< cc], TreeFontSize),
+      TreePadTop + caretLine.float32 * TreeLineHeight)
     caretTargetValid = true
   var snapCaretPos = caretTargetPos
   var snapCaretGrow = 1'f32
   if caretTargetValid:
     if not s.caretAnimInit:
-      s.caretPosAnim = initAnimated(caretTargetPos, caretGlide)
-      s.caretGrowAnim = initAnimated(0'f32, caretGrowIn)
+      s.caretPosAnim = initAnimated(caretTargetPos, CaretGlide)
+      s.caretGrowAnim = initAnimated(0'f32, CaretGrowIn)
       s.caretAnimInit = true
     snapCaretPos = animStep(s.caretPosAnim, caretTargetPos)
     snapCaretGrow = animStep(s.caretGrowAnim, 1'f32)
@@ -3997,7 +3997,7 @@ widget TreeEditor(state: var TreeEditorState,
     let it = complSnapItems[i]
     complHash = hash((complHash, it.label, it.detail, i == complSnapSel))
     complSnapW = max(complSnapW, font.textWidthRunes(
-      (it.label & "  " & it.detail).toRunes(), treeFontSize))
+      (it.label & "  " & it.detail).toRunes(), TreeFontSize))
   complSnapW += 20'f32
   complHash = hash((complHash, complSnapFilter))
   let command = CustomDraw(signature: hash((s.version, shown, page, regA, regB,
@@ -4018,21 +4018,21 @@ widget TreeEditor(state: var TreeEditorState,
       options: DrawOptions) =
     let track = scrollbarTrack(bounds, false)
     let textBounds = rect(bounds.x, bounds.y,
-      if content > page: max(0'f32, bounds.w - scrollbarWidth - scrollbarGap)
+      if content > page: max(0'f32, bounds.w - ScrollbarWidth - ScrollbarGap)
       else: bounds.w, bounds.h)
-    let clip = rect(textBounds.x, textBounds.y + treePadTop, textBounds.w,
-      max(0'f32, bounds.h - treePadTop * 2))
+    let clip = rect(textBounds.x, textBounds.y + TreePadTop, textBounds.w,
+      max(0'f32, bounds.h - TreePadTop * 2))
     let previousClip = artist.drawClip
     artist.setDrawClip(some(if previousClip.isSome: intersect(clip, previousClip.get) else: clip))
     if snapMorphRects.len > 0:
       var mrects: seq[RectF] = @[]
       for r in snapMorphRects:
-        mrects.add (r.x - pillPadX, r.y - pillPadY,
-          r.x + r.w + pillPadX, r.y + r.h + pillPadY)
+        mrects.add (r.x - PillPadX, r.y - PillPadY,
+          r.x + r.w + PillPadX, r.y + r.h + PillPadY)
       let outline = outlineFromRects(mrects)
       if outline.len > 1:
-        let lineOff = bounds.y + treePadTop +
-          pillFirstLine.float32 * treeLineHeight - shown
+        let lineOff = bounds.y + TreePadTop +
+          pillFirstLine.float32 * TreeLineHeight - shown
         let ink = if flashing: theme.danger else: theme.accent
         # clamped+deduped: clamped long lines would stack zero-length edges
         proc absPts(dx, dy: float32): seq[Vec2] =
@@ -4065,22 +4065,22 @@ widget TreeEditor(state: var TreeEditorState,
                      widths: seq[float32]; top: float32) =
       if c1 > c0:
         font.drawWidgetRunes(artist, runes[c0 ..< c1],
-          rect(bounds.x + treePadX + widths[c0], top,
-            max(0'f32, widths[c1] - widths[c0]), treeLineHeight),
-          treeFontSize, inkCol)
+          rect(bounds.x + TreePadX + widths[c0], top,
+            max(0'f32, widths[c1] - widths[c0]), TreeLineHeight),
+          TreeFontSize, inkCol)
     for ln in window:
       let runes = snapRunes[ln]
-      let top = bounds.y + treePadTop + ln.float32 * treeLineHeight - shown
+      let top = bounds.y + TreePadTop + ln.float32 * TreeLineHeight - shown
       var widths = newSeq[float32](runes.len + 1)
       for i in 0 ..< runes.len:
-        widths[i + 1] = font.textWidthRunes(runes[0 ..< i + 1], treeFontSize)
+        widths[i + 1] = font.textWidthRunes(runes[0 ..< i + 1], TreeFontSize)
       if regActive and regB > regA and ln < snapLineStarts.len:
         let lsOff = snapLineStarts[ln]
         let rc0 = clamp(regA - lsOff, 0, runes.len)
         let rc1 = clamp(regB - lsOff, rc0, runes.len)
         if rc1 > rc0:
-          artist.fillRect(rect(bounds.x + treePadX + widths[rc0], top,
-            max(0'f32, widths[rc1] - widths[rc0]), treeLineHeight),
+          artist.fillRect(rect(bounds.x + TreePadX + widths[rc0], top,
+            max(0'f32, widths[rc1] - widths[rc0]), TreeLineHeight),
             color(theme.accent.r, theme.accent.g, theme.accent.b, 0.35'f32))
       var col = 0
       if ln < snapRuns.len:
@@ -4095,18 +4095,18 @@ widget TreeEditor(state: var TreeEditorState,
       if ln == caretLine and caretCol >= 0 and snapCaretGrow > 0.01'f32:
         let grow = clamp(snapCaretGrow, 0'f32, 1.25'f32)
         let cx = bounds.x + snapCaretPos.x + 0.9'f32
-        let midY = bounds.y + snapCaretPos.y - shown + treeLineHeight / 2
+        let midY = bounds.y + snapCaretPos.y - shown + TreeLineHeight / 2
         # caret bar grown around centre by spring
         artist.fillRect(rect(cx - 2.25'f32 * grow,
-          midY - (treeLineHeight - 2) * grow / 2, 4.5'f32 * grow,
-          (treeLineHeight - 2) * grow), color(0, 0, 0, 0.45'f32))
+          midY - (TreeLineHeight - 2) * grow / 2, 4.5'f32 * grow,
+          (TreeLineHeight - 2) * grow), color(0, 0, 0, 0.45'f32))
         artist.fillRect(rect(cx - 1.75'f32 * grow,
-          midY - (treeLineHeight - 4) * grow / 2, 3.5'f32 * grow,
-          (treeLineHeight - 4) * grow),
+          midY - (TreeLineHeight - 4) * grow / 2, 3.5'f32 * grow,
+          (TreeLineHeight - 4) * grow),
           color(theme.accent.r, theme.accent.g, theme.accent.b, 0.45'f32))
         artist.fillRect(rect(cx - 1'f32 * grow,
-          midY - (treeLineHeight - 4) * grow / 2, 2'f32 * grow,
-          (treeLineHeight - 4) * grow), color(1, 1, 1, 0.95'f32))
+          midY - (TreeLineHeight - 4) * grow / 2, 2'f32 * grow,
+          (TreeLineHeight - 4) * grow), color(1, 1, 1, 0.95'f32))
     artist.setDrawClip(previousClip)
     paintCompletionPopup(artist, textBounds, vec2(snapCaretPos.x, snapCaretPos.y - shown),
       complSnapItems, complSnapSel, complRows, complSnapW, theme, font)

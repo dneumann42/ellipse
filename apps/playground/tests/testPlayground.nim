@@ -8,7 +8,7 @@ import ellipse/ui/widgets
 import ellipse/platform/video
 import playground/views
 
-const view = rect(0, 0, 1280, 720)
+const View = rect(0, 0, 1280, 720)
 
 type Harness = object
   ui: WidgetUi
@@ -22,7 +22,7 @@ var nowNs: int64
 proc frame(h: var Harness; input: WidgetInput) =
   nowNs += 16_666_667
   h.ui.gui.runtime.flashes.setLen(0)
-  h.ui.beginWidgets(view, view, input)
+  h.ui.beginWidgets(View, View, input)
   let tree = h.ui.build:
     PlaygroundApp(h.p)
   if h.artist != nil:
@@ -56,8 +56,7 @@ proc replaceField(h: var Harness; key, text: string) =
   h.click(key)
   h.settle()
   h.frame(WidgetInput(pointer: h.pointer,
-    keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-            KeyEvent(kind: Text, text: text)]))
+    keys: @[Home(), End(shift: true), Text(text: text)]))
   h.settle()
 
 proc startHarness(): Harness =

@@ -47,8 +47,8 @@ proc initTables() =
 proc ensureTables*() =
   initTables()
 
-const zxdgExporterV2ErrorInvalidSurface* = 0'u32
-const zxdgImportedV2ErrorInvalidSurface* = 0'u32
+const ZxdgExporterV2ErrorInvalidSurface* = 0'u32
+const ZxdgImportedV2ErrorInvalidSurface* = 0'u32
 
 type
   ZxdgExportedV2Listener* = object

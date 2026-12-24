@@ -5,8 +5,8 @@
 import std/[math, options, os, strutils, unittest]
 import ellipse/ui/widgets
 
-const view = rect(0, 0, 900, 720)
-const pickerKey = "test/picker"
+const View = rect(0, 0, 900, 720)
+const PickerKey = "test/picker"
 
 type Harness = object
   ui: WidgetUi
@@ -20,10 +20,10 @@ type Harness = object
   hidePalette: bool
 
 proc frame(h: var Harness; input: WidgetInput) =
-  h.ui.beginWidgets(view, view, input)
+  h.ui.beginWidgets(View, View, input)
   let tree = h.ui.build:
     column(gap = 10'px):
-      ColorPicker(pickerKey, h.ink, h.palette,
+      ColorPicker(PickerKey, h.ink, h.palette,
                   pickerWidth = h.pickerW, squareSize = h.squareSz,
                   showPalette = not h.hidePalette)
       Slider(widgetId("test/volume"), "test/volume", h.volume,
@@ -71,12 +71,12 @@ proc keys(h: var Harness; strokes: seq[KeyEvent]) =
   h.frame(WidgetInput(pointer: h.pointer, keys: strokes))
 
 proc typeText(h: var Harness; text: string) =
-  h.keys(@[KeyEvent(kind: Text, text: text)])
+  h.keys(@[Text(text: text)])
 
 proc clearField(h: var Harness) =
   var strokes: seq[KeyEvent]
   for _ in 0 ..< 16:
-    strokes.add KeyEvent(kind: Backspace)
+    strokes.add Backspace()
   h.keys(strokes)
 
 proc start(ink: Color; pickerW = 320'f32, squareSz = 0'f32;
@@ -110,11 +110,11 @@ suite "palette module":
     check pico8Palette().name == "PICO-8"
     check pico8Palette().colors.len == 16
     for i, hex in expected:
-      check pico8Hex[i] == hex
+      check Pico8Hex[i] == hex
       check colors[i].toHtmlHex == hex
       check formatHex(colors[i]) == hex
       check quantize8(colors[i]) == colors[i]
-      check pico8ColorName(colors[i]) == pico8Names[i]
+      check pico8ColorName(colors[i]) == Pico8Names[i]
 
   test "palette files save and load exactly, alpha included":
     var palette = pico8Palette()
@@ -264,13 +264,13 @@ suite "slider widget":
     check h.volume < 0.1
     h.release()
     # keyboard: the press focused the slider
-    h.keys(@[KeyEvent(kind: End)])
+    h.keys(@[End()])
     check h.volume == 1.0
-    h.keys(@[KeyEvent(kind: Home)])
+    h.keys(@[Home()])
     check h.volume == 0.0
-    h.keys(@[KeyEvent(kind: Right)])
+    h.keys(@[Right()])
     check abs(h.volume - 0.01) < 0.001
-    h.keys(@[KeyEvent(kind: PageUp)])
+    h.keys(@[PageUp()])
     check abs(h.volume - 0.11) < 0.01
     # wheel over the slider nudges by one step
     h.pointer = h.center("test/volume")
@@ -284,31 +284,31 @@ suite "number field improvements":
     h.frame(WidgetInput(pointer: h.pointer, wheel: vec2(0, 1)))
     check h.quantity == 11
     h.click("test/num")
-    h.keys(@[KeyEvent(kind: Up, shift: true)])
+    h.keys(@[Up(shift: true)])
     check h.quantity == 21
-    h.keys(@[KeyEvent(kind: Down)])
+    h.keys(@[Down()])
     check h.quantity == 20
 
 suite "color picker":
   test "clicking a palette swatch picks its exact color":
     var h = start(pico8Colors()[2])
-    h.click(childId(pickerKey, "swatch-11").widgetIdLabel)
+    h.click(childId(PickerKey, "swatch-11").widgetIdLabel)
     check h.ink == pico8Colors()[11]
 
   test "showPalette=false hides the swatch section":
     var h = start(pico8Colors()[11], hidePalette = true)
-    check h.ui.gui.widgetBounds(childId(pickerKey, "swatch-0")).isNone
-    check h.ui.gui.widgetBounds(childId(pickerKey, "add")).isNone
-    check h.ui.gui.widgetBounds(childId(pickerKey, "reset")).isNone
-    check h.ui.gui.widgetBounds(childId(pickerKey, "square")).isSome
+    check h.ui.gui.widgetBounds(childId(PickerKey, "swatch-0")).isNone
+    check h.ui.gui.widgetBounds(childId(PickerKey, "add")).isNone
+    check h.ui.gui.widgetBounds(childId(PickerKey, "reset")).isNone
+    check h.ui.gui.widgetBounds(childId(PickerKey, "square")).isSome
 
   test "the field is square; dragging it sets saturation/luminance, keeps hue":
     var h = start(pico8Colors()[12])
     let hueBefore = srgbToHsl(h.ink).h
-    let field = h.boundsOf(childId(pickerKey, "square").widgetIdLabel)
+    let field = h.boundsOf(childId(PickerKey, "square").widgetIdLabel)
     check abs(field.w - field.h) < 0.01'f32
     # the stacked Hue/Sat/Lum column stays inside the picker width
-    let hueNum = h.boundsOf(childId(pickerKey, "hue-num").widgetIdLabel)
+    let hueNum = h.boundsOf(childId(PickerKey, "hue-num").widgetIdLabel)
     check hueNum.x + hueNum.w <= field.x + 320'f32 + 0.01'f32
     let nearTop = vec2(field.x + field.w * 0.4'f32, field.y + 8)
     h.pressAt(nearTop)
@@ -321,8 +321,8 @@ suite "color picker":
   test "dragging the hue strip changes hue but keeps saturation/luminance":
     var h = start(pico8Colors()[8])
     let before = srgbToHsl(h.ink)
-    let strip = h.boundsOf(childId(pickerKey, "hue-strip").widgetIdLabel)
-    let field = h.boundsOf(childId(pickerKey, "square").widgetIdLabel)
+    let strip = h.boundsOf(childId(PickerKey, "hue-strip").widgetIdLabel)
+    let field = h.boundsOf(childId(PickerKey, "square").widgetIdLabel)
     check abs(strip.h - field.h) < 0.01'f32
     # three quarters down the strip is hue 90 (360 at the top, 0 at the bottom)
     h.pressAt(vec2(strip.x + strip.w / 2, strip.y + strip.h * 0.75'f32))
@@ -335,12 +335,12 @@ suite "color picker":
 
   test "a narrow picker keeps its square and a flat Hue/Sat/Lum row":
     var h = startSized(pico8Colors()[8], 244'f32, 120'f32)
-    let field = h.boundsOf(childId(pickerKey, "square").widgetIdLabel)
+    let field = h.boundsOf(childId(PickerKey, "square").widgetIdLabel)
     check abs(field.w - field.h) < 0.01'f32
     check abs(field.w - 120'f32) < 0.01'f32
     # flat-row Hue field exists and edits hue
-    discard h.boundsOf(childId(pickerKey, "hue-num").widgetIdLabel)
-    h.click(childId(pickerKey, "hue-num").widgetIdLabel)
+    discard h.boundsOf(childId(PickerKey, "hue-num").widgetIdLabel)
+    h.click(childId(PickerKey, "hue-num").widgetIdLabel)
     h.clearField()
     h.typeText("200")
     h.settle()
@@ -348,17 +348,17 @@ suite "color picker":
 
   test "typing Hue, Sat and Lum sets the HSL color":
     var h = start(pico8Colors()[8])
-    h.click(childId(pickerKey, "hue-num").widgetIdLabel)
+    h.click(childId(PickerKey, "hue-num").widgetIdLabel)
     h.clearField()
     h.typeText("120")
     h.settle()
     check hueDiff(srgbToHsl(h.ink).h, 120'f32) < 2'f32
-    h.click(childId(pickerKey, "sat-num").widgetIdLabel)
+    h.click(childId(PickerKey, "sat-num").widgetIdLabel)
     h.clearField()
     h.typeText("50")
     h.settle()
     check abs(srgbToHsl(h.ink).s - 0.5'f32) < 0.02'f32
-    h.click(childId(pickerKey, "lum-num").widgetIdLabel)
+    h.click(childId(PickerKey, "lum-num").widgetIdLabel)
     h.clearField()
     h.typeText("25")
     h.settle()
@@ -368,7 +368,7 @@ suite "color picker":
   test "the alpha slider changes alpha only":
     var h = start(pico8Colors()[8])
     let before = h.ink
-    let alphaBounds = h.boundsOf(childId(pickerKey, "alpha-slider").widgetIdLabel)
+    let alphaBounds = h.boundsOf(childId(PickerKey, "alpha-slider").widgetIdLabel)
     h.pressAt(vec2(alphaBounds.x + alphaBounds.w * 0.1'f32,
                    alphaBounds.y + alphaBounds.h / 2))
     h.settle()
@@ -378,12 +378,12 @@ suite "color picker":
 
   test "typing RGB and hex sets exact channels":
     var h = start(pico8Colors()[2])
-    h.click(childId(pickerKey, "red").widgetIdLabel)
+    h.click(childId(PickerKey, "red").widgetIdLabel)
     h.clearField()
     h.typeText("128")
     h.settle()
     check abs(h.ink.r - 128'f32 / 255) < 0.001'f32
-    h.click(childId(pickerKey, "hex").widgetIdLabel)
+    h.click(childId(PickerKey, "hex").widgetIdLabel)
     h.clearField()
     h.typeText("FF77A8")
     h.settle()
@@ -393,11 +393,11 @@ suite "color picker":
   test "add-to-palette appends once and reset restores PICO-8":
     var h = start(parseHtmlHex("#123456"))
     h.idle()
-    h.click(childId(pickerKey, "add").widgetIdLabel)
+    h.click(childId(PickerKey, "add").widgetIdLabel)
     check h.palette.colors.len == 17
     check h.palette.colors[^1] == parseHtmlHex("#123456")
-    h.click(childId(pickerKey, "add").widgetIdLabel)
+    h.click(childId(PickerKey, "add").widgetIdLabel)
     check h.palette.colors.len == 17
-    h.click(childId(pickerKey, "reset").widgetIdLabel)
+    h.click(childId(PickerKey, "reset").widgetIdLabel)
     check h.palette.colors.len == 16
     check h.palette.name == "PICO-8"

@@ -181,8 +181,8 @@ type
     defaultFontSize*: float32
 
 const
-  workerJobCapacity = 256
-  workerResultCapacity = 256
+  WorkerJobCapacity = 256
+  WorkerResultCapacity = 256
 
 proc newResourceError*(kind: ResourceErrorKind, message: string): ref ResourceError =
   case kind:
@@ -710,7 +710,7 @@ proc workerMain(state: ptr WorkerState) {.thread, gcsafe.} =
     if state.jobCount > 0:
       job = state.jobs[state.jobHead]
       state.jobs[state.jobHead] = nil
-      state.jobHead = (state.jobHead + 1) mod workerJobCapacity
+      state.jobHead = (state.jobHead + 1) mod WorkerJobCapacity
       dec state.jobCount
     release(state.lock)
     if job == nil:
@@ -739,9 +739,9 @@ proc workerMain(state: ptr WorkerState) {.thread, gcsafe.} =
     while true:
       acquire(state.lock)
       let stopping = state.stop
-      if not stopping and state.resultCount < workerResultCapacity:
+      if not stopping and state.resultCount < WorkerResultCapacity:
         state.results[state.resultTail] = res
-        state.resultTail = (state.resultTail + 1) mod workerResultCapacity
+        state.resultTail = (state.resultTail + 1) mod WorkerResultCapacity
         inc state.resultCount
         release(state.lock)
         break
@@ -759,9 +759,9 @@ proc startWorker(res: ResourceManager) =
     let state = cast[ptr WorkerState](allocShared0(sizeof(WorkerState)))
     initLock(state.lock)
     state.jobs = cast[ptr UncheckedArray[ptr WorkerJob]](
-      allocShared0(workerJobCapacity * sizeof(ptr WorkerJob)))
+      allocShared0(WorkerJobCapacity * sizeof(ptr WorkerJob)))
     state.results = cast[ptr UncheckedArray[ptr WorkerResult]](
-      allocShared0(workerResultCapacity * sizeof(ptr WorkerResult)))
+      allocShared0(WorkerResultCapacity * sizeof(ptr WorkerResult)))
     res.worker = state
     createThread(state.thread, workerMain, state)
   else:
@@ -776,14 +776,14 @@ proc enqueueWorkerJob(res: ResourceManager, jobId: int64, path: string) =
   job.pathPtr = dup.p
   job.pathLen = dup.len
   acquire(state.lock)
-  if state.jobCount >= workerJobCapacity:
+  if state.jobCount >= WorkerJobCapacity:
     release(state.lock)
     freeSharedBytes(job.pathPtr)
     freeShared(job)
     failResource(QueueFull, "Async resource queue is full (" &
-      $workerJobCapacity & " jobs); poll() and retry")
+      $WorkerJobCapacity & " jobs); poll() and retry")
   state.jobs[state.jobTail] = job
-  state.jobTail = (state.jobTail + 1) mod workerJobCapacity
+  state.jobTail = (state.jobTail + 1) mod WorkerJobCapacity
   inc state.jobCount
   release(state.lock)
 
@@ -795,13 +795,13 @@ proc stopWorker(res: ResourceManager) =
   release(state.lock)
   joinThread(state.thread)
   for i in 0 ..< state.resultCount:
-    let r = state.results[(state.resultHead + i) mod workerResultCapacity]
+    let r = state.results[(state.resultHead + i) mod WorkerResultCapacity]
     if r != nil:
       freeSharedBytes(r.bytesPtr)
       freeSharedBytes(r.errPtr)
       freeShared(r)
   for i in 0 ..< state.jobCount:
-    let j = state.jobs[(state.jobHead + i) mod workerJobCapacity]
+    let j = state.jobs[(state.jobHead + i) mod WorkerJobCapacity]
     if j != nil:
       freeSharedBytes(j.pathPtr)
       freeShared(j)
@@ -1014,7 +1014,7 @@ proc poll*(res: ResourceManager, maxFinalize = high(int)): int {.discardable.} =
       break
     let raw = state.results[state.resultHead]
     state.results[state.resultHead] = nil
-    state.resultHead = (state.resultHead + 1) mod workerResultCapacity
+    state.resultHead = (state.resultHead + 1) mod WorkerResultCapacity
     dec state.resultCount
     release(state.lock)
     let jobId = raw.id

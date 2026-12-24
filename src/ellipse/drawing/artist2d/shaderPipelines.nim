@@ -1,10 +1,10 @@
 const
-  builtinVertex = staticRead("shaders/basic.vert.spv")
-  builtinFragment = staticRead("shaders/basic.frag.spv")
-  basicPaletteFragment = staticRead("shaders/basicPalette.frag.spv")
-  sdfPaletteFragment = staticRead("shaders/sdfPalette.frag.spv")
-  sdfVertex = staticRead("shaders/sdf.vert.spv")
-  sdfFragment = staticRead("shaders/sdf.frag.spv")
+  BuiltinVertex = staticRead("shaders/basic.vert.spv")
+  BuiltinFragment = staticRead("shaders/basic.frag.spv")
+  BasicPaletteFragment = staticRead("shaders/basicPalette.frag.spv")
+  SdfPaletteFragment = staticRead("shaders/sdfPalette.frag.spv")
+  SdfVertex = staticRead("shaders/sdf.vert.spv")
+  SdfFragment = staticRead("shaders/sdf.frag.spv")
 
 proc compileStage(artist: Artist2D; code: string; stage: GPUShaderStage;
                   uniforms, samplers: uint32): GPUShader =
@@ -25,7 +25,7 @@ proc createShader*(artist: Artist2D; fragmentSpirv: string;
   artist.requireIdle()
   result = Shader2D(owner: cast[pointer](artist), params: fragmentParams)
   result.vertex = artist.compileStage(
-    (if vertexSpirv.len == 0: builtinVertex else: vertexSpirv),
+    (if vertexSpirv.len == 0: BuiltinVertex else: vertexSpirv),
     GPU_SHADERSTAGE_VERTEX, 1, 0)
   try:
     result.fragment = artist.compileStage(fragmentSpirv, GPU_SHADERSTAGE_FRAGMENT,

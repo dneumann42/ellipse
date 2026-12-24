@@ -8,7 +8,7 @@ import ellipse/platform/video
 
 registerVendoredDrivers()
 
-const view = rect(0, 0, 1280, 720)
+const View = rect(0, 0, 1280, 720)
 
 type Harness = object
   ui: WidgetUi
@@ -17,7 +17,7 @@ type Harness = object
   canvas: Canvas
 
 proc frame(h: var Harness; input: WidgetInput) =
-  h.ui.beginWidgets(view, view, input)
+  h.ui.beginWidgets(View, View, input)
   let tree = h.ui.build:
     TreeEditor(widgetId("tree"), h.state, width = 640, height = 260)
   if h.artist != nil:
@@ -58,13 +58,13 @@ proc keys(h: var Harness; evs: openArray[KeyEvent]) =
 
 proc key(h: var Harness; kind: KeyEventKind; ch = '\0'; ctrl = false;
          alt = false) =
-  h.keys([KeyEvent(kind: kind, ch: ch, ctrl: ctrl, alt: alt)])
+  h.keys([fromKind(kind, ch = ch, ctrl = ctrl, alt = alt)])
 
 proc ctrlKey(h: var Harness; ch: char) =
   h.key(Letter, ch, ctrl = true)
 
 proc typeText(h: var Harness; text: string) =
-  h.keys([KeyEvent(kind: Text, text: text)])
+  h.keys([Text(text: text)])
 
 proc vecLenT(a, b: Vec2): float32
 
@@ -156,7 +156,7 @@ suite "tree editor widget":
     h.key(Backspace)                        # deleting the root is invalid
     check h.state.editorText() == "{\"a\": 1}"
     check h.state.message.len > 0
-    h.keys([KeyEvent(kind: Letter, ch: 'd', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'd', ctrl: true, alt: true)])
     check caretText(h) == "{" or h.state.caretState.selected
     check h.state.editorText() == "{\"a\": 1}"
 
@@ -165,31 +165,30 @@ suite "tree editor widget":
     h.clickCenter()
     check h.state.gotoRenderedPoint(2, 0)
     check caretText(h) == "Hello"
-    h.keys([KeyEvent(kind: Letter, ch: 'u', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'u', ctrl: true, alt: true)])
     check h.state.caretState.selected
     check cursorSummary(h.state).find(":paragraph") >= 0
-    h.keys([KeyEvent(kind: Letter, ch: 'u', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'u', ctrl: true, alt: true)])
     check cursorSummary(h.state).startsWith("/document")
-    h.keys([KeyEvent(kind: Letter, ch: 'd', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'd', ctrl: true, alt: true)])
     check cursorSummary(h.state).find(":heading") >= 0
-    h.keys([KeyEvent(kind: Letter, ch: 'n', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'n', ctrl: true, alt: true)])
     check cursorSummary(h.state).find("paragraph") >= 0
     check caretText(h) == "Hello"
-    h.keys([KeyEvent(kind: Letter, ch: 'p', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'p', ctrl: true, alt: true)])
     check cursorSummary(h.state).find("heading") >= 0
     check caretText(h) == "1"
-    h.keys([KeyEvent(kind: Letter, ch: 'f', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'f', ctrl: true, alt: true)])
     check h.state.caretState.selected
     check caretText(h) == "Hello"
-    h.keys([KeyEvent(kind: Letter, ch: 'b', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'b', ctrl: true, alt: true)])
     check h.state.caretState.selected
     check caretText(h) == "1"
-    h.keys([KeyEvent(kind: Letter, ch: 'd', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'd', ctrl: true, alt: true)])
     check not h.state.caretState.selected
     # Shift variant duplicates the selection (paragraph here).
-    h.keys([KeyEvent(kind: Letter, ch: 'n', ctrl: true, alt: true)])
-    h.keys([KeyEvent(kind: Letter, ch: 'd', ctrl: true, alt: true,
-      shift: true)])
+    h.keys([Letter(ch: 'n', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'd', ctrl: true, alt: true, shift: true)])
     let once = h.state.editorText().find("Hello")
     check once >= 0
     check h.state.editorText().find("Hello", once + 1) >= 0
@@ -199,10 +198,10 @@ suite "tree editor widget":
     h.clickCenter()
     check h.state.gotoRenderedPoint(0, 2)   # caret in the comment
     # C-M-F selects the whole import node.
-    h.keys([KeyEvent(kind: Letter, ch: 'f', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'f', ctrl: true, alt: true)])
     check h.state.caretState.selected
     check cursorSummary(h.state).find(":import  ") >= 0
-    h.keys([KeyEvent(kind: Letter, ch: 'b', ctrl: true, alt: true)])
+    h.keys([Letter(ch: 'b', ctrl: true, alt: true)])
     check cursorSummary(h.state).find(":comment  ") >= 0
 
   test "valid structural edits apply":
@@ -285,11 +284,11 @@ suite "tree editor widget":
     check n.state.editorText().find("  echo \"mid\"\n  echo \"one\"") >= 0
     # Move the new line down across the original.
     check n.state.gotoRenderedPoint(1, 2)
-    n.keys([KeyEvent(kind: Down, alt: true, shift: true)])
+    n.keys([Down(alt: true, shift: true)])
     let moved = n.state.editorText()
     check moved.find("echo \"one\"") < moved.find("echo \"mid\"")
     check caretText(n) == "echo"
-    n.keys([KeyEvent(kind: Up, alt: true, shift: true)])
+    n.keys([Up(alt: true, shift: true)])
     let back = n.state.editorText()
     check back.find("echo \"mid\"") < back.find("echo \"one\"")
   test "Ctrl+K kills the subtree, Ctrl+Y yanks it back":
@@ -523,7 +522,7 @@ proc pillSmoke() =
   echo "painted all ", allNimNodes.len, " nim nodes without crashing"
   discard h3.state.gotoRenderedPoint(17, 12)
   h3.frame(WidgetInput(pointer: vec2(-1, -1),
-    keys: @[KeyEvent(kind: Letter, ch: 'o', ctrl: true)]))
+    keys: @[Letter(ch: 'o', ctrl: true)]))
   h3.ui.gui.damageAll()
   h3.idle()
   echo "painted pending line without crashing: ",

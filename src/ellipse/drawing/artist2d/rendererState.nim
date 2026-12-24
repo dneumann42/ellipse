@@ -104,10 +104,10 @@ static:
   doAssert sizeof(Vertex2D) == 48
 
 const
-  white2D* = color(1, 1, 1)
-  transparent2D* = color(0, 0, 0, 0)
-  black2D* = color(0, 0, 0)
-  canvasFormat = GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
+  White2D* = color(1, 1, 1)
+  Transparent2D* = color(0, 0, 0, 0)
+  Black2D* = color(0, 0, 0)
+  CanvasFormat = GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
 
 func premultiply(color: chroma.Color): chroma.Color =
   chroma.color(color.r * color.a, color.g * color.a, color.b * color.a, color.a)

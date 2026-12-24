@@ -17,7 +17,7 @@ func apply(transform: Pose; point: Vec2): Vec2 =
   vec2(transform.origin.x + x * transform.cosine - y * transform.sine,
        transform.origin.y + x * transform.sine + y * transform.cosine)
 
-const quadIndices = [0'u32, 1, 2, 0, 2, 3]
+const QuadIndices = [0'u32, 1, 2, 0, 2, 3]
 
 func corners(rect: bumpy.Rect): array[4, Vec2] =
   let right = rect.x + rect.w
@@ -37,7 +37,7 @@ proc solid(artist: Artist2D; point: Vec2; color: chroma.Color) {.inline.} =
     bounds: vec4(0.5))
 
 func shapeColor(color: chroma.Color; options: DrawOptions): chroma.Color =
-  premultiply(modulate(color, options.tint.get(white2D)))
+  premultiply(modulate(color, options.tint.get(White2D)))
 
 proc emitShape(artist: Artist2D; points: openArray[Vec2]; indices: openArray[uint32];
                bounds: bumpy.Rect; color: chroma.Color; options: DrawOptions;
@@ -89,7 +89,7 @@ proc emitSdfSegment(artist: Artist2D; a, b: Vec2; thickness: float32;
   let across = reach + margin
   var opts = options
   opts.shader = artist.builtinSdf
-  artist.startBatch(artist.white, opts, quadIndices.len)
+  artist.startBatch(artist.white, opts, QuadIndices.len)
   let base = uint32(artist.vertices.len)
   let tint = shapeColor(ink, options)
   let shape = vec4(length / 2 + reach, reach, reach, 0'f32)
@@ -104,13 +104,13 @@ proc emitSdfSegment(artist: Artist2D; a, b: Vec2; thickness: float32;
     let (corner, uv) = corners[i]
     artist.vertices.add Vertex2D(position: corner, uv: uv, color: tint,
       bounds: shape)
-  for index in quadIndices: artist.indices.add base + index
+  for index in QuadIndices: artist.indices.add base + index
 
-proc strokePath(artist: Artist2D; points: openArray[Vec2]; closed: bool;
+proc strokePath(artist: Artist2D; points: openArray[Vec2]; Closed: bool;
                 thickness: float32; color: chroma.Color; options: DrawOptions) =
   artist.requireFrame()
   if points.len < 2 or not (thickness > 0): return
-  let count = if closed: points.len else: points.len - 1
+  let count = if Closed: points.len else: points.len - 1
   if artist.sdfEligible(options):
     for i in 0 ..< count:
       artist.emitSdfSegment(points[i], points[(i + 1) mod points.len],
@@ -125,7 +125,7 @@ proc strokePath(artist: Artist2D; points: openArray[Vec2]; closed: bool;
     let normal = if segmentLength > 0: vec2(-delta.y, delta.x) * (thickness / (2 * segmentLength))
                  else: vec2(0, 0)
     artist.strokeEdges[i] = (a + normal, a - normal, b + normal, b - normal)
-  let joins = if closed: count else: count - 1
+  let joins = if Closed: count else: count - 1
   let transform = pose(pointBounds(points), options, true)
   let tint = shapeColor(color, options)
   let firstIndex = artist.indices.len
@@ -162,7 +162,7 @@ proc strokePath(artist: Artist2D; points: openArray[Vec2]; closed: bool;
     let base = uint32(artist.vertices.len)
     for point in [edge.leftStart, edge.rightStart, edge.rightEnd, edge.leftEnd]:
       artist.solid(transform.apply(point), tint)
-    for index in quadIndices: artist.indices.add base + index
+    for index in QuadIndices: artist.indices.add base + index
 
 func orientation(a, b, c: Vec2): float32 = cross(b - a, c - a)
 
@@ -189,11 +189,11 @@ proc curveSegments(artist: Artist2D; radius, sweep: float32): int =
   clamp(int(min(128'f32, estimate + 1)), 8, 128)
 
 proc ellipsePath(artist: Artist2D; center, radius: Vec2; start, sweep: float32;
-                 closed: bool; addCenter = false) =
+                 Closed: bool; addCenter = false) =
   let segments = artist.curveSegments(max(radius.x, radius.y), sweep)
   artist.path.setLen(0)
   if addCenter: artist.path.add center
-  if closed:
+  if Closed:
     if artist.curves[segments].len == 0:
       for i in 0 ..< segments:
         let angle = float32(i) * float32(TAU) / float32(segments)
@@ -294,13 +294,13 @@ proc emitSdfQuad(artist: Artist2D; quad: bumpy.Rect; center: Vec2; shape: Vec4;
                  ink: chroma.Color; options: DrawOptions) =
   var opts = options
   opts.shader = artist.builtinSdf
-  artist.startBatch(artist.white, opts, quadIndices.len)
+  artist.startBatch(artist.white, opts, QuadIndices.len)
   let base = uint32(artist.vertices.len)
   let tint = shapeColor(ink, options)
   for corner in corners(quad):
     artist.vertices.add Vertex2D(position: corner, uv: corner - center,
       color: tint, bounds: shape)
-  for index in quadIndices: artist.indices.add base + index
+  for index in QuadIndices: artist.indices.add base + index
 
 proc fillRoundedRectSdf(artist: Artist2D; area: bumpy.Rect; radius: float32;
                         ink: chroma.Color; options: DrawOptions) =

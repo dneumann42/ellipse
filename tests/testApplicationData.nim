@@ -48,12 +48,12 @@ proc cleanupDirs() =
   createdDirs = @[]
 
 proc hexOf(value: string): string =
-  const digits = "0123456789abcdef"
+  const Digits = "0123456789abcdef"
   result = newString(value.len * 2)
   for i, ch in value:
     let b = ord(ch)
-    result[i * 2] = digits[b shr 4]
-    result[i * 2 + 1] = digits[b and 15]
+    result[i * 2] = Digits[b shr 4]
+    result[i * 2 + 1] = Digits[b and 15]
 
 suite "application data":
   setup:

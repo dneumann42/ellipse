@@ -1,6 +1,6 @@
 ## GlyphField: inspector editor for IconGlyph-typed props (the glyph
 ## of IconButton/Icon calls). The bound value is the source glyph
-## ident ("iconSave"); the name field edits the kebab name ("save")
+## ident ("IconSave"); the name field edits the kebab name ("save")
 ## and a valid name writes through at once. The toggle button shows
 ## the current glyph and opens a popover: search field on top, then
 ## a virtualized scrollable grid of glyph cells filtered by the
@@ -11,12 +11,12 @@ import ellipse/ui/widgets
 import ../model/properties
 
 const
-  gridCols = 8
-  cellSize = 36'f32
-  cellGap = 2'f32
-  rowHeight = cellSize + cellGap
-  pageRows = 9
-  pageHeight = pageRows.float32 * rowHeight
+  GridCols = 8
+  CellSize = 36'f32
+  CellGap = 2'f32
+  RowHeight = CellSize + CellGap
+  PageRows = 9
+  PageHeight = PageRows.float32 * RowHeight
 
 widget GlyphField(value: var string, scroll: var ScrollPosition,
                   width = 170'f32) -> WidgetNode {.Focusable, Region.}:
@@ -52,7 +52,7 @@ widget GlyphField(value: var string, scroll: var ScrollPosition,
   if currentPopup() == toggleId and takeKey(Escape):
     setCurrentPopup(WidgetId())
   let toggleBtn = IconButton(toggleId, iconByName(kebab),
-    width = px(controlHeight), height = px(controlHeight))
+    width = px(ControlHeight), height = px(ControlHeight))
   if currentPopup() == toggleId:
     var query = numberValues.getOrDefault(searchId, kebab)
     let queryBefore = query
@@ -63,44 +63,44 @@ widget GlyphField(value: var string, scroll: var ScrollPosition,
       scroll = ScrollPosition()
     let q = query.strip().toLowerAscii()
     var names: seq[string]
-    for entry in allIcons:
+    for entry in AllIcons:
       if q.len == 0 or q in entry.name:
         names.add entry.name
-    let rowCount = (names.len + gridCols - 1) div gridCols
-    let contentH = rowCount.float32 * rowHeight
-    let shown = scrollWindowOffset(popKey, trackId, contentH, pageHeight, scroll)
-    let window = visibleItems(shown, pageHeight, rowHeight, rowCount)
-    let gridWidth = gridCols.float32 * cellSize + (gridCols - 1).float32 * cellGap
+    let rowCount = (names.len + GridCols - 1) div GridCols
+    let contentH = rowCount.float32 * RowHeight
+    let shown = scrollWindowOffset(popKey, trackId, contentH, PageHeight, scroll)
+    let window = visibleItems(shown, PageHeight, RowHeight, rowCount)
+    let gridWidth = GridCols.float32 * CellSize + (GridCols - 1).float32 * CellGap
     var picked = ""
-    let cells = scrollWindow(viewId, gridWidth, pageHeight,
-        vec2(0, window.a.float32 * rowHeight - shown)):
+    let cells = scrollWindow(viewId, gridWidth, PageHeight,
+        vec2(0, window.a.float32 * RowHeight - shown)):
       var rows: seq[WidgetNode]
       if rowCount == 0:
         rows.add Label("no matches", size = 13, height = 22)
       for r in window:
         var rowCells: seq[WidgetNode]
-        for c in 0 ..< gridCols:
-          let idx = r * gridCols + c
+        for c in 0 ..< GridCols:
+          let idx = r * GridCols + c
           if idx >= names.len: break
           let nm = names[idx]
           let cell = IconButton(childId(key, "g/" & nm), iconByName(nm),
-            width = px(cellSize), height = px(cellSize)):
+            width = px(CellSize), height = px(CellSize)):
             event Pressed:
               picked = nm
           rowCells.add cell
-        rows.add row(rowCells, gap = px(cellGap), height = px(cellSize), align = AlignStart)
-      column(rows, gap = px(cellGap), align = AlignStart)
+        rows.add row(rowCells, gap = px(CellGap), height = px(CellSize), align = AlignStart)
+      column(rows, gap = px(CellGap), align = AlignStart)
     if picked.len > 0:
       value = glyphIdentFor(picked)
       draft = picked
       numberValues[id] = picked
       setCurrentPopup(WidgetId())
     else:
-      let track = scrollBarNode(trackId, contentH, pageHeight, scroll)
+      let track = scrollBarNode(trackId, contentH, PageHeight, scroll)
       let grid = currentUi().gui.build:
         Column(gap = 4'px, padding = 4'px):
           insert searchField
-          insert row([cells, track], gap = px(scrollbarGap), align = AlignStart)
+          insert row([cells, track], gap = px(ScrollbarGap), align = AlignStart)
       popover(popKey, toggleId, grid, offsetY = 4)
   Row(gap = 4'px):
     insert toggleBtn

@@ -401,7 +401,7 @@ suite "ecs serialization":
       fresh.restore(snap)
       fail()
     except SerializationError as error:
-      check error.kind == seUnregisteredSchema
+      check error.kindOf == SerializationErrorKind.UnregisteredSchema
     check fresh.entityCount == 0
     var skipping = newEcs()
     skipping.ensureComponent(Position)

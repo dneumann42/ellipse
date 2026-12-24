@@ -204,9 +204,9 @@ proc replayResolvedWindow*(gui: var Gui; artist: Artist2D; background: Option[Co
   gui.runtime.background = background
   let logical = some(vec2(viewport.x + viewport.w, viewport.y + viewport.h))
   if pixels.x > 0 and pixels.y > 0:
-    artist.setWindowPixelTarget(pixels, gui.runtime.canvasScale, some(background.get(transparent2D)))
+    artist.setWindowPixelTarget(pixels, gui.runtime.canvasScale, some(background.get(Transparent2D)))
   else:
-    artist.setTarget(nil, some(background.get(transparent2D)), logical, some(Stretch))
+    artist.setTarget(nil, some(background.get(Transparent2D)), logical, some(Stretch))
   gui.runtime.replayAll(artist)
 
 proc paintResolvedWindow*(gui: var Gui; artist: Artist2D;

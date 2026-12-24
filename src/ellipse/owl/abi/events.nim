@@ -211,7 +211,7 @@ proc ellipse_sim_press*(app: pointer; x: cfloat; y: cfloat) {.exportc, dynlib.} 
     inp.pointer = pt
     inp.held = true
     inp.pressed = some(pt)
-    inp.pressedButton = pbLeft
+    inp.pressedButton = PointerButton.Left
     h.simInputs.add(inp)
 
 proc ellipse_sim_release*(app: pointer; x: cfloat; y: cfloat) {.exportc, dynlib.} =
@@ -222,21 +222,21 @@ proc ellipse_sim_release*(app: pointer; x: cfloat; y: cfloat) {.exportc, dynlib.
     inp.pointer = pt
     inp.held = false
     inp.pointerReleased = some(pt)
-    inp.releasedButton = pbLeft
+    inp.releasedButton = PointerButton.Left
     h.simInputs.add(inp)
 
 proc ellipse_sim_text*(app: pointer; text: cstring) {.exportc, dynlib.} =
   guarded(app):
     let h = hostOf(app)
     var inp = h.simBase()
-    inp.keys.add KeyEvent(kind: Text, text: cs(text))
+    inp.keys.add Text(text: cs(text))
     h.simInputs.add(inp)
 
 proc ellipse_sim_key*(app: pointer; name: cstring) {.exportc, dynlib.} =
   guarded(app):
     let h = hostOf(app)
     var inp = h.simBase()
-    inp.keys.add KeyEvent(kind: keyKindOf(cs(name)))
+    inp.keys.add fromKind(keyKindOf(cs(name)))
     h.simInputs.add(inp)
 
 proc ellipse_sim_quit*(app: pointer) {.exportc, dynlib.} =

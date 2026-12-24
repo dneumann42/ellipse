@@ -9,7 +9,7 @@ import ../controller/runtime
 
 widget ProblemsPane(m: var EditorModel, rt: HotloadRuntime) -> WidgetNode {.Region.}:
   watches m.version
-  Column(gap = 2'px, padding = 6'px, overflowY = OvAuto, grow = 1,
+  Column(gap = 2'px, padding = 6'px, overflowY = OverflowMode.Auto, grow = 1,
     limits = SizeLimits(min: px(0))):
     Label(m.status, size = 13, height = 22)
     for err in m.errors:

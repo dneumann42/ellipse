@@ -19,8 +19,8 @@ type
     palette*: Watched[Palette]
 
 const
-  tabNames* = ["Counter", "Typography", "Widgets"]
-  accentNames* = ["PICO-8 cyan", "PICO-8 blue", "PICO-8 green",
+  TabNames* = ["Counter", "Typography", "Widgets"]
+  AccentNames* = ["PICO-8 cyan", "PICO-8 blue", "PICO-8 green",
                   "PICO-8 yellow"]
 
 proc initPlayground*(): Playground =
@@ -45,8 +45,8 @@ proc toggleStar*(p: var Playground) =
 
 proc accentColor*(p: Playground): Color =
   ## swatch color for the accent combo (PICO-8 indices)
-  const picks = [11, 9, 10, 4]
+  const Picks = [11, 9, 10, 4]
   let colors = pico8Colors()
-  let idx = if p.accent.value in 0 ..< picks.len: picks[p.accent.value]
+  let idx = if p.accent.value in 0 ..< Picks.len: Picks[p.accent.value]
             else: 11
   colors[idx]

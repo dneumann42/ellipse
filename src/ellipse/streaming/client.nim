@@ -33,7 +33,7 @@ type
     appliedSeq*: uint32
     cursorKindInt*: int
     cursorVisible*: bool
-    closed*, connected*, terminal*: bool
+    Closed*, connected*, terminal*: bool
     incompatible*: bool
     waitForHello, greeted: bool
     serverTitle*, streamError*: string
@@ -47,13 +47,13 @@ type
     watchCb: FdCallback
     wakeProc*: proc() {.closure.}
 
-const uploadTile = 64
+const UploadTile = 64
 
 proc cursor*(s: RemoteSession): CursorKind =
-  if s.cursorKindInt >= 0 and s.cursorKindInt <= ord(ckWResize):
+  if s.cursorKindInt >= 0 and s.cursorKindInt <= ord(CursorKind.WResize):
     CursorKind(s.cursorKindInt)
   else:
-    ckDefault
+    CursorKind.Default
 
 proc frameSeq*(s: RemoteSession): uint32 {.inline.} =
   s.frameWatched.value
@@ -85,7 +85,7 @@ proc dropConnection(s: RemoteSession) =
     closeFd(s.fd)
     s.fd = -1
   s.connected = false
-  s.closed = true
+  s.Closed = true
   s.decoder = FrameDecoder()
   s.hasConfigure = false
   s.hasPendingConfigure = false
@@ -118,8 +118,8 @@ proc queueMessage(s: RemoteSession; kind: MessageKind; seq: uint32;
                   payload: openArray[byte]; immediate = true) =
   if not s.connected: return
   let item = Outgoing(kind: kind, bytes: encodeMessage(kind, seq, payload))
-  if kind == mkViewport and s.outgoing.len > 0 and
-      s.outgoing[^1].kind == mkViewport and s.outgoing[^1].sent == 0:
+  if kind == MessageKind.Viewport and s.outgoing.len > 0 and
+      s.outgoing[^1].kind == MessageKind.Viewport and s.outgoing[^1].sent == 0:
     s.outgoing[^1] = item
   else:
     s.outgoing.add item
@@ -136,41 +136,41 @@ proc sendViewport*(s: RemoteSession; logical: Vec2; pixelScale: float32) =
   if not s.connected: return
   s.viewportSent = true
   inc s.viewportRevision
-  s.queueMessage(mkViewport, s.viewportRevision,
+  s.queueMessage(MessageKind.Viewport, s.viewportRevision,
     encodeViewport(logical.x, logical.y, pixelScale))
 
 proc sendInput*(s: RemoteSession; msg: InputMsg) =
-  s.queueMessage(mkInput, 0, encodeInput(msg))
+  s.queueMessage(MessageKind.Input, 0, encodeInput(msg))
 
 proc sendFocus*(s: RemoteSession; msg: FocusMsg) =
-  s.queueMessage(mkFocus, 0, encodeFocus(msg))
+  s.queueMessage(MessageKind.Focus, 0, encodeFocus(msg))
 
 proc sendQuit*(s: RemoteSession; reason = "") =
-  s.queueMessage(mkQuit, 0, encodeText(reason))
+  s.queueMessage(MessageKind.Quit, 0, encodeText(reason))
 
 proc sendEditorCmd*(s: RemoteSession; msg: EditorCmdMsg) =
-  s.queueMessage(mkEditorCmd, 0, encodeEditorCmd(msg))
+  s.queueMessage(MessageKind.EditorCmd, 0, encodeEditorCmd(msg))
 
 proc addDamage(s: RemoteSession; r: DeviceRect) =
-  for y in int(r.y) div uploadTile .. int(r.y + r.h - 1) div uploadTile:
-    for x in int(r.x) div uploadTile .. int(r.x + r.w - 1) div uploadTile:
+  for y in int(r.y) div UploadTile .. int(r.y + r.h - 1) div UploadTile:
+    for x in int(r.x) div UploadTile .. int(r.x + r.w - 1) div UploadTile:
       s.dirty.incl (x, y)
 
 proc dirtyRects(s: RemoteSession): seq[DeviceRect] =
   let w = s.assembler.plane.width
   let h = s.assembler.plane.height
-  for y in 0 ..< (h + uploadTile - 1) div uploadTile:
+  for y in 0 ..< (h + UploadTile - 1) div UploadTile:
     var x = 0
-    while x * uploadTile < w:
+    while x * UploadTile < w:
       if (x, y) notin s.dirty:
         inc x
         continue
       let start = x
       inc x
-      while x * uploadTile < w and (x, y) in s.dirty: inc x
-      let r = DeviceRect(x: uint32(start * uploadTile), y: uint32(y * uploadTile),
-        w: uint32(min(w, x * uploadTile) - start * uploadTile),
-        h: uint32(min(h - y * uploadTile, uploadTile)))
+      while x * UploadTile < w and (x, y) in s.dirty: inc x
+      let r = DeviceRect(x: uint32(start * UploadTile), y: uint32(y * UploadTile),
+        w: uint32(min(w, x * UploadTile) - start * UploadTile),
+        h: uint32(min(h - y * UploadTile, UploadTile)))
       if result.len > 0 and result[^1].x == r.x and result[^1].w == r.w and
           result[^1].y + result[^1].h == r.y:
         result[^1].h += r.h
@@ -211,7 +211,7 @@ proc promote(s: RemoteSession) =
 
 proc handleServerMessage(s: RemoteSession; msg: WireMessage) =
   case msg.kind
-  of mkConfigure:
+  of Configure:
     let cfg = decodeConfigure(msg.payload)
     if cfg.revision > s.viewportRevision or (cfg.revision == s.viewportRevision and
         (cfg.logicalW != s.lastViewportW or cfg.logicalH != s.lastViewportH or
@@ -220,31 +220,31 @@ proc handleServerMessage(s: RemoteSession; msg: WireMessage) =
     s.assembler.start(msg.seq, cfg)
     s.hasPendingConfigure = true
     s.hasConfigure = true
-  of mkFrame:
+  of Frame:
     let frame = decodeFramePayload(msg.seq, msg.payload)
     discard s.assembler.apply(frame)
     for r in frame.rects: s.addDamage(r)
-  of mkFrameEnd:
+  of FrameEnd:
     if msg.payload.len != 0: raise newException(StreamError, "invalid stream frame end")
     s.assembler.commit(msg.seq)
     s.hasPendingConfigure = false
     s.appliedSeq = msg.seq
     if s.assembler.cfg.revision == s.viewportRevision:
       s.promote()
-    s.queueMessage(mkAck, msg.seq, [], immediate = false)
-  of mkCursor:
+    s.queueMessage(MessageKind.Ack, msg.seq, [], immediate = false)
+  of Cursor:
     let decoded = decodeCursor(msg.payload)
     s.cursorKindInt = int(decoded.kind)
     s.cursorVisible = decoded.visible
     s.wake()
-  of mkHello:
+  of Hello:
     let hello = decodeHello(msg.payload)
     s.serverTitle = hello.title
     s.greeted = true
-  of mkBye:
+  of Bye:
     s.terminal = true
     s.dropConnection()
-  of mkEditorState:
+  of EditorState:
     s.editorState = decodeEditorState(msg.payload)
     s.editorStateWatched := s.editorStateWatched.value + 1
     s.wake()
@@ -261,11 +261,11 @@ proc drainSocket(s: RemoteSession) =
         s.handleServerMessage(msg.get)
       else:
         case tryRecv(s.fd, s.decoder)
-        of rrData:
+        of Data:
           discard
-        of rrEagain:
+        of Eagain:
           break
-        of rrEof:
+        of Eof:
           s.dropConnection()
           break
       if s.connected and getMonoTime().ticks >= deadline:
@@ -293,11 +293,11 @@ proc poll*(s: RemoteSession; artist: Artist2D) =
 proc connect(s: RemoteSession) =
   s.fd = connectClient(s.path)
   s.connected = true
-  s.closed = false
+  s.Closed = false
   s.greeted = false
   s.streamError.setLen(0)
   discard watchFd(s.fd, s.watchCb)
-  s.queueMessage(mkHello, 0, encodeHello("ellipse-stream-client"))
+  s.queueMessage(MessageKind.Hello, 0, encodeHello("ellipse-stream-client"))
   if s.lastViewportW > 0:
     s.sendViewport(vec2(s.lastViewportW, s.lastViewportH), s.lastViewportScale)
 
@@ -316,7 +316,7 @@ proc tryReconnect*(s: RemoteSession; replacedPeer = false): bool =
   s.connected
 
 proc newRemoteSession*(path: string; waitForHello = false): RemoteSession =
-  result = RemoteSession(path: path, fd: -1, closed: true, waitForHello: waitForHello,
+  result = RemoteSession(path: path, fd: -1, Closed: true, waitForHello: waitForHello,
     frameWatched: watched(0'u32), editorStateWatched: watched(0'u32))
   let session = result
   result.watchCb = proc() = session.drainSocket()

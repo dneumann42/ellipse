@@ -2,8 +2,8 @@ import ../ui/widgetIds
 
 type
   OverlayPlacement* = enum
-    overlayInactive, overlayPending, overlayPositioned, overlayLayerAnchored,
-    overlayCompositorPlaced, overlayFailed, overlayClosed
+    Inactive, Pending, Positioned, LayerAnchored,
+    CompositorPlaced, Failed, Closed
 
   OverlayStatus* = object
     placement*: OverlayPlacement
@@ -32,7 +32,7 @@ type
     onStatus*: proc(status: OverlayStatus) {.closure.}
 
   OverlayMonitorUnits* = enum
-    overlayLogicalCoordinates, overlayPhysicalPixels
+    LogicalCoordinates, PhysicalPixels
 
   OverlayMonitor* = object
     id*, name*: string
@@ -55,7 +55,7 @@ type
 
 proc logicalSize*(monitor: OverlayMonitor): tuple[w, h: float32] =
   ## monitor size in logical coordinates (the units panels are laid out in)
-  if monitor.units == overlayPhysicalPixels:
+  if monitor.units == OverlayMonitorUnits.PhysicalPixels:
     let scale = max(1'f32, monitor.scale)
     (monitor.width.float32 / scale, monitor.height.float32 / scale)
   else:

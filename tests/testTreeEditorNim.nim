@@ -125,16 +125,16 @@ proc checkValid(h: NimHarness; label = "") =
   ## displayed text parses without errors, the cursor tree validates,
   ## and the caret sits inside a real (non-placeholder) leaf.
   if h.state.caretState.pending: return
-  let src = h.text()
+  let Src = h.text()
   let res = nimDrv.parse(ParseInput(
-    path: getTempDir() / "tree_editor_nim_check.nim", source: src,
+    path: getTempDir() / "tree_editor_nim_check.nim", source: Src,
     stage: Parse, limits: defaultCodecLimits()))
   var errs: seq[string]
   for dg in res.diagnostics:
     if dg.severity == Error: errs.add dg.message
   if res.tree.isNil: errs.add "parse produced no tree"
   if errs.len > 0:
-    echo label, " INVALID TEXT:\n", src, "\n", errs.join("\n")
+    echo label, " INVALID TEXT:\n", Src, "\n", errs.join("\n")
   check errs.len == 0
   check h.state.cursor.isValid()
   let node = h.caretNode()
@@ -207,13 +207,13 @@ suite "editor opening":
 # --------------------------------------------------------------- motions
 
 suite "char and word motion":
-  const src = "let total = foo.bar(1) + baz[2]\n" &
+  const Src = "let total = foo.bar(1) + baz[2]\n" &
     "let label = \"hello wide world\"\n" &
     "echo total, label\n"
 
   test "C-f and C-b walk every visible leaf and round-trip":
     if not hasNifler: skip()
-    var h = startNim(src)
+    var h = startNim(Src)
     check h.gotoNeedle("foo")
     check h.caretText() == "foo"
     check h.caretOff() == 0
@@ -364,7 +364,7 @@ suite "char and word motion":
     h.checkTextHas("load(note:")
     # The next Backspace would leave the keyword "not" behind and
     # used to be rejected whole, stranding the name at "note".
-    # It now selects the whole token for replacement instead.
+    # It now selects the whole token for Replacement instead.
     discard h.sim.sendKey("Backspace")
     h.checkTextHas("load(note:")
     check h.state.message.len == 0
@@ -372,7 +372,7 @@ suite "char and word motion":
     h.checkTextHas("load(pad: var Notepad")
     h.checkValid()
 
-  test "C-w and M-d on a param name select it for replacement":
+  test "C-w and M-d on a param name select it for Replacement":
     if not hasNifler: skip()
     let src3 = "proc load(notepad: var Notepad, " &
       "appData: var ApplicationDataManager) =\n  echo 1\n"
@@ -397,7 +397,7 @@ suite "char and word motion":
 
   test "M-f/M-b move over display words, skipping punctuation":
     if not hasNifler: skip()
-    var h = startNim(src)
+    var h = startNim(Src)
     check h.gotoNeedle("foo")
     discard h.sim.sendKey("M-f")
     check h.caretText() == "foo" and h.caretOff() == 3
@@ -418,7 +418,7 @@ suite "char and word motion":
 
   test "word motion inside a string stops at spaces":
     if not hasNifler: skip()
-    var h = startNim(src)
+    var h = startNim(Src)
     check h.gotoNeedle("hello")
     discard h.sim.sendKey("M-f")
     check h.caretOff() == 5
@@ -489,7 +489,7 @@ suite "line motion":
 # --------------------------------------------------------- sexp motions
 
 suite "sexp and list motions":
-  const body = "proc compute(alpha: int, beta: int): int =\n" &
+  const Body = "proc compute(alpha: int, beta: int): int =\n" &
     "  result = alpha + beta * gamma\n" &
     "  echo result\n\n" &
     "proc main() =\n" &
@@ -497,11 +497,11 @@ suite "sexp and list motions":
 
   test "C-M-f/C-M-b step between sibling expressions without skipping":
     if not hasNifler: skip()
-    var h = startNim(body)
+    var h = startNim(Body)
     check h.gotoNeedle("beta", 1)
     discard h.sim.sendKey("C-M-f")
     check h.selected()
-    # Next sibling inside the same param is its type, not the body.
+    # Next sibling inside the same param is its type, not the Body.
     check h.caretText() == "int"
     discard h.sim.sendKey("C-M-b")
     check h.caretText() == "beta"
@@ -509,7 +509,7 @@ suite "sexp and list motions":
 
   test "C-M-u climbs and C-M-d descends":
     if not hasNifler: skip()
-    var h = startNim(body)
+    var h = startNim(Body)
     check h.gotoNeedle("gamma")
     discard h.sim.sendKey("C-M-u")
     check h.selected() and h.summary().find(":infix") >= 0
@@ -526,7 +526,7 @@ suite "sexp and list motions":
 
   test "Alt-Up expands, Alt-Down shrinks back to the caret":
     if not hasNifler: skip()
-    var h = startNim(body)
+    var h = startNim(Body)
     check h.gotoNeedle("gamma")
     discard h.sim.sendKey("M-Up")
     check h.selected()
@@ -559,7 +559,7 @@ suite "sexp and list motions":
 
   test "forward-sexp from the last arg ascends only when no sibling remains":
     if not hasNifler: skip()
-    var h = startNim(body)
+    var h = startNim(Body)
     check h.gotoNeedle("split")
     discard h.sim.sendKey("C-M-f")
     # Within the dot expression, the next sibling is the field name.
@@ -586,7 +586,7 @@ suite "sexp and list motions":
 
   test "Alt-Left/Alt-Right are the small sexp steps":
     if not hasNifler: skip()
-    var h = startNim(body)
+    var h = startNim(Body)
     check h.gotoNeedle("alpha", 2)
     discard h.sim.sendKey("M-Right")
     check h.selected()
@@ -608,7 +608,7 @@ suite "editing leaves":
     check h.gotoNeedle("input", 1)
     h.replaceWord("input", "value")
     checkTextHas(h, "proc newName(value: int): int =")
-    checkTextHas(h, "let doubled = input * 2")  # body occurrence untouched
+    checkTextHas(h, "let doubled = input * 2")  # Body occurrence untouched
     checkValid(h, "rename param")
     check h.gotoNeedle("doubled", 1)
     h.replaceWord("doubled", "twice")
@@ -661,7 +661,7 @@ suite "editing leaves":
     discard h2.sim.sendKeys("C-e")
     # "2.5e" alone is not a valid float, so the exponent arrives as
     # one composed Text event (paste/IME) committing atomically.
-    discard h2.sim.sendKey(KeyEvent(kind: Text, text: "e-3"))
+    discard h2.sim.sendKey(Text(text: "e-3"))
     checkTextHas(h2, "let sci = 2.5e-3")
     checkValid(h2, "sci exponent")
     checkValid(h, "floats")
@@ -887,7 +887,7 @@ suite "editing leaves":
     if not hasNifler: skip()
     var h = startNim("let add1 = proc(x: int): int =\n  x + 1\n" &
       "iterator count(n: int): int =\n  yield n\n" &
-      "template twice(body: untyped): untyped =\n  body\n  body\n")
+      "template twice(Body: untyped): untyped =\n  Body\n  Body\n")
     check h.gotoNeedle("add1")
     h.replaceWord("add1", "plusOne")
     checkTextHas(h, "let plusOne = proc(x: int): int =")
@@ -896,7 +896,7 @@ suite "editing leaves":
     checkTextHas(h, "iterator enumerate(n: int): int =")
     check h.gotoNeedle("twice")
     h.replaceWord("twice", "thrice")
-    checkTextHas(h, "template thrice(body: untyped): untyped =")
+    checkTextHas(h, "template thrice(Body: untyped): untyped =")
     checkValid(h, "routine forms")
     var h2 = startNim("runTask:\n  echo \"job\"\nrunTask do (x: int):\n  echo x\n")
     check h2.gotoNeedle("runTask", 1)
@@ -979,7 +979,7 @@ suite "structural editing":
     check h.text().find("\"one\"") < h.text().find("\"two\"")
     checkValid(h, "move line")
 
-  test "deleting the root or a proc body is rejected unchanged":
+  test "deleting the root or a proc Body is rejected unchanged":
     if not hasNifler: skip()
     var h = startNim("proc main(): int =\n  42\n")
     let before = h.text()

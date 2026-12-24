@@ -31,7 +31,7 @@ proc initTables() =
 proc ensureTables*() =
   initTables()
 
-const wpFractionalScaleManagerV1ErrorFractionalScaleExists* = 0'u32
+const WpFractionalScaleManagerV1ErrorFractionalScaleExists* = 0'u32
 
 type
   WpFractionalScaleV1Listener* = object

@@ -36,12 +36,12 @@ proc cleanupDirs() =
   createdDirs = @[]
 
 proc hexOf(value: string): string =
-  const digits = "0123456789abcdef"
+  const Digits = "0123456789abcdef"
   result = newString(value.len * 2)
   for i, ch in value:
     let b = ord(ch)
-    result[i * 2] = digits[b shr 4]
-    result[i * 2 + 1] = digits[b and 15]
+    result[i * 2] = Digits[b shr 4]
+    result[i * 2 + 1] = Digits[b and 15]
 
 proc wrapEnvelope(versionNode: DataNode, payloadNode: DataNode): DataNode =
   dataCompound("object", dataString("VersionedEnvelope[Settings]"),
@@ -139,7 +139,7 @@ suite "serialization versioning":
         discard bundle.get("settings", SettingsV3)
         fail()
       except SerializationError as error:
-        check error.kindOf == seMissingVersion
+        check error.kindOf == SerializationErrorKind.MissingVersion
         check error.section == "settings"
         check error.schemaType == "SettingsV3"
 
@@ -151,7 +151,7 @@ suite "serialization versioning":
         discard bundle.get("settings", SettingsV3)
         fail()
       except SerializationError as error:
-        check error.kindOf == seUnsupportedVersion
+        check error.kindOf == SerializationErrorKind.UnsupportedVersion
         check error.storedVersion == 99
         check error.currentVersion == 3
         check formatSerializationError(error).contains("stored version 99")
@@ -163,24 +163,24 @@ suite "serialization versioning":
       discard registerSchema[Simple](registry, "simple", 0)
       fail()
     except SerializationError as error:
-      check error.kindOf == seInvalidSchema
+      check error.kindOf == SerializationErrorKind.InvalidSchema
     try:
       discard registerSchema[Simple](registry, "simple", 2, [migration(2, step1to2)])
       fail()
     except SerializationError as error:
-      check error.kindOf == seInvalidSchema
+      check error.kindOf == SerializationErrorKind.InvalidSchema
     try:
       discard registerSchema[Simple](registry, "simple", 3,
         [migration(1, step1to2), migration(1, step1to2)])
       fail()
     except SerializationError as error:
-      check error.kindOf == seInvalidSchema
+      check error.kindOf == SerializationErrorKind.InvalidSchema
     discard registerSchema[Simple](registry, "simple", 1)
     try:
       discard registerSchema[Simple](registry, "simple", 1)
       fail()
     except SerializationError as error:
-      check error.kindOf == seInvalidSchema
+      check error.kindOf == SerializationErrorKind.InvalidSchema
     let gapped = newSchemaRegistry()
     discard registerSchema[SettingsV3](gapped, "settings", 3,
       [migration(1, step1to2)])
@@ -188,7 +188,7 @@ suite "serialization versioning":
       discard findSchema[SettingsV3](gapped, "settings")
       fail()
     except SerializationError as error:
-      check error.kindOf == seMissingMigration
+      check error.kindOf == SerializationErrorKind.MissingMigration
       check error.migrationFrom == 2
 
   test "registration overloads derive section names":
@@ -226,14 +226,14 @@ suite "serialization versioning":
         data.saveSection("simple", Simple(volume: 1))
         fail()
       except SerializationError as error:
-        check error.kindOf == seUnregisteredSchema
+        check error.kindOf == SerializationErrorKind.UnregisteredSchema
         check error.section == "simple"
       var bundle = SerializedBundle.init(format)
       try:
         bundle.add("simple", Simple(volume: 1))
         fail()
       except SerializationError as error:
-        check error.kindOf == seUnregisteredSchema
+        check error.kindOf == SerializationErrorKind.UnregisteredSchema
       discard registerSchema[Simple](data.schemas(), "simple", 1)
       data.saveSection("simple", Simple(volume: 1))
       var fresh = newDataManager(format)
@@ -242,7 +242,7 @@ suite "serialization versioning":
         discard data.loadSection("missing", Simple)
         fail()
       except SerializationError as error:
-        check error.kindOf == seSectionNotFound
+        check error.kindOf == SerializationErrorKind.SectionNotFound
 
   test "migration failures carry step context":
     for format in [Nif, Bif]:
@@ -253,7 +253,7 @@ suite "serialization versioning":
         discard bundle.get("settings", SettingsV3)
         fail()
       except SerializationError as error:
-        check error.kindOf == seMigrationFailed
+        check error.kindOf == SerializationErrorKind.MigrationFailed
         check error.migrationFrom == 1
         check error.storedVersion == 1
         check error.currentVersion == 2
@@ -267,7 +267,7 @@ suite "serialization versioning":
         discard bundle2.get("settings", SettingsV3)
         fail()
       except SerializationError as error:
-        check error.kindOf == seMigrationFailed
+        check error.kindOf == SerializationErrorKind.MigrationFailed
         check error.migrationFrom == 1
 
   test "malformed envelopes are rejected":
@@ -281,7 +281,7 @@ suite "serialization versioning":
         discard bundle.get("settings", SettingsV3)
         fail()
       except SerializationError as error:
-        check error.kindOf == seInvalidEnvelope
+        check error.kindOf == SerializationErrorKind.InvalidEnvelope
       var bundle2 = bundleWithPayload(format,
         encodeEnvelope(format, dataAtom("0"), payload))
       registerSettingsV3(bundle2.schemas())
@@ -289,7 +289,7 @@ suite "serialization versioning":
         discard bundle2.get("settings", SettingsV3)
         fail()
       except SerializationError as error:
-        check error.kindOf == seInvalidEnvelope
+        check error.kindOf == SerializationErrorKind.InvalidEnvelope
       let noPayload = dataCompound("object", dataString("VersionedEnvelope[Settings]"),
         dataCompound("field", dataString("version"), dataAtom("1")))
       var bundle3 = SerializedBundle.init(format)
@@ -300,7 +300,7 @@ suite "serialization versioning":
         discard bundle3.get("settings", SettingsV3)
         fail()
       except SerializationError as error:
-        check error.kindOf == seInvalidEnvelope
+        check error.kindOf == SerializationErrorKind.InvalidEnvelope
 
   test "managers migrate old sections in memory without rewriting files":
     for format in [Nif, Bif]:
@@ -336,7 +336,7 @@ suite "serialization versioning":
         discard profiles.loadProfile("Alice")
         fail()
       except SerializationError as error:
-        check error.kindOf == seMissingVersion
+        check error.kindOf == SerializationErrorKind.MissingVersion
         check error.profileName == "Alice"
 
   test "decode failures keep codec details and context":
@@ -350,7 +350,7 @@ suite "serialization versioning":
         discard data.loadSection("simple", Simple)
         fail()
       except SerializationError as error:
-        check error.kindOf == seDecodeFailed
+        check error.kindOf == SerializationErrorKind.DecodeFailed
         check error.section == "simple"
         check error.filePath == path
         check error.hasCodecKind

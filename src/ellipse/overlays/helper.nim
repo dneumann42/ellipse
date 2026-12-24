@@ -57,7 +57,7 @@ proc readCommands() {.thread.} =
   try:
     var decoder: FrameDecoder
     while true:
-      var header: array[headerSize, byte]
+      var header: array[HeaderSize, byte]
       if not readFully(header): break
       decoder.feed(header)
       var packet = decoder.tryTake()
@@ -70,7 +70,7 @@ proc readCommands() {.thread.} =
         packet = decoder.tryTake()
       if packet.isNone: break
       messages.send(packet.get)
-      if packet.get.kind == mkQuit: break
+      if packet.get.kind == MessageKind.Quit: break
   except CatchableError:
     discard
   finally:
@@ -85,7 +85,7 @@ proc run() =
   when defined(windows): binaryPipes()
   if not initEllipseVideo():
     send(hello())
-    send(statusPacket(OverlayStatus(placement: overlayFailed, detail: $getError())))
+    send(statusPacket(OverlayStatus(placement: OverlayPlacement.Failed, detail: $getError())))
     return
   defer: sdl3.quit()
   messages.open(2)
@@ -132,8 +132,8 @@ proc run() =
     while pending.dataAvailable:
       let message = move(pending.msg)
       case message.kind
-      of mkQuit: return
-      of mkConfigure:
+      of Quit: return
+      of Configure:
         var spec = decodeSpec(message)
         if native.window != nil and native.layer == nil and spec.fullscreen:
           var monitor = if occupiedMonitor.len > 0: selectMonitor(monitors, occupiedMonitor)
@@ -156,7 +156,7 @@ proc run() =
               spec.monitor = monitor.id
               (spec.x, spec.y, spec.width, spec.height) = (area.x, area.y, area.w, area.h)
         when defined(linux):
-          overlayDebug("mkConfigure " & $spec.width & "x" & $spec.height &
+          overlayDebug("MessageKind.Configure " & $spec.width & "x" & $spec.height &
             " @" & $spec.x & "," & $spec.y & " windowed=" & $spec.windowed &
             " resizable=" & $spec.resizable & " onTop=" & $spec.onTop &
             " existing=" & $(native.window != nil))
@@ -169,7 +169,7 @@ proc run() =
         if native.window == nil:
           monitors = overlayMonitors()
           native = createNativeOverlay(spec, monitors)
-          if native.status.placement != overlayFailed:
+          if native.status.placement != OverlayPlacement.Failed:
             var hasRenderer = false
             when defined(linux):
               if spec.resizable and native.layer == nil:
@@ -179,7 +179,7 @@ proc run() =
               renderer = createRenderer(native.window, nil)
               hasRenderer = renderer != nil
             if not hasRenderer:
-              native.status = OverlayStatus(placement: overlayFailed, detail: $getError())
+              native.status = OverlayStatus(placement: OverlayPlacement.Failed, detail: $getError())
             else:
               activateCursors()
               if not spec.passThrough: discard startTextInput(native.window)
@@ -189,12 +189,12 @@ proc run() =
           if spec.monitor != native.monitor.id:
             let monitor = selectMonitor(monitors, spec.monitor)
             if monitor.id.len == 0:
-              send(statusPacket(OverlayStatus(placement: overlayFailed,
+              send(statusPacket(OverlayStatus(placement: OverlayPlacement.Failed,
                 detail: "Overlay monitor is unavailable")))
               return
             native.monitor = monitor
           discard updateNativeOverlay(native, spec, restoreFromFullscreen = current.fullscreen)
-          if native.status.placement == overlayPositioned:
+          if native.status.placement == OverlayPlacement.Positioned:
             occupiedMonitor = native.monitor.id
           native.status.width = 0
           native.status.height = 0
@@ -203,8 +203,8 @@ proc run() =
           continue
         current = spec
         reportStatus()
-        if native.status.placement == overlayFailed: return
-      of mkFrame:
+        if native.status.placement == OverlayPlacement.Failed: return
+      of Frame:
         if native.window == nil: raise newException(StreamError, "Overlay frame arrived before configuration")
         var frame = decodePixels(message)
         let (w, h) = (cint(frame.rects[0].w), cint(frame.rects[0].h))
@@ -232,7 +232,7 @@ proc run() =
           visible = true
           shownAt = getMonoTime()
         dirty = true
-      of mkWindowAction:
+      of WindowAction:
         let action = decodeWindowAction(message)
         if native.window != nil:
           case action
@@ -248,7 +248,7 @@ proc run() =
             fullscreenOn = not fullscreenOn
             discard setWindowFullscreen(native.window, fullscreenOn)
           else: discard
-      of mkCursor:
+      of Cursor:
         let style = decodeCursor(message.payload)
         if style.kind <= uint8(ord(high(CursorKind))):
           cursor = CursorKind(style.kind)
@@ -271,7 +271,7 @@ proc run() =
         if not dirty and native.swayWindow and not native.swayPlaced:
           native.swayPlaced = true
           discard swayPositionWindow(native, current)
-          if native.status.placement == overlayPositioned:
+          if native.status.placement == OverlayPlacement.Positioned:
             occupiedMonitor = native.monitor.id
           if current.resizable and not current.fullscreen:
             var w, h: cint
@@ -279,7 +279,7 @@ proc run() =
               native.status.width = w
               native.status.height = h
           reportStatus()
-          if native.status.placement == overlayFailed: return
+          if native.status.placement == OverlayPlacement.Failed: return
     var event: Event
     var resized = false
     if waitEventTimeout(event, 8):
@@ -289,7 +289,7 @@ proc run() =
             monitors = overlayMonitors()
             let monitor = selectMonitor(monitors, native.monitor.id)
             if monitor.id.len == 0:
-              send(statusPacket(OverlayStatus(placement: overlayFailed,
+              send(statusPacket(OverlayStatus(placement: OverlayPlacement.Failed,
                 detail: "The overlay monitor was disconnected")))
               return
             if monitor != native.monitor:
@@ -305,11 +305,11 @@ proc run() =
           of EVENT_QUIT, EVENT_WINDOW_CLOSE_REQUESTED:
             when defined(linux):
               overlayDebug("close requested event=" & $event.type)
-            send(encodeMessage(mkBye, 0, encodeText("close")))
+            send(encodeMessage(MessageKind.Bye, 0, encodeText("close")))
             return
           of EVENT_WINDOW_FOCUS_GAINED:
             wasFocused = true
-            send(encodeMessage(mkFocus, 0,
+            send(encodeMessage(MessageKind.Focus, 0,
               encodeFocus(FocusMsg(windowFocused: true, viewFocused: true, pointerInside: true))))
           of EVENT_WINDOW_FOCUS_LOST:
             # A gain/loss pair right at map time is spurious on some
@@ -318,15 +318,15 @@ proc run() =
             # focus loss as dismissal once focus was really held.
             if wasFocused and not current.modal and not current.windowed and
                 getMonoTime() - shownAt >= initDuration(milliseconds = 750):
-              send(encodeMessage(mkBye, 0, encodeText("outside")))
+              send(encodeMessage(MessageKind.Bye, 0, encodeText("outside")))
               return
             input.held = false
             input.middleHeld = false
-            send(encodeMessage(mkFocus, 0, encodeFocus(FocusMsg())))
+            send(encodeMessage(MessageKind.Focus, 0, encodeFocus(FocusMsg())))
           of EVENT_WINDOW_MOUSE_LEAVE:
             input.pointer = vec2(-1, -1)
             clearGuiEdges(input)
-            send(encodeMessage(mkInput, 0, encodeInput(inputToWire(input))))
+            send(encodeMessage(MessageKind.Input, 0, encodeInput(inputToWire(input))))
           of EVENT_WINDOW_MOUSE_ENTER:
             setNativeCursor(cursor)
           of EVENT_WINDOW_ENTER_FULLSCREEN:
@@ -349,7 +349,7 @@ proc run() =
                 packet.pointer = input.pointer * scale
                 if packet.pressed.isSome: packet.pressed = some(input.pressed.get * scale)
                 if packet.pointerReleased.isSome: packet.pointerReleased = some(input.pointerReleased.get * scale)
-                send(encodeMessage(mkInput, 0, encodeInput(inputToWire(packet))))
+                send(encodeMessage(MessageKind.Input, 0, encodeInput(inputToWire(packet))))
               clearGuiEdges(input)
         if eventIndex == 127 or not pollEvent(event): break
     if resized and visible and current.resizable and not current.fullscreen:
@@ -363,7 +363,7 @@ proc run() =
     ## at configure time; user resizes arrive as SDL configure events
     ## (EVENT_WINDOW_RESIZED above) on Wayland/Sway alike.
     if native.layer.layerClosed:
-      send(encodeMessage(mkBye, 0, encodeText("close")))
+      send(encodeMessage(MessageKind.Bye, 0, encodeText("close")))
       return
     if native.layer != nil: discard native.layer.takeLayerSize()
 
@@ -372,7 +372,7 @@ when isMainModule:
     run()
   except CatchableError as error:
     try:
-      send(statusPacket(OverlayStatus(placement: overlayFailed, detail: error.msg)))
+      send(statusPacket(OverlayStatus(placement: OverlayPlacement.Failed, detail: error.msg)))
     except IOError:
       discard
     quit(QuitFailure)

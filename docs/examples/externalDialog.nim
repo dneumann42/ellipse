@@ -29,13 +29,13 @@ proc hint*(ui: var WidgetUi; text: string): WidgetNode =
 
 proc placementText(status: OverlayStatus): string =
   case status.placement
-  of overlayInactive: ""
-  of overlayPending: "Opening external window..."
-  of overlayPositioned: "Positioned on the requested monitor"
-  of overlayLayerAnchored: "Anchored with Wayland layer-shell"
-  of overlayCompositorPlaced: "Placed by the compositor: " & status.detail
-  of overlayFailed: "Failed: " & status.detail
-  of overlayClosed: "Window closed"
+  of Inactive: ""
+  of Pending: "Opening external window..."
+  of Positioned: "Positioned on the requested monitor"
+  of LayerAnchored: "Anchored with Wayland layer-shell"
+  of CompositorPlaced: "Placed by the compositor: " & status.detail
+  of Failed: "Failed: " & status.detail
+  of Closed: "Window closed"
 
 proc statusCallback(target: ref OverlayStatus): proc(status: OverlayStatus) {.closure.} =
   result = proc(status: OverlayStatus) {.closure.} =
@@ -113,7 +113,7 @@ widget ExternalDialogBody() -> WidgetNode {.Region.}:
   let popoverStatus = overlayStatus("ext/popover")
   if showPopover and pressedOutside(widgetId("ext/popover"),
         widgetId("ext/open-popover")) and
-      popoverStatus.placement != overlayFailed:
+      popoverStatus.placement != OverlayPlacement.Failed:
     showPopover = false
   if showPopover:
     let closeButton = Button(widgetId("ext/popover/close"), "Close popover"):
@@ -142,7 +142,7 @@ widget ExternalDialogBody() -> WidgetNode {.Region.}:
     row([Labeled( "X", xField), Labeled( "Y", yField)], gap = 8'px),
     hint(currentUi(), &"Monitor: {monitor.id} at ({monitor.x}, {monitor.y}), " &
       &"{monitor.width}x{monitor.height} at scale {monitor.scale}, " &
-      (if monitor.units == overlayLogicalCoordinates: "logical coordinates"
+      (if monitor.units == OverlayMonitorUnits.LogicalCoordinates: "logical coordinates"
        else: "physical pixels"))]
   for entry in monitors:
     lines.add hint(currentUi(), &"{entry.id}: origin ({entry.x}, {entry.y}), " &

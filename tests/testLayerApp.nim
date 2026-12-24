@@ -8,7 +8,7 @@ import ellipse/applications
 
 var app = createApplication(ApplicationConfig(
   applicationId: "layertest", title: "layer test", size: vec2(800, 32),
-  layer: LayerConfig(enabled: true, edge: edgeTop, thickness: 32,
+  layer: LayerConfig(enabled: true, edge: Edge.Top, thickness: 32,
                      namespace: "ellipse-layer-test")))
 echo "docked=", app.docked()
 if not app.docked():

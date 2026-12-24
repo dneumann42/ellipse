@@ -18,8 +18,8 @@ type
     coverage: seq[uint64]
 
 const
-  frameChunkBytes* = 256 * 1024
-  frameChunkRects* = 256
+  FrameChunkBytes* = 256 * 1024
+  FrameChunkRects* = 256
 
 proc setExtent*(plane: var PixelPlane; width, height: int) =
   if width > plane.stride or height > plane.bytes.len div max(4, plane.stride * 4):
@@ -118,7 +118,7 @@ proc start*(f: var FrameAssembler; seq: uint32; cfg: ConfigureMsg) =
   if f.active or (f.hasFrame and cast[int32](seq - f.lastSeq) <= 0) or
       (not cfg.full and (not f.hasFrame or cfg.baseline != f.lastSeq)) or
       not (w in 1'u64 .. 16384'u64 and h in 1'u64 .. 16384'u64 and
-           w * h <= uint64(maxPayload div 2)) or
+           w * h <= uint64(MaxPayload div 2)) or
       not (cfg.logicalW > 0 and cfg.logicalH > 0 and cfg.pixelScale > 0 and
            cfg.logicalW < Inf and cfg.logicalH < Inf and cfg.pixelScale < Inf):
     raise newException(StreamError, "invalid stream frame start")
@@ -146,7 +146,7 @@ proc cover(f: var FrameAssembler; first, length: int) =
     i += run
 
 proc apply*(f: var FrameAssembler; frame: FrameMsg): int =
-  if not f.active or frame.seq != f.seq or frame.rects.len > frameChunkRects:
+  if not f.active or frame.seq != f.seq or frame.rects.len > FrameChunkRects:
     raise newException(StreamError, "unexpected stream frame chunk")
   let w = f.plane.width
   let h = f.plane.height
@@ -155,7 +155,7 @@ proc apply*(f: var FrameAssembler; frame: FrameMsg): int =
         uint64(r.y) + uint64(r.h) > uint64(h):
       raise newException(StreamError, "stream rectangle outside frame")
     result += int(r.w) * int(r.h) * 4
-    if result > frameChunkBytes:
+    if result > FrameChunkBytes:
       raise newException(StreamError, "stream frame chunk too large")
   let pixels = decodePixels(frame.codec, frame.pixels, result)
   var offset = 0

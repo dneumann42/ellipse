@@ -11,7 +11,7 @@ import ellipse/aseprite
 import ellipse/asepriteTexture
 import ellipse/platform/video
 
-const enforcedColors: seq[chroma.Color] = @[
+const EnforcedColors: seq[chroma.Color] = @[
   color(0, 0, 0), color(1, 0, 0), color(0, 0, 1), color(1, 1, 1)]
 
 func pixel(pixels: seq[ColorRGBX]; width, x, y: int): ColorRGBX =
@@ -38,13 +38,13 @@ suite "nearest palette color (cpu mirror of the shaders)":
     check nearestPaletteColor(single, ink) == color(0, 1, 0, 0.5)
 
   test "palette colors are exact fixed points, alpha preserved":
-    for ink in enforcedColors:
-      check nearestPaletteColor(enforcedColors, ink) == ink
+    for ink in EnforcedColors:
+      check nearestPaletteColor(EnforcedColors, ink) == ink
     let translucent = color(0.9'f32, 0.1, 0.05, 0.5)
-    check nearestPaletteColor(enforcedColors, translucent) ==
+    check nearestPaletteColor(EnforcedColors, translucent) ==
       color(1, 0, 0, 0.5)
     let invisible = color(0.9'f32, 0.1, 0.05, 0)
-    check nearestPaletteColor(enforcedColors, invisible).a == 0'f32
+    check nearestPaletteColor(EnforcedColors, invisible).a == 0'f32
 
   test "any number of entries":
     var big: seq[chroma.Color]
@@ -69,7 +69,7 @@ suite "palette enforcement (gpu)":
     defer: artist.destroyCanvas(canvas)
 
     template frame(body: untyped): untyped =
-      artist.beginCanvasFrame(canvas, transparent2D, vec2(8, 4), vec2(0, 0))
+      artist.beginCanvasFrame(canvas, Transparent2D, vec2(8, 4), vec2(0, 0))
       body
       artist.endFrame()
       artist.readPixels(canvas)
@@ -81,9 +81,9 @@ suite "palette enforcement (gpu)":
       artist.fillRect(rect(0, 0, 2, 2), offPalette)
     pixels.checkPixel(8, 0, 0, 200, 30, 20)
 
-    artist.setPalette(enforcedColors)
+    artist.setPalette(EnforcedColors)
     check artist.paletteActive
-    check artist.enforcedPalette == enforcedColors
+    check artist.enforcedPalette == EnforcedColors
 
     # SDF shape path snaps
     pixels = frame:
@@ -126,15 +126,15 @@ suite "palette enforcement (gpu)":
     # indexed aseprite texture: source indices render through the
     # embedded palette, then snap to the enforced palette
     let sprite = AsepriteFile(
-      path: "manual.aseprite", width: 4, height: 1, colorDepth: acIndexed,
+      path: "manual.aseprite", width: 4, height: 1, colorDepth: AsepriteColorDepth.Indexed,
       transparentIndex: 0,
       palette: AsepritePalette(entries: @[
         AsepriteColor(r: 0, g: 0, b: 0, a: 0, name: "Transparent"),
         AsepriteColor(r: 200, g: 30, b: 20, a: 255, name: "Brick"),
         AsepriteColor(r: 10, g: 10, b: 210, a: 255, name: "Blueish")]),
-      layers: @[AsepriteLayer(flags: 1, layerType: altNormal, opacity: 255)],
+      layers: @[AsepriteLayer(flags: 1, layerType: AsepriteLayerType.Normal, opacity: 255)],
       frames: @[AsepriteFrame(cels: @[AsepriteCel(
-        layerIndex: 0, x: 0, y: 0, opacity: 255, celType: actRawImage,
+        layerIndex: 0, x: 0, y: 0, opacity: 255, celType: AsepriteCelType.RawImage,
         width: 4, height: 1, pixels: @[0'u8, 1, 2, 1])])])
     let spriteTex = artist.toTexture(sprite, 0, Nearest)
     defer: artist.destroyTexture(spriteTex)

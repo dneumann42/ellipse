@@ -2,7 +2,7 @@ import std/strutils
 import ./projects
 
 const
-  nimCounterMain* = """import ellipse/applications
+  NimCounterMain* = """import ellipse/applications
 import ellipse/streaming/serverPlugin
 import ellipse/ui/widgets
 

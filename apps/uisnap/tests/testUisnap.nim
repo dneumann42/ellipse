@@ -9,7 +9,7 @@ import uisnap/views/[lengthField, widgetTree, inspectorPane]
 import uisnap/model/project
 import uisnap/controller/[uiState, runtime, projectSession]
 
-const sample = """
+const Sample = """
 widget Actions(g: int) -> WidgetNode {.Region.}:
   Button(widgetId("a/save"), "Save", width = 120):
     event Pressed:
@@ -20,7 +20,7 @@ suite "uisnap editor glue":
   test "open, select, apply prop and event via cells":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     check m.errors.len == 0
     check m.selectedTop.value == 0
     check m.flatCalls.len >= 1
@@ -41,7 +41,7 @@ suite "uisnap editor glue":
 widget RootView() -> WidgetNode {.Region.}:
   Column([Label("hi"), Button(widgetId("p/b"), "Go")], gap = 8'px)
 """
-    openSource(m, st, src, "sample.nim")
+    openSource(m, st, src, "Sample.nim")
     check m.errors.len == 0
     ## every call is mapped under the shared elemMapId scheme:
     ## the label by path, the button by its explicit id
@@ -61,7 +61,7 @@ widget RootView() -> WidgetNode {.Region.}:
   test "bad prop snippet rejected, doc unchanged":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     let before = renderDoc(m.doc)
     st.propName := "width"
     st.propValue := "proc broken(:"
@@ -72,7 +72,7 @@ widget RootView() -> WidgetNode {.Region.}:
   test "text props preserve literal text and replace positional arguments":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     require st.propRows[0].name == "label"
     check st.propRows[0].value.value == "Save"
     for label in ["Tits", "Say \"hi\" at C:\\test", "", "two\nlines"]:
@@ -81,14 +81,14 @@ widget RootView() -> WidgetNode {.Region.}:
       let source = renderDoc(m.doc)
       check "label =" notin source
       check "width = 120" in source
-      openSource(m, st, source, "sample.nim")
+      openSource(m, st, source, "Sample.nim")
       check m.errors.len == 0
       check st.propRows[0].value.value == label
 
   test "insert + save roundtrip":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     insertChild(m, st, "Label")
     check "Label" in renderDoc(m.doc)
     let path = "/tmp/opencode/uisnap-test-out.nim"
@@ -130,7 +130,7 @@ widget RootView() -> WidgetNode {.Region.}:
     for row in st.propRows:
       if row.name == "on":
         onRowFound = true
-        check row.kind == pkBool
+        check row.kind == PropKind.Bool
         check row.poolBool
         check not row.onVal.value
     require onRowFound
@@ -148,7 +148,7 @@ widget RootView() -> WidgetNode {.Region.}:
     let (_, errors) = nimToNif(text, "views.nim")
     check errors.len == 0
 
-const rootSample = """
+const RootSample = """
 widget RootView() -> WidgetNode {.Region.}:
   column(id = widgetId("uisnap/0-column"), gap = 8'px):
     Label("hi")
@@ -158,7 +158,7 @@ suite "uisnap selected-parent editing":
   test "drop appends child to selected container, not absolute":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, rootSample, "views.nim")
+    openSource(m, st, RootSample, "views.nim")
     check m.errors.len == 0
     selectPath(m, st, @[0]) ## the base column
     insertChild(m, st, "Button")
@@ -172,7 +172,7 @@ suite "uisnap selected-parent editing":
   test "insert into leaf goes to its parent container":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, rootSample, "views.nim")
+    openSource(m, st, RootSample, "views.nim")
     selectPath(m, st, @[0, 0]) ## the Label leaf
     insertChild(m, st, "Badge")
     var found = false
@@ -184,7 +184,7 @@ suite "uisnap selected-parent editing":
   test "base container cannot be deleted; move and delete work":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, rootSample, "views.nim")
+    openSource(m, st, RootSample, "views.nim")
     let before = renderDoc(m.doc)
     selectPath(m, st, @[0])
     deleteSelected(m, st)
@@ -201,7 +201,7 @@ suite "uisnap selected-parent editing":
   test "project definition editable, stdlib definition read-only":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, rootSample, "views.nim")
+    openSource(m, st, RootSample, "views.nim")
     check "RootView" in m.projectWidgets
     st.defName = "RootView"
     loadCallFields(m, st)
@@ -255,7 +255,7 @@ suite "uisnap project generator":
         break
     check rootIdx >= 0
     let wv = widgetView(doc, rootIdx, @[])
-    check wv.body.len == 1 and wv.body[0].callName == "BaseContainer"
+    check wv.body.len == 1 and wv.body[0].callNameOf == "BaseContainer"
     var m = initEditorModel()
     var st = initEditorUiState()
     var rt = HotloadRuntime()
@@ -274,16 +274,19 @@ suite "uisnap project generator":
 
 suite "stream editor protocol":
   test "editor cmd and state roundtrip":
-    let cmd = EditorCmdMsg(kind: ecSetMap, map: @[
+    let cmd = SetMap(map: @[
       EditorMapEntry(path: @[0, 1], widgetId: "uisnap/3-button",
         name: "Button", isContainer: true)])
     let decoded = decodeEditorCmd(encodeEditorCmd(cmd))
-    check decoded.kind == ecSetMap
-    check decoded.map.len == 1
-    check decoded.map[0].path == @[0, 1]
-    check decoded.map[0].widgetId == "uisnap/3-button"
-    check decoded.map[0].name == "Button"
-    check decoded.map[0].isContainer
+    case decoded:
+    of SetMap(map):
+      check map.len == 1
+      check map[0].path == @[0, 1]
+      check map[0].widgetId == "uisnap/3-button"
+      check map[0].name == "Button"
+      check map[0].isContainer
+    else:
+      check false
     let st = EditorStateMsg(hasSelection: true, path: @[0],
       message: "selected")
     let decodedState = decodeEditorState(encodeEditorState(st))
@@ -302,7 +305,7 @@ suite "uisnap length text":
     check parseLengthText("0.5 cw").unit == 4
     check parseLengthText("0.5 ch").unit == 5
     let auto = parseLengthText("auto")
-    check auto.ok and auto.unit == lengthUnitAuto
+    check auto.ok and auto.unit == LengthUnitAuto
     let frac = parseLengthText("1/2 vh")
     check frac.ok and frac.isFrac and frac.num == 1 and frac.den == 2
     check frac.amountText == "1/2"
@@ -310,7 +313,7 @@ suite "uisnap length text":
     check formatLengthText("12", 0) == "12"
     check formatLengthText("12", 1) == "12 pt"
     check formatLengthText("1/2", 3) == "1/2 vh"
-    check formatLengthText("99", lengthUnitAuto) == "auto"
+    check formatLengthText("99", LengthUnitAuto) == "auto"
     check fractionHint(1, 3) == "0.333"
     check fractionHint(1, 2) == "0.5"
     check fractionHint(1, 1) == "1"
@@ -320,8 +323,8 @@ suite "uisnap length text":
                 "1e", "12 px px", "/2", "1/", "1.2.3", "px", "12ptx",
                 "1e9999", "--5"]:
       check not parseLengthText(bad).ok
-    check propertyValue(pkLength, "garbage").tag == "empty"
-    check propertyValue(pkLength, "-5").tag == "empty"
+    check propertyValue(PropKind.Length, "garbage").tag == "empty"
+    check propertyValue(PropKind.Length, "-5").tag == "empty"
 
   test "amount prefixes the field may keep while typing":
     for good in ["", "1", "1.", ".5", ".", "1/", "1/2", "1e", "1e-", "1e3", "+5"]:
@@ -330,16 +333,16 @@ suite "uisnap length text":
       check not isLengthAmountPrefix(bad)
 
   test "property values render in the matching source form":
-    check nifToNim(propertyValue(pkLength, "120")) == "px(120.0)"
-    check nifToNim(propertyValue(pkLength, "12 pt")) == "pt(12.0)"
-    check nifToNim(propertyValue(pkLength, "0.5 vw")) ==
+    check nifToNim(propertyValue(PropKind.Length, "120")) == "px(120.0)"
+    check nifToNim(propertyValue(PropKind.Length, "12 pt")) == "pt(12.0)"
+    check nifToNim(propertyValue(PropKind.Length, "0.5 vw")) ==
       "viewportFraction(0.5)"
-    check nifToNim(propertyValue(pkLength, "1/2 vw")) == "fraction(1, 2)"
-    check nifToNim(propertyValue(pkLength, "1/3 vh")) == "fraction(1, 3)"
-    check nifToNim(propertyValue(pkLength, "3/4 cw")) ==
+    check nifToNim(propertyValue(PropKind.Length, "1/2 vw")) == "fraction(1, 2)"
+    check nifToNim(propertyValue(PropKind.Length, "1/3 vh")) == "fraction(1, 3)"
+    check nifToNim(propertyValue(PropKind.Length, "3/4 cw")) ==
       "containerFraction(0.75)"
-    check nifToNim(propertyValue(pkLength, "auto")) == "autoLength()"
-    check nifToNim(propertyValue(pkLength, "1/2")) == "px(0.5)"
+    check nifToNim(propertyValue(PropKind.Length, "auto")) == "autoLength()"
+    check nifToNim(propertyValue(PropKind.Length, "1/2")) == "px(0.5)"
 
   test "source length forms load as editable field text":
     var m = initEditorModel()
@@ -349,14 +352,14 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
   Button(widgetId("a/save"), "Save", width = fraction(1, 3),
     height = autoLength())
 """
-    openSource(m, st, src, "sample.nim")
+    openSource(m, st, src, "Sample.nim")
     check m.errors.len == 0
     for row in st.propRows:
       if row.name == "width":
-        check row.kind == pkLength
+        check row.kind == PropKind.Length
         check row.value.value == "1/3 vw"
       elif row.name == "height":
-        check row.kind == pkLength
+        check row.kind == PropKind.Length
         check row.value.value == "auto"
     ## suffix literals parse as dot(amount, 'unit) in NIF
     var m2 = initEditorModel()
@@ -398,9 +401,9 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     check parseTreePathKey("").len == 0
     check parseTreePathKey("a/b").len == 0
     check parseTreePathKey("1//2").len == 0
-    let items = treeItems(@[UiElem(kind: ueCall, callName: "Column",
-      children: @[UiElem(kind: ueCall, callName: "Row",
-        children: @[UiElem(kind: ueCall, callName: "Label")])])], @[])
+    let items = treeItems(@[Call(callName: "Column",
+      children: @[Call(callName: "Row",
+        children: @[Call(callName: "Label")])])], @[])
     check items.len == 1
     check items[0].id == "0"
     check items[0].label == "Column"
@@ -424,36 +427,36 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     check applyLengthPick("More", "120") == ""
 
 suite "uisnap enum and padding props":
-  const rowSample = """
+  const RowSample = """
 widget RootView() -> WidgetNode {.Region.}:
   Row([Label("hi")], padding = Insets(left: 10'px, top: 4'pt),
-    justify = SpaceBetween, align = AlignEnd, overflowX = OvClip)
+    justify = SpaceBetween, align = AlignEnd, overflowX = OverflowMode.Clip)
 """
   test "container props load with their editor kinds":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, rowSample, "sample.nim")
+    openSource(m, st, RowSample, "Sample.nim")
     check m.errors.len == 0
     selectPath(m, st, @[0])
     for row in st.propRows:
       case row.name
       of "padding":
-        check row.kind == pkPadding
+        check row.kind == PropKind.Padding
         check row.value.value == "4 pt, 0, 0, 10"
       of "justify":
-        check row.kind == pkJustify
+        check row.kind == PropKind.Justify
         check row.value.value == "SpaceBetween"
       of "align":
-        check row.kind == pkAlign
+        check row.kind == PropKind.Align
         check row.value.value == "AlignEnd"
       of "overflow":
-        check row.kind == pkOverflow
-        check row.value.value == "OvVisible"
+        check row.kind == PropKind.Overflow
+        check row.value.value == "Visible"
       of "overflowX":
-        check row.kind == pkOverflow
-        check row.value.value == "OvClip"
+        check row.kind == PropKind.Overflow
+        check row.value.value == "Clip"
       of "overflowY":
-        check row.value.value == "OvInherit"
+        check row.value.value == "Inherit"
       else: discard
 
   test "padding source forms load as four sides":
@@ -463,39 +466,39 @@ widget RootView() -> WidgetNode {.Region.}:
       var m = initEditorModel()
       var st = initEditorUiState()
       openSource(m, st, "widget RootView() -> WidgetNode {.Region.}:\n" &
-        "  Row([Label(\"hi\")], " & src & ")\n", "sample.nim")
+        "  Row([Label(\"hi\")], " & src & ")\n", "Sample.nim")
       check m.errors.len == 0
       selectPath(m, st, @[0])
       var found = false
       for row in st.propRows:
         if row.name == "padding":
           found = true
-          check row.kind == pkPadding
+          check row.kind == PropKind.Padding
           check row.value.value == expected
       check found
     ## omitted padding shows the Insets() default as four zeros
     var m = initEditorModel()
     var st = initEditorUiState()
     openSource(m, st, "widget RootView() -> WidgetNode {.Region.}:\n" &
-      "  Row([Label(\"hi\")])\n", "sample.nim")
+      "  Row([Label(\"hi\")])\n", "Sample.nim")
     selectPath(m, st, @[0])
     for row in st.propRows:
       if row.name == "padding":
         check row.value.value == "0, 0, 0, 0"
 
   test "enum and padding values validate strictly":
-    check nifToNim(propertyValue(pkJustify, "JustifyCenter")) ==
+    check nifToNim(propertyValue(PropKind.Justify, "JustifyCenter")) ==
       "JustifyCenter"
-    check propertyValue(pkJustify, "Center").tag == "empty"
-    check propertyValue(pkAlign, "AlignBogus").tag == "empty"
-    check propertyValue(pkOverflow, "OvAuto").atom == "OvAuto"
-    check propertyValue(pkOverflow, "auto").tag == "empty"
-    check nifToNim(propertyValue(pkPadding, "8, 8, 8, 8")) == "px(8.0)"
-    check nifToNim(propertyValue(pkPadding, "4 pt, 0, 0, 10")) ==
+    check propertyValue(PropKind.Justify, "Center").tag == "empty"
+    check propertyValue(PropKind.Align, "AlignBogus").tag == "empty"
+    check propertyValue(PropKind.Overflow, "Auto").atom == "Auto"
+    check propertyValue(PropKind.Overflow, "auto").tag == "empty"
+    check nifToNim(propertyValue(PropKind.Padding, "8, 8, 8, 8")) == "px(8.0)"
+    check nifToNim(propertyValue(PropKind.Padding, "4 pt, 0, 0, 10")) ==
       "Insets(top: pt(4.0), right: px(0.0), bottom: px(0.0), left: px(10.0))"
-    check propertyValue(pkPadding, "8, 8, 8").tag == "empty"
-    check propertyValue(pkPadding, "8, x, 8, 8").tag == "empty"
-    check propertyValue(pkPadding, "").tag == "empty"
+    check propertyValue(PropKind.Padding, "8, 8, 8").tag == "empty"
+    check propertyValue(PropKind.Padding, "8, x, 8, 8").tag == "empty"
+    check propertyValue(PropKind.Padding, "").tag == "empty"
     let parsed = parsePaddingText("1/2 vw, 0, 3, 4 pt")
     check parsed.ok and parsed.sides[0] == "1/2 vw" and
       parsed.sides[3] == "4 pt"
@@ -504,12 +507,12 @@ widget RootView() -> WidgetNode {.Region.}:
   test "applying enum and padding edits rewrites the call":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, rowSample, "sample.nim")
+    openSource(m, st, RowSample, "Sample.nim")
     selectPath(m, st, @[0])
     applyPropNamed(m, st, "justify", "JustifyCenter")
     check "JustifyCenter" in renderDoc(m.doc)
-    applyPropNamed(m, st, "overflowX", "OvAuto")
-    check "overflowX = OvAuto" in renderDoc(m.doc)
+    applyPropNamed(m, st, "overflowX", "Auto")
+    check "overflowX = OverflowMode.Auto" in renderDoc(m.doc)
     applyPropNamed(m, st, "padding", "20, 20, 20, 20")
     check "px(20.0)" in renderDoc(m.doc)
     check "Insets(left:" notin renderDoc(m.doc)
@@ -523,33 +526,33 @@ widget RootView() -> WidgetNode {.Region.}:
     var st = initEditorUiState()
     openSource(m, st, """
 widget RootView() -> WidgetNode {.Region.}:
-  Row([IconButton(widgetId("a/i"), iconStar)])
-""", "sample.nim")
+  Row([IconButton(widgetId("a/i"), IconStar)])
+""", "Sample.nim")
     check m.errors.len == 0
     selectPath(m, st, @[0, 0])
     var found = false
     for row in st.propRows:
       if row.name == "glyph":
         found = true
-        check row.kind == pkGlyph
-        check row.value.value == "iconStar"
+        check row.kind == PropKind.Glyph
+        check row.value.value == "IconStar"
     check found
-    check glyphIdentFor("circle-help") == "iconCircleHelp"
-    check glyphKebabFor("iconCircleHelp") == "circle-help"
+    check glyphIdentFor("circle-help") == "IconCircleHelp"
+    check glyphKebabFor("IconCircleHelp") == "circle-help"
     check glyphKebabFor("iconBogus") == ""
-    check propertyValue(pkGlyph, "iconSave").atom == "iconSave"
-    check propertyValue(pkGlyph, "save").atom == "iconSave"
-    check propertyValue(pkGlyph, "bogus").tag == "empty"
-    check propertyValue(pkGlyph, "iconBogus").tag == "empty"
+    check propertyValue(PropKind.Glyph, "IconSave").atom == "IconSave"
+    check propertyValue(PropKind.Glyph, "save").atom == "IconSave"
+    check propertyValue(PropKind.Glyph, "bogus").tag == "empty"
+    check propertyValue(PropKind.Glyph, "iconBogus").tag == "empty"
     applyPropNamed(m, st, "glyph", "folder-open")
-    check "iconFolderOpen" in renderDoc(m.doc)
-    check "iconStar" notin renderDoc(m.doc)
+    check "IconFolderOpen" in renderDoc(m.doc)
+    check "IconStar" notin renderDoc(m.doc)
     let before = renderDoc(m.doc)
     applyPropNamed(m, st, "glyph", "bogus-name")
     check renderDoc(m.doc) == before
     check "rejected" in m.status
 suite "uisnap tree edits":
-  const nestedSample = """
+  const NestedSample = """
 widget RootView() -> WidgetNode {.Region.}:
   Column([Row([Label("hi"), Button(widgetId("a/b"), "Go", width = 120)]),
     Label("tail")], gap = 8'px)
@@ -561,7 +564,7 @@ widget RootView() -> WidgetNode {.Region.}:
   test "moveChildTo reorders siblings and selection follows":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, nestedSample, "sample.nim")
+    openSource(m, st, NestedSample, "Sample.nim")
     selectPath(m, st, @[0, 0, 1])
     moveChildTo(m, st, @[0], 0, 1)
     check pathsOf(m, "Label") == @[@[0, 0], @[0, 1, 0]]
@@ -577,7 +580,7 @@ widget RootView() -> WidgetNode {.Region.}:
     openSource(m, st, """
 widget RootView() -> WidgetNode {.Region.}:
   Column([Row([Column([Label("nested")])]), Label("leaf")])
-""", "sample.nim")
+""", "Sample.nim")
     let before = renderDoc(m.doc)
     moveOntoTreeRow(m, st, @[0, 0], @[0, 0, 0])
     moveOntoTreeRow(m, st, @[0, 0], @[0, 1])
@@ -586,7 +589,7 @@ widget RootView() -> WidgetNode {.Region.}:
   test "insertOntoTreeRow adopts into containers, siblings after leaves":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, nestedSample, "sample.nim")
+    openSource(m, st, NestedSample, "Sample.nim")
     selectPath(m, st, @[0])
     insertOntoTreeRow(m, st, "Badge", @[0, 0])
     check pathsOf(m, "Badge") == @[@[0, 0, 2]]
@@ -599,7 +602,7 @@ suite "uisnap length text":
   test "applying a fraction or auto length rewrites the call":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     check m.errors.len == 0
     applyPropNamed(m, st, "width", "1/2 vw")
     check "fraction(1, 2)" in renderDoc(m.doc)
@@ -610,7 +613,7 @@ suite "uisnap length text":
     check renderDoc(m.doc) == before
     check "rejected" in m.status
 suite "uisnap widget definition code-form":
-  const defSample = """
+  const DefSample = """
 widget Toggle(label = "On", checked: var bool) -> WidgetNode {.category = "input", Region.}:
   emits Toggled(on: bool)
   box(WidgetId()):
@@ -620,7 +623,7 @@ widget Toggle(label = "On", checked: var bool) -> WidgetNode {.category = "input
   test "decompose and fragment edits rewrite the definition":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, defSample, "sample.nim")
+    openSource(m, st, DefSample, "Sample.nim")
     require m.errors.len == 0
     st.defName = "Toggle"
     loadCallFields(m, st)
@@ -628,18 +631,18 @@ widget Toggle(label = "On", checked: var bool) -> WidgetNode {.category = "input
     require st.defParamRows.len == 2
     check st.defParamRows[0].kind == "default"
     check st.defParamRows[1].kind == "typed"
-    applyInspectorEdits(m, st, [((ifDefParamName, "label"), "title")])
+    applyInspectorEdits(m, st, [((DefParamName, "label"), "title")])
     check "title = \"On\"" in renderDoc(m.doc)
-    applyInspectorEdits(m, st, [((ifDefParamDefault, "title"), "\"Off\"")])
+    applyInspectorEdits(m, st, [((DefParamDefault, "title"), "\"Off\"")])
     check "title = \"Off\"" in renderDoc(m.doc)
-    applyInspectorEdits(m, st, [((ifDefParamType, "checked"), "var string")])
+    applyInspectorEdits(m, st, [((DefParamType, "checked"), "var string")])
     check "checked: var string" in renderDoc(m.doc)
-    applyInspectorEdits(m, st, [((ifDefReturn, ""), "bool")])
+    applyInspectorEdits(m, st, [((DefReturn, ""), "bool")])
     check "bool {" in renderDoc(m.doc)
-    applyInspectorEdits(m, st, [((ifDefCategory, ""), "controls")])
+    applyInspectorEdits(m, st, [((DefCategory, ""), "controls")])
     check "category = \"controls\"" in renderDoc(m.doc)
     applyInspectorEdits(m, st,
-      [((ifDefEmits, "0"), "emits Toggled(on: bool, by: string)")])
+      [((DefEmits, "0"), "emits Toggled(on: bool, by: string)")])
     check "emits Toggled(on: bool, by: string)" in renderDoc(m.doc)
     ## immediate candidate ops (buttons)
     let (foundTop, top0) = defTopNif(m, st.defName)
@@ -655,7 +658,7 @@ widget Toggle(label = "On", checked: var bool) -> WidgetNode {.category = "input
     check applyDefCandidate(m, st, cand2) == ""
     check "handleEvents" in renderDoc(m.doc)
     check "event Pressed" in renderDoc(m.doc)
-    applyInspectorEdits(m, st, [((ifDefHandlerBody, "Pressed"), "discard")])
+    applyInspectorEdits(m, st, [((DefHandlerBody, "Pressed"), "discard")])
     check "echo 1" notin renderDoc(m.doc)
     ## feature rebuild preserves nothing stale
     let (foundTop3, top2) = defTopNif(m, st.defName)
@@ -672,12 +675,12 @@ widget Toggle(label = "On", checked: var bool) -> WidgetNode {.category = "input
   test "bad fragment rejected, definition unchanged":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, defSample, "sample.nim")
+    openSource(m, st, DefSample, "Sample.nim")
     require m.errors.len == 0
     st.defName = "Toggle"
     loadCallFields(m, st)
     let before = renderDoc(m.doc)
-    applyInspectorEdits(m, st, [((ifDefParamType, "checked"), "var :")])
+    applyInspectorEdits(m, st, [((DefParamType, "checked"), "var :")])
     check renderDoc(m.doc) == before
     check "invalid type" in m.status
 
@@ -695,7 +698,7 @@ suite "uisnap create widget":
   test "createWidgetDef appends skeleton and opens it in source tab":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     require m.errors.len == 0
     let topsBefore = m.doc.tops.len
     check createWidgetDef(m, st, "FancyCard") == ""
@@ -714,7 +717,7 @@ suite "uisnap create widget":
   test "duplicate and invalid names rejected without touching doc":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     require createWidgetDef(m, st, "FancyCard") == ""
     let before = renderDoc(m.doc)
     check "already exists" in createWidgetDef(m, st, "FancyCard")
@@ -726,7 +729,7 @@ suite "uisnap Row/Column insert generation":
   test "inserted Row generates block form and adopts children":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, rootSample, "views.nim")
+    openSource(m, st, RootSample, "views.nim")
     check m.errors.len == 0
     selectPath(m, st, @[0])
     insertChild(m, st, "Row")
@@ -1020,7 +1023,7 @@ suite "uisnap optimistic eval":
       viewportFraction(0.5)
     check lengthFromNode(optNodeOf("autoLength()")).value.isAutomatic
     check lengthFromNode(optNodeOf("Length()")).value.isAutomatic
-    check not lengthFromNode(optNodeOf("controlHeight")).ok
+    check not lengthFromNode(optNodeOf("ControlHeight")).ok
     check insetsFromNode(optNodeOf("px(4)")).value.top == px(4)
     check insetsFromNode(optNodeOf("Insets(top: px(1), left: px(2))")).value ==
       Insets(left: px(2), top: px(1), right: px(0), bottom: px(0))
@@ -1030,7 +1033,7 @@ suite "uisnap optimistic eval":
   test "defsHash tracks definitions, not call-site inserts":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     let h0 = defsHash(m)
     check defsHash(m) == h0
     insertChild(m, st, "Button")
@@ -1041,7 +1044,7 @@ suite "uisnap optimistic eval":
   test "syncPreview activates optimistic only while defs are unchanged":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, sample, "sample.nim")
+    openSource(m, st, Sample, "Sample.nim")
     let root = createTempDir("uisnap-opt-", "", "/tmp/opencode")
     var rt = HotloadRuntime()
     defer:
@@ -1062,14 +1065,14 @@ suite "uisnap optimistic eval":
     syncPreview(rt, m)
     check rt.optimistic
     check rt.pendingBuild
-    check rt.optStage == osPending
+    check rt.optStage == Pending
     discard createWidgetDef(m, st, "OptWidget")
     syncPreview(rt, m)
     check not rt.optimistic
     check rt.pendingBuild
 
 suite "uisnap canvas preview harness":
-  const harnessViews = """
+  const HarnessViews = """
 widget RootView(appState: var AppState) -> WidgetNode {.Region.}:
   column(Label("root"))
 
@@ -1085,7 +1088,7 @@ widget Card(title: string, width = 120'f32) -> WidgetNode {.Region.}:
   test "preview call text samples args and declares var locals":
     var m = initEditorModel()
     var st = initEditorUiState()
-    openSource(m, st, harnessViews, "views.nim")
+    openSource(m, st, HarnessViews, "views.nim")
     require m.errors.len == 0
     let (toggleCall, toggleDecls, toggleErr) = previewCallText(m, "Toggle")
     check toggleErr == ""
@@ -1109,7 +1112,7 @@ widget Card(title: string, width = 120'f32) -> WidgetNode {.Region.}:
     var sources = uisnapSources(record)
     for i, src in sources:
       if src.path.endsWith("views.nim"):
-        sources[i].source = harnessViews
+        sources[i].source = HarnessViews
     var m = initEditorModel()
     var st = initEditorUiState()
     for file in sources:

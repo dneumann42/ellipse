@@ -8,11 +8,11 @@ import ../../ui/widgets
 
 export host
 
-const abiVersion* = (1 shl 16) or 1
+const AbiVersion* = (1 shl 16) or 1
 
 var abiLastError* {.threadvar.}: string
 var abiTextBuf {.threadvar.}: string
-const emptyTextArr: array[1, char] = ['\0']
+const EmptyTextArr: array[1, char] = ['\0']
 
 proc cs*(s: cstring): string =
   if s.isNil: "" else: $s
@@ -20,7 +20,7 @@ proc cs*(s: cstring): string =
 proc retText*(s: string): cstring =
   abiTextBuf = s
   if s.len == 0:
-    result = cast[cstring](unsafeAddr emptyTextArr[0])
+    result = cast[cstring](unsafeAddr EmptyTextArr[0])
   else:
     result = cast[cstring](unsafeAddr abiTextBuf[0])
 

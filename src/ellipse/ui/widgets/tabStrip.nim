@@ -1,6 +1,6 @@
 import ./[context, linearContainers]
 
-const selectionSlide = tween(0.16'f32, EaseInOutCubic)
+const SelectionSlide = tween(0.16'f32, EaseInOutCubic)
 
 widget TabStrip(key: string, labels: openArray[string],
                 selected: var int) -> WidgetNode {.category = "navigation", Region.}:
@@ -18,12 +18,12 @@ widget TabStrip(key: string, labels: openArray[string],
     ui.noteFocusStop(tabId)
     let state = ui.interactionOf(tabId)
     if state.activated: picked = index
-    let labelWidth = textWidth(label, controlTextSize)
+    let labelWidth = textWidth(label, ControlTextSize)
     segments.add (tabId, state, labelWidth)
     let naturalW = labelWidth + 16
     let tab = ui.build:
       box(tabId, id = tabId, width = fraction(1, labels.len),
-        height = px(controlHeight - 4))
+        height = px(ControlHeight - 4))
     tabs.add tab.withSizing(shrink = 1,
       limits = SizeLimits(min: px(naturalW), max: px(naturalW * 3)))
   if picked >= 0 and picked != selected:
@@ -32,7 +32,7 @@ widget TabStrip(key: string, labels: openArray[string],
 
   let active = if selected in 0 ..< segments.len: segments[selected].id
                else: WidgetId()
-  let travelling = ui.animateBounds(trackId, active, selectionSlide)
+  let travelling = ui.animateBounds(trackId, active, SelectionSlide)
   if labels.len > 0:
     # The row's bounds start inside its 2px padding ring.
     ui.gui.paint(trackId, fill(theme.field, 5,
@@ -74,7 +74,7 @@ widget TabStrip(key: string, labels: openArray[string],
           let overlap = min(right, highlight.x + highlight.w) - max(left, highlight.x)
           let coverage = clamp(overlap / max(1'f32, right - left), 0'f32, 1'f32)
           ink = lerp(theme.text, theme.onAccent, coverage)
-      ui.gui.paint(tabId, textPaint(labels[index], controlTextSize, ink, insetArea(8, 0, 8, 0)))
+      ui.gui.paint(tabId, textPaint(labels[index], ControlTextSize, ink, insetArea(8, 0, 8, 0)))
       if state.focused:
         ui.gui.paint(tabId, outline(ui.controlBorder(tabId)))
   Row(tabs, id = trackId, gap = 2'px,

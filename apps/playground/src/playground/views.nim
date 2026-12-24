@@ -81,7 +81,7 @@ widget TypographyPane(p: var Playground) -> WidgetNode {.category = "pages", Reg
 widget WidgetsPane(p: var Playground) -> WidgetNode {.category = "pages", Region.}:
   watches p.enabled, p.starred, p.accent, p.pickColor, p.palette
   var starHit = false
-  var starBtn = IconButton(widgetId("pg/star"), iconStar):
+  var starBtn = IconButton(widgetId("pg/star"), IconStar):
     event Pressed:
       starHit = true
   starBtn = starBtn.tip("Star this playground")
@@ -90,7 +90,7 @@ widget WidgetsPane(p: var Playground) -> WidgetNode {.category = "pages", Region
   let enabledSwitch = p.enabled.bound(v):
     Switch(widgetId("pg/enabled"), "Counter enabled", v)
   let accentCombo = p.accent.bound(index):
-    ComboBox(widgetId("pg/accent"), "pg/accent", accentNames, index,
+    ComboBox(widgetId("pg/accent"), "pg/accent", AccentNames, index,
       width = 220)
   let swatch = currentUi().gui.build:
     box(WidgetId(), width = px(160), height = px(36)):
@@ -115,7 +115,7 @@ widget PlaygroundApp(p: var Playground) -> WidgetNode {.category = "pages", Regi
   if theme != darkWidgets():
     theme = darkWidgets()
   let tabs = p.tab.bound(v):
-    TabStrip("pg/tabs", tabNames, v)
+    TabStrip("pg/tabs", TabNames, v)
   var pane: WidgetNode
   case p.tab.value
   of 0:

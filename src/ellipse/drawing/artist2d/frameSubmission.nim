@@ -40,7 +40,7 @@ func lastFrameStats*(artist: Artist2D): FrameStats = artist.frameStats
 func hasDrawWork*(artist: Artist2D): bool =
   artist.passes.len > 1 or artist.indices.len > 0
 
-proc beginFrame*(artist: Artist2D; clear = black2D) =
+proc beginFrame*(artist: Artist2D; clear = Black2D) =
   artist.requireIdle()
   artist.curveScale = vec2(1, 1)
   if artist.window != nil:
@@ -224,10 +224,10 @@ proc ensureBuffer(artist: Artist2D; buffer: var GPUBuffer; capacity: var uint32;
                   bytes: uint32; usage: uint32) =
   if bytes <= capacity: return
   var info = GPUBufferCreateInfo(size: grownBufferSize(bytes, capacity), usage: usage)
-  let replacement = createGPUBuffer(artist.device, addr info)
-  if replacement == nil: failSDL("Grow 2D geometry buffer")
+  let Replacement = createGPUBuffer(artist.device, addr info)
+  if Replacement == nil: failSDL("Grow 2D geometry buffer")
   if buffer != nil: releaseGPUBuffer(artist.device, buffer)
-  buffer = replacement
+  buffer = Replacement
   capacity = info.size
 
 proc uploadGeometry(artist: Artist2D; command: GPUCommandBuffer) =
@@ -238,10 +238,10 @@ proc uploadGeometry(artist: Artist2D; command: GPUCommandBuffer) =
     raise newException(SDLError, "2D geometry exceeds SDL buffer size")
   if total > artist.transferCapacity.uint64:
     var info = GPUTransferBufferCreateInfo(size: grownBufferSize(uint32(total), artist.transferCapacity))
-    let replacement = createGPUTransferBuffer(artist.device, addr info)
-    if replacement == nil: failSDL("Grow 2D transfer buffer")
+    let Replacement = createGPUTransferBuffer(artist.device, addr info)
+    if Replacement == nil: failSDL("Grow 2D transfer buffer")
     if artist.transfer != nil: releaseGPUTransferBuffer(artist.device, artist.transfer)
-    artist.transfer = replacement
+    artist.transfer = Replacement
     artist.transferCapacity = info.size
   artist.ensureBuffer(artist.vertexBuffer, artist.vertexCapacity, uint32(vertexBytes),
     uint32(GPU_BUFFERUSAGE_VERTEX))

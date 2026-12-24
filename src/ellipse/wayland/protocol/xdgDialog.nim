@@ -31,7 +31,7 @@ proc initTables() =
 proc ensureTables*() =
   initTables()
 
-const xdgWmDialogV1ErrorAlreadyUsed* = 0'u32
+const XdgWmDialogV1ErrorAlreadyUsed* = 0'u32
 
 proc xdgWmDialogV1Destroy*(proxy: ptr WlProxy) =
   initTables()

@@ -12,9 +12,9 @@ import ./lookup
 export projects
 
 const
-  ellipseCheckout = currentSourcePath.parentDir.parentDir.parentDir.parentDir.parentDir.parentDir
+  EllipseCheckout = currentSourcePath.parentDir.parentDir.parentDir.parentDir.parentDir.parentDir
 
-  entrySource* = """import ellipse/applications
+  EntrySource* = """import ellipse/applications
 import ellipse/streaming/serverPlugin
 import __MODULE__/state
 import __MODULE__/views
@@ -190,11 +190,11 @@ type ProjectSource* = tuple[path, source: string]
 
 proc uisnapRecord*(name: string): ProjectRecord =
   ProjectRecord(name: name, kind: "nim", lastOpened: nowEpoch(),
-    entry: "src/" & moduleNameFor(name) & ".nim", binDir: defaultBinDir)
+    entry: "src/" & moduleNameFor(name) & ".nim", binDir: DefaultBinDir)
 
 proc uisnapSources*(record: ProjectRecord): seq[ProjectSource] =
   let moduleDir = "src" / moduleNameFor(record.name)
-  @[(record.entry, renderUisnapTemplate(entrySource, record.name)),
+  @[(record.entry, renderUisnapTemplate(EntrySource, record.name)),
     (moduleDir / "state.nim", renderUisnapTemplate(stateSource, record.name)),
     (moduleDir / "customWidgets.nim", customWidgetsSource([])),
     (moduleDir / "views.nim", renderUisnapTemplate(viewsSource, record.name))]
@@ -216,13 +216,15 @@ proc hasWidgetIdParam(name: string): bool =
   false
 
 proc injectMapIdsWalk(el: var UiElem; path: seq[int]) =
-  if el.kind != ueCall:
-    return
-  if explicitIdOf(el).len == 0 and hasWidgetIdParam(el.callName):
-    discard setPropText(el, "id",
-      "widgetId(\"" & elemMapId(el, path) & "\")")
-  for i in 0 ..< el.children.len:
-    injectMapIdsWalk(el.children[i], path & i)
+  case el:
+  of Call(callName, children, _):
+    if explicitIdOf(el).len == 0 and hasWidgetIdParam(callName):
+      discard setPropText(el, "id",
+        "widgetId(\"" & elemMapId(el, path) & "\")")
+    for i in 0 ..< children.len:
+      injectMapIdsWalk(children[i], path & i)
+  else:
+    discard
 
 proc renderDocPreview*(doc: Doc; previewName: string;
                        knownWidgets: openArray[string]): string =
@@ -262,9 +264,9 @@ proc writeUisnapLayout*(root: string; record: ProjectRecord;
     let path = root / file.path
     createDir(path.parentDir)
     writeFile(path, file.source)
-  createDir(root / defaultBinDir)
-  writeFile(root / defaultBinDir / ".gitkeep", "")
-  var config = nimConfigSource(ellipseCheckout)
+  createDir(root / DefaultBinDir)
+  writeFile(root / DefaultBinDir / ".gitkeep", "")
+  var config = nimConfigSource(EllipseCheckout)
   if buildDir.len > 0:
     config.add "\nswitch(\"nimcache\", " & (buildDir / "nimcache").escape & ")\n"
   writeFile(root / "config.nims", config)
@@ -275,7 +277,7 @@ proc writeUisnapLayout*(root: string; record: ProjectRecord;
       "# " & record.name & "\n\nEllipse application built with uisnap. " &
       "Open this folder in uisnap to edit the UI in src/" & moduleNameFor(record.name) &
       "/views.nim.\n\n## Run\n\n    nimble run    # or: nimble hotload\n")
-    writeFile(root / manifestFileName, manifestText(record))
+    writeFile(root / ManifestFileName, manifestText(record))
 
 proc writeNewUisnapProject*(root: string; record: ProjectRecord;
                            sources: openArray[ProjectSource]): string =

@@ -15,12 +15,12 @@ type
     showFullscreen*: bool = true
     fullscreenOn*: bool
 
-const windowBarHeight* = 30'f32
+const WindowBarHeight* = 30'f32
 
 proc windowButton(ui: var WidgetUi; id: WidgetId; glyph: IconGlyph;
                   tip: string): WidgetNode =
   ui.tooltip(id, tip)
-  IconButton(id, glyph, width = px(windowBarHeight), height = px(windowBarHeight),
+  IconButton(id, glyph, width = px(WindowBarHeight), height = px(WindowBarHeight),
     padding = 8, flat = true)
 
 proc windowDragStep*(ui: var WidgetUi; place: var DialogPlacement; handle: WidgetId) =
@@ -36,7 +36,7 @@ proc windowDragStep*(ui: var WidgetUi; place: var DialogPlacement; handle: Widge
   let press = ui.pressIn(handle)
   if press.isSome and not ui.pointerUsed:
     ui.pointerUsed = true
-    ui.capture(handle, ckMove)
+    ui.capture(handle, CursorKind.Move)
     place = DialogPlacement(dx: place.dx, dy: place.dy, dragging: true,
       grabX: press.get.x, grabY: press.get.y, grabDx: place.dx, grabDy: place.dy,
       full: place.full, minimized: place.minimized)
@@ -52,27 +52,27 @@ proc WindowDecoration*(ui: var WidgetUi; key: string; title: string;
   ## id is childId(key, "header") - hosts pass it to windowDragStep.
   let handleId = childId(key, "header")
   if draggable:
-    ui.noteCursor(handleId, ckMove)
+    ui.noteCursor(handleId, CursorKind.Move)
     ui.tooltip(handleId, "Drag to move the window")
   let titleNode = ui.build:
-    box(handleId, id = handleId, height = px(windowBarHeight), grow = 1):
-      ui.textPaint(title, controlTextSize, ui.theme.text, insetArea(8, 0, 8, 0))
+    box(handleId, id = handleId, height = px(WindowBarHeight), grow = 1):
+      ui.textPaint(title, ControlTextSize, ui.theme.text, insetArea(8, 0, 8, 0))
   var bar: seq[WidgetNode] = @[titleNode]
   for node in trailing:
     bar.add node
   if actions.showMinimize:
     let minId = childId(key, "minimize")
     if ui.clicked(minId) and actions.onMinimize != nil: actions.onMinimize()
-    bar.add ui.windowButton(minId, iconMinus, "Minimize")
+    bar.add ui.windowButton(minId, IconMinus, "Minimize")
   if actions.showFullscreen:
     let fsId = childId(key, "fullscreen")
     if ui.clicked(fsId) and actions.onFullscreen != nil: actions.onFullscreen()
-    bar.add (if actions.fullscreenOn: ui.windowButton(fsId, iconCopy, "Restore window size")
-             else: ui.windowButton(fsId, iconSquare, "Expand to full window"))
+    bar.add (if actions.fullscreenOn: ui.windowButton(fsId, IconCopy, "Restore window size")
+             else: ui.windowButton(fsId, IconSquare, "Expand to full window"))
   if actions.showClose:
     let closeId = childId(key, "close")
     if ui.clicked(closeId) and actions.onClose != nil: actions.onClose()
-    bar.add ui.windowButton(closeId, iconX, "Close")
+    bar.add ui.windowButton(closeId, IconX, "Close")
   row(bar, gap = 2'px)
 
 # ambient forward

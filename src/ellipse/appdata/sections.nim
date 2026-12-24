@@ -3,7 +3,7 @@ import ../serialization/[codec, errors, files, names, schema]
 import ./[paths, types]
 
 proc sectionNotFound(section: string, path: string): ref SerializationError =
-  result = newSerializationError(seSectionNotFound,
+  result = newSerializationError(SerializationErrorKind.SectionNotFound,
     "Section '" & section & "' does not exist: '" & path & "'")
   result.section = section
   result.filePath = path
@@ -54,7 +54,7 @@ proc hasSection*(self: ApplicationDataManager, section: string): bool {.raises: 
   except SerializationError:
     raise
   except CatchableError as error:
-    var wrapped = newSerializationError(seIoFailed,
+    var wrapped = newSerializationError(SerializationErrorKind.IoFailed,
       "Failed to check section '" & section & "': " & error.msg)
     wrapped.section = section
     wrapped.cause = error.msg
@@ -67,7 +67,7 @@ proc deleteSection*(self: ApplicationDataManager, section: string) {.raises: [Se
   try:
     removeFile(path)
   except CatchableError as error:
-    var wrapped = newSerializationError(seIoFailed,
+    var wrapped = newSerializationError(SerializationErrorKind.IoFailed,
       "Failed to delete section '" & section & "' at '" & path & "': " & error.msg)
     wrapped.section = section
     wrapped.filePath = path
@@ -93,7 +93,7 @@ proc loadAll*(self: ApplicationDataManager): SerializedBundle {.raises: [Seriali
 
 proc saveAll*(self: ApplicationDataManager, data: SerializedBundle) {.raises: [SerializationError].} =
   if data.format() != self.format():
-    raise newSerializationError(seFormatMismatch,
+    raise newSerializationError(SerializationErrorKind.FormatMismatch,
       "Bundle format does not match application data format")
   let payloads = data.sectionPayloads()
   for section in payloads.keys:

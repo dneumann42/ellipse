@@ -10,7 +10,7 @@ include rendererState, shaderPipelines, gpuResources, paletteEnforcement, frameS
 proc draw*(artist: Artist2D; image: Sprite; destination: bumpy.Rect; options = DrawOptions()) =
   if image.texture == nil: raise newException(SDLError, "Expected a valid sprite")
   if not (destination.w > 0 and destination.h > 0): return
-  artist.startBatch(image.texture, options, quadIndices.len)
+  artist.startBatch(image.texture, options, QuadIndices.len)
   let base = uint32(artist.vertices.len)
   let rotated = options.rotation != 0
   let transform = if rotated: pose(destination, options, false) else: default(Pose)
@@ -19,7 +19,7 @@ proc draw*(artist: Artist2D; image: Sprite; destination: bumpy.Rect; options = D
   let halfTexel = vec2(0.5)
   let uvBounds = vec4((region.xy + halfTexel) / size,
     (region.xy + region.wh - halfTexel) / size)
-  let tint = premultiply(options.tint.get(white2D))
+  let tint = premultiply(options.tint.get(White2D))
   for corner in [vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1)]:
     let u = if options.flipX: 1 - corner.x else: corner.x
     let v = if options.flipY: 1 - corner.y else: corner.y
@@ -28,7 +28,7 @@ proc draw*(artist: Artist2D; image: Sprite; destination: bumpy.Rect; options = D
       position: (if rotated: transform.apply(position) else: position),
       uv: (region.xy + vec2(u, v) * region.wh) / size,
       color: tint, bounds: uvBounds)
-  for index in quadIndices: artist.indices.add base + index
+  for index in QuadIndices: artist.indices.add base + index
 
 proc draw*(artist: Artist2D; image: Sprite; position: Vec2; options = DrawOptions()) =
   artist.draw(image, rect(position, image.region.wh), options)
@@ -71,7 +71,7 @@ proc presentPixelCanvas*(artist: Artist2D; canvas: Canvas; pixels: Vec2;
   # alpha < 1 (transparent windows): clear to transparent black so
   # undrawn pixels present alpha 0 instead of undefined contents
   let clear = if background.a >= 1: some(background)
-              else: some(transparent2D)
+              else: some(Transparent2D)
   artist.setWindowPixelTarget(pixels, scale, clear)
   let footprint = min(canvas.size, pixels)
   artist.draw(canvas.texture.sprite(bumpy.rect(0, 0, footprint.x, footprint.y)),
@@ -94,7 +94,7 @@ proc drawMesh*(artist: Artist2D; vertices: openArray[Vertex2D]; indices: openArr
   let transform = pose(rect(minimum, extent), options, true)
   artist.startBatch((if texture == nil: artist.white else: texture), options, indices.len)
   let base = uint32(artist.vertices.len)
-  let tint = options.tint.get(white2D)
+  let tint = options.tint.get(White2D)
   for vertex in vertices:
     artist.vertices.add Vertex2D(position: transform.apply(vertex.position),
       uv: vertex.uv, color: premultiply(modulate(vertex.color, tint)), bounds: vec4(0, 0, 1, 1))
@@ -105,12 +105,12 @@ proc fillRect*(artist: Artist2D; rect: bumpy.Rect; color: chroma.Color; options 
   if artist.sdfEligible(options):
     artist.fillRoundedRectSdf(rect, 0, color, options)
   else:
-    artist.emitShape(rect.corners, quadIndices, rect, color, options)
+    artist.emitShape(rect.corners, QuadIndices, rect, color, options)
 
 proc replaceRect*(artist: Artist2D; area: bumpy.Rect; color: chroma.Color) =
   ## Write the background into a retained target, including its alpha.
   if area.w > 0 and area.h > 0:
-    artist.emitShape(area.corners, quadIndices, area, color, DrawOptions(), blend = false)
+    artist.emitShape(area.corners, QuadIndices, area, color, DrawOptions(), blend = false)
 
 proc fillConvexAa(artist: Artist2D; points: openArray[Vec2]; color: chroma.Color;
                     options: DrawOptions): bool =
@@ -180,7 +180,7 @@ proc fillConvexAa(artist: Artist2D; points: openArray[Vec2]; color: chroma.Color
   for point in points:
     artist.solid(point, tint)
   for point in outer:
-    artist.solid(point, transparent2D)
+    artist.solid(point, Transparent2D)
   for index in indices:
     artist.indices.add base + index
   let orient = if area2 > 0: 1'f32 else: -1'f32

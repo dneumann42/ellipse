@@ -11,7 +11,7 @@ import ellipse/streaming/client
 import ellipse/streaming/remoteView
 import uisnap/views/editorApp
 
-const sample = """
+const Sample = """
 widget Header(t: string) -> WidgetNode {.category = "layout", Region.}:
   row([Label(t, size = 26), Badge("new")])
 
@@ -60,12 +60,12 @@ proc waitForPreview(h: var Harness; previousPid = 0;
   h.ui.gui.runtime.clock.source = proc(): int64 = getMonoTime().ticks
   let deadline = getMonoTime().ticks + 45_000_000_000'i64
   while getMonoTime().ticks < deadline and not h.rt.supervisor.failed():
-    if h.rt.session != nil and h.rt.session.hasFrame and not h.rt.session.closed and
+    if h.rt.session != nil and h.rt.session.hasFrame and not h.rt.session.Closed and
         h.rt.lastReconnectTicks > previousConnection and
         h.rt.session.frameSeq() > previousFrame and
         h.rt.supervisor.serverRunning() and
         h.rt.supervisor.server.processID() != previousPid and
-        h.ui.gui.widgetBounds(widgetId(canvasKey & "/content")).isSome and
+        h.ui.gui.widgetBounds(widgetId(CanvasKey & "/content")).isSome and
         (matches == nil or matches()):
       return true
     let due = min(deadline, h.ui.gui.nextWake().get(deadline))
@@ -73,7 +73,7 @@ proc waitForPreview(h: var Harness; previousPid = 0;
                   else: max(0'i64, (due - getMonoTime().ticks + 999_999) div 1_000_000)
     var event: Event
     let ready = waitEventTimeout(event, cint(timeout))
-    let fdReady = ready and event.type == EVENT_USER and event.user.code == fdWakeCode
+    let fdReady = ready and event.type == EVENT_USER and event.user.code == FdWakeCode
     if fdReady:
       runReadyFds()
     if fdReady or h.ui.gui.frameWanted():
@@ -115,7 +115,7 @@ proc dragToCanvas(h: var Harness; key: string) =
   ## press on a finder row, travel in held steps, release over the
   ## canvas: the only path that inserts from the palette
   let fromP = h.center(key)
-  let toP = h.center(canvasKey)
+  let toP = h.center(CanvasKey)
   h.pointer = fromP
   h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
   for i in 1 .. 6:
@@ -130,7 +130,7 @@ proc startHarness(): Harness =
   result.view = rect(0, 0, 1280, 720)
   result.m = initEditorModel()
   result.st = initEditorUiState()
-  openSource(result.m, result.st, sample, "sample.nim")
+  openSource(result.m, result.st, Sample, "Sample.nim")
   doAssert initEllipseVideo(offscreen = true), $getError()
   result.ui = newWidgetUi()
   result.ui.theme = darkWidgets()
@@ -322,7 +322,7 @@ widget RootView() -> WidgetNode {.Region.}:
   Column([Row([Label("hi"), Button(widgetId("a/b"), "Go", width = 120)]),
     Label("tail")], gap = 8'px)
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
     h.settle()
@@ -370,15 +370,15 @@ widget RootView() -> WidgetNode {.Region.}:
     proc replaceField(h: var Harness; key, text: string) =
       h.click(key)
       h.frame(WidgetInput(pointer: h.pointer,
-        keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-                KeyEvent(kind: Text, text: text)]))
+        keys: @[Home(), End(shift: true),
+                Text(text: text)]))
     ## keyboard: Down twice from Row picks Label, then Button
     ## (the Tree keeps the picked row inside its page)
     h.frame(WidgetInput(pointer: h.pointer,
-      keys: @[KeyEvent(kind: Down)]))
+      keys: @[Down()]))
     h.settle()
     h.frame(WidgetInput(pointer: h.pointer,
-      keys: @[KeyEvent(kind: Down)]))
+      keys: @[Down()]))
     h.settle()
     check h.m.selectedPath.value == @[0, 0, 1]
     check h.ui.gui.widgetBounds(
@@ -436,7 +436,7 @@ widget RootView() -> WidgetNode {.Region.}:
 widget RootView() -> WidgetNode {.Region.}:
   Column([Row([Label("hi")]), Label("tail")], gap = 8'px)
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
     h.settle()
@@ -450,7 +450,7 @@ widget RootView() -> WidgetNode {.Region.}:
     h.pointer = fromP
     h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
     check h.st.drag.active
-    let canvasPoint = h.center(canvasKey)
+    let canvasPoint = h.center(CanvasKey)
     h.frame(WidgetInput(pointer: canvasPoint, held: true))
     let preview = widgetId("uisnap/finder-drag")
     let first = h.ui.gui.layerPanel(preview)
@@ -477,7 +477,7 @@ widget RootView() -> WidgetNode {.Region.}:
 widget RootView() -> WidgetNode {.Region.}:
   Column([Button(widgetId("existing"), "Move me"), Row([])])
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
     h.settle()
@@ -508,7 +508,7 @@ widget RootView() -> WidgetNode {.Region.}:
   Column([Row([Label("hi"), Button(widgetId("a/b"), "Go", width = 120)]),
     Label("tail")], gap = 8'px)
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
     h.settle()
@@ -546,17 +546,17 @@ widget RootView() -> WidgetNode {.Region.}:
     let src = """
 widget RootView() -> WidgetNode {.Region.}:
   Row([Label("hi")], padding = Insets(left: 10'px, top: 4'pt),
-    justify = SpaceBetween, align = AlignEnd, overflowX = OvClip)
+    justify = SpaceBetween, align = AlignEnd, overflowX = OverflowMode.Clip)
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
     h.settle()
     proc replaceField(h: var Harness; key, text: string) =
       h.click(key)
       h.frame(WidgetInput(pointer: h.pointer,
-        keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-                KeyEvent(kind: Text, text: text)]))
+        keys: @[Home(), End(shift: true),
+                Text(text: text)]))
     proc flushEdits(h: var Harness) =
       nowNs += 500_000_000
       h.idleFrame()
@@ -605,7 +605,7 @@ widget RootView() -> WidgetNode {.Region.}:
     h.settle()
     h.click("uisnap/prop/overflowX/4")
     h.flushEdits()
-    check "overflowX = OvAuto" in renderDoc(h.m.doc)
+    check "overflowX = OverflowMode.Auto" in renderDoc(h.m.doc)
     ## padding: rewrite the top side (keeping its pt unit), other
     ## sides survive
     h.replaceField("uisnap/prop/padding/top", "20")
@@ -625,8 +625,8 @@ widget RootView() -> WidgetNode {.Region.}:
     proc replaceField(h: var Harness; key, text: string) =
       h.click(key)
       h.frame(WidgetInput(pointer: h.pointer,
-        keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-                KeyEvent(kind: Text, text: text)]))
+        keys: @[Home(), End(shift: true),
+                Text(text: text)]))
     h.replaceField("uisnap/prop/label", "Apply together")
     nowNs += 250_000_000
     h.replaceField("uisnap/prop/width", "222")
@@ -676,8 +676,8 @@ widget RootView() -> WidgetNode {.Region.}:
     ## incorrect keystrokes are reverted in the field, never bound
     h.click("uisnap/prop/width")
     h.frame(WidgetInput(pointer: h.pointer,
-      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-              KeyEvent(kind: Text, text: "-9x")]))
+      keys: @[Home(), End(shift: true),
+              Text(text: "-9x")]))
     h.idleFrame()
     check h.widthRow() == "120"
     ## open the unit menu, hover the vw submenu, pick 1/2 vw (item 2)
@@ -726,12 +726,12 @@ widget RootView() -> WidgetNode {.Region.}:
       require h.ui.gui.focusedId() == widgetId(key)
       var keys: seq[KeyEvent]
       for i in 0 ..< 12:
-        keys.add KeyEvent(kind: Down)
-      keys.add KeyEvent(kind: End)
-      keys.add KeyEvent(kind: Home, shift: true)
+        keys.add KeyEvent(Down())
+      keys.add KeyEvent(End())
+      keys.add KeyEvent(Home(shift: true))
       for i in 0 ..< 12:
-        keys.add KeyEvent(kind: Up, shift: true)
-      keys.add KeyEvent(kind: Text, text: text)
+        keys.add KeyEvent(Up(shift: true))
+      keys.add KeyEvent(Text(text: text))
       h.frame(WidgetInput(pointer: h.pointer, keys: keys))
     h.click("uisnap/insp/1")
     h.settle()
@@ -791,7 +791,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
       h.click("uisnap/gsearch")
       for c in text:
         h.frame(WidgetInput(pointer: h.pointer,
-          keys: @[KeyEvent(kind: Text, text: $c)]))
+          keys: @[Text(text: $c)]))
         h.idleFrame()
       h.settle()
     for query in ["sidebar", "button", "s", ""]:
@@ -862,7 +862,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
       itemId: widgetId("uisnap/finder-tree/pal/Button"), fromX: 10,
       fromY: 10, x: 10, y: 10, wasHeld: true)
     pollRuntime(h.rt, h.m, h.st, h.ui, nil)
-    check h.st.dragDropKind == dragNone
+    check h.st.dragDropKind == None
     h.idleFrame()
     h.settle()
     check renderDoc(h.m.doc) == before
@@ -875,23 +875,23 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     defer:
       h.artist.close()
       sdl3.quit()
-    ## fake canvas session so CanvasPane builds the canvasKey region
+    ## fake canvas session so CanvasPane builds the CanvasKey region
     h.rt.session = RemoteSession(path: "/nonexistent.sock", fd: -1,
       frameWatched: watched(0'u32), editorStateWatched: watched(0'u32),
       connected: false)
-    registerRemoteSession(widgetId(canvasKey), h.rt.session)
+    registerRemoteSession(widgetId(CanvasKey), h.rt.session)
     h.rt.socketPath = "/nonexistent.sock"
     # select the root container-ish call: first flat call (row in Header)
     h.m.selectedPath := @[0]
     h.idleFrame()
     h.settle()
-    doAssert h.ui.gui.widgetBounds(widgetId(canvasKey)).isSome
+    doAssert h.ui.gui.widgetBounds(widgetId(CanvasKey)).isSome
     h.st.gallerySearch := "button"
     h.idleFrame()
     h.settle()
     let before = renderDoc(h.m.doc)
     let fromP = h.center("uisnap/finder-tree/pal/Button")
-    let toP = h.center(canvasKey)
+    let toP = h.center(CanvasKey)
     h.pointer = fromP
     h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
     check h.st.drag.active
@@ -918,7 +918,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
       sdl3.quit()
     h.st.propRows.setLen(0)
     for i in 0 ..< 50:
-      h.st.propRows.add PropRow(name: "Property " & $i, kind: pkBool,
+      h.st.propRows.add PropRow(name: "Property " & $i, kind: Bool,
         onVal: watched(false))
     h.ui.gui.debug = true
     h.idleFrame()
@@ -977,7 +977,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
       check h.artist.readPixels(h.canvas)[pixelIndex] != initial
       if pane == "Finder":
         ## (checked after settle above; glyphs must also clip during
-        ## the spring: sample the pane padding band below the canvas
+        ## the spring: Sample the pane padding band below the canvas
         ## right after a wheel frame, mid-animation)
         let canvasB = h.ui.gui.widgetBounds(
           widgetId("uisnap/finder-list")).get
@@ -1017,17 +1017,17 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     h.rt.session = RemoteSession(path: "/nonexistent.sock", fd: -1,
       frameWatched: watched(0'u32), editorStateWatched: watched(0'u32),
       connected: false)
-    registerRemoteSession(widgetId(canvasKey), h.rt.session)
+    registerRemoteSession(widgetId(CanvasKey), h.rt.session)
     h.rt.socketPath = "/nonexistent.sock"
     h.idleFrame()
     h.settle()
-    doAssert h.ui.gui.widgetBounds(widgetId(canvasKey)).isSome
-    let toP = h.center(canvasKey)
+    doAssert h.ui.gui.widgetBounds(widgetId(CanvasKey)).isSome
+    let toP = h.center(CanvasKey)
     h.st.drag = DragState(active: true, name: "Button",
       itemId: widgetId("uisnap/finder-tree/pal/Button"), fromX: 10, fromY: 10,
       x: toP.x, y: toP.y, wasHeld: true)
     pollRuntime(h.rt, h.m, h.st, h.ui, nil)
-    check h.st.dragDropKind == dragDropped
+    check h.st.dragDropKind == Dropped
     check not h.st.drag.active
     h.idleFrame()
     h.settle()
@@ -1089,7 +1089,7 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
     check h.st.helpKind.value == 1
     doAssert h.ui.gui.widgetBounds(widgetId("uisnap/help-ok")).isSome
     h.frame(WidgetInput(pointer: h.pointer,
-      keys: @[KeyEvent(kind: Escape)]))
+      keys: @[Escape()]))
     h.settle()
     check h.st.helpKind.value == 0
 
@@ -1127,8 +1127,8 @@ widget Actions(g: int) -> WidgetNode {.Region.}:
       sdl3.quit()
     openSource(h.m, h.st, """
 widget RootView() -> WidgetNode {.Region.}:
-  Row([IconButton(widgetId("a/icon"), iconStar)])
-""", "sample.nim")
+  Row([IconButton(widgetId("a/icon"), IconStar)])
+""", "Sample.nim")
     selectPath(h.m, h.st, @[0, 0])
     h.idleFrame()
     h.settle()
@@ -1149,8 +1149,8 @@ widget RootView() -> WidgetNode {.Region.}:
     ## search filters the grid
     h.click("uisnap/prop/glyph/search")
     h.frame(WidgetInput(pointer: h.pointer,
-      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-              KeyEvent(kind: Text, text: "save")]))
+      keys: @[Home(), End(shift: true),
+              Text(text: "save")]))
     h.settle()
     for i in 0 ..< 12:
       h.idleFrame()
@@ -1162,8 +1162,8 @@ widget RootView() -> WidgetNode {.Region.}:
     ## widen the search and wheel to the last glyph (grid is windowed)
     h.click("uisnap/prop/glyph/search")
     h.frame(WidgetInput(pointer: h.pointer,
-      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-              KeyEvent(kind: Text, text: "a")]))
+      keys: @[Home(), End(shift: true),
+              Text(text: "a")]))
     h.settle()
     for i in 0 ..< 12:
       h.idleFrame()
@@ -1182,7 +1182,7 @@ widget RootView() -> WidgetNode {.Region.}:
     check h.st.glyphScroll.shownOffset > 0
     check h.st.glyphScroll.shownOffset < 48
     var firstGlyph: WidgetId
-    for glyph in allIcons:
+    for glyph in AllIcons:
       if "a" in glyph.name:
         firstGlyph = widgetId("uisnap/prop/glyph/g/" & glyph.name)
         break
@@ -1202,18 +1202,18 @@ widget RootView() -> WidgetNode {.Region.}:
     nowNs += 500_000_000
     h.idleFrame()
     h.settle()
-    check "iconZap" in renderDoc(h.m.doc)
+    check "IconZap" in renderDoc(h.m.doc)
     ## typing a valid kebab name in the name field writes the ident
     h.click("uisnap/prop/glyph/name")
     h.frame(WidgetInput(pointer: h.pointer,
-      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-              KeyEvent(kind: Text, text: "save")]))
+      keys: @[Home(), End(shift: true),
+              Text(text: "save")]))
     h.settle()
     nowNs += 500_000_000
     h.idleFrame()
     h.settle()
-    check "iconSave" in renderDoc(h.m.doc)
-    check "iconZap" notin renderDoc(h.m.doc)
+    check "IconSave" in renderDoc(h.m.doc)
+    check "IconZap" notin renderDoc(h.m.doc)
   test "open project through dialog and picked-path flow":
     var h = startHarness()
     defer:
@@ -1239,13 +1239,13 @@ widget RootView() -> WidgetNode {.Region.}:
     check not h.st.showNewForm.value
     ## picker-result flow: picked path for the new-project parent
     ## (mirrors runtime poll: set pickedPath + bump pickSeq)
-    h.st.pickFor = fptNewParent
+    h.st.pickFor = NewParent
     h.st.pickedPath = parent
     h.st.pickSeq := h.st.pickSeq.value + 1
     h.idleFrame()
     h.settle()
     check h.st.newParent.value == parent
-    check h.st.pickFor == fptNone
+    check h.st.pickFor == None
     if h.rt.supervisor != nil:
       h.rt.supervisor.stop()
     removeDir(parent)
@@ -1280,7 +1280,7 @@ widget RootView() -> WidgetNode {.Region.}:
     h.idleFrame()
     h.settle()
     let fromP = h.center("uisnap/finder-tree/pal/Button")
-    let toP = h.center(canvasKey)
+    let toP = h.center(CanvasKey)
     h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
     h.frame(WidgetInput(pointer: toP, held: true))
     h.frame(WidgetInput(pointer: toP))
@@ -1291,8 +1291,8 @@ widget RootView() -> WidgetNode {.Region.}:
     h.settle()
     h.click("uisnap/prop/label")
     h.frame(WidgetInput(pointer: h.pointer,
-      keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-              KeyEvent(kind: Text, text: "Updated button")]))
+      keys: @[Home(), End(shift: true),
+              Text(text: "Updated button")]))
     check "label = \"Updated button\"" notin renderDoc(h.m.doc)
     check h.ui.gui.nextWake().isSome
     nowNs += 500_000_000
@@ -1430,7 +1430,7 @@ widget RootView() -> WidgetNode {.Region.}:
     sendMapAndSelection(h.rt, h.m)
     doAssert h.waitForPreview(previousFrame = beforeFrame, matches = edgeIsClear)
     beforeFrame = session.frameSeq()
-    h.pointer = h.ui.gui.widgetBounds(widgetId(canvasKey)).get.xy + vec2(31, 67)
+    h.pointer = h.ui.gui.widgetBounds(widgetId(CanvasKey)).get.xy + vec2(31, 67)
     h.idleFrame()
     doAssert h.waitForPreview(previousFrame = beforeFrame,
       matches = proc(): bool = not edgeIsClear())
@@ -1561,8 +1561,8 @@ widget RootView() -> WidgetNode {.Region.}:
     proc replaceField(h: var Harness; key, text: string) =
       h.click(key)
       h.frame(WidgetInput(pointer: h.pointer,
-        keys: @[KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-                KeyEvent(kind: Text, text: text)]))
+        keys: @[Home(), End(shift: true),
+                Text(text: text)]))
     proc panelH(h: var Harness): float32 =
       let panel = h.ui.gui.layerPanel(
         widgetId("uisnap/widget-form-dialog"))
@@ -1687,12 +1687,12 @@ widget RootView() -> WidgetNode {.Region.}:
         cardSrc = renderDoc(f.doc)
       if f.path.endsWith("customWidgets.nim"):
         consSrc = renderDoc(f.doc)
-      if f.path.endsWith("sample.nim"):
+      if f.path.endsWith("Sample.nim"):
         sampleSrc = renderDoc(f.doc)
     check foundPath == "renderCard.nim"
     check "Focusable" in cardSrc
     ## creating did not switch the editor onto the new widget
-    check h.m.files[h.m.activeFile].path.endsWith("sample.nim")
+    check h.m.files[h.m.activeFile].path.endsWith("Sample.nim")
     check "import ./renderCard" in consSrc
     check "export renderCard" in consSrc
     check "import ./customWidgets" in sampleSrc
@@ -1739,7 +1739,7 @@ widget RootView() -> WidgetNode {.Region.}:
 widget RootView() -> WidgetNode {.Region.}:
   Column([Label("hi")], gap = 8'px)
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     selectPath(h.m, h.st, @[0])
     h.idleFrame()
     h.settle()
@@ -1755,7 +1755,7 @@ widget RootView() -> WidgetNode {.Region.}:
     ## local tree paints without any server frame (session is nil)
     h.frame(WidgetInput(pointer: h.pointer), pollDrag = true)
     check h.rt.optimistic
-    check h.rt.optStage == osPending
+    check h.rt.optStage == Pending
     check h.rt.session == nil
     h.idleFrame()
     h.settle()
@@ -1789,7 +1789,7 @@ widget RootView() -> WidgetNode {.Region.}:
       Button(widgetId("p/b3"), "Three")], gap = 8'px)],
     gap = 8'px, padding = 12'px)
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     h.idleFrame()
     h.settle()
     ## optimistic pass: same activation the poll path sets
@@ -1798,7 +1798,7 @@ widget RootView() -> WidgetNode {.Region.}:
     bump(h.m)
     h.idleFrame()
     h.settle()
-    let canvasB = h.ui.gui.widgetBounds(widgetId(canvasKey))
+    let canvasB = h.ui.gui.widgetBounds(widgetId(CanvasKey))
     doAssert canvasB.isSome
     var optBounds: Table[string, bumpy.Rect]
     for id in ["p/b1", "p/b2", "p/b3"]:
@@ -1845,7 +1845,7 @@ widget RootView() -> WidgetNode {.Region.}:
   Label("hi")
   Column([Button(widgetId("p/m1"), "Go")], gap = 8'px, padding = 12'px)
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     h.idleFrame()
     h.settle()
     h.rt.optimistic = true
@@ -1853,7 +1853,7 @@ widget RootView() -> WidgetNode {.Region.}:
     bump(h.m)
     h.idleFrame()
     h.settle()
-    let canvasB = h.ui.gui.widgetBounds(widgetId(canvasKey))
+    let canvasB = h.ui.gui.widgetBounds(widgetId(CanvasKey))
     doAssert canvasB.isSome
     let optB = h.ui.gui.widgetBounds(widgetId("p/m1"))
     doAssert optB.isSome
@@ -1893,7 +1893,7 @@ widget RootView() -> WidgetNode {.Region.}:
     h.idleFrame()
     h.settle()
     let fromP = h.center("uisnap/finder-tree/pal/Button")
-    let toP = h.center(canvasKey)
+    let toP = h.center(CanvasKey)
     h.frame(WidgetInput(pointer: fromP, pressed: some(fromP), held: true))
     h.frame(WidgetInput(pointer: toP, held: true))
     h.frame(WidgetInput(pointer: toP))
@@ -1933,7 +1933,7 @@ widget RootView() -> WidgetNode {.Region.}:
       ## identity with the real frame: BaseContainer padding/gap
       ## applied (button inset 20px, below label+gap), backdrop is
       ## the server clear color, selection outline present
-      let cb = h.ui.gui.widgetBounds(widgetId(canvasKey))
+      let cb = h.ui.gui.widgetBounds(widgetId(CanvasKey))
       require cb.isSome
       check abs(bb.get.x - (cb.get.x + 20)) < 1.5'f32
       check abs(bb.get.y - (cb.get.y + 20 + 28 + 8)) < 1.5'f32
@@ -1977,7 +1977,7 @@ widget RootView() -> WidgetNode {.Region.}:
 widget RootView() -> WidgetNode {.Region.}:
   Column([Row([Label("a"), Label("b")]), Label("tail")], gap = 8'px)
 """
-    openSource(h.m, h.st, src, "sample.nim")
+    openSource(h.m, h.st, src, "Sample.nim")
     selectPath(h.m, h.st, @[0])
     h.rt.defsHashReal = defsHash(h.m)
     proc step(h: var Harness) =

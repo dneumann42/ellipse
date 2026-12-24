@@ -4,7 +4,7 @@ import ellipse/ui/widgets
 import gallery/views
 import ellipse/platform/video
 
-const view = rect(0, 0, 1280, 720)
+const View = rect(0, 0, 1280, 720)
 
 type Harness = object
   ui: WidgetUi
@@ -18,7 +18,7 @@ var galleryNowNs: int64
 proc frame(h: var Harness; input: WidgetInput): HashSet[string] =
   galleryNowNs += 16_666_667
   h.ui.gui.runtime.flashes.setLen(0)
-  h.ui.beginWidgets(view, view, input)
+  h.ui.beginWidgets(View, View, input)
   let tree = h.ui.build:
     GalleryApp( h.g)
   if h.artist != nil:
@@ -49,7 +49,7 @@ proc click(h: var Harness; key: string): HashSet[string] =
   for name in h.frame(WidgetInput(pointer: point)): result.incl name
 
 proc typeText(h: var Harness; text: string): HashSet[string] =
-  h.frame(WidgetInput(pointer: h.pointer, keys: @[KeyEvent(kind: Text, text: text)]))
+  h.frame(WidgetInput(pointer: h.pointer, keys: @[Text(text: text)]))
 
 proc settle(h: var Harness) =
   ## run frames (fake clock, 60fps) until nothing is pending - scroll
@@ -75,7 +75,7 @@ proc scrollTo(h: var Harness; key: string) =
     let dir = if y < 100: 2'f32 else: -2'f32
     # Wheel over the page track so scrollable tables on the page keep
     # their own wheel input and elastic bounds.
-    discard h.frame(WidgetInput(pointer: vec2(view.w - 24, 300), wheel: vec2(0, dir)))
+    discard h.frame(WidgetInput(pointer: vec2(View.w - 24, 300), wheel: vec2(0, dir)))
     h.settle()
 
 proc start(withGpu = false): Harness =
@@ -136,7 +136,7 @@ suite "gallery state":
     # the hovered button is touched
     check still.len == 0 or still == toHashSet(["Button"])
 
-  test "filtering, selecting and ordering keep every view in step":
+  test "filtering, selecting and ordering keep every View in step":
     var h = start()
     discard h.idle()
     h.settle()
@@ -213,9 +213,9 @@ suite "gallery state":
     discard h.click("gallery/nav/6")
     h.settle()
     discard h.idle()
-    let view = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
+    let View = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
     let before = h.ui.gui.widgetBounds(widgetId("counter/plus")).get
-    let inside = view.xy + vec2(view.w - 40, view.h / 2)
+    let inside = View.xy + vec2(View.w - 40, View.h / 2)
     h.pointer = inside
     discard h.frame(WidgetInput(pointer: inside))
     h.settle()
@@ -239,8 +239,8 @@ suite "gallery state":
     h.settle()
     discard h.click("gallery/nav/6")
     h.settle()
-    let view = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
-    let inside = view.xy + vec2(view.w - 40, view.h / 2)
+    let View = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
+    let inside = View.xy + vec2(View.w - 40, View.h / 2)
     h.pointer = inside
     discard h.frame(WidgetInput(pointer: inside))
     h.settle()
@@ -268,11 +268,11 @@ suite "gallery state":
     h.settle()
     discard h.click("gallery/nav/6")
     h.settle()
-    let view = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
-    let bottom = view.y + view.h
+    let View = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
+    let bottom = View.y + View.h
     let first = h.ui.gui.widgetBounds(widgetId("scroll/star/0")).get
     let needed = first.y + first.h / 2 - bottom
-    let inside = view.xy + vec2(20, 20)
+    let inside = View.xy + vec2(20, 20)
     h.pointer = inside
     discard h.frame(WidgetInput(pointer: inside, wheel: vec2(0, -needed / 48)))
     h.settle()
@@ -301,7 +301,7 @@ suite "gallery state":
     check metrics.offset == metrics.content - metrics.page
     let last = h.g.stars.high
     let lastBounds = h.ui.gui.widgetBounds(widgetId("scroll/star/" & $last)).get
-    check lastBounds.y + lastBounds.h <= view.y + view.h + 1
+    check lastBounds.y + lastBounds.h <= View.y + View.h + 1
     let starred = h.g.stars[last].value
     let ran = h.click("scroll/star/" & $last)
     h.settle()
@@ -421,7 +421,7 @@ suite "gallery state":
       check layers[0].key == widgetId("gallery/dialog")
       check layers[0].presentation.relative
       check layers[0].presentation.monitor == ""
-      check layers[0].parentPosition + layers[0].panel.wh * 0.5'f32 == view.wh * 0.5'f32
+      check layers[0].parentPosition + layers[0].panel.wh * 0.5'f32 == View.wh * 0.5'f32
       discard h.click(button)
       h.settle()
       h.pumpClosed()
@@ -500,7 +500,7 @@ suite "gallery state":
     check initial.seeded
     check not initial.panes["canvas"].float
     check initial.menuFor == ""
-    check initial.active[dzCenter] == "canvas"
+    check initial.active[DockZone.Center] == "canvas"
     discard h.click("gallery-dock/undock/canvas")
     h.settle()
     check h.ui.dockSnapshot("gallery-dock").panes["canvas"].float
@@ -512,9 +512,9 @@ suite "gallery state":
     h.settle()
     var st = h.ui.dockSnapshot("gallery-dock")
     check not st.panes["canvas"].float
-    check st.panes["canvas"].decl.zone == dzBottom
-    check st.active[dzBottom] == "canvas"
-    check h.g.activity.value[0].endsWith("Redocked canvas to dzBottom")
+    check st.panes["canvas"].decl.zone == DockZone.Bottom
+    check st.active[DockZone.Bottom] == "canvas"
+    check h.g.activity.value[0].endsWith("Redocked canvas to DockZone.Bottom")
     discard h.click("gallery-dock/undock/canvas")
     h.settle()
     check h.ui.dockSnapshot("gallery-dock").panes["canvas"].float
@@ -525,7 +525,7 @@ suite "gallery state":
     h.settle()
     st = h.ui.dockSnapshot("gallery-dock")
     check not st.panes["canvas"].float
-    check st.panes["canvas"].decl.zone == dzCenter
+    check st.panes["canvas"].decl.zone == DockZone.Center
   test "dock position menu docks flush below the docktab button":
     var h = start()
     discard h.idle()
@@ -647,7 +647,7 @@ suite "gallery state":
     check h.g.controlState.value == 4
     h.pointer = h.center("controls/vsync")
     discard h.idle()
-    check h.ui.gui.runtime.cursorAt(h.pointer) == ckDefault
+    check h.ui.gui.runtime.cursorAt(h.pointer) == CursorKind.Default
     discard h.click("controls/vsync")
     check h.g.vsync.value
     discard h.click("controls/state")
@@ -657,7 +657,7 @@ suite "gallery state":
     check h.g.controlState.value == 0
     h.pointer = h.center("controls/vsync")
     discard h.idle()
-    check h.ui.gui.runtime.cursorAt(h.pointer) == ckPointer
+    check h.ui.gui.runtime.cursorAt(h.pointer) == CursorKind.Pointer
     discard h.click("controls/vsync")
     check not h.g.vsync.value
 
@@ -925,8 +925,8 @@ proc screenshots(directory: string) =
   h.shoot(directory / "tables4.rgba")
   discard h.click("gallery/nav/6")
   h.settle()
-  let view = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
-  let inside = view.xy + vec2(view.w - 40, 40)
+  let View = h.ui.gui.widgetBounds(widgetId("scroll/page")).get
+  let inside = View.xy + vec2(View.w - 40, 40)
   h.pointer = inside
   for step in 0 ..< 8:
     discard h.frame(WidgetInput(pointer: inside, wheel: vec2(0, -1.7)))

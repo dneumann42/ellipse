@@ -25,6 +25,9 @@ proc ensureWaylandRuntime() =
     if not fileExists("bin/.ellipse-wayland-runtime"):
       exec "sh tools/build-wayland-runtime.sh"
 
+task format, "Format every .nim file with nph":
+  exec "find src apps tests benchmarks docs -name '*.nim' -not -path '*/nimcache/*' -not -path '*/bin/*' -exec nph {} +"
+
 task waylandRuntime, "Build the Wayland-only Linux SDL runtime":
   exec "sh tools/build-wayland-runtime.sh"
 

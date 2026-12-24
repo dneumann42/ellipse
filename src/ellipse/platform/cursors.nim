@@ -18,12 +18,12 @@ var
   cursorsActive = false
   cache: array[CursorKind, Cursor]
   tried: array[CursorKind, bool]
-  appliedKind = ckDefault
+  appliedKind = CursorKind.Default
   appliedValid = false
   pointerOutside = false
 
 proc sdlCursor(kind: CursorKind): Cursor =
-  if kind == ckDefault:
+  if kind == CursorKind.Default:
     return getDefaultCursor()
   result = cache[kind]
   if result != nil or tried[kind]:
@@ -31,26 +31,26 @@ proc sdlCursor(kind: CursorKind): Cursor =
     return
   tried[kind] = true
   let shape = case kind
-    of ckDefault: SYSTEM_CURSOR_DEFAULT
-    of ckPointer: SYSTEM_CURSOR_POINTER
-    of ckText: SYSTEM_CURSOR_TEXT
-    of ckCrosshair: SYSTEM_CURSOR_CROSSHAIR
-    of ckWait: SYSTEM_CURSOR_WAIT
-    of ckProgress: SYSTEM_CURSOR_PROGRESS
-    of ckMove: SYSTEM_CURSOR_MOVE
-    of ckNotAllowed: SYSTEM_CURSOR_NOT_ALLOWED
-    of ckNwseResize: SYSTEM_CURSOR_NWSE_RESIZE
-    of ckNeswResize: SYSTEM_CURSOR_NESW_RESIZE
-    of ckEwResize: SYSTEM_CURSOR_EW_RESIZE
-    of ckNsResize: SYSTEM_CURSOR_NS_RESIZE
-    of ckNwResize: SYSTEM_CURSOR_NW_RESIZE
-    of ckNResize: SYSTEM_CURSOR_N_RESIZE
-    of ckNeResize: SYSTEM_CURSOR_NE_RESIZE
-    of ckEResize: SYSTEM_CURSOR_E_RESIZE
-    of ckSeResize: SYSTEM_CURSOR_SE_RESIZE
-    of ckSResize: SYSTEM_CURSOR_S_RESIZE
-    of ckSwResize: SYSTEM_CURSOR_SW_RESIZE
-    of ckWResize: SYSTEM_CURSOR_W_RESIZE
+    of Default: SYSTEM_CURSOR_DEFAULT
+    of Pointer: SYSTEM_CURSOR_POINTER
+    of Text: SYSTEM_CURSOR_TEXT
+    of Crosshair: SYSTEM_CURSOR_CROSSHAIR
+    of Wait: SYSTEM_CURSOR_WAIT
+    of Progress: SYSTEM_CURSOR_PROGRESS
+    of Move: SYSTEM_CURSOR_MOVE
+    of NotAllowed: SYSTEM_CURSOR_NOT_ALLOWED
+    of NwseResize: SYSTEM_CURSOR_NWSE_RESIZE
+    of NeswResize: SYSTEM_CURSOR_NESW_RESIZE
+    of EwResize: SYSTEM_CURSOR_EW_RESIZE
+    of NsResize: SYSTEM_CURSOR_NS_RESIZE
+    of NwResize: SYSTEM_CURSOR_NW_RESIZE
+    of NResize: SYSTEM_CURSOR_N_RESIZE
+    of NeResize: SYSTEM_CURSOR_NE_RESIZE
+    of EResize: SYSTEM_CURSOR_E_RESIZE
+    of SeResize: SYSTEM_CURSOR_SE_RESIZE
+    of SResize: SYSTEM_CURSOR_S_RESIZE
+    of SwResize: SYSTEM_CURSOR_SW_RESIZE
+    of WResize: SYSTEM_CURSOR_W_RESIZE
   result = createSystemCursor(shape)
   if result == nil:
     result = getDefaultCursor()
@@ -75,7 +75,7 @@ proc syncCursor*(ui: var WidgetUi) =
   if not cursorsActive: return
   if ui.externalOverlays.inputSurface != WidgetId(): return
   if pointerOutside:
-    applyKind(ckDefault)
+    applyKind(CursorKind.Default)
     return
   let held = ui.dragCursorHeld()
   applyKind(if held.isSome: held.get else: ui.gui.runtime.currentCursor())
@@ -86,7 +86,7 @@ proc cursorPointerEntered*() =
 
 proc cursorPointerLeft*() =
   pointerOutside = true
-  if cursorsActive: applyKind(ckDefault)
+  if cursorsActive: applyKind(CursorKind.Default)
 
 proc destroyCursors*() =
   if not cursorsActive and not appliedValid: return
@@ -94,14 +94,14 @@ proc destroyCursors*() =
   pointerOutside = false
   appliedValid = false
   let fallback = getDefaultCursor()
-  if fallback != nil and appliedKind != ckDefault:
+  if fallback != nil and appliedKind != CursorKind.Default:
     discard setCursor(fallback)
   for kind in low(CursorKind) .. high(CursorKind):
     if cache[kind] != nil:
       destroyCursor(cache[kind])
       cache[kind] = nil
     tried[kind] = false
-  appliedKind = ckDefault
+  appliedKind = CursorKind.Default
 
 proc setNativeCursor*(kind: CursorKind) =
   applyKind(kind)

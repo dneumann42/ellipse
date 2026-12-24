@@ -18,11 +18,11 @@ type
     cells: Table[(int32, int32), seq[int]]
     entries: Table[int, seq[SpatialEntry]]
 
-func cellSize(grid: SpatialGrid): float32 =
+func CellSize(grid: SpatialGrid): float32 =
   if grid.cell > 0: grid.cell else: 64'f32
 
 iterator covered(grid: SpatialGrid; area: Rect): (int32, int32) =
-  let size = grid.cellSize
+  let size = grid.CellSize
   let x0 = int32(floor(area.x / size))
   let y0 = int32(floor(area.y / size))
   let x1 = int32(ceil((area.x + area.w) / size)) - 1
@@ -60,7 +60,7 @@ func contains(area: Rect; point: Vec2): bool =
 
 proc hit*(grid: SpatialGrid; point: Vec2): int =
   result = -1
-  let size = grid.cellSize
+  let size = grid.CellSize
   let cell = (int32(floor(point.x / size)), int32(floor(point.y / size)))
   var best = (-1, -1)
   if cell in grid.cells:
@@ -71,7 +71,7 @@ proc hit*(grid: SpatialGrid; point: Vec2): int =
           result = owner
 
 proc query*(grid: SpatialGrid; point: Vec2): seq[SpatialEntry] =
-  let size = grid.cellSize
+  let size = grid.CellSize
   let cell = (int32(floor(point.x / size)), int32(floor(point.y / size)))
   if cell in grid.cells:
     for owner in grid.cells[cell]:

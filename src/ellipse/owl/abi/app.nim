@@ -5,7 +5,7 @@ import ../../drawing/artist2d
 import ../../appdata/applicationData
 
 proc ellipse_owl_abi_version*(): cint {.exportc, dynlib.} =
-  abiVersion
+  AbiVersion
 
 proc ellipse_last_error*(_: pointer): cstring {.exportc, dynlib.} =
   retText(abiLastError)

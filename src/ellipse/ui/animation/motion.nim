@@ -1,8 +1,8 @@
 ## call update() once per frame with dt (already speed-scaled), paint a.value.
 ## retargeting starts from the current value, never the old target - that's
 ## what makes cursor glides / hover lerps work when target changes mid-flight.
-## modes: amTween fixed-duration via Curve, amDamp exp smoothing (default, never
-## overshoots), amSpring oscillator (overshoots if under-damped).
+## modes: AnimMode.Tween fixed-duration via Curve, AnimMode.Damp exp smoothing (default, never
+## overshoots), AnimMode.Spring oscillator (overshoots if under-damped).
 
 import std/math
 import bumpy, chroma, vmath
@@ -19,7 +19,7 @@ type
     EaseInElastic, EaseOutElastic, EaseInOutElastic
 
   AnimMode* = enum
-    amTween, amDamp, amSpring
+    Tween, Damp, Spring
 
   Transition* = object
     ## Reusable motion settings. Durations and delays are in seconds.
@@ -55,24 +55,24 @@ type
     sampledAt: int64
 
 const
-  backS = 1.70158'f32
-  c4 = 2'f32 * Pi.float32 / 3'f32
-  c5 = 2'f32 * Pi.float32 / 4.5'f32
+  BackS = 1.70158'f32
+  C4 = 2'f32 * Pi.float32 / 3'f32
+  C5 = 2'f32 * Pi.float32 / 4.5'f32
 
 func easeOutBounce(x: float32): float32 =
-  const n1 = 7.5625'f32
-  const d1 = 2.75'f32
-  if x < 1 / d1:
-    n1 * x * x
-  elif x < 2 / d1:
-    let y = x - 1.5'f32 / d1
-    n1 * y * y + 0.75'f32
-  elif x < 2.5'f32 / d1:
-    let y = x - 2.25'f32 / d1
-    n1 * y * y + 0.9375'f32
+  const N1 = 7.5625'f32
+  const D1 = 2.75'f32
+  if x < 1 / D1:
+    N1 * x * x
+  elif x < 2 / D1:
+    let y = x - 1.5'f32 / D1
+    N1 * y * y + 0.75'f32
+  elif x < 2.5'f32 / D1:
+    let y = x - 2.25'f32 / D1
+    N1 * y * y + 0.9375'f32
   else:
-    let y = x - 2.625'f32 / d1
-    n1 * y * y + 0.984375'f32
+    let y = x - 2.625'f32 / D1
+    N1 * y * y + 0.984375'f32
 
 func applyCurve*(curve: Curve; t: float32): float32 =
   let x = clamp(t, 0'f32, 1'f32)
@@ -120,14 +120,14 @@ func applyCurve*(curve: Curve; t: float32): float32 =
   of EaseInOutSine:
     -(cos(Pi.float32 * x) - 1) / 2
   of EaseInBack:
-    let s = backS
+    let s = BackS
     (s + 1) * x * x * x - s * x * x
   of EaseOutBack:
-    let s = backS
+    let s = BackS
     let y = x - 1
     1 + (s + 1) * y * y * y + s * y * y
   of EaseInOutBack:
-    let s = backS * 1.525'f32
+    let s = BackS * 1.525'f32
     if x < 0.5'f32:
       let y = 2 * x
       y * y * ((s + 1) * y - s) / 2
@@ -144,18 +144,18 @@ func applyCurve*(curve: Curve; t: float32): float32 =
   of EaseOutElastic:
     if x == 0: 0'f32
     elif x == 1: 1'f32
-    else: pow(2'f32, -10 * x) * sin((x * 10 - 0.75'f32) * c4) + 1
+    else: pow(2'f32, -10 * x) * sin((x * 10 - 0.75'f32) * C4) + 1
   of EaseInElastic:
     if x == 0: 0'f32
     elif x == 1: 1'f32
-    else: -pow(2'f32, 10 * x - 10) * sin((x * 10 - 10.75'f32) * c5)
+    else: -pow(2'f32, 10 * x - 10) * sin((x * 10 - 10.75'f32) * C5)
   of EaseInOutElastic:
     if x == 0: 0'f32
     elif x == 1: 1'f32
     elif x < 0.5'f32:
-      -pow(2'f32, 20 * x - 10) * sin((20 * x - 11.125'f32) * c5) / 2
+      -pow(2'f32, 20 * x - 10) * sin((20 * x - 11.125'f32) * C5) / 2
     else:
-      pow(2'f32, -20 * x + 10) * sin((20 * x - 11.125'f32) * c5) / 2 + 1
+      pow(2'f32, -20 * x + 10) * sin((20 * x - 11.125'f32) * C5) / 2 + 1
 
 func timedProgress*(elapsed, duration: float32; curve = EaseLinear): float32 =
   ## Sample a fixed-duration curve using any consistent time unit.
@@ -220,7 +220,7 @@ proc zeroOf[T](): T =
   var z: T
   z
 
-proc initAnimated*[T](initial: T; mode: AnimMode = amDamp;
+proc initAnimated*[T](initial: T; mode: AnimMode = AnimMode.Damp;
                       curve: Curve = EaseOutCubic;
                       duration = 0.25'f32; delay = 0'f32;
                       rate = 14'f32; stiffness = 180'f32;
@@ -237,26 +237,26 @@ proc initAnimated*[T](initial: T; mode: AnimMode = amDamp;
 
 func tween*(duration = 0.25'f32; curve = EaseOutCubic;
             delay = 0'f32): Transition =
-  Transition(mode: amTween, duration: duration, curve: curve, delay: delay)
+  Transition(mode: AnimMode.Tween, duration: duration, curve: curve, delay: delay)
 
 func damp*(rate = 14'f32; epsilon = 0.01'f32; rateB = 0'f32): Transition =
-  Transition(mode: amDamp, rate: rate, rateB: rateB, epsilon: epsilon)
+  Transition(mode: AnimMode.Damp, rate: rate, rateB: rateB, epsilon: epsilon)
 
 func spring*(stiffness = 180'f32; damping = 16'f32;
              epsilon = 0.01'f32): Transition =
-  Transition(mode: amSpring, stiffness: stiffness, damping: damping,
+  Transition(mode: AnimMode.Spring, stiffness: stiffness, damping: damping,
     epsilon: epsilon)
 
 proc initAnimated*[T](initial: T; transition: Transition): Animated[T] =
   case transition.mode
-  of amTween:
-    initAnimated(initial, amTween, curve = transition.curve,
+  of Tween:
+    initAnimated(initial, AnimMode.Tween, curve = transition.curve,
       duration = transition.duration, delay = transition.delay)
-  of amDamp:
-    initAnimated(initial, amDamp, rate = transition.rate,
+  of Damp:
+    initAnimated(initial, AnimMode.Damp, rate = transition.rate,
       rateB = transition.rateB, epsilon = transition.epsilon)
-  of amSpring:
-    initAnimated(initial, amSpring, stiffness = transition.stiffness,
+  of Spring:
+    initAnimated(initial, AnimMode.Spring, stiffness = transition.stiffness,
       damping = transition.damping, epsilon = transition.epsilon)
 
 proc setTarget*[T](a: var Animated[T]; target: T) =
@@ -267,7 +267,7 @@ proc setTarget*[T](a: var Animated[T]; target: T) =
   if a.target == target:
     return
   a.target = target
-  if a.mode == amTween:
+  if a.mode == AnimMode.Tween:
     a.fromVal = a.value
     a.elapsed = 0
     a.delayLeft = a.delay
@@ -278,7 +278,7 @@ proc restart*[T](a: var Animated[T]) =
   a.fromVal = a.value
   a.elapsed = 0
   a.delayLeft = a.delay
-  a.active = a.mode == amTween
+  a.active = a.mode == AnimMode.Tween
 
 proc snapTo*[T](a: var Animated[T]; v: T) =
   a.value = v
@@ -295,7 +295,7 @@ proc snapValue*[T](a: var Animated[T]; v: T) =
   a.value = v
   a.fromVal = v
   a.vel = zeroOf[T]()
-  if a.mode == amTween:
+  if a.mode == AnimMode.Tween:
     a.elapsed = 0
     a.delayLeft = a.delay
     a.active = true
@@ -311,8 +311,8 @@ proc setSpring*[T](a: var Animated[T]; stiffness, damping: float32) =
   ## retune a live spring (e.g. follow -> bounce damping on overscroll)
   a.stiffness = max(stiffness, 0.001'f32)
   a.damping = max(damping, 0'f32)
-  if a.mode != amSpring and a.initialized:
-    a.mode = amSpring
+  if a.mode != AnimMode.Spring and a.initialized:
+    a.mode = AnimMode.Spring
 
 func springDampingFor*(stiffness, ratio: float32): float32 =
   ## damping giving damping-ratio `ratio` at `stiffness`: 1 = critical
@@ -324,11 +324,11 @@ func velocity*[T](a: Animated[T]): T = a.vel
 func moving*[T](a: Animated[T]): bool =
   if not a.initialized: return false
   case a.mode
-  of amTween:
+  of Tween:
     a.active and (a.delayLeft > 0 or a.elapsed < a.duration)
-  of amDamp:
+  of Damp:
     distOf(a.value, a.target) > a.epsilon
-  of amSpring:
+  of Spring:
     distOf(a.value, a.target) > a.epsilon or
       distOf(a.vel, zeroOf[T]()) > max(0.05'f32, a.epsilon * 8)
 
@@ -339,7 +339,7 @@ proc update*[T](a: var Animated[T]; dt: float32): bool =
   if not a.initialized: return false
   let step = clamp(dt, 0'f32, 0.1'f32)
   case a.mode
-  of amTween:
+  of Tween:
     if not a.active: return false
     var stepLeft = step
     if a.delayLeft > 0:
@@ -353,7 +353,7 @@ proc update*[T](a: var Animated[T]; dt: float32): bool =
       return false
     a.value = lerp(a.fromVal, a.target, timedProgress(a.elapsed, a.duration, a.curve))
     true
-  of amDamp:
+  of Damp:
     if distOf(a.value, a.target) <= a.epsilon:
       a.value = a.target
       return false
@@ -373,7 +373,7 @@ proc update*[T](a: var Animated[T]; dt: float32): bool =
       a.value = a.target
       return false
     true
-  of amSpring:
+  of Spring:
     let velEps = max(0.05'f32, a.epsilon * 8)
     if distOf(a.value, a.target) <= a.epsilon and
         distOf(a.vel, zeroOf[T]()) <= velEps:

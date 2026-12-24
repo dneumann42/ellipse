@@ -3,7 +3,7 @@ import ./context
 
 widget Icon(glyph: IconGlyph, size = 16'f32,
             muted = false) -> WidgetNode {.category = "display", Region.}:
-  ## inside a text label? use iconText(glyph) instead
+  ## inside a text label? use IconText(glyph) instead
   let ink = if muted: theme.muted else: theme.text
   let font = currentUi().font
   let command = CustomDraw(
@@ -14,7 +14,7 @@ widget Icon(glyph: IconGlyph, size = 16'f32,
     command
 
 widget IconButton(glyph: IconGlyph, selected = false,
-                  enabled = true, width = px(controlHeight), height = px(controlHeight),
+                  enabled = true, width = px(ControlHeight), height = px(ControlHeight),
                   padding = 7'f32, flat = false) -> WidgetNode {.category = "controls", Focusable, Interactive.}:
   ## needs .tip(...) for an accessible name
   let bg = controlFill(id, selected, flat)

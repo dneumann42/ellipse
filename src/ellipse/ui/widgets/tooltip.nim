@@ -12,8 +12,8 @@ import ./[context, label, button, popover]
 import ../layouts
 
 const
-  defaultTipDelay* = initDuration(milliseconds = 450)
-  defaultTipMaxWidth* = 300'f32
+  DefaultTipDelay* = initDuration(milliseconds = 450)
+  DefaultTipMaxWidth* = 300'f32
     ## long tip text wraps at 300px
 
 proc tipKey*(anchor: WidgetId): WidgetId =
@@ -58,7 +58,7 @@ proc wrapTipText*(font: WidgetFont; text: string; size: float32;
       result.add line
 
 proc tooltipCard*(ui: var WidgetUi; title = ""; body = ""; shortcut = "";
-                  maxWidth = defaultTipMaxWidth): WidgetNode =
+                  maxWidth = DefaultTipMaxWidth): WidgetNode =
   ## all-empty still returns a blank line — skip those tips instead of showing one
   var rows: seq[WidgetNode]
   let hasTitle = title.strip.len > 0
@@ -87,7 +87,7 @@ proc tooltipCard*(ui: var WidgetUi; title = ""; body = ""; shortcut = "";
   column(rows, gap = 3'px)
 
 proc tooltipCard*(title = ""; body = ""; shortcut = "";
-                  maxWidth = defaultTipMaxWidth): WidgetNode =
+                  maxWidth = DefaultTipMaxWidth): WidgetNode =
   currentUi().tooltipCard(title, body, shortcut, maxWidth)
 
 proc tooltipRows*(ui: var WidgetUi;

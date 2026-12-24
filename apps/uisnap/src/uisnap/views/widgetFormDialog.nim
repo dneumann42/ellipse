@@ -57,7 +57,7 @@ widget WidgetFormDialog(m: var EditorModel,
     return WidgetNode()
   let closing = not openNow
   let tab = st.widgetFormTab.value
-  let choices = typeChoices(m.projectTypes, commonTypes)
+  let choices = typeChoices(m.projectTypes, CommonTypes)
   var bindings: seq[CompletionBinding]
   for param in st.wfParams:
     bindings.add (param.name.value, param.typ.value)
@@ -173,7 +173,7 @@ widget WidgetFormDialog(m: var EditorModel,
         event Picked(e):
           pickedName = e.index
         ComboBox(widgetId("uisnap/wf-emit-namecombo/" & $i),
-          "uisnap/wf-emit-namecombo/" & $i, knownEventNames,
+          "uisnap/wf-emit-namecombo/" & $i, KnownEventNames,
           st.wfEmits[i].nameIdx, placeholder = "known event...",
           width = 150)
       let rowNode = currentUi().gui.build:
@@ -183,7 +183,7 @@ widget WidgetFormDialog(m: var EditorModel,
           insert remBtn
       content.add rowNode
       if pickedName >= 0:
-        st.wfEmits[i].name := knownEventNames[pickedName]
+        st.wfEmits[i].name := KnownEventNames[pickedName]
       if remHit:
         remEmitIdx = i
       content.add EventFieldsField(st, i, choices)
@@ -197,7 +197,7 @@ widget WidgetFormDialog(m: var EditorModel,
       content.add Label("No handlers.", size = 13, muted = true, height = 20)
     var baseHandlerOptions: seq[string]
     if st.wfInteractive.value:
-      for n in interactiveEventNames:
+      for n in InteractiveEventNames:
         if n notin baseHandlerOptions:
           baseHandlerOptions.add n
     for e in st.wfEmits:

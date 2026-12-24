@@ -42,7 +42,7 @@ widget PgLoopBody() -> WidgetNode {.Region.}:
     wordField
   ], gap = 18'px, padding = 36'px, align = AlignCenter)
 
-const interFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
+const InterFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
 
 var clockNs: int64
 
@@ -115,7 +115,7 @@ suite "stream loopback":
 
     let press = inputToWire(WidgetInput(
       pointer: vec2(20, 20), pressed: some(vec2(20, 20)),
-      pressedButton: pbLeft, held: true))
+      pressedButton: PointerButton.Left, held: true))
     session.sendInput(press)
     step(ui,  artist, presenter, input, state)
     settle(session, artist, presenter)
@@ -137,7 +137,7 @@ suite "stream loopback":
     var ui = newWidgetUi()
     ui.gui.runtime.clock.source = proc(): int64 = clockNs
     ui.theme = darkWidgets()
-    ui.font = artist.loadWidgetFontData(interFont)
+    ui.font = artist.loadWidgetFontData(InterFont)
     let path = getTempDir() / "ellipse-stream-loopback2.sock"
     removeSocket(path)
     let host = newStreamServerHost(path)
@@ -181,12 +181,12 @@ suite "stream loopback":
     let buttonPoint = buttonBounds.xy + buttonBounds.wh * 0.5'f32
     session.sendInput(inputToWire(WidgetInput(
       pointer: buttonPoint, pressed: some(buttonPoint),
-      pressedButton: pbLeft, held: true)))
+      pressedButton: PointerButton.Left, held: true)))
     step2(ui,  artist, presenter, input, sliderValue, clicks)
     doAssert clicks == 1
     session.sendInput(inputToWire(WidgetInput(
       pointer: buttonPoint, pointerReleased: some(buttonPoint),
-      releasedButton: pbLeft)))
+      releasedButton: PointerButton.Left)))
     step2(ui,  artist, presenter, input, sliderValue, clicks)
     doAssert clicks == 1
 
@@ -202,11 +202,11 @@ suite "stream loopback":
     var childUi = newWidgetUi()
     childUi.gui.runtime.clock.source = proc(): int64 = clockNs
     childUi.theme = darkWidgets()
-    childUi.font = artist.loadWidgetFontData(interFont)
+    childUi.font = artist.loadWidgetFontData(InterFont)
     var parentUi = newWidgetUi()
     parentUi.gui.runtime.clock.source = proc(): int64 = clockNs
     parentUi.theme = darkWidgets()
-    parentUi.font = artist.loadWidgetFontData(interFont)
+    parentUi.font = artist.loadWidgetFontData(InterFont)
     let childHost = newStreamServerHost(childPath)
     defer: childHost.close()
     let childPresenter = newStreamPresenter(childHost, vec2(400, 300), 1'f32, "child")
@@ -262,13 +262,13 @@ suite "stream loopback":
     let buttonPoint = buttonBounds.xy + buttonBounds.wh * 0.5'f32
     parentClient.sendInput(inputToWire(WidgetInput(
       pointer: buttonPoint, pressed: some(buttonPoint),
-      pressedButton: pbLeft, held: true)))
+      pressedButton: PointerButton.Left, held: true)))
     stepParent(parentUi, artist, parentPresenter, parentInput, childPath, childSession)
     stepChild(childUi, artist, childPresenter, childInput, clicks, fieldText)
     doAssert clicks == 1
     parentClient.sendInput(inputToWire(WidgetInput(
       pointer: buttonPoint, pointerReleased: some(buttonPoint),
-      releasedButton: pbLeft)))
+      releasedButton: PointerButton.Left)))
     settleAll(childUi, parentUi, artist, childPresenter, parentPresenter,
       childInput, parentInput, clicks, fieldText, childPath, childSession)
     doAssert clicks == 1
@@ -276,17 +276,17 @@ suite "stream loopback":
     let fieldPoint = fieldBounds.xy + vec2(30'f32, fieldBounds.h / 2)
     parentClient.sendInput(inputToWire(WidgetInput(
       pointer: fieldPoint, pressed: some(fieldPoint),
-      pressedButton: pbLeft, held: true)))
+      pressedButton: PointerButton.Left, held: true)))
     stepParent(parentUi, artist, parentPresenter, parentInput, childPath, childSession)
     stepChild(childUi, artist, childPresenter, childInput, clicks, fieldText)
     parentClient.sendInput(inputToWire(WidgetInput(
       pointer: fieldPoint, pointerReleased: some(fieldPoint),
-      releasedButton: pbLeft)))
+      releasedButton: PointerButton.Left)))
     settleAll(childUi, parentUi, artist, childPresenter, parentPresenter,
       childInput, parentInput, clicks, fieldText, childPath, childSession)
     parentClient.sendInput(InputMsg(
       pointerX: fieldPoint.x, pointerY: fieldPoint.y,
-      keys: @[KeyMsg(kind: uint8(ord(Text)), text: "x")]))
+      keys: @[KeyMsg(Text(text: "x"))]))
     settleAll(childUi, parentUi, artist, childPresenter, parentPresenter,
       childInput, parentInput, clicks, fieldText, childPath, childSession)
     doAssert fieldText == "hix", fieldText
@@ -299,7 +299,7 @@ suite "stream loopback":
     var ui = newWidgetUi()
     ui.gui.runtime.clock.source = proc(): int64 = clockNs
     ui.theme = darkWidgets()
-    ui.font = artist.loadWidgetFontData(interFont)
+    ui.font = artist.loadWidgetFontData(InterFont)
     let path = getTempDir() / "ellipse-stream-playground.sock"
     removeSocket(path)
     let host = newStreamServerHost(path)
@@ -328,12 +328,12 @@ suite "stream loopback":
     let incPoint = incBounds.xy + incBounds.wh * 0.5'f32
     session.sendInput(inputToWire(WidgetInput(
       pointer: incPoint, pressed: some(incPoint),
-      pressedButton: pbLeft, held: true)))
+      pressedButton: PointerButton.Left, held: true)))
     stepPg(ui,  artist, presenter, input)
     doAssert pgCount.value == 1, $pgCount.value
     session.sendInput(inputToWire(WidgetInput(
       pointer: incPoint, pointerReleased: some(incPoint),
-      releasedButton: pbLeft)))
+      releasedButton: PointerButton.Left)))
     stepPg(ui,  artist, presenter, input)
     doAssert pgCount.value == 1, $pgCount.value
     for _ in 0 ..< 200:
@@ -373,9 +373,9 @@ suite "stream loopback":
                    baseline = 0'u32) =
       let cfg = ConfigureMsg(logicalW: float32(w), logicalH: float32(h), pixelScale: 1,
         canvasW: w, canvasH: h, full: full, revision: revision, baseline: baseline)
-      doAssert sendAllBlocking(fd, encodeMessage(mkConfigure, seq, encodeConfigure(cfg)))
+      doAssert sendAllBlocking(fd, encodeMessage(MessageKind.Configure, seq, encodeConfigure(cfg)))
     proc finish(fd: cint; seq: uint32) =
-      doAssert sendAllBlocking(fd, encodeMessage(mkFrameEnd, seq, []))
+      doAssert sendAllBlocking(fd, encodeMessage(MessageKind.FrameEnd, seq, []))
     configure(fd, 0, 1, 4, 3, true)
     let pixels = newSeq[byte](4 * 3 * 4)
     doAssert sendAllBlocking(fd,
@@ -413,17 +413,17 @@ suite "stream loopback":
     closeFd(fd)
     fd = -1
     session.poll(artist)
-    doAssert session.closed and session.canvasPixels() == beforeReload
+    doAssert session.Closed and session.canvasPixels() == beforeReload
     doAssert session.tryReconnect()
     fd = acceptClient(listener, 2000)
     configure(fd, 0, 1, 2, 2, true)
-    let replacement = newSeq[byte](2 * 2 * 4)
+    let Replacement = newSeq[byte](2 * 2 * 4)
     doAssert sendAllBlocking(fd,
-      encodeFrameMessage(0, [DeviceRect(w: 2, h: 2)], replacement))
+      encodeFrameMessage(0, [DeviceRect(w: 2, h: 2)], Replacement))
     finish(fd, 0)
     session.poll(artist)
     doAssert session.displayExtent() == vec2(2, 2)
-    doAssert session.canvasPixels() == replacement
+    doAssert session.canvasPixels() == Replacement
 
   test "unacknowledged frames stay bounded while a resize burst converges":
     doAssert initEllipseVideo(offscreen = true), $getError()
@@ -494,7 +494,7 @@ suite "stream loopback":
     doAssert px[5].r == 0 and px[5].g == 0 and px[5].b == 0
     doAssert px[10].r == 255 and px[11].g == 255 and px[12].b == 0
 
-  test "a supervised client rejects an old greeting and connects to its replacement":
+  test "a supervised client rejects an old greeting and connects to its Replacement":
     let path = getTempDir() / "ellipse-stream-greeting.sock"
     let listener = bindServer(path)
     defer:
@@ -507,12 +507,12 @@ suite "stream loopback":
     setNonBlocking(fd)
     session.sendViewport(vec2(320, 240), 1)
     var received: seq[byte]
-    doAssert tryRecv(fd, received) == rrEagain
-    var oldHello = encodeMessage(mkHello, 0, encodeHello("old preview"))
+    doAssert tryRecv(fd, received) == RecvResult.Eagain
+    var oldHello = encodeMessage(MessageKind.Hello, 0, encodeHello("old preview"))
     oldHello[4] = 3
     doAssert sendAllBlocking(fd, oldHello)
     session.poll(nil)
-    doAssert session.closed and session.incompatible
+    doAssert session.Closed and session.incompatible
     doAssert not session.tryReconnect()
     closeFd(fd)
     fd = -1
@@ -520,17 +520,17 @@ suite "stream loopback":
     doAssert session.tryReconnect(replacedPeer = true)
     fd = acceptClient(listener, 2000)
     setNonBlocking(fd)
-    doAssert tryRecv(fd, received) == rrEagain
-    doAssert sendAllBlocking(fd, encodeMessage(mkHello, 0, encodeHello("new preview")))
+    doAssert tryRecv(fd, received) == RecvResult.Eagain
+    doAssert sendAllBlocking(fd, encodeMessage(MessageKind.Hello, 0, encodeHello("new preview")))
     session.poll(nil)
     var decoder: FrameDecoder
     proc receive(): WireMessage =
       for _ in 0 ..< 20:
         let message = decoder.tryTake()
         if message.isSome: return message.get
-        if tryRecv(fd, decoder) == rrEagain: discard pollFd(fd, pollIn, 50)
+        if tryRecv(fd, decoder) == RecvResult.Eagain: discard pollFd(fd, PollIn, 50)
       raise newException(StreamError, "client greeting was not forwarded")
-    doAssert receive().kind == mkHello
+    doAssert receive().kind == MessageKind.Hello
     let viewport = receive()
-    doAssert viewport.kind == mkViewport and viewport.seq == 1
+    doAssert viewport.kind == MessageKind.Viewport and viewport.seq == 1
     doAssert decodeViewport(viewport.payload).w == 320

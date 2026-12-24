@@ -500,7 +500,7 @@ suite "automatic minimum size and overflow":
 
   test "a scroll container's automatic minimum is zero":
     let inner = column([box(1, height = 100), box(2, height = 100)],
-      height = 50'px, overflowY = OvAuto)
+      height = 50'px, overflowY = OverflowMode.Auto)
     let placed = column([inner, box(3, height = 10)]).layout(rect(0, 0, 10, 40))
     check placed[0].bounds.h == 100
     check placed[1].bounds.h == 100
@@ -518,9 +518,9 @@ suite "automatic minimum size and overflow":
     check placed[0].bounds == rect(0, 0, 40, 10)
 
   test "computed overflow turns a visible axis beside a scroller auto":
-    check computedOverflow(OvVisible, OvAuto) == (x: OvAuto, y: OvAuto)
-    check computedOverflow(OvAuto, OvVisible) == (x: OvAuto, y: OvAuto)
-    check computedOverflow(OvClip, OvHidden) == (x: OvAuto, y: OvHidden)
-    check computedOverflow(OvVisible, OvVisible) ==
-      (x: OvVisible, y: OvVisible)
-    check computedOverflow(OvScroll, OvScroll) == (x: OvScroll, y: OvScroll)
+    check computedOverflow(OverflowMode.Visible, OverflowMode.Auto) == (x: OverflowMode.Auto, y: OverflowMode.Auto)
+    check computedOverflow(OverflowMode.Auto, OverflowMode.Visible) == (x: OverflowMode.Auto, y: OverflowMode.Auto)
+    check computedOverflow(OverflowMode.Clip, OverflowMode.Hidden) == (x: OverflowMode.Auto, y: OverflowMode.Hidden)
+    check computedOverflow(OverflowMode.Visible, OverflowMode.Visible) ==
+      (x: OverflowMode.Visible, y: OverflowMode.Visible)
+    check computedOverflow(OverflowMode.Scroll, OverflowMode.Scroll) == (x: OverflowMode.Scroll, y: OverflowMode.Scroll)

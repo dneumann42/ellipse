@@ -35,21 +35,21 @@ suite "chord parsing":
   test "matches":
     let ctrlPlus = parseChord("Ctrl++")
     # Ctrl+Plus also matches the '=' key (no shift needed there)
-    check matches(KeyEvent(kind: Letter, ch: '=', ctrl: true), ctrlPlus)
-    check matches(KeyEvent(kind: Letter, ch: '+', ctrl: true), ctrlPlus)
-    check not matches(KeyEvent(kind: Letter, ch: '+'), ctrlPlus)
+    check matches(Letter(ch: '=', ctrl: true), ctrlPlus)
+    check matches(Letter(ch: '+', ctrl: true), ctrlPlus)
+    check not matches(Letter(ch: '+'), ctrlPlus)
     # text chords match the character alone, shift already in it
-    check matches(KeyEvent(kind: Text, text: "A", shift: true), parseChord("A"))
-    check not matches(KeyEvent(kind: Text, text: "a"), parseChord("A"))
-    check not matches(KeyEvent(kind: Text, text: "ab"), parseChord("a"))
+    check matches(Text(text: "A", shift: true), parseChord("A"))
+    check not matches(Text(text: "a"), parseChord("A"))
+    check not matches(Text(text: "ab"), parseChord("a"))
     # named keys need the modifiers to line up
-    check matches(KeyEvent(kind: Escape, ctrl: true), parseChord("Ctrl+Escape"))
-    check not matches(KeyEvent(kind: Escape), parseChord("Ctrl+Escape"))
-    check not matches(KeyEvent(kind: Text, text: "x"), parseChord("bogus"))
+    check matches(Escape(ctrl: true), parseChord("Ctrl+Escape"))
+    check not matches(Escape(), parseChord("Ctrl+Escape"))
+    check not matches(Text(text: "x"), parseChord("bogus"))
 
   test "pressed scans a frame":
-    let evs = @[KeyEvent(kind: Text, text: "a"),
-                KeyEvent(kind: Letter, ch: 's', ctrl: true)]
+    let evs = @[Text(text: "a"),
+                Letter(ch: 's', ctrl: true)]
     check pressed(evs, "Ctrl+S")
     check not pressed(evs, "Ctrl+B")
     check not pressed(newSeq[KeyEvent](), "Ctrl+S")
@@ -65,18 +65,18 @@ suite "keymaps":
     m.name = "m"
     bindKey(m, "Ctrl+S", proc () = inc hits)
     installKeymap(m)
-    var keys = @[KeyEvent(kind: Letter, ch: 's', ctrl: true),
-                 KeyEvent(kind: Text, text: "x")]
+    var keys = @[Letter(ch: 's', ctrl: true),
+                 Text(text: "x")]
     runKeymaps(keys)
     check hits == 1
-    check keys == @[KeyEvent(kind: Text, text: "x")]
+    check keys == @[Text(text: "x")]
 
   test "unbound keys pass through":
     var m: Keymap
     m.name = "m"
     bindKey(m, "Ctrl+S", proc () = discard)
     installKeymap(m)
-    var keys = @[KeyEvent(kind: Text, text: "y")]
+    var keys = @[Text(text: "y")]
     runKeymaps(keys)
     check keys.len == 1
 
@@ -86,12 +86,12 @@ suite "keymaps":
     m.name = "m"
     bindKey(m, "Ctrl+X b", proc () = inc hits)
     installKeymap(m)
-    var first = @[KeyEvent(kind: Letter, ch: 'x', ctrl: true)]
+    var first = @[Letter(ch: 'x', ctrl: true)]
     runKeymaps(first)
     check hits == 0
     check first.len == 0  # swallowed while the prefix waits
     check pendingKeys() == "Ctrl+X"
-    var second = @[KeyEvent(kind: Text, text: "b")]
+    var second = @[Text(text: "b")]
     runKeymaps(second)
     check hits == 1
     check pendingKeys() == ""
@@ -102,9 +102,9 @@ suite "keymaps":
     m.name = "m"
     bindKey(m, "Ctrl+X b", proc () = inc hits)
     installKeymap(m)
-    var keys = @[KeyEvent(kind: Letter, ch: 'x', ctrl: true)]
+    var keys = @[Letter(ch: 'x', ctrl: true)]
     runKeymaps(keys)
-    var stray = @[KeyEvent(kind: Text, text: "z")]
+    var stray = @[Text(text: "z")]
     runKeymaps(stray)
     check hits == 0
     check stray.len == 0
@@ -117,7 +117,7 @@ suite "keymaps":
     m.active = proc (): bool = false
     bindKey(m, "Ctrl+S", proc () = inc hits)
     installKeymap(m)
-    var keys = @[KeyEvent(kind: Letter, ch: 's', ctrl: true)]
+    var keys = @[Letter(ch: 's', ctrl: true)]
     runKeymaps(keys)
     check hits == 0
     check keys.len == 1
@@ -132,11 +132,11 @@ suite "keymaps":
     bindKey(top, "Ctrl+B", proc () = inc high)
     installKeymap(below)
     installKeymap(top)
-    var keys = @[KeyEvent(kind: Letter, ch: 's', ctrl: true)]
+    var keys = @[Letter(ch: 's', ctrl: true)]
     runKeymaps(keys)
     check low == 0
     check keys.len == 1  # not consumed either: the modal just hides it
-    var keys2 = @[KeyEvent(kind: Letter, ch: 'b', ctrl: true)]
+    var keys2 = @[Letter(ch: 'b', ctrl: true)]
     runKeymaps(keys2)
     check high == 1
 
@@ -149,7 +149,7 @@ suite "keymaps":
     bindKey(b, "Ctrl+S", proc () = inc second)
     installKeymap(a)
     installKeymap(b)
-    var keys = @[KeyEvent(kind: Letter, ch: 's', ctrl: true)]
+    var keys = @[Letter(ch: 's', ctrl: true)]
     runKeymaps(keys)
     check first == 0
     check second == 1
@@ -164,8 +164,8 @@ suite "keymaps":
     m2.name = "m"
     bindKey(m2, "Ctrl+B", proc () = inc hits)
     installKeymap(m2)
-    var keys = @[KeyEvent(kind: Letter, ch: 's', ctrl: true),
-                 KeyEvent(kind: Letter, ch: 'b', ctrl: true)]
+    var keys = @[Letter(ch: 's', ctrl: true),
+                 Letter(ch: 'b', ctrl: true)]
     runKeymaps(keys)
     check hits == 1
     check keys.len == 1
@@ -177,7 +177,7 @@ suite "keymaps":
     bindKey(m, "Ctrl+S", proc () = inc hits)
     installKeymap(m)
     uninstallKeymap("m")
-    var keys = @[KeyEvent(kind: Letter, ch: 's', ctrl: true)]
+    var keys = @[Letter(ch: 's', ctrl: true)]
     runKeymaps(keys)
     check hits == 0
     check keys.len == 1

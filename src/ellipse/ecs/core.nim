@@ -257,16 +257,16 @@ proc spawn*(w: Ecs): Entity =
   if w.freeList.len > 0:
     slot = w.freeList[^1]
     w.freeList.setLen(w.freeList.len - 1)
-    let gen = (w.slotGen[int(slot)] + 1) and entityGenMask
+    let gen = (w.slotGen[int(slot)] + 1) and EntityGenMask
     if gen == 0:
       # Generation wrapped after 4096 recycles of this slot: retire the
       # slot for good rather than resurrecting ancient handles.
       return w.spawn()
     w.slotGen[int(slot)] = gen
   else:
-    if int(w.nextIndex) >= maxEntitySlots:
+    if int(w.nextIndex) >= MaxEntitySlots:
       failEcs("ecs ecs entity capacity exhausted (" &
-              $maxEntitySlots & " slots)")
+              $MaxEntitySlots & " slots)")
     slot = w.nextIndex
     inc w.nextIndex
     w.slotGen.add(1)

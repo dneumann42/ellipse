@@ -22,12 +22,12 @@ type
     success*: bool
 
 const
-  conformFlag* = "--conform-sprites"
-  paletteChunkType = 0x2019'u16
-  oldPaletteChunkType = 0x0004'u16
-  oldPalette2ChunkType = 0x0011'u16
-  celChunkType = 0x2005'u16
-  tilesetChunkType = 0x2023'u16
+  ConformFlag* = "--conform-sprites"
+  PaletteChunkType = 0x2019'u16
+  OldPaletteChunkType = 0x0004'u16
+  OldPalette2ChunkType = 0x0011'u16
+  CelChunkType = 0x2005'u16
+  TilesetChunkType = 0x2023'u16
 
 proc fail(origin, msg: string) {.noreturn.} =
   raise newException(AsepriteError, origin & ": " & msg)
@@ -121,9 +121,9 @@ proc loadGplPalette*(path: string): seq[AsepriteColor] =
 
 proc srcBytesPerPixel(depth: AsepriteColorDepth): int =
   case depth
-  of acIndexed: 1
-  of acGrayscale: 2
-  of acRgba: 4
+  of Indexed: 1
+  of Grayscale: 2
+  of Rgba: 4
 
 proc nearestPaletteIndex(palette: openArray[AsepriteColor];
                          rgba: array[4, uint8];
@@ -148,13 +148,13 @@ proc sourcePixelRgba(sprite: AsepriteFile; pixels: openArray[uint8];
                      pixelIndex: int; layerFlags: uint16;
                      origin: string): array[4, uint8] =
   case sprite.colorDepth
-  of acRgba:
+  of Rgba:
     let o = pixelIndex * 4
     [pixels[o], pixels[o + 1], pixels[o + 2], pixels[o + 3]]
-  of acGrayscale:
+  of Grayscale:
     let o = pixelIndex * 2
     [pixels[o], pixels[o], pixels[o], pixels[o + 1]]
-  of acIndexed:
+  of Indexed:
     let index = pixels[pixelIndex]
     if index == sprite.transparentIndex and (layerFlags and 8'u16) == 0:
       [0'u8, 0'u8, 0'u8, 0'u8]
@@ -234,7 +234,7 @@ proc buildPaletteChunk(palette: openArray[AsepriteColor]): seq[uint8] =
       putU16(payload, uint16(color.name.len))
       for ch in color.name:
         payload.add(uint8(ch))
-  appendChunk(result, paletteChunkType, payload)
+  appendChunk(result, PaletteChunkType, payload)
 
 proc conformAsepriteBytes*(data: openArray[uint8];
                            palette: openArray[AsepriteColor];
@@ -278,13 +278,13 @@ proc conformAsepriteBytes*(data: openArray[uint8];
         fail(origin, "chunk overruns frame " & $frameIndex)
       let payload = sliceBytes(src, chunkPos + 6, chunkPos + chunkSize)
       case chunkType
-      of oldPaletteChunkType, oldPalette2ChunkType, paletteChunkType:
+      of OldPaletteChunkType, OldPalette2ChunkType, PaletteChunkType:
         discard # dropped; replaced by the palette chunk in frame 0
-      of celChunkType:
+      of CelChunkType:
         let rewritten = rewriteCel(payload, sprite, palette, cache, origin)
-        appendChunk(frameBody, celChunkType, rewritten)
+        appendChunk(frameBody, CelChunkType, rewritten)
         inc outCount
-      of tilesetChunkType:
+      of TilesetChunkType:
         checkTileset(payload, origin)
         frameBody.add sliceBytes(src, chunkPos, chunkPos + chunkSize)
         inc outCount
@@ -345,7 +345,7 @@ proc conformSpritesInDirectory*(dir: string;
       result.errors.add(path & ": " & e.msg)
 
 proc conformUsage(): string =
-  "usage: " & conformFlag & " <palette.gpl> [directory]"
+  "usage: " & ConformFlag & " <palette.gpl> [directory]"
 
 proc runConformSpritesCommandLine*(): ConformCommandResult =
   ## handled=false = flag absent, normal startup proceeds.
@@ -354,15 +354,15 @@ proc runConformSpritesCommandLine*(): ConformCommandResult =
   var i = 0
   while i < args.len:
     let arg = args[i]
-    if arg == conformFlag:
+    if arg == ConformFlag:
       if i + 1 >= args.len:
-        stderr.writeLine("ellipse: " & conformFlag & " needs a palette.gpl\n" &
+        stderr.writeLine("ellipse: " & ConformFlag & " needs a palette.gpl\n" &
                          conformUsage())
         return ConformCommandResult(handled: true, success: false)
       palettePath = args[i + 1]
       inc i, 2
-    elif arg.startsWith(conformFlag & "="):
-      palettePath = arg[conformFlag.len + 1 .. ^1]
+    elif arg.startsWith(ConformFlag & "="):
+      palettePath = arg[ConformFlag.len + 1 .. ^1]
       inc i
     else:
       inc i

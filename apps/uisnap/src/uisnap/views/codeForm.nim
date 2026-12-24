@@ -13,7 +13,7 @@ import ellipse/uisnap/uisnap
 import ../model/[types, widgetDef, editing]
 import ../controller/inspectorEdits
 
-const defReturnOptions = ["WidgetNode", "bool", "void"]
+const DefReturnOptions = ["WidgetNode", "bool", "void"]
 
 proc defaultCapture(text: string): string =
   if text.startsWith("\""): "@string"
@@ -30,11 +30,11 @@ proc headerRuns(v: WidgetDefView): CodeLine =
         result.add CodeRun(text: ", ", capture: "@punctuation")
       result.add CodeRun(text: p.name, capture: "@variable",
         hotspot: "param:" & $i)
-      if p.kind == dpTyped:
+      if p.kind == Typed:
         result.add CodeRun(text: ": ", capture: "@punctuation")
         result.add CodeRun(text: p.typeText, capture: "@type",
           hotspot: "param:" & $i)
-      elif p.kind == dpDefault:
+      elif p.kind == DefParamKind.Default:
         result.add CodeRun(text: " = ", capture: "@operator")
         result.add CodeRun(text: p.defaultText,
           capture: defaultCapture(p.defaultText), hotspot: "param:" & $i)
@@ -194,19 +194,19 @@ proc paramEditor(m: var EditorModel; st: var EditorUiState;
     let rowName = st.defParamRows[i].name
     let rowKind = st.defParamRows[i].kind
     let nameField = st.debouncedField(st.defParamRows[i].nameCell,
-        (ifDefParamName, rowName), val):
+        (DefParamName, rowName), val):
       TextField(widgetId("uisnap/codeform/pname/" & rowName), val, "name",
         width = 120)
     var cells: seq[WidgetNode] = @[nameField]
     if rowKind == "typed":
       let typeField = st.debouncedField(st.defParamRows[i].typeCell,
-          (ifDefParamType, rowName), val):
+          (DefParamType, rowName), val):
         TextField(widgetId("uisnap/codeform/ptype/" & rowName), val, "type",
           width = 150)
       cells.add typeField
     else:
       let defaultField = st.debouncedField(st.defParamRows[i].defaultCell,
-          (ifDefParamDefault, rowName), val):
+          (DefParamDefault, rowName), val):
         TextField(widgetId("uisnap/codeform/pdef/" & rowName), val,
           "default", width = 150)
       cells.add defaultField
@@ -251,7 +251,7 @@ proc returnEditor(m: var EditorModel; st: var EditorUiState;
   let curRet = if v.hasReturn: v.returnText else: ""
   var optBtns: seq[WidgetNode]
   var retOpts = @["(none)"]
-  for o in defReturnOptions: retOpts.add o
+  for o in DefReturnOptions: retOpts.add o
   for opt in retOpts:
     var hit = false
     let isCur = (opt == "(none)" and curRet.len == 0) or opt == curRet
@@ -269,13 +269,13 @@ proc returnEditor(m: var EditorModel; st: var EditorUiState;
     optBtns.add b
   rows.add row([Label("return", size = 13, height = 24),
     row(optBtns, gap = 4'px)], gap = 6'px, align = AlignCenter)
-  let customRet = st.debouncedField(st.defReturnText, (ifDefReturn, ""), val):
+  let customRet = st.debouncedField(st.defReturnText, (DefReturn, ""), val):
     TextField(widgetId("uisnap/codeform/retcustom"), val, "custom return type",
       width = 190)
   rows.add row([Label("custom", size = 13, height = 24), customRet],
     gap = 6'px, align = AlignCenter)
   var featNodes: seq[WidgetNode]
-  for i, f in defFeatures:
+  for i, f in DefFeatures:
     var on = i in st.defFeatSel.value
     let wasOn = on
     let cb = Checkbox(widgetId("uisnap/codeform/featlist/" & f), f, on)
@@ -286,8 +286,8 @@ proc returnEditor(m: var EditorModel; st: var EditorUiState;
       st.defFeatSel := sel
       var feats: seq[string]
       for j in 0 ..< 64:
-        if j in sel and j < defFeatures.len:
-          feats.add defFeatures[j]
+        if j in sel and j < DefFeatures.len:
+          feats.add DefFeatures[j]
       let (foundTop, top0) = defTopNif(m, st.defName)
       if foundTop:
         var cand = top0
@@ -296,7 +296,7 @@ proc returnEditor(m: var EditorModel; st: var EditorUiState;
         else: m.status = err
     featNodes.add cb
   rows.add row(featNodes, gap = 6'px, align = AlignCenter)
-  let catField = st.debouncedField(st.defCategoryText, (ifDefCategory, ""), val):
+  let catField = st.debouncedField(st.defCategoryText, (DefCategory, ""), val):
     TextField(widgetId("uisnap/codeform/cat"), val, "custom", width = 190)
   rows.add row([Label("category", size = 13, height = 24), catField],
     gap = 6'px, align = AlignCenter)
@@ -304,7 +304,7 @@ proc returnEditor(m: var EditorModel; st: var EditorUiState;
 
 proc emitsEditor(m: var EditorModel; st: var EditorUiState;
                  stmtIdx: int): WidgetNode =
-  let field = st.debouncedField(st.defEmitsText, (ifDefEmits, $stmtIdx), val):
+  let field = st.debouncedField(st.defEmitsText, (DefEmits, $stmtIdx), val):
     TextField(widgetId("uisnap/codeform/emits/" & $stmtIdx), val,
       "emits Name(fields)", width = 300)
   var removed = false
@@ -325,7 +325,7 @@ proc emitsEditor(m: var EditorModel; st: var EditorUiState;
 
 proc handlerEditor(st: var EditorUiState; handlerName: string): WidgetNode =
   let field = st.debouncedField(st.defInsertBody,
-      (ifDefHandlerBody, handlerName), val):
+      (DefHandlerBody, handlerName), val):
     MultilineField(widgetId("uisnap/codeform/handler/" & handlerName), val,
       "handler body", width = 320, rows = 4, maxLines = 10)
   column([Label("event " & handlerName, size = 13, height = 20), field],
@@ -443,7 +443,7 @@ widget CodeForm(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regio
       let panelId0 = widgetId("uisnap/codeform/panel")
       var maxCells = 34
       let prevPanel = widgetBounds(panelId0)
-      let cellW = codeCellWidth(codeFontSize)
+      let cellW = codeCellWidth(CodeFontSize)
       if prevPanel.isSome and cellW > 0:
         maxCells = clamp(int((prevPanel.get.w - 16'f32) / cellW), 24, 160)
       var clicked = ""

@@ -168,21 +168,21 @@ func hexDigitValue(ch: char): int =
   else: -1
 
 proc parseHexColor*(text: string): tuple[ok: bool, value: Color, hasAlpha: bool] =
-  ## never asserts (chroma's do): length/digits checked first, bad input
+  ## never asserts (chroma's do): length/Digits checked first, bad input
   ## is just ok=false. 6-digit forms give hasAlpha=false so the caller can
   ## keep the current alpha when the user typed RGB only.
   let t = text.strip
-  let digits = if t.startsWith("#"): t[1 .. ^1] else: t
-  if digits.len notin {3, 4, 6, 8}:
+  let Digits = if t.startsWith("#"): t[1 .. ^1] else: t
+  if Digits.len notin {3, 4, 6, 8}:
     return (false, color(0, 0, 0, 0), false)
-  for ch in digits:
+  for ch in Digits:
     if hexDigitValue(ch) < 0:
       return (false, color(0, 0, 0, 0), false)
   proc pair(at: int): float32 =
-    float32(hexDigitValue(digits[at]) * 16 + hexDigitValue(digits[at + 1])) / 255'f32
+    float32(hexDigitValue(Digits[at]) * 16 + hexDigitValue(Digits[at + 1])) / 255'f32
   proc nibble(at: int): float32 =
-    float32(hexDigitValue(digits[at]) * 17) / 255'f32
-  case digits.len
+    float32(hexDigitValue(Digits[at]) * 17) / 255'f32
+  case Digits.len
   of 3:
     (true, color(nibble(0), nibble(1), nibble(2)), false)
   of 4:
@@ -193,9 +193,9 @@ proc parseHexColor*(text: string): tuple[ok: bool, value: Color, hasAlpha: bool]
     (true, color(pair(0), pair(2), pair(4), pair(6)), true)
 
 proc hexPair(v: float32): string =
-  const digits = "0123456789ABCDEF"
+  const Digits = "0123456789ABCDEF"
   let n = int(round(clamp01(v) * 255'f32))
-  result = $digits[n div 16] & digits[n mod 16]
+  result = $Digits[n div 16] & Digits[n mod 16]
 
 proc formatHex*(c: Color): string =
   ## rounded, not truncated (see quantizeChannel)

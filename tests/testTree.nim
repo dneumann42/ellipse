@@ -1,7 +1,7 @@
 import std/[monotimes, options, sequtils, tables, unittest]
 import ellipse/ui/widgets
 
-const view = rect(0, 0, 1280, 720)
+const View = rect(0, 0, 1280, 720)
 
 type Harness = ref object
   ui: WidgetUi
@@ -23,7 +23,7 @@ proc items(): seq[TreeNode] =
     treeLeaf("Orphan", id = "orphan")]
 
 proc frame(h: Harness; input: WidgetInput) =
-  h.ui.beginWidgets(view, view, input)
+  h.ui.beginWidgets(View, View, input)
   let tree = handleEvents:
     event TreePicked(e): h.picked.add e.nodeId
     event TreeButtonPressed(e): h.buttonPressed.add e.nodeId
@@ -54,7 +54,7 @@ proc buttonPoint(h: Harness; index: int): Vec2 =
   ## row bounds (the same geometry the widget hit-tests)
   let bounds = h.ui.gui.widgetBounds(childId("tree", $index))
   doAssert bounds.isSome, "no bounds for tree row " & $index
-  vec2(bounds.get.x + bounds.get.w - treeButtonMargin - treeButtonWidth / 2,
+  vec2(bounds.get.x + bounds.get.w - TreeButtonMargin - TreeButtonWidth / 2,
        bounds.get.y + bounds.get.h / 2)
 
 proc idle(h: Harness) =
@@ -86,7 +86,7 @@ proc click(h: Harness; point: Vec2) =
 
 proc key(h: Harness; kind: KeyEventKind) =
   h.frame(WidgetInput(pointer: vec2(-1, -1),
-                      keys: @[KeyEvent(kind: kind)]))
+                      keys: @[fromKind(kind)]))
   h.settle()
 
 suite "tree rows":
@@ -170,7 +170,7 @@ suite "tree widget":
     check h.scroll.offset == 48'f32
     check h.scroll.shownOffset > 0 and h.scroll.shownOffset < 48
     let mid = h.ui.gui.widgetBounds(childId("tree", "0")).get
-    check mid.h == treeRowHeight
+    check mid.h == TreeRowHeight
     check mid.y == -h.scroll.shownOffset
     check h.ui.gui.runtime.layout.occluded(childId("tree", "0"), mid.x + 1, mid.y + 1)
     for i in 0 ..< 120:
@@ -186,7 +186,7 @@ suite "tree widget":
       stepFrame()
       deepest = min(deepest, h.scroll.shownOffset)
       let row = h.ui.gui.widgetBounds(childId("tree", "0")).get
-      check row.h == treeRowHeight
+      check row.h == TreeRowHeight
       check row.y == -h.scroll.shownOffset
     check deepest < 0
     check h.scroll.shownOffset == 0
@@ -222,7 +222,7 @@ suite "tree widget":
     let target = h.rowPoint(3) + vec2(0, 10)
     h.frame(WidgetInput(pointer: source, pressed: some(source), held: true))
     h.frame(WidgetInput(pointer: target, held: true))
-    let outside = vec2(view.w - 5, target.y)
+    let outside = vec2(View.w - 5, target.y)
     h.frame(WidgetInput(pointer: outside, pointerReleased: some(outside)))
     check not h.drag.active
     check h.reordered.len == 0

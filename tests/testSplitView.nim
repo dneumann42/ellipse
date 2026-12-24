@@ -91,7 +91,7 @@ suite "splitview":
     ## hovering the divider advertises the vertical resize cursor
     h.pointer = h.center("split/divider")
     h.idle()
-    check h.ui.gui.runtime.currentCursor() == ckNsResize
+    check h.ui.gui.runtime.currentCursor() == CursorKind.NsResize
 
   test "vertical: dragging the divider resizes the first pane":
     var h = startHarness()
@@ -143,7 +143,7 @@ suite "splitview":
       h.bounds("split/divider").x + 6'f32
     h.pointer = h.center("split/divider")
     h.idle()
-    check h.ui.gui.runtime.currentCursor() == ckEwResize
+    check h.ui.gui.runtime.currentCursor() == CursorKind.EwResize
     h.dragDivider(vec2(50, 0))
     check splitSize == 350'f32
     check h.bounds("split/top").w == 350'f32

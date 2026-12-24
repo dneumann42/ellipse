@@ -28,12 +28,12 @@ when defined(posix):
     importc: "poll", header: "<poll.h>".}
 
 const
-  fdWakeCode* = 0x46445757 ## "FDWW" user-event code for fdwatch wakes
-  readable = 1'i16
-  writable = 4'i16
-  closed = 8'i16 or 16'i16 or 32'i16
-  fdWatchIntervalMs* = 50
-  maxWatchers = 16
+  FdWakeCode* = 0x46445757 ## "FDWW" user-event code for fdwatch wakes
+  Readable = 1'i16
+  Writable = 4'i16
+  Closed = 8'i16 or 16'i16 or 32'i16
+  FdWatchIntervalMs* = 50
+  MaxWatchers = 16
 
 var
   watchers: seq[Watcher] ## main thread only
@@ -41,7 +41,7 @@ var
   lockReady, watchStarted, stop: bool
   wakeType: uint32
   watchThread: Thread[void]
-  pollWatches: array[maxWatchers, PollWatch]
+  pollWatches: array[MaxWatchers, PollWatch]
   watchCount: int
   nextId: uint64
   wakePipe: array[2, cint]
@@ -66,7 +66,7 @@ proc notifyReady() =
   if wakeType == 0: return
   var ev: Event
   ev.type = cast[EventType](wakeType)
-  ev.user.code = fdWakeCode
+  ev.user.code = FdWakeCode
   discard pushEvent(ev)
 
 proc wakeFdWatch*() =
@@ -79,13 +79,13 @@ proc interruptPoll() =
 
 proc pollThread() {.thread.} =
   when defined(posix):
-    var fds: array[maxWatchers + 1, PollFd]
-    var ids: array[maxWatchers + 1, uint64]
+    var fds: array[MaxWatchers + 1, PollFd]
+    var ids: array[MaxWatchers + 1, uint64]
     while true:
       var count = 1
       withLock watchLock:
         if stop: break
-        fds[0] = PollFd(fd: wakePipe[0], events: readable)
+        fds[0] = PollFd(fd: wakePipe[0], events: Readable)
         for i in 0 ..< watchCount:
           let watcher = pollWatches[i]
           if watcher.ready != 0: continue
@@ -102,7 +102,7 @@ proc pollThread() {.thread.} =
           if fds[i].revents == 0: continue
           for slot in 0 ..< watchCount:
             if pollWatches[slot].id != ids[i]: continue
-            let ready = fds[i].revents and (pollWatches[slot].events or closed)
+            let ready = fds[i].revents and (pollWatches[slot].events or Closed)
             if ready != 0 and pollWatches[slot].ready == 0:
               pollWatches[slot].ready = ready
               woke = true
@@ -126,20 +126,20 @@ proc ensureWatchThread(): bool =
 
 proc watchFd*(fd: cint; cb: FdCallback): bool =
   if fd < 0 or cb == nil or not ensureWatchThread(): return false
-  if watchers.len >= maxWatchers: return false
+  if watchers.len >= MaxWatchers: return false
   for w in watchers:
     if w.fd == fd: return false
   inc nextId
-  watchers.add Watcher(fd: fd, id: nextId, cb: cb, events: readable)
+  watchers.add Watcher(fd: fd, id: nextId, cb: cb, events: Readable)
   withLock watchLock:
-    pollWatches[watchCount] = PollWatch(fd: fd, id: nextId, events: readable)
+    pollWatches[watchCount] = PollWatch(fd: fd, id: nextId, events: Readable)
     inc watchCount
   interruptPoll()
   true
 
 proc watchWritable*(fd: cint; enabled: bool) =
   if not watchStarted: return
-  let events = readable or (if enabled: writable else: 0'i16)
+  let events = Readable or (if enabled: Writable else: 0'i16)
   for i, w in watchers:
     if w.fd != fd or w.events == events: continue
     watchers[i].events = events
@@ -167,7 +167,7 @@ proc rescheduleFd*(fd: cint) =
   withLock watchLock:
     for i in 0 ..< watchCount:
       if pollWatches[i].fd == fd:
-        pollWatches[i].ready = readable
+        pollWatches[i].ready = Readable
         break
   notifyReady()
 

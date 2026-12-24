@@ -30,9 +30,9 @@ export font
 FOOTER = '''
 
 ## Every vendored icon as (kebab-case name, glyph), in CSS order.
-## allIcons.len is the icon count; the icon-font test checks each
+## AllIcons.len is the icon count; the icon-font test checks each
 ## glyph against the vendored lucide.ttf.
-const allIcons*: array[@COUNT@, tuple[name: string, glyph: IconGlyph]] = [
+const AllIcons*: array[@COUNT@, tuple[name: string, glyph: IconGlyph]] = [
 @ROWS@
 ]
 
@@ -40,7 +40,7 @@ func iconByName*(name: string): IconGlyph =
   ## Glyph for a kebab-case Lucide name ("mouse-pointer"), or
   ## IconGlyph(Rune(0)) when the name is unknown. Config-driven icons
   ## should check Rune(glyph) != Rune(0) (or hasIcon) before use.
-  for entry in allIcons:
+  for entry in AllIcons:
     if entry.name == name:
       return entry.glyph
   IconGlyph(Rune(0))
@@ -72,7 +72,7 @@ def main() -> None:
     lines = []
     rows = []
     for name, codepoint in entries:
-        const_name = "icon" + pascal(name)
+        const_name = "Icon" + pascal(name)
         if name in seen_names:
             raise SystemExit(f"duplicate icon name: {name}")
         if const_name in seen_consts:

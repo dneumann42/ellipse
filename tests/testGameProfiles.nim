@@ -21,12 +21,12 @@ type
     volume: int
     muted: bool
 
-  ChoiceKind = enum ckText, ckCount
+  ChoiceKind = enum Text, ckCount
 
   Choice = object
     id: string
     case kind: ChoiceKind
-    of ckText:
+    of Text:
       text: string
     of ckCount:
       count: int
@@ -82,12 +82,12 @@ proc cleanupDirs() =
   createdDirs = @[]
 
 proc hexOf(value: string): string =
-  const digits = "0123456789abcdef"
+  const Digits = "0123456789abcdef"
   result = newString(value.len * 2)
   for i, ch in value:
     let b = ord(ch)
-    result[i * 2] = digits[b shr 4]
-    result[i * 2 + 1] = digits[b and 15]
+    result[i * 2] = Digits[b shr 4]
+    result[i * 2 + 1] = Digits[b and 15]
 
 proc waitNextSecond() =
   sleep(1100)
@@ -192,7 +192,7 @@ suite "game profiles":
       expect GameProfileError:
         profiles.deleteProfile("bob")
 
-  test "managers default to Nif and write readable NIF sections":
+  test "managers default to Nif and write Readable NIF sections":
     let appId = uniqueAppId()
     var profiles = GameProfileManager.init(appId)
     createdDirs.add(applicationDirectory(profiles.applicationId()))
@@ -395,7 +395,7 @@ suite "game profiles":
       let arrayValue = [1, 2, 3]
       let tupleValue = (name: "n", count: 2)
       let choiceValue = Choice(id: "c1", kind: ckCount, count: 12)
-      let textChoice = Choice(id: "c2", kind: ckText, text: "hello")
+      let textChoice = Choice(id: "c2", kind: CursorKind.Text, text: "hello")
       let bytesValue = initNifBytes("\x00\xFFabc")
       let treeValue = Node(name: "root", child: Node(name: "leaf"))
       active = profiles.saveSection(active, "table", tableValue)
@@ -418,7 +418,7 @@ suite "game profiles":
       check loadedChoice.count == 12
       let loadedText = profiles.loadSection(active, "textChoice", Choice)
       check loadedText.id == "c2"
-      check loadedText.kind == ckText
+      check loadedText.kind == CursorKind.Text
       check loadedText.text == "hello"
       check profiles.loadSection(active, "bytes", NifBytes).data == bytesValue.data
       check uint64(profiles.loadSection(active, "userId", UserId)) == 42'u64

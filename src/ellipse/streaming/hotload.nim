@@ -7,7 +7,7 @@ import ../platform/fdwatch
 
 type
   HotloadState* = enum
-    hsBuilding, hsRunning, hsFailed, hsStopped
+    Building, Running, Failed, Stopped
 
   HotloadSupervisor* = ref object
     projectDir*: string
@@ -57,18 +57,18 @@ proc cRead(fd: cint; buf: pointer; count: csize_t): csize_t {.
   importc: "read", header: "<unistd.h>".}
 
 const
-  inNonblock = 0o4000.cint
-  inCloexec = 0o2000000.cint
-  inCloseWrite = 0x00000008'u32
-  inMovedFrom = 0x00000040'u32
-  inMovedTo = 0x00000080'u32
-  inCreate = 0x00000100'u32
-  inDelete = 0x00000200'u32
-  inIsdir = 0x40000000'u32
-  inQOverflow = 0x00004000'u32
-  watchMask = inCloseWrite or inMovedFrom or inMovedTo or inCreate or inDelete
-  debounceNs = 250_000_000'i64
-  excludedDirs = ["bin", ".git", "nimcache", ".nimcache", ".owlcache"]
+  InNonblock = 0o4000.cint
+  InCloexec = 0o2000000.cint
+  InCloseWrite = 0x00000008'u32
+  InMovedFrom = 0x00000040'u32
+  InMovedTo = 0x00000080'u32
+  InCreate = 0x00000100'u32
+  InDelete = 0x00000200'u32
+  InIsdir = 0x40000000'u32
+  InQOverflow = 0x00004000'u32
+  WatchMask = InCloseWrite or InMovedFrom or InMovedTo or InCreate or InDelete
+  DebounceNs = 250_000_000'i64
+  ExcludedDirs = ["bin", ".git", "nimcache", ".nimcache", ".owlcache"]
 
 proc watchedName(name: string): bool =
   if name.len == 0 or name.startsWith("."): return false
@@ -78,13 +78,13 @@ proc watchedName(name: string): bool =
     name.endsWith(".nimble") or name.endsWith(".cfg")
 
 proc addWatch(s: HotloadSupervisor; dir: string) =
-  let wd = cInotifyAddWatch(s.inotifyFd, dir.cstring, watchMask)
+  let wd = cInotifyAddWatch(s.inotifyFd, dir.cstring, WatchMask)
   if wd >= 0:
     s.watchedDirs[wd] = dir
 
 proc excludedPath(path: string): bool =
   for part in path.split('/'):
-    if part in excludedDirs: return true
+    if part in ExcludedDirs: return true
   false
 
 proc addWatchesRecursive(s: HotloadSupervisor) =
@@ -112,10 +112,10 @@ proc parseInotifyBuffer(s: HotloadSupervisor; data: seq[byte]) =
         if b == 0: break
         name.add char(b)
     pos = nameStart + nameLen
-    let isDirEvent = (mask and inIsdir) != 0
-    if isDirEvent and (mask and (inCreate or inMovedTo)) != 0:
+    let isDirEvent = (mask and InIsdir) != 0
+    if isDirEvent and (mask and (InCreate or InMovedTo)) != 0:
       s.rescanDirs = true
-    if (mask and inQOverflow) != 0:
+    if (mask and InQOverflow) != 0:
       s.dirty = true
       s.dirtyAtTicks = getMonoTime().ticks
     elif watchedName(name) or isDirEvent:
@@ -184,7 +184,7 @@ proc startBuild(s: HotloadSupervisor) =
   let sup = s
   discard watchFd(s.buildFd, proc() = drainBuildPipe(sup))
   s.building = true
-  s.state = hsBuilding
+  s.state = HotloadState.Building
 
 proc killProcess(p: osproc.Process) =
   ## TERM, short grace, KILL, longer grace. A child that catches
@@ -253,8 +253,8 @@ proc newHotloadSupervisor*(projectDir, mainFile, socketPath: string;
     socketPath: (if wantedSocket.len <= 90: wantedSocket
                   else: shortSocketPath(wantedSocket)),
     sizeSpec: sizeSpec,
-    state: hsBuilding,
-    inotifyFd: cInotifyInit1(inNonblock or inCloexec),
+    state: HotloadState.Building,
+    inotifyFd: cInotifyInit1(InNonblock or InCloexec),
     buildFd: -1)
   if result.inotifyFd < 0:
     raise newException(StreamError, "hotload: inotify_init1 failed")
@@ -291,7 +291,7 @@ proc start*(s: HotloadSupervisor) =
   if s.initialBinary.len > 0 and fileExists(s.initialBinary):
     s.installInitialBinary()
     s.startServer()
-    s.state = hsRunning
+    s.state = HotloadState.Running
   s.startBuild()
 
 proc serverRunning*(s: HotloadSupervisor): bool =
@@ -302,32 +302,32 @@ proc serverRunning*(s: HotloadSupervisor): bool =
     result = false
 
 proc failed*(s: HotloadSupervisor): bool {.inline.} =
-  s.state == hsFailed
+  s.state == HotloadState.Failed
 
 func needsPoll*(s: HotloadSupervisor): bool =
   s.building or s.dirty or s.buildDonePending or s.restartWait
 
 proc statusText*(s: HotloadSupervisor): string =
   case s.state
-  of hsBuilding:
+  of Building:
     if s.building:
       result = "Building…"
     else:
       result = "Rebuilding…"
-  of hsRunning:
+  of Running:
     result = "Watching for changes"
     if s.lastBuildAt.len > 0:
       result &= " • last build ok " & s.lastBuildAt
-  of hsFailed:
+  of Failed:
     result = "Build failed"
     if s.lastBuildAt.len > 0:
       result &= " at " & s.lastBuildAt
     result &= " — fix and save to retry"
-  of hsStopped:
+  of Stopped:
     result = "Stopped"
 
 proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
-  if s.state == hsStopped: return
+  if s.state == HotloadState.Stopped: return
   if s.buildProc != nil:
     var exited = false
     try:
@@ -348,7 +348,7 @@ proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
       s.restartWait = false
       moveFile(s.nextBinaryPath, s.binaryPath)
       s.startServer()
-      s.state = hsRunning
+      s.state = HotloadState.Running
       s.output.setLen(0)
       try:
         stderr.writeLine("hotload: server restarted pid=" & $s.server.processID())
@@ -368,14 +368,14 @@ proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
         s.killServer()
         moveFile(s.nextBinaryPath, s.binaryPath)
         s.startServer()
-        s.state = hsRunning
+        s.state = HotloadState.Running
         s.output.setLen(0)
         try:
           stderr.writeLine("hotload: server restarted pid=" & $s.server.processID())
         except CatchableError:
           stderr.writeLine("hotload: server restarted")
     else:
-      s.state = hsFailed
+      s.state = HotloadState.Failed
       stderr.writeLine("hotload: build failed (see client window for output)")
       block:
         let outLines = s.output.splitLines()
@@ -385,13 +385,13 @@ proc pollTick*(s: HotloadSupervisor; nowTicks: int64) =
       if not s.keepServerOnFailure:
         s.killServer()
   if not s.building and not s.restartWait and s.dirty and
-      nowTicks - s.dirtyAtTicks >= debounceNs:
+      nowTicks - s.dirtyAtTicks >= DebounceNs:
     s.dirty = false
     s.startBuild()
 
 proc stop*(s: HotloadSupervisor) =
   if s == nil: return
-  s.state = hsStopped
+  s.state = HotloadState.Stopped
   s.killServer()
   if s.inotifyFd >= 0:
     unwatchFd(s.inotifyFd)

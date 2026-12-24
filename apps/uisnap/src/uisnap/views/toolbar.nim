@@ -24,7 +24,7 @@ widget Toolbar(m: var EditorModel, st: var EditorUiState,
   let saveLabel = if m.isScratch: "Save project…"
                  elif m.dirty: "Save *"
                  else: "Save"
-  var saveBtn = IconButton(widgetId("uisnap/save"), iconSave,
+  var saveBtn = IconButton(widgetId("uisnap/save"), IconSave,
     selected = m.dirty):
     event Pressed:
       doSave = true
@@ -32,7 +32,7 @@ widget Toolbar(m: var EditorModel, st: var EditorUiState,
   let layoutsDir = if m.projectRoot.len > 0: m.projectRoot / "layouts"
                    else: "layouts"
   let viewMenu = DockViewMenu(currentUi(), "uisnap/menu/view", "uisnap-dock",
-    layoutsDir = layoutsDir, height = 28'px, icon = iconView)
+    layoutsDir = layoutsDir, height = 28'px, icon = IconView)
   var picked = ""
   var fileMenu, helpMenu: WidgetNode
   handleEvents:
@@ -42,10 +42,10 @@ widget Toolbar(m: var EditorModel, st: var EditorUiState,
       menuItem("New Project…"), menuItem("Open Project…"),
       menuItem("New Widget…"), menuItem("Edit Widget…"),
       menuSeparator(), menuItem(saveLabel), menuSeparator(),
-      menuItem("Reset Layout")], height = 28'px, icon = iconFile)
+      menuItem("Reset Layout")], height = 28'px, icon = IconFile)
     helpMenu = MenuTree("uisnap/menu/help", "Help", [
       menuItem("Keyboard Shortcuts…"),
-      menuItem("About UISnap")], height = 28'px, icon = iconCircleHelp)
+      menuItem("About UISnap")], height = 28'px, icon = IconCircleHelp)
   if doSave or picked == saveLabel:
     emit SaveRequested()
   elif picked == "New Project…":

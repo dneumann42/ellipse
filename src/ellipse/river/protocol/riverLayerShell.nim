@@ -45,7 +45,7 @@ proc initTables() =
 proc ensureTables*() =
   initTables()
 
-const riverLayerShellV1ErrorObjectAlreadyCreated* = 0'u32
+const RiverLayerShellV1ErrorObjectAlreadyCreated* = 0'u32
 
 type
   RiverLayerShellOutputV1Listener* = object

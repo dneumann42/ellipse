@@ -20,7 +20,13 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
   var w = w0
   let el = selectedElem(m, w)
   ui.callSource := (if el == nil: "" else: nifToNim(el[].nif))
-  let callName = if el == nil: w.name else: el[].callName
+  var callName = w.name
+  if el != nil:
+    case el[]:
+    of Call(name, _, _):
+      callName = name
+    else:
+      discard
   if el != nil:
     let (found, entry) = findWidget(callName)
     for prop in callProperties(m, el[]):
@@ -81,12 +87,12 @@ proc loadInspector*(m: var EditorModel; ui: var EditorUiState) =
     let dv = widgetDefView(defTop)
     for p in dv.params:
       ui.defParamRows.add DefParamRow(name: p.name,
-        kind: (if p.kind == dpTyped: "typed" else: "default"),
+        kind: (if p.kind == Typed: "typed" else: "default"),
         nameCell: watched(p.name), typeCell: watched(p.typeText),
         defaultCell: watched(p.defaultText))
     var sel: Selection
     for f in dv.features:
-      let fi = defFeatures.find(f)
+      let fi = DefFeatures.find(f)
       if fi >= 0 and fi < 64: sel.incl fi
     ui.defFeatSel := sel
     ui.defRetIdx := ["WidgetNode", "bool", "void"].find(dv.returnText)
@@ -102,7 +108,7 @@ proc loadCallFields*(m: var EditorModel; ui: var EditorUiState;
   if idx < 0 or ci < 0 or ci >= m.flatCalls.len:
     loadInspector(m, ui)
     if ui.defEditable:
-      let key = (ifDefinition, ui.defName)
+      let key = (Definition, ui.defName)
       ui.defSource := ui.rejectedEdits.getOrDefault(key, ui.defSource.value)
     return
   if idx >= m.doc.tops.len or not m.doc.tops[idx].isWidget:
@@ -118,27 +124,28 @@ proc loadCallFields*(m: var EditorModel; ui: var EditorUiState;
   loadInspector(m, ui)
   # Refresh the committed values while keeping drafts that need fixing.
   for row in ui.propRows.mitems:
-    if row.kind notin {pkBool, pkSource}:
-      row.value := ui.rejectedEdits.getOrDefault((ifProp, row.name), row.value.value)
+    if row.kind notin {PropKind.Bool, PropKind.Source}:
+      row.value := ui.rejectedEdits.getOrDefault((Prop, row.name), row.value.value)
   for row in ui.eventRows.mitems:
-    row.body := ui.rejectedEdits.getOrDefault((ifEvent, row.name), row.body.value)
+    row.body := ui.rejectedEdits.getOrDefault((Event, row.name), row.body.value)
   for row in ui.defParamRows.mitems:
     row.nameCell := ui.rejectedEdits.getOrDefault(
-      (ifDefParamName, row.name), row.nameCell.value)
+      (DefParamName, row.name), row.nameCell.value)
     row.typeCell := ui.rejectedEdits.getOrDefault(
-      (ifDefParamType, row.name), row.typeCell.value)
+      (DefParamType, row.name), row.typeCell.value)
     row.defaultCell := ui.rejectedEdits.getOrDefault(
-      (ifDefParamDefault, row.name), row.defaultCell.value)
+      (DefParamDefault, row.name), row.defaultCell.value)
   ui.defCategoryText := ui.rejectedEdits.getOrDefault(
-    (ifDefCategory, ""), ui.defCategoryText.value)
+    (DefCategory, ""), ui.defCategoryText.value)
   ui.defReturnText := ui.rejectedEdits.getOrDefault(
-    (ifDefReturn, ""), ui.defReturnText.value)
-  ui.callSource := ui.rejectedEdits.getOrDefault((ifCall, ""), ui.callSource.value)
+    (DefReturn, ""), ui.defReturnText.value)
+  ui.callSource := ui.rejectedEdits.getOrDefault((InspectorFieldKind.Call, ""),
+    ui.callSource.value)
   if ui.defEditable:
-    ui.defSource := ui.rejectedEdits.getOrDefault((ifDefinition, ui.defName),
+    ui.defSource := ui.rejectedEdits.getOrDefault((Definition, ui.defName),
       ui.defSource.value)
   for row in ui.propRows:
-    if row.hasCur and row.kind != pkSource:
+    if row.hasCur and row.kind != PropKind.Source:
       ui.propName := row.name
       ui.propValue := row.curText
       break

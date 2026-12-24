@@ -2,15 +2,15 @@
 ## optionally clickable runs laid out on a fixed cell grid. The face
 ## is WidgetUi.codeFont (nil -> ui.font); glyphs are device-snapped
 ## by font.drawWidgetRunes, and every run paints a 1px-offset shadow
-## pass under its ink so text stays readable on busy panels.
+## pass under its ink so text stays Readable on busy panels.
 
 import std/[hashes, sets, strutils, unicode]
 import ./context
 
 const
-  codeFontSize* = 14'f32
-  codeLineHeight* = 22'f32
-  codeShadow* = color(0, 0, 0, 0.35'f32)
+  CodeFontSize* = 14'f32
+  CodeLineHeight* = 22'f32
+  CodeShadow* = color(0, 0, 0, 0.35'f32)
 
 type
   CodeRun* = object
@@ -23,19 +23,19 @@ type
 proc codeFace*(ui: WidgetUi): WidgetFont =
   if ui.codeFont != nil: ui.codeFont else: ui.font
 
-proc codeCellWidth*(ui: WidgetUi; size = codeFontSize): float32 =
+proc codeCellWidth*(ui: WidgetUi; size = CodeFontSize): float32 =
   let face = ui.codeFace
   if face == nil: return size * 0.6'f32
   result = face.textWidth("M", size)
   if result <= 0: result = size * 0.6'f32
 
-proc codeRunWidth*(ui: WidgetUi; text: string; size = codeFontSize): float32 =
+proc codeRunWidth*(ui: WidgetUi; text: string; size = CodeFontSize): float32 =
   if text.len == 0: return 0
   let measured = ui.codeFace.textWidth(text, size)
   result = max(ui.codeCellWidth(size) * text.toRunes.len.float32, measured)
 
 proc codeTextPaint*(ui: WidgetUi; text: string; capture: string;
-                    size = codeFontSize; dim = false): DrawCommand =
+                    size = CodeFontSize; dim = false): DrawCommand =
   let face = ui.codeFace
   let ink = if dim: ui.theme.muted else: syntaxColor(ui.theme, capture)
   let runes = text.toRunes
@@ -49,42 +49,42 @@ proc codeTextPaint*(ui: WidgetUi; text: string; capture: string;
       intersect(bounds, prevClip.get) else: bounds))
     face.drawWidgetRunes(artist, runes,
       rect(bounds.x, bounds.y + 1'f32, bounds.w, bounds.h), size,
-      codeShadow)
+      CodeShadow)
     face.drawWidgetRunes(artist, runes, bounds, size, ink)
     artist.setDrawClip(prevClip))
 
-proc codeCellWidth*(size = codeFontSize): float32 =
+proc codeCellWidth*(size = CodeFontSize): float32 =
   currentUi().codeCellWidth(size)
 
-proc codeRunWidth*(text: string; size = codeFontSize): float32 =
+proc codeRunWidth*(text: string; size = CodeFontSize): float32 =
   currentUi().codeRunWidth(text, size)
 
 proc codeTextPaint*(text: string; capture: string;
-                    size = codeFontSize; dim = false): DrawCommand =
+                    size = CodeFontSize; dim = false): DrawCommand =
   currentUi().codeTextPaint(text, capture, size, dim)
 
-widget CodeTextRun(text: string, capture = "", size = codeFontSize,
+widget CodeTextRun(text: string, capture = "", size = CodeFontSize,
                    dim = false) -> WidgetNode {.category = "display", Region.}:
   box(WidgetId(), width = px(codeRunWidth(text, size)),
-      height = px(codeLineHeight)):
+      height = px(CodeLineHeight)):
     codeTextPaint(text, capture, size, dim)
 
 widget CodeSpan(text: string, capture = "", hotspot = "",
-                size = codeFontSize, active = false) -> WidgetNode {.category = "display", Focusable, Interactive, Region.}:
+                size = CodeFontSize, active = false) -> WidgetNode {.category = "display", Focusable, Interactive, Region.}:
   emits SpanActivated(hotspot: string)
-  noteCursor(id, ckPointer)
+  noteCursor(id, CursorKind.Pointer)
   let open = active or (hotspot.len > 0 and interaction.hovered)
   if hotspot.len > 0 and activated(id):
     emit SpanActivated(hotspot: hotspot)
   box(id, id = id, width = px(codeRunWidth(text, size)),
-      height = px(codeLineHeight)):
+      height = px(CodeLineHeight)):
     if open:
       fill(withAlpha(theme.accent, if active: 0.22'f32 else: 0.12'f32))
     codeTextPaint(text, capture, size)
 
 widget CodeLineWidget(runs: CodeLine, idBase: string, clicked: var string,
                 clickedId: var WidgetId, openHotspot = "",
-                size = codeFontSize) -> WidgetNode {.category = "display", Region.}:
+                size = CodeFontSize) -> WidgetNode {.category = "display", Region.}:
   ## clickedId receives the exact span widget id that fired, so
   ## callers can anchor a popover at the edit site
   var hit = ""
@@ -107,7 +107,7 @@ widget CodeLineWidget(runs: CodeLine, idBase: string, clicked: var string,
     clickedId = hitId
   row(nodes, gap = 0'px)
 
-const nimKeywords = ["widget", "proc", "func", "method", "iterator", "template",
+const NimKeywords = ["widget", "proc", "func", "method", "iterator", "template",
   "macro", "emits", "event", "handleEvents", "defineEvent", "return", "if",
   "elif", "else", "case", "of", "when", "while", "for", "in", "let", "var",
   "const", "discard", "import", "from", "export", "type", "object", "enum",
@@ -141,7 +141,7 @@ proc nimLineRuns*(text: string): CodeLine =
       while j < n and (text[j].isAlphaNumeric or text[j] == '_'): inc j
       let word = text[i ..< j]
       var cap = "@variable"
-      if word in nimKeywords: cap = "@keyword"
+      if word in NimKeywords: cap = "@keyword"
       elif word in ["true", "false", "nil"]: cap = "@constant"
       elif word[0].isUpperAscii: cap = "@type"
       elif j < n and text[j] == '(': cap = "@function"

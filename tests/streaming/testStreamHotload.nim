@@ -5,9 +5,9 @@ import ellipse/platform/fdwatch
 import ellipse/streaming/hotload
 import ellipse/streaming/transport
 
-const fixtureDir = currentSourcePath().parentDir / "hotloadFixtureProject"
-const mainPath = fixtureDir / "main.nim"
-const brokenSource = """
+const FixtureDir = currentSourcePath().parentDir / "hotloadFixtureProject"
+const MainPath = FixtureDir / "main.nim"
+const BrokenSource = """
 import ellipse/applications
 import ellipse/streaming/serverPlugin
 
@@ -52,26 +52,26 @@ if paramCount() >= 3 and paramStr(1) == "--hotload-parent-rig":
 
 suite "stream hotload supervisor":
   test "inotify rebuilds, reports compile errors, and recovers":
-    var original = readFile(mainPath)
+    var original = readFile(MainPath)
     if "hotload fixture v1" notin original or "ui/widgets" notin original:
       original = "import ellipse/applications\nimport ellipse/streaming/serverPlugin\nimport ellipse/ui/widgets\n\nplugin HotloadFixture:\n  proc buildUi(ui: var WidgetUi, root: var WidgetNode) =\n    root = ui.build:\n      Label( \"hotload fixture v1\", size = 24, height = 34)\n\nwhen isMainModule:\n  startApplication(ApplicationConfig(\n    applicationId: \"hotload-fixture\", title: \"Hotload Fixture\", size: vec2(640, 480)))\n"
-      writeFile(mainPath, original)
+      writeFile(MainPath, original)
     defer:
-      writeFile(mainPath, original)
-    let socketPath = fixtureDir / "bin" / ".hotload-test.sock"
-    let sup = newHotloadSupervisor(fixtureDir, "main.nim", socketPath, "640x480@1")
+      writeFile(MainPath, original)
+    let socketPath = FixtureDir / "bin" / ".hotload-test.sock"
+    let sup = newHotloadSupervisor(FixtureDir, "main.nim", socketPath, "640x480@1")
     defer: sup.stop()
     sup.start()
     var sawLiveOutput = false
     let liveDeadline = getMonoTime().ticks + 180_000_000_000'i64
-    while getMonoTime().ticks < liveDeadline and sup.state != hsRunning:
+    while getMonoTime().ticks < liveDeadline and sup.state != HotloadState.Running:
       runReadyFds()
       sup.pollTick(getMonoTime().ticks)
       if sup.building and sup.liveOutput.len > 0:
         sawLiveOutput = true
       sleep(10)
     doAssert sawLiveOutput, "no compiler output streamed while building"
-    doAssert sup.state == hsRunning, "initial build never reached hsRunning: " & sup.output
+    doAssert sup.state == HotloadState.Running, "initial build never reached HotloadState.Running: " & sup.output
     doAssert sup.serverRunning()
     let sockDeadline = getMonoTime().ticks + 15_000_000_000'i64
     while getMonoTime().ticks < sockDeadline:
@@ -82,32 +82,32 @@ suite "stream hotload supervisor":
     doAssert socketExists(sup.socketPath), sup.socketPath
     let firstPid = sup.server.processID()
 
-    writeFile(mainPath, original.replace("fixture v1", "fixture v2"))
+    writeFile(MainPath, original.replace("fixture v1", "fixture v2"))
     doAssert pumpUntil(sup, proc(s: HotloadSupervisor): bool =
-      s.state == hsRunning and s.serverRunning() and
+      s.state == HotloadState.Running and s.serverRunning() and
         s.server.processID() != firstPid, 180), "edit did not restart the server"
     let secondPid = sup.server.processID()
 
-    writeFile(mainPath, brokenSource)
+    writeFile(MainPath, BrokenSource)
     doAssert pumpUntil(sup, proc(s: HotloadSupervisor): bool =
-      s.state == hsFailed, 180), "broken build never reached hsFailed"
+      s.state == HotloadState.Failed, 180), "broken build never reached HotloadState.Failed"
     doAssert "Error" in sup.output
     doAssert not sup.serverRunning()
 
-    writeFile(mainPath, original.replace("fixture v1", "fixture v3"))
+    writeFile(MainPath, original.replace("fixture v1", "fixture v3"))
     doAssert pumpUntil(sup, proc(s: HotloadSupervisor): bool =
-      s.state == hsRunning and s.serverRunning() and
+      s.state == HotloadState.Running and s.serverRunning() and
         s.server.processID() != secondPid, 180), "fix did not restart the server"
     doAssert sup.output.len == 0
 
   test "SIGTERM stops a stream server through the app loop":
     when defined(linux):
-      let socketPath = fixtureDir / "bin" / ".hotload-sigterm.sock"
-      let sup = newHotloadSupervisor(fixtureDir, "main.nim", socketPath, "640x480@1")
+      let socketPath = FixtureDir / "bin" / ".hotload-sigterm.sock"
+      let sup = newHotloadSupervisor(FixtureDir, "main.nim", socketPath, "640x480@1")
       defer: sup.stop()
       sup.start()
       doAssert pumpUntil(sup, proc(s: HotloadSupervisor): bool =
-        s.state == hsRunning and s.serverRunning(), 180),
+        s.state == HotloadState.Running and s.serverRunning(), 180),
         "server never started"
       doAssert kill(Pid(sup.server.processID()), SIGTERM) == 0
       doAssert pumpUntil(sup, proc(s: HotloadSupervisor): bool =
@@ -119,7 +119,7 @@ suite "stream hotload supervisor":
       removeFile(pidFile)
       var serverPid = 0
       let rig = startProcess(getAppFilename(),
-        args = ["--hotload-parent-rig", fixtureDir, pidFile],
+        args = ["--hotload-parent-rig", FixtureDir, pidFile],
         options = {poParentStreams})
       defer:
         try:

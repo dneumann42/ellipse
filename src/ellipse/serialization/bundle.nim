@@ -23,7 +23,7 @@ proc add*[T](data: var SerializedBundle, section: string, value: T) {.raises: [S
 
 proc get*[T](data: SerializedBundle, section: string, _: typedesc[T]): T {.raises: [SerializationError].} =
   if not data.hasSectionPayload(section):
-    var error = newSerializationError(seSectionNotFound,
+    var error = newSerializationError(SerializationErrorKind.SectionNotFound,
       "Section '" & section & "' does not exist")
     error.section = section
     error.schemaType = name(T)

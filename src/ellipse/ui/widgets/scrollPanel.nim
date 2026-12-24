@@ -27,5 +27,5 @@ widget ScrollPanel(key: string, items: openArray[string],
       nodes.add cell
     if horizontal: row(nodes, gap = 0'px) else: column(nodes, gap = 0'px)
   let track = scrollBarNode(trackId, content, page, position, horizontal)
-  if horizontal: column([data, track], gap = px(scrollbarGap), align = AlignStart)
-  else: row([data, track], gap = px(scrollbarGap), align = AlignStart)
+  if horizontal: column([data, track], gap = px(ScrollbarGap), align = AlignStart)
+  else: row([data, track], gap = px(ScrollbarGap), align = AlignStart)

@@ -8,8 +8,8 @@ import ellipse/drivers
 import nifkit
 import niftree
 
-const view = rect(0, 0, 1280, 720)
-const stepNs = 16_666_667'i64
+const View = rect(0, 0, 1280, 720)
+const StepNs = 16_666_667'i64
 
 var clockNs: int64
 
@@ -21,7 +21,7 @@ proc idle(): WidgetInput = WidgetInput(pointer: vec2(-1, -1))
 
 proc frame(ui: var WidgetUi; input: WidgetInput;
            body: proc(): WidgetNode): WidgetNode =
-  ui.beginWidgets(view, view, input)
+  ui.beginWidgets(View, View, input)
   result = currentUi().gui.build:
     body()
   ui.gui.resolveOnly(result)
@@ -32,7 +32,7 @@ proc frame(ui: var WidgetUi; body: proc(): WidgetNode): WidgetNode =
 proc advance(ui: var WidgetUi; body: proc(): WidgetNode;
              frames: int) =
   for _ in 1 .. frames:
-    clockNs += stepNs
+    clockNs += StepNs
     discard ui.frame(body)
 
 suite "curves and lerps":
@@ -74,7 +74,7 @@ suite "curves and lerps":
 
 suite "animated drivers":
   test "tween advances, retargets from current, and lands":
-    var a = initAnimated(0'f32, amTween, curve = EaseLinear, duration = 0.2)
+    var a = initAnimated(0'f32, AnimMode.Tween, curve = EaseLinear, duration = 0.2)
     a.setTarget(10'f32)
     discard a.update(0.05)
     check a.value == 2.5'f32 and a.moving
@@ -86,7 +86,7 @@ suite "animated drivers":
     check a.value == 20'f32 and not a.moving and a.settled
 
   test "tween delay holds, then moves":
-    var a = initAnimated(0'f32, amTween, curve = EaseLinear,
+    var a = initAnimated(0'f32, AnimMode.Tween, curve = EaseLinear,
       duration = 0.1, delay = 0.1)
     a.setTarget(1'f32)
     discard a.update(0.05)
@@ -98,7 +98,7 @@ suite "animated drivers":
     check a.value == 1'f32
 
   test "damp is frame-rate independent and snaps at rest":
-    var coarse = initAnimated(vec2(0, 0), amDamp, rate = 10)
+    var coarse = initAnimated(vec2(0, 0), AnimMode.Damp, rate = 10)
     var fine = coarse
     coarse.setTarget(vec2(100, 40))
     fine.setTarget(vec2(100, 40))
@@ -112,7 +112,7 @@ suite "animated drivers":
     check coarse.value == vec2(100, 40) and not coarse.moving
 
   test "under-damped spring overshoots then settles exactly":
-    var a = initAnimated(0'f32, amSpring, stiffness = 180, damping = 10)
+    var a = initAnimated(0'f32, AnimMode.Spring, stiffness = 180, damping = 10)
     a.setTarget(1'f32)
     var peak = 0'f32
     for _ in 1 .. 400:
@@ -122,7 +122,7 @@ suite "animated drivers":
     check a.value == 1'f32 and not a.moving
 
   test "over-damped spring never overshoots":
-    var a = initAnimated(0'f32, amSpring, stiffness = 100, damping = 30)
+    var a = initAnimated(0'f32, AnimMode.Spring, stiffness = 100, damping = 30)
     a.setTarget(1'f32)
     for _ in 1 .. 400:
       discard a.update(1 / 60)
@@ -130,7 +130,7 @@ suite "animated drivers":
     check a.value == 1'f32
 
   test "spring kick bounces back through the target":
-    var a = initAnimated(1'f32, amSpring, stiffness = 210, damping = 17)
+    var a = initAnimated(1'f32, AnimMode.Spring, stiffness = 210, damping = 17)
     a.snapValue(1.3'f32)
     var dip = 1.3'f32
     for _ in 1 .. 200:
@@ -140,10 +140,10 @@ suite "animated drivers":
     check a.value == 1'f32
 
   test "rect and colour springs/damps settle exactly":
-    var r = initAnimated(rect(0, 0, 10, 10), amSpring, stiffness = 170,
+    var r = initAnimated(rect(0, 0, 10, 10), AnimMode.Spring, stiffness = 170,
       damping = 16)
     r.setTarget(rect(100, 50, 60, 30))
-    var c = initAnimated(color(1, 0, 0), amDamp, rate = 14)
+    var c = initAnimated(color(1, 0, 0), AnimMode.Damp, rate = 14)
     c.setTarget(color(0, 0, 1))
     for _ in 1 .. 400:
       discard r.update(1 / 60)
@@ -152,7 +152,7 @@ suite "animated drivers":
     check c.value == color(0, 0, 1)
 
   test "vec2 damp can run its axes at different rates":
-    var a = initAnimated(vec2(0, 0), amDamp, rate = 10, rateB = 40)
+    var a = initAnimated(vec2(0, 0), AnimMode.Damp, rate = 10, rateB = 40)
     a.setTarget(vec2(100, 100))
     discard a.update(0.1)
     check a.value.y > a.value.x
@@ -160,14 +160,14 @@ suite "animated drivers":
     check abs(a.value.y - 98.2'f32) < 1.5'f32
 
   test "snapTo parks the value":
-    var a = initAnimated(0'f32, amSpring)
+    var a = initAnimated(0'f32, AnimMode.Spring)
     a.setTarget(5'f32)
     discard a.update(0.016)
     a.snapTo(3'f32)
     check a.value == 3'f32 and a.target == 3'f32 and not a.moving
 
   test "kick injects velocity, spring rides it out and settles":
-    var a = initAnimated(0'f32, amSpring, stiffness = 210, damping = 14)
+    var a = initAnimated(0'f32, AnimMode.Spring, stiffness = 210, damping = 14)
     a.kick(300'f32)
     check a.velocity == 300'f32
     var peak = 0'f32
@@ -318,7 +318,7 @@ var animTarget = 0'f32
 var animSeen = 0'f32
 
 proc animPage(): WidgetNode =
-  animSeen = animFloat(widgetId("anim/x"), animTarget, mode = amTween,
+  animSeen = animFloat(widgetId("anim/x"), animTarget, mode = AnimMode.Tween,
     curve = EaseLinear, duration = 0.2, parent = widgetId("anim/box"))
   currentUi().gui.build:
     box(widgetId("anim/box"), width = 300'px, height = 44'px,
@@ -333,7 +333,7 @@ proc cachedAnimPage(): WidgetNode =
 proc framesToReach(ui: var WidgetUi; cap = 60): int =
   result = 0
   while animSeen != animTarget and result < cap:
-    clockNs += stepNs
+    clockNs += StepNs
     discard ui.frame(animPage)
     inc result
 
@@ -350,15 +350,15 @@ suite "runtime animation":
     discard ui.frame(animPage)          # dt 0: started, not yet moved
     check animSeen == 0
     check ui.gui.nextWake().isSome
-    check ui.gui.nextWake().get == clockNs + stepNs
+    check ui.gui.nextWake().get == clockNs + StepNs
     check not ui.gui.frameWanted()       # due next tick, not now
-    clockNs += stepNs
+    clockNs += StepNs
     check ui.gui.frameWanted()
     discard framesToReach(currentUi())
     check animSeen == 100
-    clockNs += stepNs
+    clockNs += StepNs
     discard ui.frame(animPage)           # the final wake fires, settles
-    clockNs += stepNs * 2
+    clockNs += StepNs * 2
     discard ui.frame(animPage)
     check not ui.gui.frameWanted()
     check ui.gui.nextWake().isNone
@@ -389,7 +389,7 @@ suite "runtime animation":
     discard ui.frame(cachedAnimPage)
     for _ in 1 .. 16:
       # Another part of the UI gets a frame just before the animation wakes.
-      clockNs += stepNs - 1_000
+      clockNs += StepNs - 1_000
       discard ui.frame(cachedAnimPage)
       clockNs += 1_000
       discard ui.frame(cachedAnimPage)
@@ -443,7 +443,7 @@ proc panelY(ui: WidgetUi): float32 =
 proc advanceUntilClosed(ui: var WidgetUi; cap = 40): int =
   result = 0
   while closedCount == 0 and result < cap:
-    clockNs += stepNs
+    clockNs += StepNs
     discard ui.frame(modalPage)
     inc result
     if closedCount > 0: modalShown = false
@@ -551,14 +551,14 @@ suite "text field caret":
     check edit.caretPos.value.y > 20'f32 and edit.caretPos.value.y < 34'f32
     # (click landed on the middle line; Up moves to the first line)
     discard ui.frame(WidgetInput(pointer: point,
-      keys: @[KeyEvent(kind: Up)]), fieldPage)
+      keys: @[Up()]), fieldPage)
     edit = ui.editOf()
     check edit.caretPos.target.y < 10'f32     # logical caret up...
     check edit.caretPos.value.y > 20'f32      # ...but still gliding
     check edit.caretGrow.value == 1'f32       # no pop yet: not arrived
     var guard = 0
     while not ui.editOf().caretPos.settled and guard < 90:
-      clockNs += stepNs
+      clockNs += StepNs
       discard ui.frame(fieldPage)
       inc guard
     check guard < 90
@@ -614,16 +614,16 @@ suite "tree editor pill and caret":
     # Alt+Up twice: paragraph, then the whole document - a new,
     # much taller highlight the pill must morph to.
     discard ui.frame(WidgetInput(pointer: point,
-      keys: @[KeyEvent(kind: Up, alt: true)]), treePage)
+      keys: @[Up(alt: true)]), treePage)
     # (no pulse assertion here: headless, the paragraph box equals
     # the leaf box, so the morph target is unchanged there)
     discard ui.frame(WidgetInput(pointer: point,
-      keys: @[KeyEvent(kind: Up, alt: true)]), treePage)
+      keys: @[Up(alt: true)]), treePage)
     check rectsBox(treeState.pillToRects).h > leafBox.h * 2
     check rectsBox(treeState.pillCurRects).h < rectsBox(treeState.pillToRects).h
     var guard = 0
     while not treeState.pillMorph.settled and guard < 300:
-      clockNs += stepNs
+      clockNs += StepNs
       discard ui.frame(treePage)
       inc guard
     check guard < 300
@@ -631,7 +631,7 @@ suite "tree editor pill and caret":
     check treeState.pillMorph.settled and treeState.pillCurRects == treeState.pillToRects
     # Esc drops the selection: pill morphs back to the leaf.
     discard ui.frame(WidgetInput(pointer: point,
-      keys: @[KeyEvent(kind: Escape)]), treePage)
+      keys: @[Escape()]), treePage)
     ui.advance(treePage, 130)
     check treeState.pillMorph.settled and treeState.pillCurRects == treeState.pillToRects
     check rectsBox(treeState.pillToRects).h <= leafBox.h + 1'f32
@@ -659,7 +659,7 @@ suite "tree editor pill and caret":
     discard ui.frame(WidgetInput(pointer: point), treePage)
     check treeState.gotoRenderedPoint(0, 1)
     discard ui.frame(WidgetInput(pointer: point,
-      keys: @[KeyEvent(kind: Up, alt: true)]), treePage)
+      keys: @[Up(alt: true)]), treePage)
     discard ui.frame(treePage)
     check treeState.caretState.selected
     check cursorSummary(treeState).find(":proc") >= 0

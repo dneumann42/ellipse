@@ -129,21 +129,21 @@ proc systemThemeIsLight*(): bool =
   sdl3.getSystemTheme() == SYSTEM_THEME_LIGHT
 
 const
-  reloadRequestFileName* = "reload-request"
-  reloadRequestVersion* = 1
-  reloadRequestMaxBytes = 4096
+  ReloadRequestFileName* = "reload-request"
+  ReloadRequestVersion* = 1
+  ReloadRequestMaxBytes = 4096
 
 proc reloadRequestPath*(applicationId: string): string {.raises: [SerializationError].} =
-  applicationDirectory(applicationId) / stateDirectoryName / reloadRequestFileName
+  applicationDirectory(applicationId) / StateDirectoryName / ReloadRequestFileName
 
 proc writeReloadRequest*(applicationId: string) {.raises: [SerializationError].} =
   if applicationId.len == 0:
-    raise newSerializationError(seInvalidName, "Reload request applicationId must not be empty")
+    raise newSerializationError(SerializationErrorKind.InvalidName, "Reload request applicationId must not be empty")
   if '\n' in applicationId or '\r' in applicationId:
-    raise newSerializationError(seInvalidName, "Reload request applicationId must not contain line breaks")
+    raise newSerializationError(SerializationErrorKind.InvalidName, "Reload request applicationId must not contain line breaks")
   let path = reloadRequestPath(applicationId)
   ensureDirectory(parentDir(path))
-  writeFileAtomic(path, "ellipse-reload-request\nversion=" & $reloadRequestVersion &
+  writeFileAtomic(path, "ellipse-reload-request\nversion=" & $ReloadRequestVersion &
     "\napplication=" & applicationId & "\nmode=reload\n")
 
 proc clearReloadRequest*(applicationId: string): bool {.discardable, raises: [].} =
@@ -182,7 +182,7 @@ proc parseReloadRequest(contents: string, applicationId: string): bool {.raises:
     version = parseInt(versionText)
   except ValueError:
     return false
-  version == reloadRequestVersion and storedApplication == applicationId and
+  version == ReloadRequestVersion and storedApplication == applicationId and
     storedMode == "reload"
 
 proc noteReloadProblem(message: string) {.raises: [].} =
@@ -204,8 +204,8 @@ proc readReloadRequest*(applicationId: string): bool {.raises: [].} =
   var valid = false
   var problem = ""
   try:
-    if getFileSize(path) > reloadRequestMaxBytes:
-      problem = "file is larger than " & $reloadRequestMaxBytes & " bytes"
+    if getFileSize(path) > ReloadRequestMaxBytes:
+      problem = "file is larger than " & $ReloadRequestMaxBytes & " bytes"
     else:
       let contents = readFile(path)
       if parseReloadRequest(contents, applicationId):
@@ -360,7 +360,7 @@ proc streamScale*(app: Application): float32 = app.sdlApplication.streamScale
 
 proc createApplication*(config: ApplicationConfig): Application {.raises: [SDLError, SerializationError].} =
   if config.applicationId.len == 0:
-    raise newSerializationError(seInvalidName, "ApplicationConfig.applicationId must not be empty")
+    raise newSerializationError(SerializationErrorKind.InvalidName, "ApplicationConfig.applicationId must not be empty")
   var app: Application
   let streamPath = streamSocketPath(config)
   if not initEllipseVideo(offscreen = streamPath.len > 0):
@@ -487,11 +487,11 @@ macro generateApplicationStates*() =
   nodes
 
 plugin Profiles:
-  proc load*(profiles: var GameProfileManager, config: ApplicationConfig) {.order: ellipseLoadInit.} =
+  proc load*(profiles: var GameProfileManager, config: ApplicationConfig) {.order: EllipseLoadInit.} =
     profiles = GameProfileManager.init(config.applicationId)
 
 plugin AppData:
-  proc load*(appData: var ApplicationDataManager, config: ApplicationConfig) {.order: ellipseLoadInit.} =
+  proc load*(appData: var ApplicationDataManager, config: ApplicationConfig) {.order: EllipseLoadInit.} =
     appData = ApplicationDataManager.init(config.applicationId)
 
 # ECS state vars: ecs/catalog/spawner (see applicationStates below).
@@ -501,14 +501,14 @@ plugin AppData:
 # on unload. Both only when config.ecsSection != "".
 plugin Ecs:
   proc load*(ecs: var Ecs, catalog: var ArchetypeCatalog,
-             spawner: var Spawner) {.order: ellipseLoadInit.} =
+             spawner: var Spawner) {.order: EllipseLoadInit.} =
     ecs = newEcs()
     catalog = newArchetypeCatalog()
     spawner = catalog.spawner(ecs)
 
   proc load*(ecs: var Ecs, catalog: var ArchetypeCatalog,
              appData: var ApplicationDataManager,
-             config: ApplicationConfig) {.order: ellipseEcsRestore.} =
+             config: ApplicationConfig) {.order: EllipseEcsRestore.} =
     if config.ecsSection.len > 0 and appData.hasSection(config.ecsSection):
       catalog.touchAll(ecs)
       discard ecs.loadFromManager(appData, config.ecsSection)

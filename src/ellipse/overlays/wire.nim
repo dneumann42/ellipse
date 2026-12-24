@@ -6,11 +6,11 @@ import ./types
 export protocol
 
 const
-  overlayProtocol = "ellipse-overlay/4"
-  maxOverlayPixels* = (maxPayload - 1024) div 4
+  OverlayProtocol = "ellipse-overlay/4"
+  MaxOverlayPixels* = (MaxPayload - 1024) div 4
 
 proc command*(spec: OverlayWindowSpec): seq[byte] =
-  encodeMessage(mkConfigure, 0, encodeText($toJson(spec)))
+  encodeMessage(MessageKind.Configure, 0, encodeText($toJson(spec)))
 
 ## Configuration JSON tolerates missing and extra keys on the same
 ## protocol version.
@@ -45,14 +45,14 @@ proc decodeSpec*(message: WireMessage): OverlayWindowSpec =
     height: int32(drag.jInt("height")))
 
 proc hello*(): seq[byte] =
-  encodeMessage(mkHello, 0, encodeText(overlayProtocol))
+  encodeMessage(MessageKind.Hello, 0, encodeText(OverlayProtocol))
 
 proc checkHello*(message: WireMessage) =
-  if message.kind != mkHello or decodeText(message.payload) != overlayProtocol:
+  if message.kind != MessageKind.Hello or decodeText(message.payload) != OverlayProtocol:
     raise newException(StreamError, "Incompatible Ellipse overlay helper")
 
 proc statusPacket*(status: OverlayStatus): seq[byte] =
-  encodeMessage(mkConfigure, 0, encodeText($toJson(status)))
+  encodeMessage(MessageKind.Configure, 0, encodeText($toJson(status)))
 
 proc decodeStatus*(message: WireMessage): OverlayStatus =
   let j = parseJson(decodeText(message.payload))
@@ -61,7 +61,7 @@ proc decodeStatus*(message: WireMessage): OverlayStatus =
     height: int32(j.jInt("height")))
 
 proc windowActionPacket*(action: string): seq[byte] =
-  encodeMessage(mkWindowAction, 0, encodeText(action))
+  encodeMessage(MessageKind.WindowAction, 0, encodeText(action))
 
 proc decodeWindowAction*(message: WireMessage): string =
   decodeText(message.payload)
@@ -75,9 +75,9 @@ proc decodePixels*(message: WireMessage): FrameMsg =
     raise newException(StreamError, "Invalid overlay frame")
   let area = result.rects[0]
   if area.x != 0 or area.y != 0 or area.w == 0 or area.h == 0 or
-      area.w > maxOverlayPixels.uint32 or area.h > maxOverlayPixels.uint32 div area.w:
+      area.w > MaxOverlayPixels.uint32 or area.h > MaxOverlayPixels.uint32 div area.w:
     raise newException(StreamError, "Invalid overlay frame dimensions")
-  if result.codec == codecRaw:
+  if result.codec == CodecRaw:
     if int(area.w * area.h * 4) != result.pixels.len:
       raise newException(StreamError, "Invalid overlay frame dimensions")
   else:

@@ -1,7 +1,7 @@
 import std/[algorithm, math, monotimes, options, os, strformat, strutils, times]
 import ellipse/streaming/[codec, pixelFrame, protocol, transport]
 
-const csvHeader = "timestamp_utc,git_sha,git_dirty,host,bench,width,height,scale,duration_s,tick_ms,frames,fps,interval_mean_ms,interval_p50_ms,interval_p95_ms,interval_p99_ms,interval_max_ms,decode_mean_ms,decode_p95_ms,decode_max_ms,wire_bytes,wire_megabytes_per_sec,pixels_received,rects_received,raw_frames,rle_frames,seq_first,seq_last,seq_gaps,config_count,canvas_w,canvas_h,events_hello,events_configure,events_cursor,events_bye,events_editor_state,sent_hello,sent_viewport,sent_focus,sent_ack,sent_quit,perf,resizes,resize_configure_mean_ms,resize_configure_p95_ms,resize_first_frame_mean_ms,resize_first_frame_p95_ms,resize_first_frame_max_ms"
+const CsvHeader = "timestamp_utc,git_sha,git_dirty,host,bench,width,height,scale,duration_s,tick_ms,frames,fps,interval_mean_ms,interval_p50_ms,interval_p95_ms,interval_p99_ms,interval_max_ms,decode_mean_ms,decode_p95_ms,decode_max_ms,wire_bytes,wire_megabytes_per_sec,pixels_received,rects_received,raw_frames,rle_frames,seq_first,seq_last,seq_gaps,config_count,canvas_w,canvas_h,events_hello,events_configure,events_cursor,events_bye,events_editor_state,sent_hello,sent_viewport,sent_focus,sent_ack,sent_quit,perf,resizes,resize_configure_mean_ms,resize_configure_p95_ms,resize_first_frame_mean_ms,resize_first_frame_p95_ms,resize_first_frame_max_ms"
 
 type Capture = object
   fd: cint
@@ -74,15 +74,15 @@ proc sendMsg(c: var Capture; kind: MessageKind; seq: uint32;
   result = sendAllBlocking(c.fd, encodeMessage(kind, seq, payload))
   if result:
     inc c.sentCounts[kind]
-    if kind != mkAck:
+    if kind != MessageKind.Ack:
       c.logEvent("out", $kind, detail)
 
 proc handleMsg(c: var Capture; msg: WireMessage) =
   if c.measuring:
     inc c.recvCounts[msg.kind]
-    c.wireBytes += int64(headerSize + msg.payload.len)
+    c.wireBytes += int64(HeaderSize + msg.payload.len)
   case msg.kind
-  of mkConfigure:
+  of Configure:
     let cfg = decodeConfigure(msg.payload)
     let distinctViewport = not c.gotConfigure or c.assembler.cfg.revision != cfg.revision
     c.assembler.start(msg.seq, cfg)
@@ -92,8 +92,8 @@ proc handleMsg(c: var Capture; msg: WireMessage) =
     c.gotConfigure = true
     if distinctViewport:
       inc c.configCount
-      c.logEvent("in", "mkConfigure", fmt"logical={int(cfg.logicalW)}x{int(cfg.logicalH)}@{cfg.pixelScale:.2f} canvas={c.canvasW}x{c.canvasH} full={cfg.full}")
-  of mkFrame:
+      c.logEvent("in", "Configure", fmt"logical={int(cfg.logicalW)}x{int(cfg.logicalH)}@{cfg.pixelScale:.2f} canvas={c.canvasW}x{c.canvasH} full={cfg.full}")
+  of Frame:
     let decodeStart = nowNs()
     let frame = decodeFramePayload(msg.seq, msg.payload)
     let expectedBytes = c.assembler.apply(frame)
@@ -101,9 +101,9 @@ proc handleMsg(c: var Capture; msg: WireMessage) =
     if c.measuring:
       c.pixelsReceived += expectedBytes div 4
       c.rectsReceived += int64(frame.rects.len)
-      if frame.codec == codecRaw: inc c.rawFrames
-      elif frame.codec == codecRle: inc c.rleFrames
-  of mkFrameEnd:
+      if frame.codec == CodecRaw: inc c.rawFrames
+      elif frame.codec == CodecRle: inc c.rleFrames
+  of FrameEnd:
     let receiptNs = nowNs()
     c.assembler.commit(msg.seq)
     c.gotFrame = true
@@ -119,18 +119,18 @@ proc handleMsg(c: var Capture; msg: WireMessage) =
       elif seq > c.seqLast + 1:
         c.seqGaps += seq - c.seqLast - 1
       c.seqLast = seq
-    discard c.sendMsg(mkAck, msg.seq, [])
-  of mkHello:
+    discard c.sendMsg(MessageKind.Ack, msg.seq, [])
+  of Hello:
     let hello = decodeHello(msg.payload)
-    c.logEvent("in", "mkHello", if hello.title.len > 0: hello.title else: "(no title)")
-  of mkCursor:
+    c.logEvent("in", "Hello", if hello.title.len > 0: hello.title else: "(no title)")
+  of Cursor:
     let cursor = decodeCursor(msg.payload)
-    c.logEvent("in", "mkCursor", fmt"kind={cursor.kind} visible={cursor.visible}")
-  of mkEditorState:
+    c.logEvent("in", "Cursor", fmt"kind={cursor.kind} visible={cursor.visible}")
+  of EditorState:
     let state = decodeEditorState(msg.payload)
-    c.logEvent("in", "mkEditorState", fmt"hasSelection={state.hasSelection} pathLen={state.path.len} message={state.message}")
-  of mkBye:
-    c.logEvent("in", "mkBye", "")
+    c.logEvent("in", "EditorState", fmt"hasSelection={state.hasSelection} pathLen={state.path.len} message={state.message}")
+  of Bye:
+    c.logEvent("in", "Bye", "")
     c.closed = true
   else:
     discard
@@ -140,11 +140,11 @@ proc pump(c: var Capture; untilNs: int64) =
   while nowNs() < untilNs and not c.closed:
     let remainingMs = int((untilNs - nowNs()) div 1_000_000)
     let timeoutMs = max(0, min(remainingMs, 50))
-    let revents = pollFd(c.fd, pollIn, timeoutMs)
+    let revents = pollFd(c.fd, PollIn, timeoutMs)
     if revents == 0:
       continue
     case tryRecv(c.fd, c.decoder)
-    of rrData:
+    of Data:
       while true:
         let msg = c.decoder.tryTake()
         if msg.isNone:
@@ -152,9 +152,9 @@ proc pump(c: var Capture; untilNs: int64) =
         c.handleMsg(msg.get)
         if c.closed:
           break
-    of rrEagain:
+    of Eagain:
       discard
-    of rrEof:
+    of Eof:
       c.closed = true
 
 proc percentileMs(sortedNs: seq[int64]; q: float): float64 =
@@ -248,9 +248,9 @@ proc main() =
     cap.eventsOpen = true
     cap.events.writeLine("t_ms,direction,kind,detail")
     flushFile(cap.events)
-  discard cap.sendMsg(mkHello, 0, encodeHello("bench-capture"), "bench-capture")
-  discard cap.sendMsg(mkViewport, 1, encodeViewport(float32(width), float32(height), scale), fmt"{width}x{height}@{scale:.2f}")
-  discard cap.sendMsg(mkFocus, 0, encodeFocus(FocusMsg(windowFocused: true, viewFocused: true, pointerInside: false)), "window=true view=true pointer=false")
+  discard cap.sendMsg(MessageKind.Hello, 0, encodeHello("bench-capture"), "bench-capture")
+  discard cap.sendMsg(MessageKind.Viewport, 1, encodeViewport(float32(width), float32(height), scale), fmt"{width}x{height}@{scale:.2f}")
+  discard cap.sendMsg(MessageKind.Focus, 0, encodeFocus(FocusMsg(windowFocused: true, viewFocused: true, pointerInside: false)), "window=true view=true pointer=false")
 
   # Warmup: wait for the first full frame so startup, font load and the
   # first 4K canvas paint do not skew the measured window.
@@ -266,15 +266,15 @@ proc main() =
   cap.measuring = true
   cap.logEvent("local", "measure_start", fmt"duration_s={durationS:.3f} tick_ms=1")
   # One in-window stateful round trip: pointer enters the view, which
-  # flips cursor visibility on the server and yields an mkCursor back.
-  discard cap.sendMsg(mkFocus, 0, encodeFocus(FocusMsg(windowFocused: true, viewFocused: true, pointerInside: true)), "window=true view=true pointer=true")
+  # flips cursor visibility on the server and yields an MessageKind.Cursor back.
+  discard cap.sendMsg(MessageKind.Focus, 0, encodeFocus(FocusMsg(windowFocused: true, viewFocused: true, pointerInside: true)), "window=true view=true pointer=true")
   let startNs = nowNs()
   let untilNs = startNs + int64(durationS * 1e9)
   cap.pump(untilNs)
   let endNs = nowNs()
   cap.measuring = false
   cap.logEvent("local", "measure_end", fmt"frames={cap.decodeNs.len}")
-  discard cap.sendMsg(mkQuit, 0, encodeText("bench done"), "bench done")
+  discard cap.sendMsg(MessageKind.Quit, 0, encodeText("bench done"), "bench done")
   if cap.eventsOpen:
     close(cap.events)
     cap.eventsOpen = false
@@ -328,16 +328,16 @@ proc main() =
     $cap.configCount,
     $cap.canvasW,
     $cap.canvasH,
-    $cap.recvCounts[mkHello],
-    $cap.recvCounts[mkConfigure],
-    $cap.recvCounts[mkCursor],
-    $cap.recvCounts[mkBye],
-    $cap.recvCounts[mkEditorState],
-    $cap.sentCounts[mkHello],
-    $cap.sentCounts[mkViewport],
-    $cap.sentCounts[mkFocus],
-    $cap.sentCounts[mkAck],
-    $cap.sentCounts[mkQuit],
+    $cap.recvCounts[MessageKind.Hello],
+    $cap.recvCounts[MessageKind.Configure],
+    $cap.recvCounts[MessageKind.Cursor],
+    $cap.recvCounts[MessageKind.Bye],
+    $cap.recvCounts[MessageKind.EditorState],
+    $cap.sentCounts[MessageKind.Hello],
+    $cap.sentCounts[MessageKind.Viewport],
+    $cap.sentCounts[MessageKind.Focus],
+    $cap.sentCounts[MessageKind.Ack],
+    $cap.sentCounts[MessageKind.Quit],
     $perfFlag,
     "0",
     "0.000",
@@ -355,11 +355,11 @@ proc main() =
     var f = open(csvPath, fmAppend)
     defer: close(f)
     if needsHeader:
-      f.writeLine(csvHeader)
+      f.writeLine(CsvHeader)
     f.writeLine(row)
 
   stdout.writeLine(fmt"benchCapture: {frames} frames in {measuredS:.3f}s = {fps:.2f} fps, interval p50/p95 {percentileMs(intervals, 0.50):.3f}/{percentileMs(intervals, 0.95):.3f} ms, decode mean {meanMs(decodes):.3f} ms, wire {mbps:.3f} MB/s, seq gaps {cap.seqGaps}")
-  stdout.writeLine(fmt"benchCapture: stateful events (measured window) in: hello={cap.recvCounts[mkHello]} configure={cap.recvCounts[mkConfigure]} cursor={cap.recvCounts[mkCursor]} bye={cap.recvCounts[mkBye]} editorState={cap.recvCounts[mkEditorState]}; out: hello={cap.sentCounts[mkHello]} viewport={cap.sentCounts[mkViewport]} focus={cap.sentCounts[mkFocus]} ack={cap.sentCounts[mkAck]} quit={cap.sentCounts[mkQuit]}")
+  stdout.writeLine(fmt"benchCapture: stateful events (measured window) in: hello={cap.recvCounts[MessageKind.Hello]} configure={cap.recvCounts[MessageKind.Configure]} cursor={cap.recvCounts[MessageKind.Cursor]} bye={cap.recvCounts[MessageKind.Bye]} editorState={cap.recvCounts[MessageKind.EditorState]}; out: hello={cap.sentCounts[MessageKind.Hello]} viewport={cap.sentCounts[MessageKind.Viewport]} focus={cap.sentCounts[MessageKind.Focus]} ack={cap.sentCounts[MessageKind.Ack]} quit={cap.sentCounts[MessageKind.Quit]}")
   if eventsPath.len > 0:
     stdout.writeLine("benchCapture: stateful event log: ", eventsPath)
   if csvPath.len > 0:

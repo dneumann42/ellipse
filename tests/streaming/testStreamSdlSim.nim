@@ -7,7 +7,7 @@ import ellipse/ui/watched
 import std/sets
 import ellipse/platform/video
 
-const interFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
+const InterFont = staticRead("../../assets/fonts/inter/Inter-Regular.ttf")
 
 var pgCount = watched(0)
 var pgWord = watched("hi")
@@ -73,7 +73,7 @@ suite "sdl-simulated playground (direct)":
     pgSlider := 0.5
     let sim = newUiSim(playgroundScene, rect(0'f32, 0'f32, 1280, 720))
     sim.ui.theme = darkWidgets()
-    sim.ui.font = artist.loadWidgetFontData(interFont)
+    sim.ui.font = artist.loadWidgetFontData(InterFont)
     let sdl = newSdlSim(sim)
     discard sdl.frame()
     discard sdl.frame()
@@ -107,7 +107,7 @@ suite "sdl-simulated dumbclient (nested)":
     removeSocket(childPath)
     var childUi = newWidgetUi()
     childUi.theme = darkWidgets()
-    childUi.font = artist.loadWidgetFontData(interFont)
+    childUi.font = artist.loadWidgetFontData(InterFont)
     let childHost = newStreamServerHost(childPath)
     defer: childHost.close()
     let childPresenter = newStreamPresenter(childHost, vec2(1280, 720), 1'f32, "child")
@@ -125,7 +125,7 @@ suite "sdl-simulated dumbclient (nested)":
       DumbClient(currentUi(),  "remote", childPath, artist = artist),
       rect(0'f32, 0'f32, 1280, 720))
     parentSim.ui.theme = darkWidgets()
-    parentSim.ui.font = artist.loadWidgetFontData(interFont)
+    parentSim.ui.font = artist.loadWidgetFontData(InterFont)
     let sdl = newSdlSim(parentSim)
     proc stepParent() =
       sleep(20)
@@ -169,7 +169,7 @@ suite "sdl-simulated dumbclient (nested)":
     removeSocket(childPath)
     var childUi = newWidgetUi()
     childUi.theme = darkWidgets()
-    childUi.font = artist.loadWidgetFontData(interFont)
+    childUi.font = artist.loadWidgetFontData(InterFont)
     let childHost = newStreamServerHost(childPath)
     defer: childHost.close()
     let childPresenter = newStreamPresenter(childHost, vec2(1280, 720), 1'f32, "nb")
@@ -187,7 +187,7 @@ suite "sdl-simulated dumbclient (nested)":
       DumbClient(currentUi(),  "nb-remote", childPath, artist = artist),
       rect(0'f32, 0'f32, 1280, 720))
     parentSim.ui.theme = darkWidgets()
-    parentSim.ui.font = artist.loadWidgetFontData(interFont)
+    parentSim.ui.font = artist.loadWidgetFontData(InterFont)
     let sdl = newSdlSim(parentSim)
     proc stepNbParent() =
       sleep(20)

@@ -49,7 +49,7 @@ proc loadProject(m: var EditorModel; ui: var EditorUiState;
   selectTop(m, ui, topIdx)
   ui.drag = DragState()
   ui.dragPreview = DragPreview()
-  ui.dragDropKind = dragNone
+  ui.dragDropKind = None
   ui.dragDropPath.setLen(0)
   ui.canvasPressActive = false
   m.mapDirty = true
@@ -110,7 +110,7 @@ proc openProject*(m: var EditorModel; ui: var EditorUiState;
     except CatchableError:
       continue
   if sources.len == 0:
-    m.status = "open failed: no readable .nim files under " & record.path
+    m.status = "open failed: no Readable .nim files under " & record.path
     bump(m)
     return false
   stopRuntime(rt)

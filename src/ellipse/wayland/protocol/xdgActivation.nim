@@ -42,7 +42,7 @@ proc initTables() =
 proc ensureTables*() =
   initTables()
 
-const xdgActivationTokenV1ErrorAlreadyUsed* = 0'u32
+const XdgActivationTokenV1ErrorAlreadyUsed* = 0'u32
 
 type
   XdgActivationTokenV1Listener* = object

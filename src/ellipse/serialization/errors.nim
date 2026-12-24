@@ -3,21 +3,21 @@ import nifkit
 
 type
   SerializationErrorKind* = enum
-    seUnknown
-    seInvalidName
-    seInvalidSchema
-    seUnregisteredSchema
-    seMissingVersion
-    seInvalidEnvelope
-    seUnsupportedVersion
-    seMissingMigration
-    seMigrationFailed
-    seSectionNotFound
-    seFormatMismatch
-    seAlreadyExists
-    seEncodeFailed
-    seDecodeFailed
-    seIoFailed
+    Unknown
+    InvalidName
+    InvalidSchema
+    UnregisteredSchema
+    MissingVersion
+    InvalidEnvelope
+    UnsupportedVersion
+    MissingMigration
+    MigrationFailed
+    SectionNotFound
+    FormatMismatch
+    AlreadyExists
+    EncodeFailed
+    DecodeFailed
+    IoFailed
 
   SerializationError* = object of CatchableError
     section*: string
@@ -66,49 +66,49 @@ type
 
 proc newSerializationError*(kind: SerializationErrorKind, message: string): ref SerializationError =
   case kind:
-  of seUnknown:
+  of Unknown:
     new(result)
     result[] = Unknown()
-  of seInvalidName:
+  of InvalidName:
     new(result)
     result[] = InvalidName()
-  of seInvalidSchema:
+  of InvalidSchema:
     new(result)
     result[] = InvalidSchema()
-  of seUnregisteredSchema:
+  of UnregisteredSchema:
     new(result)
     result[] = UnregisteredSchema()
-  of seMissingVersion:
+  of MissingVersion:
     new(result)
     result[] = MissingVersion()
-  of seInvalidEnvelope:
+  of InvalidEnvelope:
     new(result)
     result[] = InvalidEnvelope()
-  of seUnsupportedVersion:
+  of UnsupportedVersion:
     new(result)
     result[] = UnsupportedVersion()
-  of seMissingMigration:
+  of MissingMigration:
     new(result)
     result[] = MissingMigration()
-  of seMigrationFailed:
+  of MigrationFailed:
     new(result)
     result[] = MigrationFailed()
-  of seSectionNotFound:
+  of SectionNotFound:
     new(result)
     result[] = SectionNotFound()
-  of seFormatMismatch:
+  of FormatMismatch:
     new(result)
     result[] = FormatMismatch()
-  of seAlreadyExists:
+  of AlreadyExists:
     new(result)
     result[] = AlreadyExists()
-  of seEncodeFailed:
+  of EncodeFailed:
     new(result)
     result[] = EncodeFailed()
-  of seDecodeFailed:
+  of DecodeFailed:
     new(result)
     result[] = DecodeFailed()
-  of seIoFailed:
+  of IoFailed:
     new(result)
     result[] = IoFailed()
   result.msg = message
@@ -116,27 +116,27 @@ proc newSerializationError*(kind: SerializationErrorKind, message: string): ref 
 
 proc kindOf*(e: ref SerializationError): SerializationErrorKind =
   case e:
-  of Unknown: result = seUnknown
-  of InvalidName: result = seInvalidName
-  of InvalidSchema: result = seInvalidSchema
-  of UnregisteredSchema: result = seUnregisteredSchema
-  of MissingVersion: result = seMissingVersion
-  of InvalidEnvelope: result = seInvalidEnvelope
-  of UnsupportedVersion: result = seUnsupportedVersion
-  of MissingMigration: result = seMissingMigration
-  of MigrationFailed: result = seMigrationFailed
-  of SectionNotFound: result = seSectionNotFound
-  of FormatMismatch: result = seFormatMismatch
-  of AlreadyExists: result = seAlreadyExists
-  of EncodeFailed: result = seEncodeFailed
-  of DecodeFailed: result = seDecodeFailed
-  of IoFailed: result = seIoFailed
+  of Unknown: result = Unknown
+  of InvalidName: result = InvalidName
+  of InvalidSchema: result = InvalidSchema
+  of UnregisteredSchema: result = UnregisteredSchema
+  of MissingVersion: result = MissingVersion
+  of InvalidEnvelope: result = InvalidEnvelope
+  of UnsupportedVersion: result = UnsupportedVersion
+  of MissingMigration: result = MissingMigration
+  of MigrationFailed: result = MigrationFailed
+  of SectionNotFound: result = SectionNotFound
+  of FormatMismatch: result = FormatMismatch
+  of AlreadyExists: result = AlreadyExists
+  of EncodeFailed: result = EncodeFailed
+  of DecodeFailed: result = DecodeFailed
+  of IoFailed: result = IoFailed
 
 proc failSerialization*(kind: SerializationErrorKind, message: string) {.noreturn, raises: [SerializationError].} =
   raise newSerializationError(kind, message)
 
 proc failSerialization*(message: string) {.noreturn, raises: [SerializationError].} =
-  failSerialization(seUnknown, message)
+  failSerialization(SerializationErrorKind.Unknown, message)
 
 proc serializationErrorFromCodec*(kind: SerializationErrorKind, message: string, cause: ref NifKitError): ref SerializationError =
   result = newSerializationError(kind, message)

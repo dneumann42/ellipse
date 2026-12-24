@@ -142,7 +142,7 @@ def main():
         cn = camel(iface.get('name'))
         for e in iface.findall('enum'):
             for entry in e.findall('entry'):
-                w('const ' + cn + pascal(e.get('name')) + pascal(entry.get('name')) + '* = ' + entry.get('value') + "'u32")
+                w('const ' + pascal(cn) + pascal(e.get('name')) + pascal(entry.get('name')) + '* = ' + entry.get('value') + "'u32")
     if any(i.findall('enum') for i in ifaces):
         w('')
     # listener structs

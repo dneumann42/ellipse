@@ -65,8 +65,8 @@ proc defTopNif*(m: EditorModel; defName: string): tuple[found: bool, top: NifNod
     if t.isWidget and t.widgetName == defName:
       return (true, t.nif)
 
-const defFragmentKinds* = {ifDefParamName, ifDefParamType, ifDefParamDefault,
-  ifDefReturn, ifDefCategory, ifDefEmits, ifDefHandlerBody}
+const DefFragmentKinds* = {DefParamName, DefParamType, DefParamDefault,
+  DefReturn, DefCategory, DefEmits, DefHandlerBody}
 
 proc defFieldEdit(m: var EditorModel; ui: var EditorUiState;
                   edit: InspectorEdit): string =
@@ -78,26 +78,26 @@ proc defFieldEdit(m: var EditorModel; ui: var EditorUiState;
   let v = widgetDefView(top0)
   var err = ""
   case edit.key.kind
-  of ifDefParamName, ifDefParamType, ifDefParamDefault:
+  of DefParamName, DefParamType, DefParamDefault:
     var idx = -1
     for i, p in v.params:
       if p.name == edit.key.name: idx = i
     if idx < 0:
       return "parameter " & edit.key.name & " not found"
     case edit.key.kind
-    of ifDefParamName: err = setDefParamName(cand, idx, edit.value)
-    of ifDefParamType: err = setDefParamType(cand, idx, edit.value)
+    of DefParamName: err = setDefParamName(cand, idx, edit.value)
+    of DefParamType: err = setDefParamType(cand, idx, edit.value)
     else: err = setDefParamDefault(cand, idx, edit.value)
-  of ifDefReturn:
+  of DefReturn:
     err = setDefReturn(cand, edit.value)
-  of ifDefCategory:
+  of DefCategory:
     err = setDefFeatures(cand, v.features, edit.value)
-  of ifDefEmits:
+  of DefEmits:
     var stmtIdx = -1
     try: stmtIdx = parseInt(edit.key.name)
     except ValueError: discard
     err = setDefEmitsText(cand, stmtIdx, edit.value)
-  of ifDefHandlerBody:
+  of DefHandlerBody:
     err = setDefHandlerBody(cand, edit.key.name, edit.value)
   else:
     err = "unsupported definition field"
@@ -150,7 +150,7 @@ proc createWidgetDef*(m: var EditorModel; ui: var EditorUiState;
 proc editCall(m: EditorModel; el: var UiElem; edit: InspectorEdit): string =
   let (key, text) = edit
   case key.kind
-  of ifProp:
+  of Prop:
     for prop in callProperties(m, el):
       if prop.spec.name == key.name:
         let value = propertyValue(prop.kind, text)
@@ -159,22 +159,22 @@ proc editCall(m: EditorModel; el: var UiElem; edit: InspectorEdit): string =
           return ""
         break
     "property " & key.name & " rejected: invalid value"
-  of ifEvent:
+  of Event:
     let (ok, errors) = setEventBody(el, key.name, text)
     if ok: "" else: "event " & key.name & " rejected: " & errors.join("; ")
-  of ifCall:
+  of Call:
     let (root, errors) = nimToNif(text, "call.nim")
     if errors.len > 0:
       return "call source rejected: " & errors.join("; ")
     if root.children.len != 1:
       return "call source rejected: expected one widget call"
-    let replacement = classifyOne(root.children[0], m.knownWidgets)
-    if replacement.kind != ueCall:
+    let Replacement = classifyOne(root.children[0], m.knownWidgets)
+    if not Replacement.isCall:
       return "call source rejected: expected a widget call"
-    el = replacement
+    el = Replacement
     ""
-  of ifDefinition, ifDefParamName, ifDefParamType, ifDefParamDefault,
-      ifDefReturn, ifDefCategory, ifDefEmits, ifDefHandlerBody:
+  of Definition, DefParamName, DefParamType, DefParamDefault,
+      DefReturn, DefCategory, DefEmits, DefHandlerBody:
     doAssert false ## definition fragments dispatch in defFieldEdit
     ""
 
@@ -252,9 +252,9 @@ proc applyInspectorEdits*(m: var EditorModel; ui: var EditorUiState;
       callChanged = false
   for edit in edits:
     var error: string
-    if edit.key.kind == ifDefinition or edit.key.kind in defFragmentKinds:
+    if edit.key.kind == Definition or edit.key.kind in DefFragmentKinds:
       commitCall()
-      if edit.key.kind == ifDefinition:
+      if edit.key.kind == Definition:
         error = editDefinition(m, edit)
       else:
         error = defFieldEdit(m, ui, edit)
@@ -287,11 +287,11 @@ proc applyInspectorEdits*(m: var EditorModel; ui: var EditorUiState;
 
 proc applyPropNamed*(m: var EditorModel; ui: var EditorUiState;
                      propName, propText: string) =
-  applyInspectorEdits(m, ui, [((ifProp, propName), propText)])
+  applyInspectorEdits(m, ui, [((Prop, propName), propText)])
 
 proc applyEventNamed*(m: var EditorModel; ui: var EditorUiState;
                       eventName, bodyText: string) =
-  applyInspectorEdits(m, ui, [((ifEvent, eventName), bodyText)])
+  applyInspectorEdits(m, ui, [((Event, eventName), bodyText)])
 
 proc applyProp*(m: var EditorModel; ui: var EditorUiState) =
   applyPropNamed(m, ui, ui.propName.value, ui.propValue.value)
@@ -300,13 +300,17 @@ proc applyEvent*(m: var EditorModel; ui: var EditorUiState) =
   applyEventNamed(m, ui, ui.eventName.value, ui.eventBody.value)
 
 proc ensureChildSlot(e: var UiElem) =
-  if e.kind != ueCall:
+  if not e.isCall:
     return
   for i, c in e.nif.children:
     if i > 0 and c.tag in ["bracket", "stmts"]:
       return
   e.nif.children.add NifNode(tag: "stmts", children: @[])
-  e.childFromBracket = false
+  case e:
+  of Call(_, _, fromBracket):
+    fromBracket = false
+  else:
+    discard
 
 proc snippetNode(src: string): NifNode =
   let (root, errors) = nimToNif(src, "snippet.nim")
@@ -371,7 +375,7 @@ proc makeInsertElem(m: var EditorModel; name: string;
   var childFromBracket = false
   ## Row/Column generate in block form: the children param is bound
   ## by the trailing block, never a [...] argument (see doc.nim)
-  let isRowColumn = name in rowColumnNames
+  let isRowColumn = name in RowColumnNames
   let (found, entry) = findWidget(name)
   type PInfo = tuple[name, typ: string, hasDefault, isVar: bool]
   var infos: seq[PInfo]
@@ -400,7 +404,7 @@ proc makeInsertElem(m: var EditorModel; name: string;
       continue
     ## every value arg is named: positional binding breaks when
     ## has-default params are skipped before later params (Table's
-    ## selected/rowHeight sit between scrollY and headerCell), and
+    ## selected/RowHeight sit between scrollY and headerCell), and
     ## the widget template binds named args by name regardless.
     ## The children bracket stays positional: doc children parsing
     ## (and ensureChildSlot) keys off a direct bracket child.
@@ -438,7 +442,7 @@ proc makeInsertElem(m: var EditorModel; name: string;
   children.add args
   if isRowColumn:
     children.add NifNode(tag: "stmts")
-  UiElem(kind: ueCall, nif: NifNode(tag: "call", children: children),
+  Call(nif: NifNode(tag: "call", children: children),
     callName: name, childFromBracket: childFromBracket)
 
 proc effectiveParentPath(m: EditorModel; w: UiWidget): seq[int] =
@@ -446,11 +450,11 @@ proc effectiveParentPath(m: EditorModel; w: UiWidget): seq[int] =
   if sel.len > 0:
     let (exists, elem) = elemAtSafe(w, sel)
     if exists:
-      if elem.kind == ueCall and isContainerName(m, elem.callName):
+      if elem.isCall and isContainerName(m, elem.callNameOf):
         return sel
       return sel[0 .. ^2]
-  if w.body.len > 0 and w.body[0].kind == ueCall and
-      isContainerName(m, w.body[0].callName):
+  if w.body.len > 0 and w.body[0].isCall and
+      isContainerName(m, w.body[0].callNameOf):
     return @[0]
   @[]
 
@@ -473,11 +477,15 @@ proc insertWidgetAtPath*(m: var EditorModel; ui: var EditorUiState;
     w.body.insert(newElem, childIndex)
   else:
     let parent = elemAt(w.body[parentPath[0]], parentPath[1 .. ^1])
-    doAssert parent[].kind == ueCall
+    doAssert parent[].isCall
     ensureChildSlot(parent[])
-    parentName = parent[].callName
-    childIndex = clamp(index, 0, parent[].children.len)
-    parent[].children.insert(newElem, childIndex)
+    parentName = parent[].callNameOf
+    case parent[]:
+    of Call(_, children, _):
+      childIndex = clamp(index, 0, children.len)
+      children.insert(newElem, childIndex)
+    else:
+      discard
   commitWidget(m.doc, w)
   discard commitDoc(m)
   m.selectedPath := parentPath & childIndex
@@ -495,9 +503,14 @@ proc insertChild*(m: var EditorModel; ui: var EditorUiState; widgetName: string)
     return
   var w = widgetView(m.doc, idx, m.knownWidgets)
   let parentPath = effectiveParentPath(m, w)
-  let index = if parentPath.len == 0: w.body.len
-              else: elemAt(w.body[parentPath[0]],
-                parentPath[1 .. ^1])[].children.len
+  var index = w.body.len
+  if parentPath.len != 0:
+    let parentEl = elemAt(w.body[parentPath[0]], parentPath[1 .. ^1])
+    case parentEl[]:
+    of Call(_, children, _):
+      index = children.len
+    else:
+      discard
   insertWidgetAtPath(m, ui, widgetName, parentPath, index)
 
 proc insertOntoTreeRow*(m: var EditorModel; ui: var EditorUiState;
@@ -511,8 +524,14 @@ proc insertOntoTreeRow*(m: var EditorModel; ui: var EditorUiState;
   let (exists, elem) = elemAtSafe(w, targetPath)
   if not exists:
     return
-  if elem.kind == ueCall and isContainerName(m, elem.callName):
-    insertWidgetAtPath(m, ui, widgetName, targetPath, elem.children.len)
+  var childCount = 0
+  case elem:
+  of Call(_, children, _):
+    childCount = children.len
+  else:
+    discard
+  if elem.isCall and isContainerName(m, elem.callNameOf):
+    insertWidgetAtPath(m, ui, widgetName, targetPath, childCount)
   else:
     insertWidgetAtPath(m, ui, widgetName,
       targetPath[0 ..< targetPath.len - 1], targetPath[^1] + 1)
@@ -525,19 +544,26 @@ proc moveChildTo*(m: var EditorModel; ui: var EditorUiState;
   if not okw:
     return
   var w = w0
-  let siblings: ptr seq[UiElem] =
-    if parentPath.len == 0: addr w.body
-    else:
-      let parent = elemAt(w.body[parentPath[0]], parentPath[1 .. ^1])
-      if parent[].kind != ueCall:
+  var item: UiElem
+  if parentPath.len == 0:
+    if fromIndex notin 0 ..< w.body.len or
+        toIndex notin 0 ..< w.body.len or fromIndex == toIndex:
+      return
+    item = w.body[fromIndex]
+    w.body.delete(fromIndex)
+    w.body.insert(item, toIndex)
+  else:
+    let parent = elemAt(w.body[parentPath[0]], parentPath[1 .. ^1])
+    case parent[]:
+    of Call(_, children, _):
+      if fromIndex notin 0 ..< children.len or
+          toIndex notin 0 ..< children.len or fromIndex == toIndex:
         return
-      addr parent[].children
-  if fromIndex notin 0 ..< siblings[].len or
-      toIndex notin 0 ..< siblings[].len or fromIndex == toIndex:
-    return
-  let item = siblings[][fromIndex]
-  siblings[].delete(fromIndex)
-  siblings[].insert(item, toIndex)
+      item = children[fromIndex]
+      children.delete(fromIndex)
+      children.insert(item, toIndex)
+    else:
+      return
   commitWidget(m.doc, w)
   discard commitDoc(m)
   let sel = m.selectedPath.value
@@ -557,7 +583,7 @@ proc moveChildTo*(m: var EditorModel; ui: var EditorUiState;
   ui.defName = ""
   refreshFlat(m)
   loadCallFields(m, ui)
-  m.status = "moved " & (if item.kind == ueCall: item.callName else: "widget")
+  m.status = "moved " & (if item.isCall: item.callNameOf else: "widget")
   bump(m)
 
 proc isProtectedBase(m: EditorModel; path: seq[int]): bool =
@@ -580,13 +606,19 @@ proc moveOntoTreeRow*(m: var EditorModel; ui: var EditorUiState;
   var w = w0
   let (sourceExists, source) = elemAtSafe(w, sourcePath)
   let (targetExists, target) = elemAtSafe(w, targetPath)
-  if not sourceExists or source.kind != ueCall or not targetExists or
-      target.kind != ueCall or not isContainerName(m, target.callName):
+  if not sourceExists or not source.isCall or not targetExists or
+      not target.isCall or not isContainerName(m, target.callNameOf):
     return
 
-  let siblings = if sourceParent.len == 0: addr w.body
-                 else: addr elemAt(w.body[sourceParent[0]], sourceParent[1 .. ^1])[].children
-  siblings[].delete(sourcePath[^1])
+  if sourceParent.len == 0:
+    w.body.delete(sourcePath[^1])
+  else:
+    let sp = elemAt(w.body[sourceParent[0]], sourceParent[1 .. ^1])
+    case sp[]:
+    of Call(_, children, _):
+      children.delete(sourcePath[^1])
+    else:
+      discard
   # Removing a sibling can shift the destination or one of its ancestors.
   var movedTarget = targetPath
   let depth = sourceParent.len
@@ -595,15 +627,20 @@ proc moveOntoTreeRow*(m: var EditorModel; ui: var EditorUiState;
     dec movedTarget[depth]
   let parent = elemAt(w.body[movedTarget[0]], movedTarget[1 .. ^1])
   ensureChildSlot(parent[])
-  let index = parent[].children.len
-  parent[].children.add source
+  var index = 0
+  case parent[]:
+  of Call(_, children, _):
+    index = children.len
+    children.add source
+  else:
+    discard
   commitWidget(m.doc, w)
   discard commitDoc(m)
   m.selectedPath := movedTarget & index
   ui.defName = ""
   refreshFlat(m)
   loadCallFields(m, ui)
-  m.status = "moved " & source.callName & " into " & target.callName
+  m.status = "moved " & source.callNameOf & " into " & target.callNameOf
   bump(m)
 
 proc deleteSelected*(m: var EditorModel; ui: var EditorUiState) =
@@ -627,7 +664,11 @@ proc deleteSelected*(m: var EditorModel; ui: var EditorUiState) =
     w.body.delete(sel[0])
   else:
     let parent = elemAt(w.body[sel[0]], sel[1 .. ^2])
-    parent[].children.delete(sel[^1])
+    case parent[]:
+    of Call(_, children, _):
+      children.delete(sel[^1])
+    else:
+      discard
   commitWidget(m.doc, w)
   discard commitDoc(m)
   m.selectedPath := sel[0 .. ^2]
@@ -653,9 +694,13 @@ proc moveSelected*(m: var EditorModel; ui: var EditorUiState; dir: int) =
     swap(w.body[last], w.body[target])
   else:
     let parent = elemAt(w.body[sel[0]], sel[1 .. ^2])
-    if target < 0 or target >= parent[].children.len:
+    case parent[]:
+    of Call(_, children, _):
+      if target < 0 or target >= children.len:
+        return
+      swap(children[last], children[target])
+    else:
       return
-    swap(parent[].children[last], parent[].children[target])
   commitWidget(m.doc, w)
   discard commitDoc(m)
   var np = sel

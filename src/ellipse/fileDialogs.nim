@@ -15,7 +15,7 @@ type
       ## ;-separated exts without dots, or "*" for all files.
 
   FileDialogKind* = enum
-    fdOpenFile, fdSaveFile, fdOpenFolder
+    OpenFile, SaveFile, OpenFolder
 
   FileDialogResult* = object
     kind*: FileDialogKind
@@ -124,13 +124,13 @@ proc showDialog(window: Window; kind: FileDialogKind;
   let location = if request.location.len > 0: request.location.cstring
                  else: nil
   case kind
-  of fdOpenFile:
+  of OpenFile:
     sdl3.showOpenFileDialog(fileDialogCallback, userdata, window,
                             request.sdlFilters, location, allowMany)
-  of fdSaveFile:
+  of SaveFile:
     sdl3.showSaveFileDialog(fileDialogCallback, userdata, window,
                             request.sdlFilters, location)
-  of fdOpenFolder:
+  of OpenFolder:
     sdl3.showOpenFolderDialog(fileDialogCallback, userdata, window,
                               location, allowMany)
   true
@@ -139,20 +139,20 @@ proc openFileDialog*(window: Window;
                      filters: openArray[FileFilter] = [];
                      defaultLocation = ""; allowMany = false): bool {.
     discardable, raises: [SDLError].} =
-  showDialog(window, fdOpenFile, filters, defaultLocation, allowMany,
+  showDialog(window, FileDialogKind.OpenFile, filters, defaultLocation, allowMany,
              "openFileDialog")
 
 proc saveFileDialog*(window: Window;
                      filters: openArray[FileFilter] = [];
                      defaultLocation = ""): bool {.
     discardable, raises: [SDLError].} =
-  showDialog(window, fdSaveFile, filters, defaultLocation, false,
+  showDialog(window, FileDialogKind.SaveFile, filters, defaultLocation, false,
              "saveFileDialog")
 
 proc openFolderDialog*(window: Window; defaultLocation = "";
                        allowMany = false): bool {.
     discardable, raises: [SDLError].} =
-  showDialog(window, fdOpenFolder, [], defaultLocation, allowMany,
+  showDialog(window, FileDialogKind.OpenFolder, [], defaultLocation, allowMany,
              "openFolderDialog")
 
 proc takeFileDialogResult*(): Option[FileDialogResult] {.raises: [].} =

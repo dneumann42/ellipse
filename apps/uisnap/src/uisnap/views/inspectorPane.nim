@@ -16,42 +16,42 @@ widget PropRowWidget(st: var EditorUiState, index: int,
   let kind = st.propRows[index].kind
   var field: WidgetNode
   if st.propRows[index].poolBool:
-    field = st.debouncedField(st.propRows[index].onVal, (ifProp, rowName), v):
+    field = st.debouncedField(st.propRows[index].onVal, (Prop, rowName), v):
       Checkbox(widgetId(base & "bool/" & rowName), rowName, v)
-  elif st.propRows[index].isVar or kind == pkSource:
+  elif st.propRows[index].isVar or kind == PropKind.Source:
     let value = st.propRows[index].curText
     field = Label(if value.len > 0: value else: "See Source", size = 13,
       height = 24, muted = true)
-  elif kind == pkBool:
-    field = st.debouncedField(st.propRows[index].onVal, (ifProp, rowName), v):
+  elif kind == PropKind.Bool:
+    field = st.debouncedField(st.propRows[index].onVal, (Prop, rowName), v):
       Switch(widgetId(base & "bool/" & rowName), rowName, v)
-  elif kind == pkLength:
-    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+  elif kind == PropKind.Length:
+    field = st.debouncedField(st.propRows[index].value, (Prop, rowName), v):
       LengthField(widgetId(base & "/" & rowName), v, width = 170)
-  elif kind == pkJustify:
-    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+  elif kind == PropKind.Justify:
+    field = st.debouncedField(st.propRows[index].value, (Prop, rowName), v):
       EnumField(widgetId(base & "/" & rowName), v,
-        justifyLabels, justifyNames)
-  elif kind == pkAlign:
-    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+        JustifyLabels, JustifyNames)
+  elif kind == PropKind.Align:
+    field = st.debouncedField(st.propRows[index].value, (Prop, rowName), v):
       EnumField(widgetId(base & "/" & rowName), v,
-        alignLabels, alignNames)
-  elif kind == pkOverflow:
-    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+        AlignLabels, AlignNames)
+  elif kind == PropKind.Overflow:
+    field = st.debouncedField(st.propRows[index].value, (Prop, rowName), v):
       EnumField(widgetId(base & "/" & rowName), v,
-        overflowLabels, overflowNames)
-  elif kind == pkPadding:
-    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+        OverflowLabels, OverflowNames)
+  elif kind == PropKind.Padding:
+    field = st.debouncedField(st.propRows[index].value, (Prop, rowName), v):
       PaddingField(widgetId(base & "/" & rowName), v)
-  elif kind == pkGlyph:
-    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+  elif kind == PropKind.Glyph:
+    field = st.debouncedField(st.propRows[index].value, (Prop, rowName), v):
       GlyphField(widgetId(base & "/" & rowName), v, st.glyphScroll, width = 170)
   else:
     let hint = case kind
-      of pkInt: "Whole number"
-      of pkFloat, pkFloat32: "Number"
+      of PropKind.Int: "Whole number"
+      of PropKind.Float, PropKind.Float32: "Number"
       else: "Text"
-    field = st.debouncedField(st.propRows[index].value, (ifProp, rowName), v):
+    field = st.debouncedField(st.propRows[index].value, (Prop, rowName), v):
       TextField(widgetId(base & "/" & rowName), v, hint, width = 170)
   Row(gap = 6'px):
     Label(rowName, size = 13, height = 24)
@@ -59,7 +59,7 @@ widget PropRowWidget(st: var EditorUiState, index: int,
       limits = SizeLimits(min: px(0)))
 widget EventRowWidget(st: var EditorUiState, index: int) -> WidgetNode {.Focusable, Region.}:
   let evName = st.eventRows[index].name
-  let bodyF = st.debouncedField(st.eventRows[index].body, (ifEvent, evName), v):
+  let bodyF = st.debouncedField(st.eventRows[index].body, (Event, evName), v):
     MultilineField(widgetId("uisnap/ev/" & evName), v,
       "handler nim", width = 200, rows = 3, maxLines = 8)
   Column(gap = 4'px):
@@ -134,7 +134,7 @@ widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regi
     if rawToggled:
       st.defRaw := true
   elif st.defEditable:
-    defF = st.debouncedField(st.defSource, (ifDefinition, st.defName), v):
+    defF = st.debouncedField(st.defSource, (Definition, st.defName), v):
       MultilineField(widgetId("uisnap/defsrc"), v, "widget definition nim",
         width = 200, rows = 8, maxLines = 20)
     if dv.ok:
@@ -146,7 +146,7 @@ widget SourceTab(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Regi
         st.defRaw := false
   Column(gap = 4'px):
     if m.selectedCall.value >= 0:
-      let callF = st.debouncedField(st.callSource, (ifCall, ""), v):
+      let callF = st.debouncedField(st.callSource, (Call, ""), v):
         MultilineField(widgetId("uisnap/callsrc"), v, "widget call nim",
           width = 200, rows = 5, maxLines = 12)
       Label("Call source", size = 13, height = 20)
@@ -216,9 +216,9 @@ widget PropsForm(st: var EditorUiState, base: string) -> WidgetNode:
         st.propRows[i].name), st, i, base)
 
 widget InspectorBody(m: var EditorModel, st: var EditorUiState) -> WidgetNode {.Region.}:
-  ## the scroll area: root is the OvAuto column (filling scroller)
+  ## the scroll area: root is the OverflowMode.Auto column (filling scroller)
   watches m.selectedTop, m.selectedCall, m.selectedPath, m.version, st.inspTab
-  Column(gap = 5'px, overflowY = OvAuto, grow = 1,
+  Column(gap = 5'px, overflowY = OverflowMode.Auto, grow = 1,
     limits = SizeLimits(min: px(0))):
     case st.inspTab.value
     of 0:

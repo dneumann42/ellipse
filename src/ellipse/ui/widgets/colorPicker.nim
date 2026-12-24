@@ -13,7 +13,7 @@ import ./[context, button, label, numberField, slider, textField, palette,
 
 defineEvent ColorChanged(id: WidgetId, value: Color)
 
-const achromaticSat = 0.002'f32
+const AchromaticSat = 0.002'f32
 
 proc sanitizeColor(c: Color): Color =
   proc channel(v, fallback: float32): float32 =
@@ -72,23 +72,23 @@ proc colorSquarePaint(artist: Artist2D; bounds: Rect; hue, sat, lum, alpha: floa
     return
   if alpha < 0.999'f32:
     artist.paintCheckerboard(bounds, theme.field, theme.border, 10)
-  const cols = 36
-  const rows = 36
+  const Cols = 36
+  const Rows = 36
   var vertices: seq[Vertex2D]
   var indices: seq[uint32]
-  for iy in 0 .. rows:
-    let L = 1'f32 - float32(iy) / float32(rows)
-    for ix in 0 .. cols:
-      let S = float32(ix) / float32(cols)
+  for iy in 0 .. Rows:
+    let L = 1'f32 - float32(iy) / float32(Rows)
+    for ix in 0 .. Cols:
+      let S = float32(ix) / float32(Cols)
       let ink = setAlpha(hslToSrgb(Hsl(h: hue, s: S, l: L)), alpha)
       vertices.add Vertex2D(
-        position: vec2(bounds.x + bounds.w * float32(ix) / float32(cols),
-                       bounds.y + bounds.h * float32(iy) / float32(rows)),
+        position: vec2(bounds.x + bounds.w * float32(ix) / float32(Cols),
+                       bounds.y + bounds.h * float32(iy) / float32(Rows)),
         color: ink)
-  for iy in 0 ..< rows:
-    for ix in 0 ..< cols:
-      let a = uint32(iy * (cols + 1) + ix)
-      let b = a + uint32(cols + 1)
+  for iy in 0 ..< Rows:
+    for ix in 0 ..< Cols:
+      let a = uint32(iy * (Cols + 1) + ix)
+      let b = a + uint32(Cols + 1)
       indices.add a
       indices.add b
       indices.add a + 1
@@ -111,17 +111,17 @@ proc hueStripPaint(artist: Artist2D; bounds: Rect; hue, alpha: float32;
   let strip = rect(bounds.x + 6, bounds.y, bounds.w - 12, bounds.h)
   if alpha < 0.999'f32:
     artist.paintCheckerboard(strip, theme.field, theme.border, 8)
-  const rows = 48
+  const Rows = 48
   var vertices: seq[Vertex2D]
   var indices: seq[uint32]
-  for iy in 0 .. rows:
-    let frac = float32(iy) / float32(rows)
+  for iy in 0 .. Rows:
+    let frac = float32(iy) / float32(Rows)
     let ink = setAlpha(hslToSrgb(Hsl(h: (1 - frac) * 360'f32, s: 1'f32,
                                       l: 0.5'f32)), alpha)
     let y = strip.y + frac * strip.h
     vertices.add Vertex2D(position: vec2(strip.x, y), color: ink)
     vertices.add Vertex2D(position: vec2(strip.x + strip.w, y), color: ink)
-    if iy < rows:
+    if iy < Rows:
       let b = uint32(vertices.len - 2)
       indices.add b
       indices.add b + 1
@@ -157,7 +157,7 @@ widget ColorPicker(key: string, value: var Color,
   let derived = srgbToHsl(value)
   let huesId = widgetId(key)
   var hueDeg = derived.h.float64
-  if derived.s <= achromaticSat:
+  if derived.s <= AchromaticSat:
     hueDeg = pickerHues.getOrDefault(huesId, hueDeg).float64
   var satPct = derived.s.float64 * 100
   var lumPct = derived.l.float64 * 100
@@ -189,7 +189,7 @@ widget ColorPicker(key: string, value: var Color,
   let squareBounds = widgetBounds(squareId)
   # pressIn even before first layout: registers the PressBox wake,
   # else the field stays dead until other input reruns it (see Slider)
-  noteCursor(squareId, ckCrosshair)
+  noteCursor(squareId, CursorKind.Crosshair)
   let squarePress = pressIn(squareId)
   let squareHeld = if squarePress.isNone: capturing(squareId) else: none(Vec2)
   if squareBounds.isSome and (squarePress.isSome or squareHeld.isSome):
@@ -200,7 +200,7 @@ widget ColorPicker(key: string, value: var Color,
         lumPct = (1 - clamp01((point.y - sb.y) / sb.h).float64) * 100
     if squarePress.isSome:
       pointerUsed = true
-      capture(squareId, ckCrosshair)
+      capture(squareId, CursorKind.Crosshair)
       applyPoint(squarePress.get)
     else:
       applyPoint(squareHeld.get)
@@ -209,7 +209,7 @@ widget ColorPicker(key: string, value: var Color,
 
   let stripId = childId(key, "hue-strip")
   let stripBounds = widgetBounds(stripId)
-  noteCursor(stripId, ckNsResize)
+  noteCursor(stripId, CursorKind.NsResize)
   let stripPress = pressIn(stripId)
   let stripHeld = if stripPress.isNone: capturing(stripId) else: none(Vec2)
   if stripBounds.isSome and (stripPress.isSome or stripHeld.isSome):
@@ -219,7 +219,7 @@ widget ColorPicker(key: string, value: var Color,
         hueDeg = (1 - clamp01((point.y - sb.y) / sb.h).float64) * 360
     if stripPress.isSome:
       pointerUsed = true
-      capture(stripId, ckNsResize)
+      capture(stripId, CursorKind.NsResize)
       applyStrip(stripPress.get)
     else:
       applyStrip(stripHeld.get)
@@ -395,7 +395,7 @@ widget ColorPicker(key: string, value: var Color,
     value = candidate
     emit ColorChanged(id: huesId, value: value)
   let finalHsl = srgbToHsl(value)
-  let chromatic = finalHsl.s > achromaticSat and finalHsl.l > 0.001'f32 and
+  let chromatic = finalHsl.s > AchromaticSat and finalHsl.l > 0.001'f32 and
                   finalHsl.l < 0.999'f32
   if chromatic:
     pickerHues[huesId] = finalHsl.h

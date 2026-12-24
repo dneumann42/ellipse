@@ -1,7 +1,7 @@
 import std/[options, unittest]
 import ellipse/ui/widgets
 
-const view = rect(0, 0, 400, 300)
+const View = rect(0, 0, 400, 300)
 var clockNs: int64
 
 proc fresh(): WidgetUi =
@@ -11,7 +11,7 @@ proc fresh(): WidgetUi =
 proc idle(): WidgetInput = WidgetInput(pointer: vec2(-1, -1))
 
 proc frame(ui: var WidgetUi; body: proc(): WidgetNode): WidgetNode =
-  ui.beginWidgets(view, view, idle())
+  ui.beginWidgets(View, View, idle())
   result = ui.build:
     body()
   ui.gui.resolveOnly(result)
@@ -71,8 +71,8 @@ suite "ambient ui":
     inner.theme = darkWidgets()
     inner.theme.accent = color(0, 0, 1)
     probeAccents = @[]
-    inner.beginWidgets(view, view, idle())
-    outer.beginWidgets(view, view, idle())
+    inner.beginWidgets(View, View, idle())
+    outer.beginWidgets(View, View, idle())
     discard outer.build:
       block:
         discard Probe("a")
@@ -84,7 +84,7 @@ suite "ambient ui":
   test "exception in a build restores the ambient ui":
     var ui = fresh()
     ui.theme = darkWidgets()
-    ui.beginWidgets(view, view, idle())
+    ui.beginWidgets(View, View, idle())
     try:
       discard ui.build:
         Boom()
@@ -109,7 +109,7 @@ proc threadMain(arg: ptr ThreadResult) {.thread.} =
     var ui = newWidgetUi()
     ui.theme = darkWidgets()
     ui.theme.accent = color(0, 1, 0)
-    ui.beginWidgets(view, view, WidgetInput(pointer: vec2(-1, -1)))
+    ui.beginWidgets(View, View, WidgetInput(pointer: vec2(-1, -1)))
     let tree = ui.build:
       AmbientBox("thread")
     ui.gui.resolveOnly(tree)

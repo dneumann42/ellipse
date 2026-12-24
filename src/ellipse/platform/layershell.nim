@@ -7,25 +7,25 @@ export client, wlrLayerShell
 
 type
   Edge* = enum
-    edgeTop, edgeBottom, edgeLeft, edgeRight
+    Top, Bottom, Left, Right
 
   LayerLevel* = enum
-    layerBackground, layerBottom, layerTop, layerOverlay
+    Background, Bottom, Top, Overlay
 
   KeyboardMode* = enum
-    keyboardNone, keyboardExclusive, keyboardOnDemand
+    None, Exclusive, OnDemand
 
   LayerConfig* = object
     ## thickness = size across the edge; exclusive -1 = thickness,
     ## 0 = overlap, >0 = px reserved.
     enabled*: bool
-    edge*: Edge = edgeTop
-    level*: LayerLevel = layerTop
+    edge*: Edge = Edge.Top
+    level*: LayerLevel = LayerLevel.Top
     thickness*: int32 = 32
     length*: int32 = 0
     exclusive*: int32 = -1
     margin*: int32 = 0
-    keyboard*: KeyboardMode = keyboardOnDemand
+    keyboard*: KeyboardMode = KeyboardMode.OnDemand
     namespace*: string = "ellipse"
     anchorEnd*: bool = false
     marginEnd*: int32 = 0
@@ -56,24 +56,24 @@ const
 
 proc anchorFor*(edge: Edge; spanning: bool): int32 =
   case edge
-  of edgeTop:
+  of Top:
     result = AnchorTop
     if spanning: result = result or AnchorLeft or AnchorRight
-  of edgeBottom:
+  of Bottom:
     result = AnchorBottom
     if spanning: result = result or AnchorLeft or AnchorRight
-  of edgeLeft:
+  of Left:
     result = AnchorLeft
     if spanning: result = result or AnchorTop or AnchorBottom
-  of edgeRight:
+  of Right:
     result = AnchorRight
     if spanning: result = result or AnchorTop or AnchorBottom
 
 proc requestSize*(cfg: LayerConfig): tuple[width, height: int32] =
   let along = if cfg.length > 0: cfg.length else: 0'i32
   case cfg.edge
-  of edgeTop, edgeBottom: (along, cfg.thickness)
-  of edgeLeft, edgeRight: (cfg.thickness, along)
+  of Top, Bottom: (along, cfg.thickness)
+  of Left, Right: (cfg.thickness, along)
 
 type
   LayerShell* = ref object
@@ -332,17 +332,17 @@ proc attachLayer*(ls: LayerShell; display: ptr WlDisplay;
       return false
     var mt, mr, mb, ml = 0'i32
     case cfg.edge
-    of edgeTop: mt = cfg.margin
-    of edgeBottom: mb = cfg.margin
-    of edgeLeft: ml = cfg.margin
-    of edgeRight: mr = cfg.margin
+    of Top: mt = cfg.margin
+    of Bottom: mb = cfg.margin
+    of Left: ml = cfg.margin
+    of Right: mr = cfg.margin
     var anchor = anchorFor(cfg.edge, cfg.length <= 0)
     if cfg.anchorEnd:
       case cfg.edge
-      of edgeTop, edgeBottom:
+      of Top, Bottom:
         anchor = anchor or AnchorRight
         mr = cfg.marginEnd
-      of edgeLeft, edgeRight:
+      of Left, Right:
         anchor = anchor or AnchorBottom
         mb = cfg.marginEnd
     if placement != nil:

@@ -7,7 +7,7 @@ proc loadProfiles*(self: var GameProfileManager) {.raises: [GameProfileError].} 
   let dir = self.profilesDirectory()
   var profiles: seq[GameProfile] = @[]
   if dirExists(dir):
-    let metadataName = profileBasename & extension(self.format())
+    let metadataName = ProfileBasename & extension(self.format())
     try:
       for kind, path in walkDir(dir):
         if kind notin {pcDir, pcLinkToDir}:
@@ -20,14 +20,14 @@ proc loadProfiles*(self: var GameProfileManager) {.raises: [GameProfileError].} 
         try:
           decoded = decodeSegment(encoded)
         except SerializationError as error:
-          var wrapped = newSerializationError(seInvalidName,
+          var wrapped = newSerializationError(SerializationErrorKind.InvalidName,
             "Invalid profile directory '" & path & "': " & error.msg)
           wrapped.filePath = path
           wrapped.cause = error.msg
           raise wrapped
         let profile = self.readMetadata(decoded)
         if profile.name != decoded:
-          var error = newSerializationError(seDecodeFailed,
+          var error = newSerializationError(SerializationErrorKind.DecodeFailed,
             "Stored profile name '" & profile.name &
               "' does not match profile directory '" & path & "'")
           error.profileName = decoded
@@ -37,7 +37,7 @@ proc loadProfiles*(self: var GameProfileManager) {.raises: [GameProfileError].} 
     except GameProfileError:
       raise
     except CatchableError as error:
-      var wrapped = newSerializationError(seIoFailed,
+      var wrapped = newSerializationError(SerializationErrorKind.IoFailed,
         "Failed to list profiles in '" & dir & "': " & error.msg)
       wrapped.filePath = dir
       wrapped.cause = error.msg
@@ -64,7 +64,7 @@ proc createProfile*(self: var GameProfileManager, name: string): GameProfile {.r
   let dir = self.profileDir(name)
   let metadata = self.metadataPath(name)
   if fileExists(metadata):
-    var error = newSerializationError(seAlreadyExists,
+    var error = newSerializationError(SerializationErrorKind.AlreadyExists,
       "Profile '" & name & "' already exists: '" & metadata & "'")
     error.profileName = name
     error.filePath = metadata
@@ -85,7 +85,7 @@ proc loadProfile*(self: var GameProfileManager, name: string): GameProfile {.rai
 proc deleteProfile*(self: var GameProfileManager, name: string) {.raises: [GameProfileError].} =
   let metadata = self.metadataPath(name)
   if not fileExists(metadata):
-    var error = newSerializationError(seSectionNotFound,
+    var error = newSerializationError(SerializationErrorKind.SectionNotFound,
       "Profile '" & name & "' does not exist: '" & metadata & "'")
     error.profileName = name
     error.filePath = metadata
@@ -94,7 +94,7 @@ proc deleteProfile*(self: var GameProfileManager, name: string) {.raises: [GameP
   try:
     removeDir(dir)
   except CatchableError as error:
-    var wrapped = newSerializationError(seIoFailed,
+    var wrapped = newSerializationError(SerializationErrorKind.IoFailed,
       "Failed to delete profile '" & name & "' at '" & dir & "': " & error.msg)
     wrapped.profileName = name
     wrapped.filePath = dir

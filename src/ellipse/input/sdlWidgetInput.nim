@@ -18,8 +18,8 @@ func isDisplayChange*(event: Event): bool =
 proc clearGuiEdges*(input: var WidgetInput) =
   input.pressed = none(Vec2)
   input.pointerReleased = none(Vec2)
-  input.pressedButton = pbNone
-  input.releasedButton = pbNone
+  input.pressedButton = PointerButton.None
+  input.releasedButton = PointerButton.None
   input.wheel = vec2(0, 0)
   input.pinchScale = 0
   input.keys.setLen(0)
@@ -56,10 +56,10 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
     if event.button.windowID == target:
       let location = point(event.button.x, event.button.y)
       let button =
-        if event.button.button == BUTTON_LEFT: pbLeft
-        elif event.button.button == BUTTON_MIDDLE: pbMiddle
-        elif event.button.button == BUTTON_RIGHT: pbRight
-        else: pbOther
+        if event.button.button == BUTTON_LEFT: PointerButton.Left
+        elif event.button.button == BUTTON_MIDDLE: PointerButton.Middle
+        elif event.button.button == BUTTON_RIGHT: PointerButton.Right
+        else: PointerButton.Other
       input.pointer = location
       input.timestamp = event.button.timestamp
       handleActionMouseSdl(event.button.button,
@@ -67,20 +67,20 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
       if event.type == EVENT_MOUSE_BUTTON_DOWN: input.pointerOutside = false
       if event.type == EVENT_MOUSE_BUTTON_DOWN:
         input.pressedButton = button
-        if button == pbLeft:
+        if button == PointerButton.Left:
           input.held = true
           input.pressed = some(location)
           input.pressure = 1.0'f32
           input.tiltX = 0
           input.tiltY = 0
-        elif button == pbMiddle:
+        elif button == PointerButton.Middle:
           input.middleHeld = true
       else:
         input.releasedButton = button
-        if button == pbLeft:
+        if button == PointerButton.Left:
           input.held = false
           input.pointerReleased = some(location)
-        elif button == pbMiddle:
+        elif button == PointerButton.Middle:
           input.middleHeld = false
       return true
   of EVENT_MOUSE_WHEEL:
@@ -108,11 +108,11 @@ proc applySdlEvent*(input: var WidgetInput; event: Event; target: WindowID): boo
       if event.ptouch.down:
         input.held = true
         input.pressed = some(location)
-        input.pressedButton = pbLeft
+        input.pressedButton = PointerButton.Left
       else:
         input.held = false
         input.pointerReleased = some(location)
-        input.releasedButton = pbLeft
+        input.releasedButton = PointerButton.Left
       return true
   of EVENT_PEN_BUTTON_DOWN, EVENT_PEN_BUTTON_UP:
     if event.pbutton.windowID == target:

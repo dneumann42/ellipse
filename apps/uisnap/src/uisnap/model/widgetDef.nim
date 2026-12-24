@@ -13,10 +13,10 @@
 import std/[strutils]
 import ellipse/uisnap/uisnap
 
-const defFeatures* = ["Focusable", "Hot", "Interactive", "Container", "Region"]
+const DefFeatures* = ["Focusable", "Hot", "Interactive", "Container", "Region"]
 
 type
-  DefParamKind* = enum dpBare, dpTyped, dpDefault, dpOther
+  DefParamKind* = enum Bare, Typed, Default, Other
 
   DefParamView* = object
     name*: string
@@ -44,7 +44,7 @@ type
     params*: seq[DefParamView]
     hasReturn*: bool
     returnText*: string
-    features*: seq[string] ## declared subset of defFeatures, declared order
+    features*: seq[string] ## declared subset of DefFeatures, declared order
     category*: string ## declared category, "" when undeclared
     hasPragmas*: bool
     emits*: seq[DefEmitsView]
@@ -192,7 +192,7 @@ proc widgetDefView*(top: NifNode): WidgetDefView =
   result.hasPragmas = parts.pragmasPath.len > 0
   result.category = categoryOfEntries(entries)
   for e in entries:
-    if e.tag == "ident" and e.atom in defFeatures:
+    if e.tag == "ident" and e.atom in DefFeatures:
       result.features.add e.atom
   ## params
   result.ok = true
@@ -203,23 +203,23 @@ proc widgetDefView*(top: NifNode): WidgetDefView =
       var p = DefParamView(childIdx: ci)
       case c.tag
       of "ident":
-        p.name = c.atom; p.kind = dpBare
+        p.name = c.atom; p.kind = Bare
       of "kv":
         if c.children.len >= 2 and c.children[0].tag == "ident":
-          p.name = c.children[0].atom; p.kind = dpTyped
+          p.name = c.children[0].atom; p.kind = Typed
           p.typeText = renderStmt(c.children[1])
       of "vv":
         if c.children.len >= 2 and c.children[0].tag == "ident":
-          p.name = c.children[0].atom; p.kind = dpDefault
+          p.name = c.children[0].atom; p.kind = Default
           p.defaultText = renderStmt(c.children[1])
       else:
-        p.kind = dpOther
+        p.kind = Other
       result.params.add p
-      if p.kind == dpBare:
+      if p.kind == Bare:
         result.ok = false
         result.reason = "grouped or untyped parameter `" & p.name &
           "` -- edit in raw source"
-      elif p.kind == dpOther:
+      elif p.kind == Other:
         result.ok = false
         result.reason = "unsupported parameter shape for `" & p.name &
           "` -- edit in raw source"
@@ -341,14 +341,14 @@ proc setDefReturn*(top: var NifNode; text: string): string =
     ## drop the return; keep pragmas by moving them onto the name node
     let nameNode = top.nodeAt(parts.namePath)
     let infix = top.nodeAt(parts.infixPath)
-    var replacement = nameNode
+    var Replacement = nameNode
     if parts.pragmasPath.len > 2 and
         parts.pragmasPath[0 .. ^3] == parts.infixPath and
         parts.pragmasPath[^2] == 2:
       ## pragmas wrapped the return type: rewrap the name node
       let pragmas = top.nodeAt(parts.pragmasPath)
-      replacement = treeNode("pragmax", nameNode, pragmas)
-    top.nodeAtVar(parts.infixPath) = replacement
+      Replacement = treeNode("pragmax", nameNode, pragmas)
+    top.nodeAtVar(parts.infixPath) = Replacement
     discard infix
     return ""
   top.nodeAtVar(parts.returnPath) = typeNode
@@ -361,7 +361,7 @@ proc setDefFeatures*(top: var NifNode; features: seq[string];
   let parts = headParts(top)
   var preserved: seq[NifNode]
   for e in pragmaEntries(top, parts):
-    if e.tag == "ident" and e.atom in defFeatures: continue
+    if e.tag == "ident" and e.atom in DefFeatures: continue
     if isCategoryEntry(e): continue
     preserved.add e
   var entries: seq[NifNode]
@@ -369,7 +369,7 @@ proc setDefFeatures*(top: var NifNode; features: seq[string];
     entries.add treeNode("vv", identNode("category"),
       strLitNode(category.strip()))
   for f in features:
-    if f in defFeatures:
+    if f in DefFeatures:
       entries.add identNode(f)
   entries.add preserved
   if entries.len == 0:

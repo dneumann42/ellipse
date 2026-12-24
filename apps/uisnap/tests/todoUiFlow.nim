@@ -13,15 +13,15 @@ suite "uisnap todo authoring":
     proc replaceLine(h: var Harness; key, value: string) =
       h.click(key)
       h.frame(WidgetInput(pointer: h.pointer, keys: @[
-        KeyEvent(kind: Home), KeyEvent(kind: End, shift: true),
-        KeyEvent(kind: Text, text: value)]))
+        Home(), End(shift: true),
+        Text(text: value)]))
       h.settle()
 
     proc replaceCode(h: var Harness; key, value: string) =
       h.click(key)
       h.frame(WidgetInput(pointer: h.pointer, keys: @[
-        KeyEvent(kind: Letter, ctrl: true, ch: 'a'),
-        KeyEvent(kind: Text, text: value)]))
+        Letter(ctrl: true, ch: 'a'),
+        Text(text: value)]))
       h.settle()
 
     proc pick(h: var Harness; key: string; option: int) =
@@ -136,13 +136,13 @@ let addButton = Button(widgetId("todo/add"), "Add"):
 var rows = @[row([draft, addButton], gap = 6'px)]
 var deleteIndex = -1
 for i, item in state.it""")
-    h.frame(WidgetInput(pointer: h.pointer, keys: @[KeyEvent(kind: F2)]))
+    h.frame(WidgetInput(pointer: h.pointer, keys: @[F2()]))
     h.settle()
     require h.ui.gui.widgetBounds(widgetId("uisnap/wf-body/complete/0")).isSome
-    h.frame(WidgetInput(pointer: h.pointer, keys: @[KeyEvent(kind: Enter)]))
+    h.frame(WidgetInput(pointer: h.pointer, keys: @[Enter()]))
     h.settle()
     require h.st.wfBody.value.endsWith("in state.items")
-    h.frame(WidgetInput(pointer: h.pointer, keys: @[KeyEvent(kind: Text, text: """:
+    h.frame(WidgetInput(pointer: h.pointer, keys: @[Text(text: """:
   let index = i
   let key = "todo/" & $i
   let status = currentUi().gui.build:
@@ -213,7 +213,7 @@ widget RootView(appState: var AppState) -> WidgetNode {.Region.}:
         sleep(10)
 
     proc previewClick(h: var Harness; x, y: float32) =
-      let bounds = h.ui.gui.widgetBounds(widgetId(canvasKey & "/content")).get
+      let bounds = h.ui.gui.widgetBounds(widgetId(CanvasKey & "/content")).get
       let at = bounds.xy + vec2(x, y)
       h.pointer = at
       h.frame(WidgetInput(pointer: at, pressed: some(at), held: true))
@@ -226,11 +226,11 @@ widget RootView(appState: var AppState) -> WidgetNode {.Region.}:
 
     let session = h.rt.session
     h.previewClick(75, 33)
-    h.frame(WidgetInput(pointer: h.pointer, keys: @[KeyEvent(kind: Text, text: "Ship UISnap")]))
+    h.frame(WidgetInput(pointer: h.pointer, keys: @[Text(text: "Ship UISnap")]))
     h.previewClick(245, 33)
     require h.pump(proc(): bool = session.colorAt(29, 69, 210, 30, 40))
     h.previewClick(75, 33)
-    h.frame(WidgetInput(pointer: h.pointer, keys: @[KeyEvent(kind: Text, text: "Publish release")]))
+    h.frame(WidgetInput(pointer: h.pointer, keys: @[Text(text: "Publish release")]))
     h.previewClick(245, 33)
     require h.pump(proc(): bool = session.colorAt(29, 105, 210, 30, 40))
     h.previewClick(205, 68)

@@ -111,13 +111,13 @@ proc testClipping(artist: Artist2D) =
   let canvas = artist.createCanvas(12, 8)
   defer: artist.destroyCanvas(canvas)
   artist.beginFrame()
-  artist.setTarget(canvas, some(transparent2D))
+  artist.setTarget(canvas, some(Transparent2D))
   artist.setDrawClip(some(rect(-2, 1, 7, 4)))
-  artist.fillRect(rect(0, 0, 12, 8), white2D)
+  artist.fillRect(rect(0, 0, 12, 8), White2D)
   artist.setDrawClip(some(rect(8, 0, 0, 8)))
-  artist.fillRect(rect(0, 0, 12, 8), white2D)
+  artist.fillRect(rect(0, 0, 12, 8), White2D)
   artist.setDrawClip(none(typeof(rect(0, 0, 0, 0))))
-  artist.fillRect(rect(10, 0, 2, 8), white2D)
+  artist.fillRect(rect(10, 0, 2, 8), White2D)
   artist.endFrame()
 
   let pixels = artist.readPixels(canvas)
@@ -136,13 +136,13 @@ proc testAntiAliasedShapes(artist: Artist2D) =
   let canvas = artist.createCanvas(64, 48)
   defer: artist.destroyCanvas(canvas)
   artist.beginFrame()
-  artist.setTarget(canvas, some(transparent2D))
-  artist.fillRoundedRect(rect(2.5, 2.5, 20, 20), 5, white2D)
-  artist.strokeRoundedRect(rect(26.25, 2.25, 20, 20), 5, white2D, 3)
+  artist.setTarget(canvas, some(Transparent2D))
+  artist.fillRoundedRect(rect(2.5, 2.5, 20, 20), 5, White2D)
+  artist.strokeRoundedRect(rect(26.25, 2.25, 20, 20), 5, White2D, 3)
   artist.fillRoundedRectShadow(rect(2.5, 26.5, 20, 14), 4, 4,
     color(0, 0, 0, 0.5), vec2(0, 2))
-  artist.fillEllipse(vec2(48, 16), vec2(10, 6), white2D)
-  artist.fillRect(rect(26.25, 26.25, 20, 14), white2D)
+  artist.fillEllipse(vec2(48, 16), vec2(10, 6), White2D)
+  artist.fillRect(rect(26.25, 26.25, 20, 14), White2D)
   artist.endFrame()
   doAssert artist.lastFrameStats.draws == 1, "sdf shapes batch into one draw"
   let pixels = artist.readPixels(canvas)
@@ -188,8 +188,8 @@ proc testWidgetFonts(artist: Artist2D) =
   let canvas = artist.createCanvas(128, 32)
   defer: artist.destroyCanvas(canvas)
   artist.beginFrame()
-  artist.setTarget(canvas, some(transparent2D))
-  font.drawWidgetText(artist, "Haggis 09", rect(0, 0, 128, 32), 16, white2D)
+  artist.setTarget(canvas, some(Transparent2D))
+  font.drawWidgetText(artist, "Haggis 09", rect(0, 0, 128, 32), 16, White2D)
   artist.endFrame()
   let pixels = artist.readPixels(canvas)
   var solid, feathered, ink = 0
@@ -214,12 +214,12 @@ proc testIconFonts(artist: Artist2D) =
   let canvas = artist.createCanvas(128, 64)
   defer: artist.destroyCanvas(canvas)
   artist.beginFrame()
-  artist.setTarget(canvas, some(transparent2D))
-  font.drawIcon(artist, iconSave, rect(0, 0, 32, 32), white2D)
-  font.drawIcon(artist, iconRectangleHorizontal,
-    rect(40, 8, 48, 16), white2D)
-  font.drawWidgetText(artist, "A" & iconSave & "B",
-    rect(0, 40, 128, 24), 16, white2D)
+  artist.setTarget(canvas, some(Transparent2D))
+  font.drawIcon(artist, IconSave, rect(0, 0, 32, 32), White2D)
+  font.drawIcon(artist, IconRectangleHorizontal,
+    rect(40, 8, 48, 16), White2D)
+  font.drawWidgetText(artist, "A" & IconSave & "B",
+    rect(0, 40, 128, 24), 16, White2D)
   artist.endFrame()
   let pixels = artist.readPixels(canvas)
   proc inkBox(x0, y0, x1, y1: int): tuple[minX, minY, maxX, maxY, count: int] =
@@ -259,7 +259,7 @@ proc testTypedDrawing(artist: Artist2D) =
   doAssert artist.readPixels(canvas).pixel(16, 15, 15) == rgbx(0, 64, 0, 64)
 
   artist.beginFrame()
-  artist.setTarget(canvas, some(transparent2D))
+  artist.setTarget(canvas, some(Transparent2D))
   artist.draw(texture, rect(0, 0, 2, 2))
   let edge = segment(vec2(3, 1), vec2(7, 1))
   artist.drawLine(edge, color(0, 0, 1), 2)
@@ -286,12 +286,12 @@ proc benchmark(artist: Artist2D) =
     var best = Inf
     for frame in 0..5:
       artist.beginFrame()
-      artist.setTarget(canvas, some(transparent2D))
+      artist.setTarget(canvas, some(Transparent2D))
       let started = getMonoTime()
       for i in 0..<100_000:
         let area = rect(float32(i mod 1024), float32(i div 1024), 1, 1)
         if atlas: artist.draw(sprites[i mod 2], area)
-        else: artist.fillRect(area, white2D)
+        else: artist.fillRect(area, White2D)
       let elapsed = float64((getMonoTime() - started).inNanoseconds) / 1e6
       artist.endFrame()
       doAssert artist.lastFrameStats == FrameStats(draws: 1, uploads: 1, passes: 1)
@@ -301,7 +301,7 @@ proc benchmark(artist: Artist2D) =
   artist.beginFrame()
   artist.setTarget(canvas)
   artist.draw(sprites[0], vec2(0, 0))
-  artist.fillRect(rect(0, 0, 1, 1), white2D)
+  artist.fillRect(rect(0, 0, 1, 1), White2D)
   artist.draw(sprites[1], vec2(0, 0))
   artist.endFrame()
   doAssert artist.lastFrameStats.draws == 3
@@ -316,9 +316,9 @@ proc testWindowVisibility() =
   let canvas = artist.createCanvas(4, 4)
   doAssert hideWindow(window), $getError()
   artist.beginFrame()
-  artist.fillRect(rect(0, 0, 1280, 720), white2D)
+  artist.fillRect(rect(0, 0, 1280, 720), White2D)
   artist.setTarget(canvas)
-  artist.fillRect(rect(0, 0, 4, 4), white2D)
+  artist.fillRect(rect(0, 0, 4, 4), White2D)
   artist.endFrame()
   doAssert artist.lastFrameStats == FrameStats(draws: 1, uploads: 1, passes: 1)
   doAssert artist.readPixels(canvas).pixel(4, 0, 0) == rgbx(255, 255, 255, 255)
@@ -333,7 +333,7 @@ proc testWindowVisibility() =
   artist.beginFrame()
   artist.draw(canvas, rect(0, 0, 1280, 720))
   artist.setTarget(nil, none(chroma.Color), some(artist.windowSize()), some(Stretch))
-  artist.fillRect(rect(0, 0, 128, 72), white2D)
+  artist.fillRect(rect(0, 0, 128, 72), White2D)
   artist.endFrame()
   doAssert artist.lastFrameStats == FrameStats(draws: 2, uploads: 1, passes: 2)
 

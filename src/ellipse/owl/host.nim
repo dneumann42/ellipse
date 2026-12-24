@@ -76,7 +76,7 @@ proc newOwlHost*(appId, title: string; width, height: float32;
   result.ui.externalOverlays.enabled = true
   result.ui.externalOverlays.parentWindow = result.app.window
   result.ui.theme = darkWidgets()
-  result.ui.tipDelay = defaultTipDelay
+  result.ui.tipDelay = DefaultTipDelay
   discard startTextInput(result.app.window)
   activateCursors()
   if getEnv("ELLIPSE_DEBUG").len > 0 and getEnv("ELLIPSE_DEBUG") != "0":
@@ -87,7 +87,7 @@ proc newOwlHostHeadless*(width, height: float32): OwlHost =
   result = OwlHost(headless: true, viewportW: width, viewportH: height,
                   ui: newWidgetUi())
   result.ui.theme = darkWidgets()
-  result.ui.tipDelay = defaultTipDelay
+  result.ui.tipDelay = DefaultTipDelay
 
 proc eventWait(h: OwlHost; capMs: cint): cint =
   ## Poll block = caller's cap, cut short by wake deadlines / frame requests.
@@ -231,7 +231,7 @@ proc pollFrame*(h: OwlHost; timeoutMs: cint): bool =
           if ev.window.windowID == getWindowID(h.app.window):
             h.ui.gui.requestFrame()
         of EVENT_USER:
-          if ev.user.code == fdWakeCode:
+          if ev.user.code == FdWakeCode:
             runReadyFds()
           else:
             h.ui.gui.requestFrame()

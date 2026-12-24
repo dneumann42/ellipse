@@ -4,8 +4,8 @@ import ellipse/ui/widgets
 import ellipse/ui/widgets/debugOverlay
 import ellipse/platform/video
 
-const view = rect(0, 0, 400, 300)
-const second = 1_000_000_000'i64
+const View = rect(0, 0, 400, 300)
+const Second = 1_000_000_000'i64
 
 var clockNs: int64
 
@@ -19,7 +19,7 @@ proc at(x, y: float32): WidgetInput = WidgetInput(pointer: vec2(x, y))
 
 proc frame(ui: var WidgetUi; input: WidgetInput;
            body: proc(): WidgetNode): WidgetNode =
-  ui.beginWidgets(view, view, input)
+  ui.beginWidgets(View, View, input)
   result = ui.build:
     body()
   ui.gui.resolveOnly(result)
@@ -48,12 +48,12 @@ var statusRuns, otherRuns: int
 widget StatusView(shop: Shop) -> WidgetNode {.Region.}:
   watches shop.status
   inc statusRuns
-  box(widgetId("status/view"), width = px(10 + shop.status.len.float32), height = 20'px,
-      id = widgetId("status/view"))
+  box(widgetId("status/View"), width = px(10 + shop.status.len.float32), height = 20'px,
+      id = widgetId("status/View"))
 
 widget OtherView(shop: Shop) -> WidgetNode {.Region.}:
   inc otherRuns
-  box(widgetId("other/view"), width = 30'px, height = 20'px, id = widgetId("other/view"))
+  box(widgetId("other/View"), width = 30'px, height = 20'px, id = widgetId("other/View"))
 
 widget Counter(count: var int) -> WidgetNode {.Region.}:
   var pressed = false
@@ -103,17 +103,17 @@ suite "incremental runtime":
         row([clock, fixed("panel/rest", 20, 10)])
     discard ui.frame(page)
     check parentRuns == 1 and childRuns == 1
-    clockNs = second div 2
+    clockNs = Second div 2
     check not ui.gui.frameWanted()
-    check ui.gui.nextWake().get == second
-    clockNs = second
+    check ui.gui.nextWake().get == Second
+    clockNs = Second
     check ui.gui.frameWanted()
     discard ui.frame(page)
     check parentRuns == 1 and childRuns == 2
-    clockNs = 2 * second + second * 3 div 10
+    clockNs = 2 * Second + Second * 3 div 10
     discard ui.frame(page)
     check childRuns == 3
-    check ui.gui.nextWake().get == 3 * second
+    check ui.gui.nextWake().get == 3 * Second
     check widgetBounds(widgetId("clock/face")).get == rect(0, 0, 30, 300)
 
   test "everyFrames counts display ticks":
@@ -149,8 +149,8 @@ suite "incremental runtime":
     discard ui.frame(page)
     check not ui.gui.frameWanted()
     check ui.gui.takePresent()
-    check ui.gui.nextWake().get == second
-    clockNs = second
+    check ui.gui.nextWake().get == Second
+    clockNs = Second
     discard ui.frame(page)
     check childRuns == 2 and siblingRuns == 2
 
@@ -164,8 +164,8 @@ suite "incremental runtime":
           keepAnimating(currentUi())
           fixed("animated/face", 10, 10)
       else:
-        region(widgetId("replacement")):
-          fixed("replacement/face", 10, 10)
+        region(widgetId("Replacement")):
+          fixed("Replacement/face", 10, 10)
     discard ui.frame(page)
     check ui.gui.nextWake().get == DefaultPeriod
     animate = false
@@ -185,8 +185,8 @@ suite "incremental runtime":
     ui.gui.runtime.debugPaintAt = DefaultPeriod
     ui.gui.runtime.debugPaintFps = 2
     check ui.gui.runtime.uiFps(DefaultPeriod) == 2
-    check ui.debugOverlayWake(DefaultPeriod).get == DefaultPeriod + second
-    clockNs = DefaultPeriod + second
+    check ui.debugOverlayWake(DefaultPeriod).get == DefaultPeriod + Second
+    clockNs = DefaultPeriod + Second
     check ui.debugOverlayDue(clockNs)
     check ui.gui.runtime.uiFps(clockNs) == 0
     check not ui.gui.frameWanted()
@@ -214,8 +214,8 @@ suite "incremental runtime":
 
   test "a still middle-button press reruns a region that reads it":
     var ui = fresh()
-    var seenPressed = pbNone
-    var seenReleased = pbNone
+    var seenPressed = PointerButton.None
+    var seenReleased = PointerButton.None
     proc page(): WidgetNode =
       region(widgetId("page"), onChange(), deps = 0):
         let card = island(widgetId("card")):
@@ -230,13 +230,13 @@ suite "incremental runtime":
     discard ui.frame(at(20, 20), page)
     discard ui.frame(at(20, 20), page)
     let settledRuns = childRuns
-    discard ui.frame(WidgetInput(pointer: vec2(20, 20), pressedButton: pbMiddle,
+    discard ui.frame(WidgetInput(pointer: vec2(20, 20), pressedButton: PointerButton.Middle,
                                  middleHeld: true), page)
     check childRuns == settledRuns + 1
-    check seenPressed == pbMiddle
+    check seenPressed == PointerButton.Middle
     discard ui.frame(WidgetInput(pointer: vec2(20, 20),
-                                 releasedButton: pbMiddle), page)
-    check seenReleased == pbMiddle
+                                 releasedButton: PointerButton.Middle), page)
+    check seenReleased == PointerButton.Middle
 
   test "invalidate reruns one region":
     var ui = fresh()
@@ -269,7 +269,7 @@ suite "incremental runtime":
     discard ui.frame(page)
     check widgetBounds(widgetId("bar/next")).get.x == 40
     islandWidth = 90
-    clockNs = second
+    clockNs = Second
     discard ui.frame(page)
     check parentRuns == 1
     check widgetBounds(widgetId("grows/face")).get == rect(0, 0, 90, 10)
@@ -308,7 +308,7 @@ suite "incremental runtime":
           row([face()])
         row([a, b], align = AlignStart)
     discard ui.frame(page)
-    clockNs = second
+    clockNs = Second
     discard ui.frame(page)
     check childRuns == 2
     check widgetBounds(widgetId("left")).get.x == 0
@@ -320,7 +320,7 @@ suite "incremental runtime":
       let first = Button(widgetId("first"), "First")
       let form = region(widgetId("form"), onChange(), deps = 0):
         inc childRuns
-        column([Button(widgetId("second"), "Second"),
+        column([Button(widgetId("Second"), "Second"),
                 Button(widgetId("third"), "Third")])
       column([first, form, Button(widgetId("fourth"), "Fourth")])
     proc tab(): WidgetInput =
@@ -330,7 +330,7 @@ suite "incremental runtime":
     for i in 0 ..< 4:
       discard ui.frame(tab(), page)
       order.add ui.gui.focusedId
-    check order == @[widgetId("first"), widgetId("second"), widgetId("third"),
+    check order == @[widgetId("first"), widgetId("Second"), widgetId("third"),
                      widgetId("fourth")]
     discard ui.frame(page)
     check ui.gui.focusedId == widgetId("fourth")
@@ -384,15 +384,15 @@ suite "incremental runtime":
   test "a cursor-only hit changes the cursor without scheduling a frame":
     var ui = fresh()
     proc page(): WidgetNode =
-      currentUi().noteCursor(widgetId("grip"), ckEwResize)
+      currentUi().noteCursor(widgetId("grip"), CursorKind.EwResize)
       fixed("grip", 50, 20)
     discard ui.frame(page)
     let point = widgetBounds(widgetId("grip")).get.xy + vec2(2, 2)
     ui.routeInput(WidgetInput(pointer: point))
-    check ui.gui.runtime.currentCursor() == ckEwResize
+    check ui.gui.runtime.currentCursor() == CursorKind.EwResize
     check not ui.gui.frameWanted()
     ui.routeInput(WidgetInput(pointer: point, pointerOutside: true))
-    check ui.gui.runtime.currentCursor() == ckDefault
+    check ui.gui.runtime.currentCursor() == CursorKind.Default
     check not ui.gui.frameWanted()
 
   test "a popup changes hover under a stationary pointer":
@@ -439,10 +439,10 @@ suite "incremental runtime":
     ui.routeInput(title)
     discard ui.frame(title, page)
     check siblingRuns == 1
-    check ui.gui.runtime.currentCursor() == ckPointer
+    check ui.gui.runtime.currentCursor() == CursorKind.Pointer
     let grip = WidgetInput(pointer: bounds.xy + vec2(bounds.w - 2, 10))
     ui.routeInput(grip)
-    check ui.gui.runtime.currentCursor() == ckEwResize
+    check ui.gui.runtime.currentCursor() == CursorKind.EwResize
     check not ui.gui.frameWanted()
 
   test "hovering a tooltip anchor does not rerun its panel siblings":
@@ -451,7 +451,7 @@ suite "incremental runtime":
       region(widgetId("panel"), onChange(), deps = 0):
         inc parentRuns
         ui.tooltip(widgetId("panel/pop"), "Pop out")
-        row([IconButton(widgetId("panel/pop"), iconX, flat = true),
+        row([IconButton(widgetId("panel/pop"), IconX, flat = true),
              OtherView(Shop())], gap = 8'px, align = AlignStart)
     discard ui.frame(page)
     discard ui.frame(page)
@@ -500,7 +500,7 @@ suite "incremental runtime":
     check ui.gui.frameWanted()
     discard ui.frame(page)
     check statusRuns == 2 and otherRuns == 1
-    check widgetBounds(widgetId("status/view")).get.w == 18
+    check widgetBounds(widgetId("status/View")).get.w == 18
     check not ui.gui.frameWanted()
 
   test "idle frames are not wanted and produce no damage":
@@ -511,10 +511,10 @@ suite "incremental runtime":
         paint(node, PaintRect(fill: color(0, 0, 1)))
         node
     discard ui.frame(page)
-    discard rt.takeDamage(view)
+    discard rt.takeDamage(View)
     check not ui.gui.frameWanted()
     discard ui.frame(page)
-    check rt.takeDamage(view).rects.len == 0
+    check rt.takeDamage(View).rects.len == 0
 
   test "damage covers only the command that changed":
     var ui = fresh()
@@ -530,16 +530,16 @@ suite "incremental runtime":
           node
         row([still, fixed("gap", 100, 40), blink], align = AlignStart)
     discard ui.frame(page)
-    discard rt.takeDamage(view)
+    discard rt.takeDamage(View)
     tint = color(0, 0, 1)
-    clockNs = second
+    clockNs = Second
     discard ui.frame(page)
-    let damage = rt.takeDamage(view)
+    let damage = rt.takeDamage(View)
     check not damage.full
     check damage.rects == @[rect(138, 0, 44, 42)]
-    clockNs = 2 * second
+    clockNs = 2 * Second
     discard ui.frame(page)
-    check rt.takeDamage(view).rects.len == 0
+    check rt.takeDamage(View).rects.len == 0
 
   test "resizing the viewport relayouts kept regions without rerunning them":
     var ui = fresh()
@@ -552,7 +552,7 @@ suite "incremental runtime":
     discard ui.frame(page)
     check childRuns == 1
     check widgetBounds(widgetId("page/half")).get.w == 200
-    discard rt.takeDamage(view)
+    discard rt.takeDamage(View)
     let grownViewport = rect(0, 0, 460, 330)
     discard ui.frame(grownViewport, page)
     check childRuns == 1
@@ -572,8 +572,8 @@ suite "incremental runtime":
     proc page(): WidgetNode =
       region(widgetId("reader"), onChange(), deps = 0):
         inc childRuns
-        let view = viewport()
-        column([fixed("reader/face", view.w / 2, 20)], align = AlignStart)
+        let View = viewport()
+        column([fixed("reader/face", View.w / 2, 20)], align = AlignStart)
     discard ui.frame(page)
     check childRuns == 1
     check widgetBounds(widgetId("reader/face")).get.w == 200
@@ -594,7 +594,7 @@ suite "incremental runtime":
         column([box(widgetId("page/face"), width = 40'px, height = 1'pt,
             id = widgetId("page/face"))], align = AlignStart)
     proc fontFrame(ui: var WidgetUi; fontSize: float32): WidgetNode =
-      ui.gui.beginFrame(view, fontSize)
+      ui.gui.beginFrame(View, fontSize)
       result = ui.build:
         page()
       ui.gui.resolveOnly(result)
@@ -634,7 +634,7 @@ suite "scene canvas":
     check widgetBounds(widgetId("canvas/face")).get == rect(100, 0, 100, 100)
 
 var scrollPageRuns: int
-var scrollMode = OvAuto
+var scrollMode = OverflowMode.Auto
 
 proc scrollerPage(): WidgetNode =
   region(widgetId("page")):
@@ -664,7 +664,7 @@ proc settlePageScroll(ui: var WidgetUi; target: float32; cap = 120): int =
 suite "overflow scrollers":
   test "a consumed wheel does not wake an enclosing wheel reader":
     var ui = fresh()
-    scrollMode = OvAuto
+    scrollMode = OverflowMode.Auto
     proc page(): WidgetNode =
       region(widgetId("wheel-parent")):
         inc parentRuns
@@ -683,7 +683,7 @@ suite "overflow scrollers":
 
   test "overflow-y auto makes a filling scroller that wheel-scrolls by moving boxes":
     var ui = fresh()
-    scrollMode = OvAuto
+    scrollMode = OverflowMode.Auto
     scrollPageRuns = 0
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
@@ -710,7 +710,7 @@ suite "overflow scrollers":
     check rt.scrollMetrics(widgetId("page")).page == 200
 
   test "filling and windowed views follow the same scroll trajectory":
-    clockNs = second
+    clockNs = Second
     var filling = fresh()
     var windowed = fresh()
     var position: ScrollPosition
@@ -718,7 +718,7 @@ suite "overflow scrollers":
     proc filledPage(): WidgetNode =
       region(widgetId("matching-scroll")):
         currentUi().gui.build:
-          column(grow = 1, overflowY = OvAuto):
+          column(grow = 1, overflowY = OverflowMode.Auto):
             fixed("matching-scroll/content", 280, 600)
     proc windowedPage(): WidgetNode =
       ScrollPanel("matching-list", items, position, visible = 10)
@@ -740,7 +740,7 @@ suite "overflow scrollers":
 
   test "overflow-y hidden scrolls without a bar":
     var ui = fresh()
-    scrollMode = OvHidden
+    scrollMode = OverflowMode.Hidden
     scrollPageRuns = 0
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
@@ -754,7 +754,7 @@ suite "overflow scrollers":
 
   test "overflow-y clip neither scrolls nor shows a bar":
     var ui = fresh()
-    scrollMode = OvClip
+    scrollMode = OverflowMode.Clip
     scrollPageRuns = 0
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
@@ -769,7 +769,7 @@ suite "overflow scrollers":
 
   test "wheel past the top tugs out and springs back to exactly 0":
     var ui = fresh()
-    scrollMode = OvAuto
+    scrollMode = OverflowMode.Auto
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, 3)),
@@ -785,7 +785,7 @@ suite "overflow scrollers":
 
   test "wheel past the bottom tugs out and springs back to the limit":
     var ui = fresh()
-    scrollMode = OvAuto
+    scrollMode = OverflowMode.Auto
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
     discard ui.frame(WidgetInput(pointer: vec2(50, 150), wheel: vec2(0, -10)),
@@ -801,18 +801,18 @@ suite "overflow scrollers":
 
   test "the fill bar drag tracks the pointer instantly (no glide)":
     var ui = fresh()
-    scrollMode = OvAuto
+    scrollMode = OverflowMode.Auto
     discard ui.frame(scrollerRoot)
     discard ui.frame(scrollerRoot)
-    discard rt.takeDamage(view)
+    discard rt.takeDamage(View)
     let grab = vec2(395, 290)
     discard ui.frame(WidgetInput(pointer: grab, pressed: some(grab), held: true),
       scrollerRoot)
-    check rt.takeDamage(view).rects.anyIt(it.contains(grab))
+    check rt.takeDamage(View).rects.anyIt(it.contains(grab))
     let mid = vec2(395, 150)
     discard ui.frame(WidgetInput(pointer: mid, held: true), scrollerRoot)
     check abs(rt.scrollMetrics(widgetId("page")).offset - 100) < 0.01
-    check rt.takeDamage(view).rects.anyIt(it.contains(mid))
+    check rt.takeDamage(View).rects.anyIt(it.contains(mid))
     discard ui.frame(WidgetInput(pointer: mid), scrollerRoot)
     check abs(rt.scrollMetrics(widgetId("page")).offset - 100) < 0.01
 
@@ -831,7 +831,7 @@ suite "modal wheel masking":
 
   test "a modal masks the wheel from the filling scroller behind it":
     var ui = fresh()
-    scrollMode = OvAuto
+    scrollMode = OverflowMode.Auto
     scrollPageRuns = 0
     modalShown = true
     discard ui.frame(scrollerWithModal)
@@ -937,7 +937,7 @@ suite "layout boundaries":
     for trial in 0 ..< 300:
       let spec = r.randomSpec(3)
       spec.wrap = false
-      let expected = layout(plain(spec), view)
+      let expected = layout(plain(spec), View)
       var ui = fresh()
       var active = spec
       proc page(): WidgetNode = ui.wrapped(active)
@@ -995,7 +995,7 @@ proc testDamageMatchesFullRepaint(transparent: bool) =
   defer: artist.close()
   let damaged = artist.createCanvas(800, 600)
   let full = artist.createCanvas(800, 600)
-  let background = if transparent: none(typeof(transparent2D))
+  let background = if transparent: none(typeof(Transparent2D))
                    else: some(color(0.05, 0.06, 0.08))
   var ui = fresh()
   ui.theme = darkWidgets()
@@ -1011,7 +1011,7 @@ proc testDamageMatchesFullRepaint(transparent: bool) =
     let painted = ui.gui.renderDamage(artist, damaged, tree, background)
     let logical = vec2(damaged.size.x / rt.canvasScale,
                        damaged.size.y / rt.canvasScale)
-    artist.setTarget(full, some(background.get(transparent2D)), some(logical))
+    artist.setTarget(full, some(background.get(Transparent2D)), some(logical))
     rt.replayAll(artist)
     artist.endFrame()
     let a = artist.readPixels(damaged)
@@ -1024,12 +1024,12 @@ proc testDamageMatchesFullRepaint(transparent: bool) =
         if a[y * 800 + x] != b[y * 800 + x]: same = false
     (painted, same)
   proc step(ui: var WidgetUi; input: WidgetInput): tuple[painted: bool, same: bool] =
-    ui.stepAt(view, input)
+    ui.stepAt(View, input)
   var result = ui.step(idle())
   doAssert result.painted and result.same
   result = ui.step(idle())
   doAssert not result.painted and result.same
-  clockNs = second
+  clockNs = Second
   tint = color(0, 0.4, 1)
   result = ui.step(idle())
   doAssert result.painted and result.same
@@ -1039,18 +1039,18 @@ proc testDamageMatchesFullRepaint(transparent: bool) =
   result = ui.step(at(390, 290))
   doAssert result.painted and result.same, "leave"
   showPopover = true
-  clockNs = 2 * second
+  clockNs = 2 * Second
   result = ui.step(at(390, 290))
   doAssert result.painted and result.same, "popover open"
   showPopover = false
-  clockNs = 3 * second
+  clockNs = 3 * Second
   result = ui.step(at(390, 290))
   doAssert result.painted and result.same, "popover close"
   result = ui.stepAt(rect(0, 0, 460, 330), idle())
   doAssert result.painted and result.same, "viewport grow"
   result = ui.stepAt(rect(0, 0, 320, 240), idle())
   doAssert result.painted and result.same, "viewport shrink"
-  result = ui.stepAt(view, idle())
+  result = ui.stepAt(View, idle())
   doAssert result.painted and result.same, "viewport grow back"
   echo "GPU damage repaint matches a full repaint"
 

@@ -104,7 +104,7 @@ suite "dock":
     check st.leftW == 280'f32
     check st.rightW == 300'f32
     check st.bottomH == 170'f32
-    check st.active[dzCenter] == "canvas"
+    check st.active[DockZone.Center] == "canvas"
     check h.ui.gui.widgetBounds(widgetId("main/split/left")).isSome
     check h.ui.gui.widgetBounds(widgetId("main/split/bottom")).isSome
     ## balanced gaps: splitters carry the full gap on both axes
@@ -135,7 +135,7 @@ suite "dock":
     h.pointer = h.center("main/split/left")
     let splitter = h.idle()
     check "main/split/left" in splitter
-    check h.ui.gui.runtime.currentCursor() == ckEwResize
+    check h.ui.gui.runtime.currentCursor() == CursorKind.EwResize
     let damage = h.ui.gui.runtime.takeDamage(view)
     check not damage.full and damage.rects.len > 0
     check damage.rects.allIt(it.w < 24)
@@ -174,7 +174,7 @@ suite "dock":
                 for index in 0 ..< 20:
                   rows.add bodyWidget(h.ui, "split-workspace/row/" & $index, "Row")
                     .withSizing(shrink = 0)
-                column(rows, overflowY = OvAuto)
+                column(rows, overflowY = OverflowMode.Auto)
                   .withSizing(grow = 1, limits = SizeLimits(min: px(0)))
             center "preview", "Preview":
               previewBody()
@@ -205,7 +205,7 @@ suite "dock":
     check repainted
     let tab = h.center("isolation/tab/preview")
     step(WidgetInput(pointer: tab, pressed: some(tab), held: true))
-    check h.ui.dockSnapshot("isolation").active[dzCenter] == "preview"
+    check h.ui.dockSnapshot("isolation").active[DockZone.Center] == "preview"
     for _ in 0 ..< 50:
       let damage = h.ui.gui.runtime.takeDamage(view)
       check not damage.full
@@ -219,7 +219,7 @@ suite "dock":
     h.settle()
     discard h.click("main/tab/preview")
     h.settle()
-    check h.ui.dockSnapshot("main").active[dzCenter] == "preview"
+    check h.ui.dockSnapshot("main").active[DockZone.Center] == "preview"
     check h.ui.gui.widgetBounds(widgetId("dock-body/preview")).isSome
     check h.ui.gui.widgetBounds(widgetId("dock-combo")).isNone
 
@@ -245,9 +245,9 @@ suite "dock":
     h.settle()
     st = h.ui.dockSnapshot("main")
     check not st.panes["canvas"].float
-    check st.panes["canvas"].decl.zone == dzRight
-    check st.active[dzRight] == "canvas"
-    check "inspector" in st.order[dzRight]
+    check st.panes["canvas"].decl.zone == DockZone.Right
+    check st.active[DockZone.Right] == "canvas"
+    check "inspector" in st.order[DockZone.Right]
 
   test "undock pops out at the pane's UI size and position, resizable":
     var h = start()
@@ -287,7 +287,7 @@ suite "dock":
     ## simulate the helper reporting a user drag-resize to 640x480 logical
     h.ui.externalOverlays.entries[widgetId("main/float/canvas")] =
       ExternalOverlayEntry(status: OverlayStatus(
-        placement: overlayCompositorPlaced, width: 640, height: 480))
+        placement: OverlayPlacement.CompositorPlaced, width: 640, height: 480))
     discard h.idle()
     h.settle()
     let p = h.ui.dockSnapshot("main").panes["canvas"]
@@ -339,7 +339,7 @@ suite "dock":
     h.settle()
     let st = h.ui.dockSnapshot("main")
     check "inspector" in st.closed
-    check st.active[dzRight] == "canvas"
+    check st.active[DockZone.Right] == "canvas"
     check not st.panes["canvas"].float
 
   test "close removes a pane and resetDock restores declarations":
@@ -409,7 +409,7 @@ suite "dock":
     var h = start()
     let original = OverlayMonitor(id: "original", width: 1920, height: 1080, scale: 1)
     let destination = OverlayMonitor(id: "destination", x: 1920, width: 1600,
-      height: 1200, scale: 1.25, units: overlayPhysicalPixels)
+      height: 1200, scale: 1.25, units: OverlayMonitorUnits.PhysicalPixels)
     h.ui.externalOverlays.monitors = @[original, destination]
     h.ui.externalOverlays.workAreas[destination.id] = (0'i32, 25'i32, 1600'i32, 1175'i32)
     discard h.idle()
@@ -419,7 +419,7 @@ suite "dock":
     let pane = widgetId("main/float/canvas")
     let normalSize = h.ui.gui.layerPanel(pane).get.wh
     h.ui.externalOverlays.entries[pane] = ExternalOverlayEntry(monitor: original,
-      status: OverlayStatus(placement: overlayPositioned, monitor: destination.id))
+      status: OverlayStatus(placement: OverlayPlacement.Positioned, monitor: destination.id))
     discard h.click("main/float/canvas/fullscreen")
     h.settle()
     check h.ui.dockSnapshot("main").panes["canvas"].full
@@ -480,7 +480,7 @@ suite "dock":
     let recessed = h.artist.readPixels(h.canvas)[at]
     nowNs += 5_000_000_000'i64
     discard h.frame(WidgetInput(pointer: point, pressed: some(point), held: true))
-    check h.ui.dockSnapshot("main").active[dzCenter] == "preview"
+    check h.ui.dockSnapshot("main").active[DockZone.Center] == "preview"
     check h.artist.readPixels(h.canvas)[at] == recessed
     check h.ui.gui.nextWake().isSome
 
@@ -612,10 +612,10 @@ suite "dock":
       leftPanel.xy + leftPanel.wh * 0.5'f32)
     h.settle()
     let st = h.ui.dockSnapshot("main")
-    check st.panes["preview"].decl.zone == dzLeft
-    check "preview" in st.order[dzLeft]
-    check st.active[dzLeft] == "preview"
-    check st.order[dzCenter] == @["canvas"]
+    check st.panes["preview"].decl.zone == DockZone.Left
+    check "preview" in st.order[DockZone.Left]
+    check st.active[DockZone.Left] == "preview"
+    check st.order[DockZone.Center] == @["canvas"]
     check h.ui.gui.widgetBounds(widgetId("dock-body/preview")).isSome
 
   test "empty center hides; drag back in via the live drop placeholder":
@@ -628,7 +628,7 @@ suite "dock":
     h.settle()
     dragTo(h, "main/tab/preview", leftCenter)
     h.settle()
-    check h.ui.dockSnapshot("main").order[dzCenter].len == 0
+    check h.ui.dockSnapshot("main").order[DockZone.Center].len == 0
     let hiddenSlot = h.ui.gui.widgetBounds(
       widgetId("main/pane/center-empty"))
     check hiddenSlot.isNone or hiddenSlot.get.w <= 1'f32 ## hidden center
@@ -650,8 +650,8 @@ suite "dock":
     discard h.frame(WidgetInput(pointer: dest))
     h.settle()
     let st = h.ui.dockSnapshot("main")
-    check st.order[dzCenter] == @["preview"]
-    check st.active[dzCenter] == "preview"
+    check st.order[DockZone.Center] == @["preview"]
+    check st.active[DockZone.Center] == "preview"
     check h.ui.gui.widgetBounds(widgetId("dock-body/preview")).isSome
     let hiddenAgain = h.ui.gui.widgetBounds(
       widgetId("main/pane/center-empty"))
@@ -667,7 +667,7 @@ suite "dock":
     h.settle()
     dragTo(h, "main/tab/preview", leftCenter)
     h.settle()
-    check h.ui.dockSnapshot("main").order[dzCenter].len == 0
+    check h.ui.dockSnapshot("main").order[DockZone.Center].len == 0
     let grownLeft = h.ui.gui.widgetBounds(widgetId("main/panel/preview")).get
     let grownRight = h.ui.gui.widgetBounds(widgetId("main/panel/inspector")).get
     check grownLeft.w > 550'f32 ## was 280 declared: grew into the hidden center
@@ -682,14 +682,14 @@ suite "dock":
       h.ui.gui.runtime.flashes.setLen(0)
       h.ui.beginWidgets(view, view, input)
       var decls: seq[DockPaneDecl] = @[]
-      decls.add DockPaneDecl(id: "side", title: "Side", zone: dzLeft,
+      decls.add DockPaneDecl(id: "side", title: "Side", zone: DockZone.Left,
         size: 200'px,
         body: proc(): WidgetNode =
           bodyWidget(currentUi(), "many-body/side", "Side"))
       for i in 0 ..< 50:
         let n = i
         decls.add DockPaneDecl(id: "p" & $n, title: "Pane" & $n,
-          zone: dzCenter,
+          zone: DockZone.Center,
           body: proc(): WidgetNode =
             bodyWidget(currentUi(), "many-body/" & $n, "Body " & $n))
       let tree = h.ui.build:
@@ -726,16 +726,16 @@ suite "dock":
     check h.ui.gui.widgetBounds(widgetId("many/tab/p49")).isSome
     manyClick(h, "many/tab/p49")
     manySettle(h)
-    check h.ui.dockSnapshot("many").active[dzCenter] == "p49"
+    check h.ui.dockSnapshot("many").active[DockZone.Center] == "p49"
 
   test "empty top and side drop targets stay open across the entry boundary":
-    for zone in [dzTop, dzLeft, dzRight]:
+    for zone in [DockZone.Top, DockZone.Left, DockZone.Right]:
       var h = start()
       discard h.idle()
       h.settle()
       case zone
-      of dzLeft: discard h.click("main/close/explorer")
-      of dzRight: discard h.click("main/close/inspector")
+      of Left: discard h.click("main/close/explorer")
+      of Right: discard h.click("main/close/inspector")
       else: discard
       h.settle()
       let before = h.ui.gui.widgetBounds(widgetId("main/panel/canvas")).get
@@ -743,16 +743,16 @@ suite "dock":
       let start = h.center("main/tab/preview")
       # The top zone spans the dock, including the space above side panes.
       let entry = case zone
-        of dzTop: vec2(140, 55)
-        of dzLeft: vec2(55, 300)
+        of Top: vec2(140, 55)
+        of Left: vec2(55, 300)
         else: vec2(view.w - 55, 300)
       let inward = case zone
-        of dzTop: vec2(0, 1)
-        of dzLeft: vec2(1, 0)
+        of Top: vec2(0, 1)
+        of Left: vec2(1, 0)
         else: vec2(-1, 0)
       let suffix = case zone
-        of dzTop: "top"
-        of dzLeft: "left"
+        of Top: "top"
+        of Left: "left"
         else: "right"
       let previewId = widgetId("main/dragpreview/" & suffix)
       discard h.frame(WidgetInput(pointer: start,
@@ -762,8 +762,8 @@ suite "dock":
       let shown = h.ui.gui.widgetBounds(previewId)
       require shown.isSome
       let target = h.ui.dockSnapshot("main").tabDropPreview
-      let firstSize = if zone == dzTop: shown.get.h else: shown.get.w
-      let targetSize = if zone == dzTop: target.h else: target.w
+      let firstSize = if zone == DockZone.Top: shown.get.h else: shown.get.w
+      let targetSize = if zone == DockZone.Top: target.h else: target.w
       check firstSize > 0 and firstSize < targetSize
       for i in 0 ..< 60:
         # Pause inside the preview as well as jittering across the
@@ -778,8 +778,8 @@ suite "dock":
         let animated = h.ui.gui.widgetBounds(previewId)
         require animated.isSome
         case zone
-        of dzTop: check animated.get.y == target.y
-        of dzLeft: check animated.get.x == target.x
+        of Top: check animated.get.y == target.y
+        of Left: check animated.get.x == target.x
         else: check abs(animated.get.x + animated.get.w - view.w) < 0.1'f32
         check h.ui.gui.widgetBounds(widgetId("main/panel/preview")).get == before
       check h.ui.gui.widgetBounds(previewId) == some(target)
@@ -815,7 +815,7 @@ suite "dock":
     check retracting.get.h < open.get.h
     discard h.frame(WidgetInput(pointer: dest, pointerOutside: true))
     h.settle()
-    check h.ui.dockSnapshot("main").panes["preview"].decl.zone == dzCenter
+    check h.ui.dockSnapshot("main").panes["preview"].decl.zone == DockZone.Center
     check h.ui.gui.widgetBounds(preview).isNone
 
   test "Escape cancels a tab drag and the preview closes":
@@ -838,11 +838,11 @@ suite "dock":
     let preview = h.ui.gui.widgetBounds(widgetId("main/dragpreview/left"))
     check preview.isSome and preview.get.w > 30'f32
     discard h.frame(WidgetInput(pointer: dest, held: true,
-      keys: @[KeyEvent(kind: Escape)]))
+      keys: @[Escape()]))
     h.settle()
     check h.ui.gui.widgetBounds(
       widgetId("main/dragpreview/left")).isNone ## closed back up
-    check h.ui.dockSnapshot("main").panes["inspector"].decl.zone == dzRight
+    check h.ui.dockSnapshot("main").panes["inspector"].decl.zone == DockZone.Right
 
   test "closing a tab animates its collapse":
     var h = start()

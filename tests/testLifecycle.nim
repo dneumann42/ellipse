@@ -21,7 +21,7 @@ plugin Lifecycle:
     discard registerSchema[LifecycleState](appData.schemas(), "lifecycle", 1)
     appendLog("load phase=" & lifecyclePhase)
     if lifecyclePhase == "loadFails":
-      raise newSerializationError(seInvalidName, "deliberate load failure")
+      raise newSerializationError(SerializationErrorKind.InvalidName, "deliberate load failure")
 
   proc reload(appData: var ApplicationDataManager) =
     lifecycleReloadRan = true
@@ -30,7 +30,7 @@ plugin Lifecycle:
       lifecycleRestored = appData.loadSection("lifecycle", LifecycleState).value
       appendLog("reload-restored=" & $lifecycleRestored)
     if lifecyclePhase == "reloadFails":
-      raise newSerializationError(seInvalidName, "deliberate reload failure")
+      raise newSerializationError(SerializationErrorKind.InvalidName, "deliberate reload failure")
 
   proc update(app: var Application) =
     case lifecyclePhase
@@ -53,7 +53,7 @@ plugin Lifecycle:
   proc unload(appData: var ApplicationDataManager) =
     appendLog("unload phase=" & lifecyclePhase)
     if lifecyclePhase == "unloadFails":
-      raise newSerializationError(seInvalidName, "deliberate unload failure")
+      raise newSerializationError(SerializationErrorKind.InvalidName, "deliberate unload failure")
     appData.saveSection("lifecycle", LifecycleState(value: 41))
 
 when isMainModule:

@@ -69,10 +69,10 @@ proc setPalette*(artist: Artist2D; colors: openArray[chroma.Color]) =
       if classify(channel) in {fcNan, fcInf, fcNegInf}:
         raise newException(SDLError, "Palette colors must be finite")
   if artist.builtinPalette == nil:
-    artist.builtinPalette = artist.createShader(basicPaletteFragment,
+    artist.builtinPalette = artist.createShader(BasicPaletteFragment,
       fragmentParams = true, fragmentSamplers = 2'u32)
     try:
-      artist.builtinSdfPalette = artist.createShader(sdfPaletteFragment, sdfVertex,
+      artist.builtinSdfPalette = artist.createShader(SdfPaletteFragment, SdfVertex,
         fragmentParams = true, fragmentSamplers = 2'u32)
     except SDLError:
       artist.destroyShader(artist.builtinPalette)

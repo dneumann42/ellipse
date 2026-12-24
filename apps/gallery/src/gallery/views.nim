@@ -54,9 +54,9 @@ widget ThemePicker(g: var Gallery) -> WidgetNode {.category = "input", Region.}:
   watches g.themeIndex
   let before = g.themeIndex.value
   let node = g.themeIndex.bound(index):
-    ComboBox(widgetId("gallery/theme"), "gallery/theme", themeNames, index, width = 190)
+    ComboBox(widgetId("gallery/theme"), "gallery/theme", ThemeNames, index, width = 190)
   if g.themeIndex.value != before:
-    g.note("Theme set to " & themeNames[g.themeIndex.value])
+    g.note("Theme set to " & ThemeNames[g.themeIndex.value])
   node
 
 widget Header(g: var Gallery) -> WidgetNode {.category = "layout", Region.}:
@@ -74,7 +74,7 @@ widget Sidebar(g: var Gallery) -> WidgetNode {.category = "layout", Region.}:
   var picked = -1
   for page in Page:
     var fired = false
-    items.add action(childId("gallery/nav", $ord(page)), pageNames[ord(page)], fired,
+    items.add action(childId("gallery/nav", $ord(page)), PageNames[ord(page)], fired,
       selected = g.page.value == page, width = 170'px)
     if fired: picked = ord(page)
   if picked >= 0 and Page(picked) != g.page.value:
@@ -100,7 +100,7 @@ widget RendererStat(g: Gallery) -> WidgetNode {.category = "display", Region.}:
   watches g.backend, g.modules
   var count = 0
   for module in g.modules.value: inc count
-  StatCard( "Renderer", backendNames[g.backend.value], $count & " modules enabled")
+  StatCard( "Renderer", BackendNames[g.backend.value], $count & " modules enabled")
 
 widget ActivityLog(g: Gallery) -> WidgetNode {.category = "demo", Region.}:
   watches g.activity
@@ -171,15 +171,15 @@ widget BackendPicker(g: var Gallery) -> WidgetNode {.category = "input", Region.
   watches g.backend
   let before = g.backend.value
   let picker = g.backend.bound(index):
-    ComboBox(widgetId("controls/backend"), "controls/backend", backendNames, index)
+    ComboBox(widgetId("controls/backend"), "controls/backend", BackendNames, index)
   let node = Labeled( "Renderer backend", picker)
-  if g.backend.value != before: g.note("Backend set to " & backendNames[g.backend.value])
+  if g.backend.value != before: g.note("Backend set to " & BackendNames[g.backend.value])
   node
 
-const controlStates = [wsNormal, wsHovered, wsDepressed, wsFocused, wsDisabled]
+const ControlStates = [WidgetState.Normal, WidgetState.Hovered, WidgetState.Depressed, WidgetState.Focused, WidgetState.Disabled]
 
 func forcedControlState(index: int): Option[WidgetState] =
-  if index in 0 .. high(controlStates): some(controlStates[index])
+  if index in 0 .. high(ControlStates): some(ControlStates[index])
   else: none(WidgetState)
 
 widget ControlStatePicker(g: var Gallery) -> WidgetNode {.category = "input", Region.}:
@@ -187,25 +187,25 @@ widget ControlStatePicker(g: var Gallery) -> WidgetNode {.category = "input", Re
   let before = g.controlState.value
   let picker = g.controlState.bound(index):
     ComboBox(widgetId("controls/state"), "controls/state",
-             controlStateNames, index)
+             ControlStateNames, index)
   let node = Labeled( "Widget state", picker)
   if g.controlState.value != before:
     invalidateAll()
-    g.note("Widget state: " & controlStateNames[g.controlState.value])
+    g.note("Widget state: " & ControlStateNames[g.controlState.value])
   node
 
 widget ModulePicker(g: var Gallery) -> WidgetNode {.category = "input", Region.}:
   watches g.modules
   let picker = g.modules.bound(selection):
-    MultiSelect(widgetId("controls/modules"), "controls/modules", moduleNames, selection)
+    MultiSelect(widgetId("controls/modules"), "controls/modules", ModuleNames, selection)
   Labeled( "Engine modules", picker)
 
 widget RendererSummary(g: Gallery) -> WidgetNode {.category = "display", Region.}:
   watches g.backend, g.modules
-  var names: seq[string]
-  for module in g.modules.value: names.add moduleNames[module]
-  hint(backendNames[g.backend.value] & " with " &
-    (if names.len == 0: "no modules" else: names.join(", ")))
+  var Names: seq[string]
+  for module in g.modules.value: Names.add ModuleNames[module]
+  hint(BackendNames[g.backend.value] & " with " &
+    (if Names.len == 0: "no modules" else: Names.join(", ")))
 
 widget QuantityField(g: var Gallery) -> WidgetNode {.category = "input", Region.}:
   watches g.quantity
@@ -306,9 +306,9 @@ widget ButtonsDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
   let disabledBtn = Button(widgetId("controls/buttons/disabled"),
                            "Disabled", enabled = false)
   let docLink = link(widgetId("controls/buttons/link"), "Documentation", linked)
-  let starBtn = IconButton(widgetId("controls/buttons/star"), iconStar,
+  let starBtn = IconButton(widgetId("controls/buttons/star"), IconStar,
                            selected = true)
-  let undoBtn = IconButton(widgetId("controls/buttons/undo-off"), iconUndo,
+  let undoBtn = IconButton(widgetId("controls/buttons/undo-off"), IconUndo,
                            enabled = false)
   if saved: g.note("Button: Save")
   if linked: g.note("Button: Documentation link")
@@ -330,10 +330,10 @@ widget TextEntryDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.
 
 widget TabsDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
   watches g.controlTab
-  const names = ["Alpha", "Beta", "Gamma"]
+  const Names = ["Alpha", "Beta", "Gamma"]
   let tabs = g.controlTab.bound(index):
-    TabStrip( "controls/tabs", names, index)
-  row([tabs, Label( "selected: " & names[g.controlTab.value], muted = true)],
+    TabStrip( "controls/tabs", Names, index)
+  row([tabs, Label( "selected: " & Names[g.controlTab.value], muted = true)],
       gap = 12'px, align = AlignCenter)
 
 widget MenuDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
@@ -393,7 +393,7 @@ proc cellBody(rows: seq[seq[string]];
     let orig = if order.len == rows.len: order[row] else: row
     let text = if col < rows[orig].len: rows[orig][col] else: ""
     TableCell( width, text, selected = row == selectedPos, shift = shift,
-      align = (if col == rightAlignCol: taRight else: taLeft))
+      align = (if col == rightAlignCol: TableTextAlign.Right else: TableTextAlign.Left))
 
 proc displayPos(order: openArray[int]; original: int): int =
   ## where `original` (an index into the un-sorted rows) sits on screen
@@ -520,17 +520,17 @@ widget ControlsPage(g: var Gallery) -> WidgetNode {.category = "pages", Region.}
       AnimSpeedField( g)
   let iconButtons = currentUi().gui.build:
     row(gap = 8'px, align = AlignCenter):
-      iconAction( g, widgetId("gallery/icons/save"), iconSave, "Save", "Ctrl+S")
-      iconAction( g, widgetId("gallery/icons/undo"), iconUndo, "Undo", "Ctrl+Z")
-      iconAction( g, widgetId("gallery/icons/redo"), iconRedo, "Redo", "Ctrl+Y")
-      iconAction( g, widgetId("gallery/icons/star"), iconStar, "Starred")
+      iconAction( g, widgetId("gallery/icons/save"), IconSave, "Save", "Ctrl+S")
+      iconAction( g, widgetId("gallery/icons/undo"), IconUndo, "Undo", "Ctrl+Z")
+      iconAction( g, widgetId("gallery/icons/redo"), IconRedo, "Redo", "Ctrl+Y")
+      iconAction( g, widgetId("gallery/icons/star"), IconStar, "Starred")
   let iconInline = Button(widgetId("gallery/icons/inline-save"),
-                          "Save " & iconSave)
+                          "Save " & IconSave)
   let iconSizes = currentUi().gui.build:
     row(gap = 16'px, align = AlignCenter):
-      Icon( iconHeart, size = 16)
-      Icon( iconHeart, size = 24)
-      Icon( iconHeart, size = 36)
+      Icon( IconHeart, size = 16)
+      Icon( IconHeart, size = 24)
+      Icon( IconHeart, size = 36)
   let tipButton = Button(widgetId("gallery/tip/save"), "Save").tip(
     "Save the world\nYour palette travels with the file.",
     shortcut = "Ctrl+S")
@@ -650,7 +650,7 @@ widget FilterBar(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
   let field = g.filter.bound(text):
     TextField(widgetId("data/filter"), text, "Filter items", width = 260)
   let picker = g.category.bound(index):
-    ComboBox(widgetId("data/category"), "data/category", categoryNames, index, width = 200)
+    ComboBox(widgetId("data/category"), "data/category", CategoryNames, index, width = 200)
   row(gap = 10'px, align = AlignCenter):
     field
     picker
@@ -806,7 +806,7 @@ widget MembersTable(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
     return hint("Team members you add appear here.")
   var rows: seq[seq[string]]
   for member in g.members.value:
-    rows.add @[member.name, member.email, roleNames[member.role], teamNames[member.team],
+    rows.add @[member.name, member.email, RoleNames[member.role], TeamNames[member.team],
                $member.hours]
   let order = sortedTableOrder(rows, g.membersSort.value)
   var widths = @[170'f32, 230, 160, 120, 90]
@@ -850,12 +850,12 @@ widget TeamPageView(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
 
 func placementText(status: OverlayStatus): string =
   case status.placement
-  of overlayInactive: ""
-  of overlayPending: "Opening window…"
-  of overlayPositioned: "Positioned on the requested monitor"
-  of overlayLayerAnchored: "Anchored with Wayland layer-shell"
-  of overlayCompositorPlaced, overlayFailed: status.detail
-  of overlayClosed: "Window closed"
+  of Inactive: ""
+  of Pending: "Opening window…"
+  of Positioned: "Positioned on the requested monitor"
+  of LayerAnchored: "Anchored with Wayland layer-shell"
+  of CompositorPlaced, Failed: status.detail
+  of Closed: "Window closed"
 
 widget ExternalOverlaysDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
   let monitors = g.overlayMonitors
@@ -884,7 +884,7 @@ widget ExternalOverlaysDemo(g: var Gallery) -> WidgetNode {.category = "pages", 
     g.overlayPopoverAtAnchor = anchorPressed
   elif g.overlayPopover and pressedOutside(widgetId("overlays/popover"),
       widgetId("overlays/open-popover"), widgetId("overlays/open-anchor")) and
-      status.placement != overlayFailed:
+      status.placement != OverlayPlacement.Failed:
     g.overlayPopover = false
   if g.overlayPopover:
     let close = action(widgetId("overlays/close-popover"), "Close popover", popoverDone)
@@ -895,11 +895,11 @@ widget ExternalOverlaysDemo(g: var Gallery) -> WidgetNode {.category = "pages", 
                          else: externalOverlay(monitor.id, int32(g.overlayX), int32(g.overlayY))
       popover(widgetId("overlays/popover"), widgetId(anchor), close,
         title = "External popover", presentation = presentation)
-  let units = if monitor.units == overlayLogicalCoordinates: "logical coordinates" else: "physical pixels"
+  let units = if monitor.units == OverlayMonitorUnits.LogicalCoordinates: "logical coordinates" else: "physical pixels"
   var controls = @[display, row([Labeled( "X", x), Labeled( "Y", y)], gap = 8'px),
     row([dialogButton, anchorButton, popoverButton], gap = 8'px), hint(units)]
-  if status.placement != overlayInactive: controls.add hint(placementText(status))
-  if g.overlayFeedback != nil and g.overlayFeedback[].placement != overlayInactive:
+  if status.placement != OverlayPlacement.Inactive: controls.add hint(placementText(status))
+  if g.overlayFeedback != nil and g.overlayFeedback[].placement != OverlayPlacement.Inactive:
     controls.add hint(placementText(g.overlayFeedback[]))
   column(controls, gap = 6'px)
 
@@ -927,12 +927,12 @@ widget DockDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
   if resetHit:
     resetDock(currentUi(), "gallery-dock")
     g.note("Dock reset")
-  let viewMenu = DockViewMenu(currentUi(), "dockdemo/view", "gallery-dock",
+  let viewMenu = DockViewMenu(currentUi(), "dockdemo/View", "gallery-dock",
     layoutsDir = "layouts")
   var dockNode: WidgetNode
   var closedId, undockedId, dockedId, savedLayout, loadedLayout: string
   var appliedPreset = ""
-  var dockedZone = dzCenter
+  var dockedZone = DockZone.Center
   handleEvents:
     event DockPaneClosed(e):
       closedId = e.id
@@ -1015,12 +1015,12 @@ widget DialogsPageView(g: var Gallery) -> WidgetNode {.category = "demo", Region
     tail
 
 const
-  symbolLines = ["✓ done   ✗ failed   ⚠ warning   ⚙ settings   ★ starred   ♥ liked",
+  SymbolLines = ["✓ done   ✗ failed   ⚠ warning   ⚙ settings   ★ starred   ♥ liked",
     "← → ↑ ↓ ↔ ⇧ ⌘ ⌥ ⌫ ⏎   ▲ ▼ ◀ ▶ ▴ ▾ ● ○ ■ □ ◆ ◇",
     "× ÷ ± ≤ ≥ ≠ ≈ ∞ √ ∑ ∏ ∫ ∂ π µ Ω   ½ ¼ ¾ ‰ °",
     "€ £ ¥ ¢ ₿ ₹ ₽   “quotes” ‘single’ «guillemets» — en–dash … ellipsis",
     "Ελληνικά · Кириллица · Ünïcödé · ﬁ ligature · ☀ ☁ ☂ ☃ ♪ ♫ ✈ ✉ ✎"]
-  rowKinds = ["Inbox", "Drafts", "Review", "Shipped", "Archive"]
+  RowKinds = ["Inbox", "Drafts", "Review", "Shipped", "Archive"]
 
 widget ScrollReadout(key: string) -> WidgetNode {.category = "demo", Region.}:
   rt.note(ScrollRead, widgetId(key))
@@ -1039,7 +1039,7 @@ widget StarRow(g: var Gallery, index: int) -> WidgetNode {.category = "demo", Re
     g.stars[index] := not starred
     g.note((if starred: "Unstarred row " else: "Starred row ") & $(index + 1))
   let theme = theme
-  let title = &"Row {index + 1} · {rowKinds[index mod rowKinds.len]}"
+  let title = &"Row {index + 1} · {RowKinds[index mod RowKinds.len]}"
   let detail = (if starred: "★ starred" else: "○ not starred") & (if index mod 3 == 0: "  ⚠ needs review" else: "  ✓ ok")
   let text = currentUi().gui.build:
     box(id, id = id, width = 520'px, height = 44'px):
@@ -1059,7 +1059,7 @@ widget StarCount(g: Gallery) -> WidgetNode {.category = "demo", Region.}:
 
 widget SymbolSampler() -> WidgetNode {.category = "demo", Region.}:
   var lines: seq[WidgetNode]
-  for line in symbolLines:
+  for line in SymbolLines:
     lines.add Label( line, size = 16, height = 28)
   for size in [11'f32, 13, 15, 18, 22, 28]:
     lines.add Label( &"{int(size)} px · The quick brown fox ✓ 0123456789 → ★", size = size,
@@ -1070,7 +1070,7 @@ widget NestedList(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
   scrollArea("scroll/nested", g.nestedScroll, 480, 180):
     var lines: seq[WidgetNode]
     for i in 0 ..< 30:
-      lines.add Label( &"Nested line {i + 1}  " & symbolLines[i mod symbolLines.len][0 ..< 24],
+      lines.add Label( &"Nested line {i + 1}  " & SymbolLines[i mod SymbolLines.len][0 ..< 24],
         size = 14, height = 26)
     column(lines, gap = 0'px, padding = 6'px)
 
@@ -1298,14 +1298,14 @@ widget CardsPage(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
       statCards
       hint("StatCard is the Overview header strip: label, big value, muted hint, no panel either.")
 
-const tablesColumnTitles = ["Item", "Category", "Units", "Status"]
+const TablesColumnTitles = ["Item", "Category", "Units", "Status"]
 
 widget TablesReadout(g: Gallery) -> WidgetNode {.category = "demo", Region.}:
   watches g.tablesSort, g.tablesRow, g.tablesPicked
   let sort = g.tablesSort.value
   let sortLine = if not sort.active: "No sort · rows in their original order."
-    elif sort.column in 0 ..< tablesColumnTitles.len:
-      "Sorted by " & tablesColumnTitles[sort.column] & " " &
+    elif sort.column in 0 ..< TablesColumnTitles.len:
+      "Sorted by " & TablesColumnTitles[sort.column] & " " &
         (if sort.descending: "descending" else: "ascending")
     else: "Sorted by an unknown column."
   let row = g.tablesRow.value
@@ -1345,7 +1345,7 @@ widget TablesMainTable(g: var Gallery) -> WidgetNode {.category = "demo", Region
           sortHeader(currentUi(),  childId("tables/main", "header0"), "Item", w,
                      sort, gp[].tablesScroll, 0, shift = shift,
                      leading = proc(): WidgetNode {.closure.} =
-                       Icon(iconPackage, size = 16, muted = not itemActive))
+                       Icon(IconPackage, size = 16, muted = not itemActive))
       elif col == 1:
         result = TableHeaderCell(childId("tables/main", "header1"), "",
                                   w, sortable = false, shift = shift,
@@ -1353,7 +1353,7 @@ widget TablesMainTable(g: var Gallery) -> WidgetNode {.category = "demo", Region
                                     gp[].tablesCategory.bound(sel):
                                       ComboBox(widgetId("tables/main/filter"),
                                                "tables/main/filter",
-                                               categoryNames, sel,
+                                               CategoryNames, sel,
                                                width = w - 36,
                                                height = 36'px),
                                   trailing = TableAdornerBody(nil))
@@ -1362,13 +1362,13 @@ widget TablesMainTable(g: var Gallery) -> WidgetNode {.category = "demo", Region
           sortHeader(currentUi(),  childId("tables/main", "header2"), "Units", w,
                      sort, gp[].tablesScroll, 2, shift = shift,
                      trailing = proc(): WidgetNode {.closure.} =
-                       Icon(iconTrendingUp, size = 16, muted = not unitsActive))
+                       Icon(IconTrendingUp, size = 16, muted = not unitsActive))
       else:
         result = TableHeaderCell(childId("tables/main", "header3"), "Status",
                                   w, sortable = false, shift = shift,
                                   leading = TableAdornerBody(nil),
                                   trailing = proc(): WidgetNode {.closure.} =
-                                    Icon(iconTriangleAlert, size = 16)).tip(
+                                    Icon(IconTriangleAlert, size = 16)).tip(
           childId("tables/main", "header3"), "Some stock counts are zero")
   var scrollX: ScrollPosition
   var pickedPos = -1
@@ -1458,7 +1458,7 @@ widget TablesFilteredTable(g: var Gallery) -> WidgetNode {.category = "demo", Re
     g.note("Filtered table row: " & rows[order[pickedPos]][0])
   table
 
-const wideSuppliers = ["Acme", "Globex", "Initech", "Umbrella"]
+const WideSuppliers = ["Acme", "Globex", "Initech", "Umbrella"]
 
 widget WideTableDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.}:
   watches g.wideWidths, g.wideRow
@@ -1483,7 +1483,7 @@ widget WideTableDemo(g: var Gallery) -> WidgetNode {.category = "pages", Region.
     let status = if item.units == 0: "Out"
                  elif item.units < 25: "Low" else: "In stock"
     rows.add @[item.name, item.category, $item.units, status,
-               "Aisle " & $(index div 8 + 1), wideSuppliers[index mod 4]]
+               "Aisle " & $(index div 8 + 1), WideSuppliers[index mod 4]]
   var pickedPos = -1
   var table: WidgetNode
   handleEvents:
@@ -1642,7 +1642,7 @@ widget PageView(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
     of DialogsPage: DialogsPageView( g)
     of TablesPage: TablesPageView( g)
     of DockPage: DockPageView( g)
-  column(grow = 1, overflowY = OvAuto):
+  column(grow = 1, overflowY = OverflowMode.Auto):
     page
 
 proc closeDialog(g: var Gallery; answer: string) =
@@ -1737,18 +1737,22 @@ widget ActiveDialog(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
 
 widget Shortcuts(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:
   for stroke in input.keys:
-    if stroke.ctrl and stroke.kind == Letter:
-      case stroke.ch
-      of '+', '=':
-        g.count := g.count.value + 1
-        g.note("Count changed to " & $g.count.value)
-      of '-':
-        g.count := g.count.value - 1
-        g.note("Count changed to " & $g.count.value)
-      else: discard
-    if stroke.alt and stroke.kind == Letter and stroke.ch in {'1' .. '9', '0'}:
-      let index = if stroke.ch == '0': 9 else: ord(stroke.ch) - ord('1')
-      if index <= ord(high(Page)): g.page := Page(index)
+    case stroke:
+    of Letter(ch):
+      if stroke.ctrl:
+        case ch
+        of '+', '=':
+          g.count := g.count.value + 1
+          g.note("Count changed to " & $g.count.value)
+        of '-':
+          g.count := g.count.value - 1
+          g.note("Count changed to " & $g.count.value)
+        else: discard
+      if stroke.alt and ch in {'1' .. '9', '0'}:
+        let index = if ch == '0': 9 else: ord(ch) - ord('1')
+        if index <= ord(high(Page)): g.page := Page(index)
+    else:
+      discard
   WidgetNode()
 
 widget GalleryApp(g: var Gallery) -> WidgetNode {.category = "demo", Region.}:

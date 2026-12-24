@@ -105,13 +105,13 @@ type
     stars*: seq[Watched[bool]]
 
 const
-  pageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling", "Color", "Cards", "Dialogs", "Tables", "Docking"]
-  backendNames* = ["OpenGL", "Vulkan", "Software"]
-  controlStateNames* = ["Normal", "Hovered", "Depressed", "Focused", "Disabled"]
-  moduleNames* = ["Render", "Audio", "Input", "Networking", "Logging"]
-  themeNames* = ["Classic (system)", "Light", "High contrast", "Warm sepia", "Dark"]
-  categoryNames* = ["All categories", "Hardware", "Office", "Workshop"]
-  itemNames = ["Cable ties", "Labels", "Storage bins", "Tape", "Fasteners", "Markers",
+  PageNames* = ["Overview", "Controls", "Text", "Data", "Live", "Team", "Scrolling", "Color", "Cards", "Dialogs", "Tables", "Docking"]
+  BackendNames* = ["OpenGL", "Vulkan", "Software"]
+  ControlStateNames* = ["Normal", "Hovered", "Depressed", "Focused", "Disabled"]
+  ModuleNames* = ["Render", "Audio", "Input", "Networking", "Logging"]
+  ThemeNames* = ["Classic (system)", "Light", "High contrast", "Warm sepia", "Dark"]
+  CategoryNames* = ["All categories", "Hardware", "Office", "Workshop"]
+  ItemNames = ["Cable ties", "Labels", "Storage bins", "Tape", "Fasteners", "Markers",
                "Clamps", "Gloves"]
 
 proc initGallery*(): Gallery =
@@ -164,8 +164,8 @@ proc initGallery*(): Gallery =
   for index in 0 ..< 24:
     result.stars.add watched(index mod 5 == 0)
   for index in 0 ..< 120:
-    result.inventory.add Item(name: itemNames[index mod itemNames.len] & " " & $(index + 1),
-      category: categoryNames[1 + index mod 3], units: (index * 17 + 9) mod 101)
+    result.inventory.add Item(name: ItemNames[index mod ItemNames.len] & " " & $(index + 1),
+      category: CategoryNames[1 + index mod 3], units: (index * 17 + 9) mod 101)
 
 proc note*(g: var Gallery; message: string) =
   g.activity.change(log):
@@ -190,9 +190,9 @@ proc galleryTheme*(index: int): WidgetTheme =
   case index
   of 1: lightTheme()
   of 2:
-    WidgetTheme(background: black2D, panel: color(0.12, 0.12, 0.12), field: black2D,
-      border: white2D, text: white2D, muted: white2D, accent: color(1, 0.9, 0.1),
-      onAccent: black2D, danger: color(1, 0.5, 0.6),
+    WidgetTheme(background: Black2D, panel: color(0.12, 0.12, 0.12), field: Black2D,
+      border: White2D, text: White2D, muted: White2D, accent: color(1, 0.9, 0.1),
+      onAccent: Black2D, danger: color(1, 0.5, 0.6),
       syntax: darkWidgets().syntax)
   of 3:
     WidgetTheme(background: color(0.17, 0.13, 0.10), panel: color(0.25, 0.19, 0.14),
@@ -207,7 +207,7 @@ proc galleryTheme*(index: int): WidgetTheme =
 func visibleItems*(g: Gallery; filter: string; category: int): seq[int] =
   let needle = filter.strip.toLowerAscii
   for index, item in g.inventory:
-    if category > 0 and item.category != categoryNames[category]: continue
+    if category > 0 and item.category != CategoryNames[category]: continue
     if needle.len > 0 and needle notin item.name.toLowerAscii: continue
     result.add index
 

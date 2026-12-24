@@ -1,6 +1,6 @@
 ## Canvas preview harness: generates a PreviewWidget wrapper in the
 ## preview copy's views file so the canvas can render any single
-## project (or library) widget with sample arguments, instead of
+## project (or library) widget with Sample arguments, instead of
 ## only the project's RootView. Real project files are never
 ## touched: generation happens on the preview copy only (see
 ## controller/runtime.syncPreview), and edits autosave to the real
@@ -43,7 +43,7 @@ proc harnessParams(m: EditorModel; name: string):
   (result.params, false)
 
 proc sampleFor(widgetName, paramName, typ: string): string =
-  ## sample literal for one harness argument (mirrors the insert
+  ## Sample literal for one harness argument (mirrors the insert
   ## defaults in editing.makeInsertElem)
   let t = typ.strip()
   case t
@@ -73,7 +73,7 @@ proc sampleFor(widgetName, paramName, typ: string): string =
 
 proc previewCallText*(m: EditorModel; name: string):
     tuple[callText, decls, err: string] =
-  ## sample call + var declarations for the harness widget body;
+  ## Sample call + var declarations for the harness widget body;
   ## defaulted params are omitted (named binding skips them)
   if name.len == 0:
     return ("", "", "no canvas widget selected")

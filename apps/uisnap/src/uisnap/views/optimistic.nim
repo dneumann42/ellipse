@@ -96,7 +96,7 @@ proc lengthOr(node: NifNode; fallback: Length): Length =
   if not parsed.ok or parsed.value.isAutomatic:
     return fallback
   if not parsed.value.isSet:
-    ## px(0) from a non-numeric amount (px(controlHeight)) is a
+    ## px(0) from a non-numeric amount (px(ControlHeight)) is a
     ## failed parse, not a real zero — only a literal zero counts
     let unwrapped = unwrapNumeric(node)
     if not unwrapped.ok:
@@ -143,7 +143,7 @@ proc catalogFloat(name, param: string; fallback: float32): float32 =
   ## numeric default from the widget's catalog spec (the same
   ## defaultText the editor forms fill from), so optimistic
   ## fallbacks cannot drift from the real widget defaults.
-  ## Non-numeric defaults (px(controlHeight), Length(), ...) keep
+  ## Non-numeric defaults (px(ControlHeight), Length(), ...) keep
   ## the caller's fallback, which names the same shared constant
   ## the real widget signature uses.
   let (found, entry) = findWidget(name)
@@ -165,36 +165,36 @@ proc floatVar(rt: var HotloadRuntime; node: NifNode;
               fallbackKey: string): var float =
   floatPool(rt, poolKeyOf(node, fallbackKey), floatOr(node, 0).float64)
 
-const justifyValues = [JustifyStart, JustifyCenter, JustifyEnd,
+const JustifyValues = [JustifyStart, JustifyCenter, JustifyEnd,
   SpaceBetween, SpaceAround, SpaceEvenly]
-const alignValues = [AlignStretch, AlignStart, AlignCenter, AlignEnd]
-const overflowValues = [OvVisible, OvHidden, OvClip, OvScroll,
-  OvAuto, OvInherit]
+const AlignValues = [AlignStretch, AlignStart, AlignCenter, AlignEnd]
+const OverflowValues = [OverflowMode.Visible, OverflowMode.Hidden, OverflowMode.Clip, OverflowMode.Scroll,
+  OverflowMode.Auto, OverflowMode.Inherit]
 
 proc justifyOr(node: NifNode; fallback: Justify): Justify =
   if node.tag == "ident":
-    let i = justifyNames.find(node.atom)
+    let i = JustifyNames.find(node.atom)
     if i >= 0:
-      return justifyValues[i]
+      return JustifyValues[i]
   fallback
 
 proc alignOr(node: NifNode; fallback: Align): Align =
   if node.tag == "ident":
-    let i = alignNames.find(node.atom)
+    let i = AlignNames.find(node.atom)
     if i >= 0:
-      return alignValues[i]
+      return AlignValues[i]
   fallback
 
 proc overflowOr(node: NifNode; fallback: OverflowMode): OverflowMode =
   if node.tag == "ident":
-    let i = overflowNames.find(node.atom)
+    let i = OverflowNames.find(node.atom)
     if i >= 0:
-      return overflowValues[i]
+      return OverflowValues[i]
   fallback
 
 proc glyphOr(node: NifNode; fallback: IconGlyph): IconGlyph =
   if node.tag == "ident":
-    for entry in allIcons:
+    for entry in AllIcons:
       if glyphIdentFor(entry.name) == node.atom:
         return entry.glyph
   fallback
@@ -207,7 +207,7 @@ proc argOf(props: seq[Property]; name: string): NifNode =
 
 proc placeholderNode(m: EditorModel; el: UiElem; wid: WidgetId;
                      props: seq[Property]): WidgetNode =
-  var text = el.callName
+  var text = el.callNameOf
   for cand in ["label", "text", "title", "caption"]:
     let v = argOf(props, cand)
     if v.tag in ["strlit", "rstrlit", "tristrlit"] and v.atom.len > 0:
@@ -235,8 +235,12 @@ proc linearNode(kids: seq[WidgetNode]; isRow: bool; wid: WidgetId;
 
 proc renderChildren(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
                       path: seq[int]): seq[WidgetNode] =
-  for i, ch in el.children:
-    result.add renderElem(m, rt, ch, path & i)
+  case el:
+  of Call(_, children, _):
+    for i, ch in children:
+      result.add renderElem(m, rt, ch, path & i)
+  else:
+    discard
 
 proc blockInsertsChildren(n: NifNode; childParam: string;
                           bound: seq[string]): bool =
@@ -279,12 +283,12 @@ proc expandWrapperDef(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
   ## children: insert child) render through their own layout node
   ## with the call-site children, so padding/gap match the real
   ## frame exactly instead of splicing children through bare
-  let fileIdx = m.defFileOf.getOrDefault(el.callName, -1)
+  let fileIdx = m.defFileOf.getOrDefault(el.callNameOf, -1)
   if fileIdx < 0 or fileIdx >= m.files.len:
     return
   let d = if fileIdx == m.activeFile: m.doc else: m.files[fileIdx].doc
   for i, t in d.tops:
-    if not (t.isWidget and t.widgetName == el.callName):
+    if not (t.isWidget and t.widgetName == el.callNameOf):
       continue
     let w = widgetView(d, i, m.knownWidgets)
     var childParam = ""
@@ -295,8 +299,8 @@ proc expandWrapperDef(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
     if childParam.len == 0 or w.body.len != 1:
       return
     let lay = w.body[0]
-    if lay.kind != ueCall or
-        lay.callName.toLowerAscii() notin ["column", "row"]:
+    if not lay.isCall or
+        lay.callNameOf.toLowerAscii() notin ["column", "row"]:
       return
     var blk: NifNode
     var foundBlock = false
@@ -308,21 +312,21 @@ proc expandWrapperDef(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
       return
     let props = callProperties(m, lay)
     return (true, @[linearNode(renderChildren(m, rt, el, path),
-      lay.callName.toLowerAscii() == "row", displayId(el, path),
+      lay.callNameOf.toLowerAscii() == "row", displayId(el, path),
       lengthOr(argOf(props, "gap"), px(0)),
       insetsOr(argOf(props, "padding"), Insets()),
       justifyOr(argOf(props, "justify"), JustifyStart),
       alignOr(argOf(props, "align"), AlignStretch),
       lengthOr(argOf(props, "width"), autoLength()),
       lengthOr(argOf(props, "height"), autoLength()),
-      overflowOr(argOf(props, "overflow"), OvVisible))])
+      overflowOr(argOf(props, "overflow"), OverflowMode.Visible))])
   (false, @[])
 
 proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
                 path: seq[int]): seq[WidgetNode] =
-  if el.kind != ueCall:
+  if not el.isCall:
     return
-  let name = el.callName
+  let name = el.callNameOf
   let wid = displayId(el, path)
   let props = callProperties(m, el)
   let key = wid.widgetIdLabel
@@ -350,7 +354,7 @@ proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
       alignOr(argOf(props, "align"), AlignStretch),
       lengthOr(argOf(props, "width"), autoLength()),
       lengthOr(argOf(props, "height"), autoLength()),
-      overflowOr(argOf(props, "overflow"), OvVisible))]
+      overflowOr(argOf(props, "overflow"), OverflowMode.Visible))]
   of "column", "stack", "island":
     return @[linearNode(children(), false, wid,
       lengthOr(argOf(props, "gap"), px(0)),
@@ -359,13 +363,13 @@ proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
       alignOr(argOf(props, "align"), AlignStretch),
       lengthOr(argOf(props, "width"), autoLength()),
       lengthOr(argOf(props, "height"), autoLength()),
-      overflowOr(argOf(props, "overflow"), OvVisible))]
+      overflowOr(argOf(props, "overflow"), OverflowMode.Visible))]
   of "button":
     return @[Button(id = wid,
       label = stringOr(argOf(props, "label"), "Button"),
       selected = boolOr(argOf(props, "selected")),
       width = lengthOr(argOf(props, "width"), autoLength()),
-      height = lengthOr(argOf(props, "height"), px(controlHeight)),
+      height = lengthOr(argOf(props, "height"), px(ControlHeight)),
       enabled = boolOr(argOf(props, "enabled"), true),
       flat = boolOr(argOf(props, "flat")))]
   of "label":
@@ -378,16 +382,16 @@ proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
       muted = boolOr(argOf(props, "muted")))]
   of "icon":
     return @[Icon(
-      glyph = glyphOr(argOf(props, "glyph"), iconCircle),
+      glyph = glyphOr(argOf(props, "glyph"), IconCircle),
       size = floatOr(argOf(props, "size"), catalogFloat("Icon", "size", 16)),
       muted = boolOr(argOf(props, "muted")))]
   of "iconbutton":
     return @[IconButton(id = wid,
-      glyph = glyphOr(argOf(props, "glyph"), iconCircle),
+      glyph = glyphOr(argOf(props, "glyph"), IconCircle),
       selected = boolOr(argOf(props, "selected")),
       enabled = boolOr(argOf(props, "enabled"), true),
-      width = lengthOr(argOf(props, "width"), px(controlHeight)),
-      height = lengthOr(argOf(props, "height"), px(controlHeight)),
+      width = lengthOr(argOf(props, "width"), px(ControlHeight)),
+      height = lengthOr(argOf(props, "height"), px(ControlHeight)),
       padding = floatOr(argOf(props, "padding"),
         catalogFloat("IconButton", "padding", 7)),
       flat = boolOr(argOf(props, "flat")))]
@@ -427,15 +431,21 @@ proc renderElem(m: EditorModel; rt: var HotloadRuntime; el: UiElem;
     let body = if kids.len == 1: kids[0]
       elif kids.len > 1: linearNode(kids, false, widgetId("uisnap-opt/card-body"),
         px(0), Insets(), JustifyStart, AlignStretch, autoLength(),
-        autoLength(), OvVisible)
+        autoLength(), OverflowMode.Visible)
       else: Label(label = "")
     return @[Card(
       title = stringOr(argOf(props, "title"), "Card"),
       body = body)]
   of "box", "grid", "layer", "spacer":
-    if el.children.len > 0 and lname != "spacer":
+    var hasKids = false
+    case el:
+    of Call(_, ch, _):
+      hasKids = ch.len > 0
+    else:
+      discard
+    if hasKids and lname != "spacer":
       return @[linearNode(children(), false, wid, px(0), Insets(),
-        JustifyStart, AlignStretch, autoLength(), autoLength(), OvVisible)]
+        JustifyStart, AlignStretch, autoLength(), autoLength(), OverflowMode.Visible)]
     return @[placeholderNode(m, el, wid, props)]
   else:
     discard
@@ -486,7 +496,7 @@ widget OptimisticBody(m: var EditorModel,
   ## doc edits migrate kid boxes between container slots; forget
   ## the previous placements first or placeBoxes trips its
   ## duplicate-owner check on the stale records
-  currentUi().gui.forgetBoxes(widgetId(canvasKey))
+  currentUi().gui.forgetBoxes(widgetId(CanvasKey))
   let (ok, w) = previewWidgetView(m)
   var kids: seq[WidgetNode]
   if ok:
@@ -520,7 +530,7 @@ proc optimisticNode*(m: var EditorModel; rt: var HotloadRuntime;
   ## only shows here, and it must match to avoid a visible flash.
   currentUi().gui.paint(canvasId, fill(currentUi().theme.background, 0'f32))
   currentUi().gui.paint(canvasId, outline(currentUi().theme.border))
-  SceneCanvas(currentUi(), canvasKey, backdrop = false,
+  SceneCanvas(currentUi(), CanvasKey, backdrop = false,
     limits = SizeLimits(min: px(0)), body = OptimisticBody(m, rt))
 
 proc optimisticSelectAt*(m: var EditorModel; st: var EditorUiState;

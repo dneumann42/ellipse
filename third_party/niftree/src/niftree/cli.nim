@@ -6,7 +6,7 @@ import ./[tree, driver, nifdecode, queries, validate, grammar]
 import ./drivers/[json as jsonDriver, nifdriver, nimdriver]
 
 proc usage(): string =
-  result = "niftree - NIF-based tree-sitter replacement\n" &
+  result = "niftree - NIF-based tree-sitter Replacement\n" &
   "commands:\n" &
   "  parse [--driver:NAME] [--stage:parse|sem] [--format:nif|json] [--path:P] FILE|-\n" &
   "  query QUERY [--driver:NAME] [--stage:parse|sem] [--format:nif|json] FILE|-\n" &

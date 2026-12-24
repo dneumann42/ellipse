@@ -2,19 +2,19 @@ import std/[options, os, unittest]
 import ellipse/ui/testing
 import ellipse/ui/widgets
 
-const sampleText = "# Title\n\n- first bullet point here\n- second **bold** point\n\nA paragraph that is long enough to wrap onto the next line when the width is only two hundred pixels wide.\n\n## Section\n\nShort."
+const SampleText = "# Title\n\n- first bullet point here\n- second **bold** point\n\nA paragraph that is long enough to wrap onto the next line when the width is only two hundred pixels wide.\n\n## Section\n\nShort."
 
 suite "markdown and scrollView":
   test "markdown height matches the rendered height":
     let mdId = widgetId("test/md")
     let sim = newUiSim(proc(): WidgetNode =
-      let mdNode = Markdown(sampleText, 200)
+      let mdNode = Markdown(SampleText, 200)
       currentUi().gui.build:
         Column:
           Column(id = mdId, width = px(200)):
             insert mdNode)
     discard sim.idle()
-    let expected = markdownHeight(sampleText, 200, sim.ui.font)
+    let expected = markdownHeight(SampleText, 200, sim.ui.font)
     check abs(sim.bounds(mdId).h - expected) < 1'f32
 
   test "markdownNode builds without a region":

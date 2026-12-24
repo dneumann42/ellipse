@@ -13,7 +13,7 @@ export errors.SerializationError, errors.SerializationErrorKind,
   errors.serializationErrorFromCodec
 export files.ensureDirectory, files.readWrapped, files.writeFileAtomic,
   files.listSectionFiles
-export names.encodeSegment, names.decodeSegment, names.maxEncodedSegment
+export names.encodeSegment, names.decodeSegment, names.MaxEncodedSegment
 export paths.applicationDirectory
 export schema.findSchema, schema.hasSchema, schema.migration,
   schema.registerSchema, schema.derivedSectionName, schema.validateRegistry,

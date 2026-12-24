@@ -34,4 +34,4 @@ template scrollArea*(key: string; position: var ScrollPosition;
       scrollUi.gui.leaveRegion(entry, content)
     let view = scrollUi.gui.placeholder(entry)
     let track = ScrollTrack( key, position, float32(height))
-    row([view, track], gap = px(scrollbarGap))
+    row([view, track], gap = px(ScrollbarGap))

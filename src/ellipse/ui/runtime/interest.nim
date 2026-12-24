@@ -11,10 +11,10 @@ type
     ## cursors in guiPlugin). declared per widget box via noteCursor and
     ## resolved by hit-testing, like CSS `cursor:` - the declaration
     ## persists while the owning region is skipped
-    ckDefault, ckPointer, ckText, ckCrosshair, ckWait, ckProgress, ckMove,
-    ckNotAllowed, ckNwseResize, ckNeswResize, ckEwResize, ckNsResize,
-    ckNwResize, ckNResize, ckNeResize, ckEResize, ckSeResize, ckSResize,
-    ckSwResize, ckWResize
+    Default, Pointer, Text, Crosshair, Wait, Progress, Move,
+    NotAllowed, NwseResize, NeswResize, EwResize, NsResize,
+    NwResize, NResize, NeResize, EResize, SeResize, SResize,
+    SwResize, WResize
 
   Interest* = tuple[kind: InterestKind, id: WidgetId, key: int]
 

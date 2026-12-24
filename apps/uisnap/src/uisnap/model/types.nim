@@ -21,14 +21,14 @@ type
     path*: string
     doc*: Doc
 
-  PropKind* = enum
-    pkSource, pkText, pkBool, pkInt, pkFloat, pkFloat32, pkLength,
-    pkJustify, pkAlign, pkOverflow, pkPadding, pkGlyph
+  PropKind* {.pure.} = enum
+    Source, Text, Bool, Int, Float, Float32, Length,
+    Justify, Align, Overflow, Padding, Glyph
 
   InspectorFieldKind* = enum
-    ifProp, ifEvent, ifCall, ifDefinition, ifDefParamName, ifDefParamType,
-    ifDefParamDefault, ifDefReturn, ifDefCategory, ifDefEmits,
-    ifDefHandlerBody
+    Prop, Event, Call, Definition, DefParamName, DefParamType,
+    DefParamDefault, DefReturn, DefCategory, DefEmits,
+    DefHandlerBody
 
   InspectorField* = tuple[kind: InspectorFieldKind, name: string]
   InspectorEdit* = tuple[key: InspectorField, value: string]
@@ -118,10 +118,10 @@ type
     mapDirty*: bool ## selection map needs resending to the canvas
 
   FolderPickTarget* = enum
-    fptNone, fptNewParent, fptOpenProject, fptSaveParent
+    None, NewParent, OpenProject, SaveParent
 
   DragOutcome* = enum
-    dragNone, dragDropped, dragCancelled
+    None, Dropped, Cancelled
 
   EditorUiState* = object
     ## transient view state owned by the widget controllers: form
@@ -160,7 +160,7 @@ type
     defFormAnchor*: Watched[string] ## widgetIdLabel of the span anchoring the editor popover
     defFormParam*: Watched[int] ## focused param row in the inline editor
     defParamRows*: seq[DefParamRow]
-    defFeatSel*: Watched[Selection] ## feature bits into defFeatures order
+    defFeatSel*: Watched[Selection] ## feature bits into DefFeatures order
     defRetIdx*: Watched[int] ## return-type combo index, -1 = custom/none
     defInsertKind*: Watched[string] ## "emits" | "handler" | "stmt" | ""
     defInsertName*: Watched[string]

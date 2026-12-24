@@ -8,7 +8,7 @@ import ./[context, popover, tooltip]
 
 type
   MenuTrigger* = enum
-    mtButton, mtText ## mtText: bare title text, accent underline while open
+    Button, Text ## Text: bare title text, accent underline while open
   MenuItem* = object
     label*, shortcut*: string
     id*: string ## action id reported instead of label when picked ("" = label)
@@ -74,16 +74,16 @@ func menuItems*(labels: openArray[string]): seq[MenuItem] =
       result.add menuItem(parts[0], if parts.len > 1: parts[1] else: "")
 
 const
-  rowHeight = 30'f32
-  separatorHeight = 9'f32
-  textSize = 15'f32
+  RowHeight = 30'f32
+  SeparatorHeight = 9'f32
+  TextSize = 15'f32
 
 func selectable(item: MenuItem): bool = not item.separator and item.enabled
 
 proc rowsWidth(ui: WidgetUi; items: openArray[MenuItem]): float32 =
   result = 200
   for item in items:
-    var w = ui.font.textWidth(item.label, textSize) + 44
+    var w = ui.font.textWidth(item.label, TextSize) + 44
     if item.shortcut.len > 0: w += ui.font.textWidth(item.shortcut, 13) + 28
     result = max(result, w)
 
@@ -100,7 +100,7 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
     if item.separator:
       let theme = ui.theme
       let node = ui.build:
-        box(WidgetId(), width = px(width), height = px(separatorHeight)):
+        box(WidgetId(), width = px(width), height = px(SeparatorHeight)):
           PaintLine(lineFrom: vec2(0, 0.5), lineTo: vec2(1, 0.5),
                     lineColor: theme.border)
       rows.add node
@@ -108,7 +108,7 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
     if item.enabled: inc selectableIndex
     let rowId = childId(key, $i)
     if item.tip.len > 0: ui.tooltip(rowId, item.tip)
-    if item.enabled: ui.noteCursor(rowId, ckPointer)
+    if item.enabled: ui.noteCursor(rowId, CursorKind.Pointer)
     let hovered = ui.hovered(rowId)
     if item.children.len > 0:
       if hovered:
@@ -122,22 +122,22 @@ proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
       picked = if item.id.len > 0: item.id else: item.label
     let vst = ui.visualState(rowId, item.enabled)
     let theme = ui.theme
-    let ink = if not item.enabled or vst == wsDisabled: theme.muted
+    let ink = if not item.enabled or vst == WidgetState.Disabled: theme.muted
               elif highlighted: theme.onAccent else: theme.text
     let hint = if highlighted: theme.onAccent else: theme.muted
     let marker = if item.children.len > 0: "›" else: item.shortcut
     let markerSize = if item.children.len > 0: 17'f32 else: 13'f32
     let markerWidth = ui.font.textWidth(marker, markerSize)
     let hl = ui.animColor(widgetId(rowId.widgetIdLabel & "/hl"),
-      if vst == wsDepressed: shade(theme.accent, 0.65'f32)
+      if vst == WidgetState.Depressed: shade(theme.accent, 0.65'f32)
       elif highlighted: theme.accent
       else: color(theme.accent.r, theme.accent.g, theme.accent.b, 0),
       parent = rowId)
     let node = ui.build:
-      box(rowId, id = rowId, width = px(width), height = px(rowHeight)):
+      box(rowId, id = rowId, width = px(width), height = px(RowHeight)):
         if hl.a > 0.004'f32:
           fill(hl, 5)
-        ui.textPaint(item.label, textSize, ink, insetArea(12, 0, 12, 0))
+        ui.textPaint(item.label, TextSize, ink, insetArea(12, 0, 12, 0))
         if marker.len > 0:
           ui.textPaint(marker, markerSize, hint,
             DrawArea(x: 1, width: 0, offsetX: -markerWidth - 14,
@@ -179,10 +179,10 @@ proc closeMenu(ui: var WidgetUi) =
 
 widget MenuTree(key: string, title: string,
                 items: openArray[MenuItem], height = 36'px,
-                icon = IconGlyph(Rune(0)), trigger = mtButton) -> WidgetNode {.category = "navigation", Container, Region.}:
+                icon = IconGlyph(Rune(0)), trigger = MenuTrigger.Button) -> WidgetNode {.category = "navigation", Container, Region.}:
   ## icon set: square title box painting the glyph instead of the
   ## title text (title becomes the tooltip)
-  ## trigger mtText: no fill or outline; the title stays in theme.text
+  ## trigger MenuTrigger.Text: no fill or outline; the title stays in theme.text
   ## and an underline marks the hovered (muted) or open/pressed (accent)
   ## trigger instead of a filled box
   emits MenuPicked
@@ -191,7 +191,7 @@ widget MenuTree(key: string, title: string,
   if id notin menuBar(): menuBar().add id
   let subKey = if currentSubMenu() != WidgetId(): currentSubMenu().subLayer else: WidgetId()
   registerFocus(id, 0, popKey, subKey)
-  noteCursor(id, ckPointer)
+  noteCursor(id, CursorKind.Pointer)
 
   if currentPopup() == id:
     let press = pressedAt()
@@ -266,19 +266,19 @@ widget MenuTree(key: string, title: string,
     emit MenuPicked(label: picked)
   let theme = theme
   let vst = visualState(id)
-  let textTrigger = trigger == mtText
+  let textTrigger = trigger == MenuTrigger.Text
   let bg = if textTrigger: theme.field else: animColor(widgetId(id.widgetIdLabel & "/bg"),
-    if vst == wsDisabled: withAlpha(theme.field, 0.45'f32)
+    if vst == WidgetState.Disabled: withAlpha(theme.field, 0.45'f32)
     elif open: theme.accent
-    elif vst == wsDepressed: shade(theme.field, 0.72'f32)
+    elif vst == WidgetState.Depressed: shade(theme.field, 0.72'f32)
     elif hovered(id): theme.border
     else: theme.field, parent = id)
-  let inkTarget = if vst == wsDisabled: theme.muted
+  let inkTarget = if vst == WidgetState.Disabled: theme.muted
                   elif open and not textTrigger: theme.onAccent
                   else: theme.text
-  let ink = if vst == wsDisabled: theme.muted
+  let ink = if vst == WidgetState.Disabled: theme.muted
             else: animColor(widgetId(id.widgetIdLabel & "/ink"), inkTarget, parent = id)
-  let underlineActive = textTrigger and (open or vst == wsDepressed)
+  let underlineActive = textTrigger and (open or vst == WidgetState.Depressed)
   let underlineHinted = textTrigger and not underlineActive and
                           (hovered(id) or focused(id))
   let hasIcon = icon != IconGlyph(Rune(0))
@@ -321,7 +321,7 @@ widget MenuTree(key: string, title: string,
 
 widget Menu(key: string, title: string,
             items: openArray[string], height = 36'px,
-            icon = IconGlyph(Rune(0)), trigger = mtButton) -> WidgetNode {.category = "navigation", Container, Region.}:
+            icon = IconGlyph(Rune(0)), trigger = MenuTrigger.Button) -> WidgetNode {.category = "navigation", Container, Region.}:
   emits MenuPicked
   MenuTree( key, title, menuItems(items), height = height, icon = icon,
             trigger = trigger)

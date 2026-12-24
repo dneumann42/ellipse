@@ -111,25 +111,25 @@ type
 
 const
   InvalidEntity* = Entity(0)
-  entityIndexBits* = 20
-  entityGenBits* = 12
-  entityIndexMask* = uint32((1 shl entityIndexBits) - 1)
-  entityGenMask* = uint32((1 shl entityGenBits) - 1)
-  maxEntitySlots* = int(entityIndexMask) ## slot+1 must fit in 20 bits
-  ecsSnapshotVersion* = 1
-  ecsComponentSchemaVersion* = 1
+  EntityIndexBits* = 20
+  EntityGenBits* = 12
+  EntityIndexMask* = uint32((1 shl EntityIndexBits) - 1)
+  EntityGenMask* = uint32((1 shl EntityGenBits) - 1)
+  MaxEntitySlots* = int(EntityIndexMask) ## slot+1 must fit in 20 bits
+  EcsSnapshotVersion* = 1
+  EcsComponentSchemaVersion* = 1
 
 func packEntity*(slot, generation: uint32): Entity {.inline.} =
-  Entity(((generation and entityGenMask) shl entityIndexBits) or
-    ((slot + 1) and entityIndexMask))
+  Entity(((generation and EntityGenMask) shl EntityIndexBits) or
+    ((slot + 1) and EntityIndexMask))
 
 func entitySlot*(e: Entity): int {.inline.} =
   ## Slot index, or -1 for the invalid entity.
-  let raw = uint32(e) and entityIndexMask
+  let raw = uint32(e) and EntityIndexMask
   result = if raw == 0: -1 else: int(raw) - 1
 
 func entityGeneration*(e: Entity): uint32 {.inline.} =
-  (uint32(e) shr entityIndexBits) and entityGenMask
+  (uint32(e) shr EntityIndexBits) and EntityGenMask
 
 func isValid*(e: Entity): bool {.inline.} =
   uint32(e) != 0

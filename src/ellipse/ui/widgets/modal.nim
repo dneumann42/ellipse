@@ -20,15 +20,15 @@ defineEvent DialogDismissed(id: WidgetId, reason: string)
 defineEvent DialogClosed(id: WidgetId)
 
 const
-  windowMargin = 24'f32
+  WindowMargin = 24'f32
 
 
 proc clampOffset(ui: var WidgetUi; place: var DialogPlacement; id: WidgetId) =
   let panel = ui.gui.layerPanel(id)
   if panel.isNone: return
   let view = ui.viewport()
-  let mx = max(0'f32, (view.w - 2 * windowMargin - panel.get.w) / 2)
-  let my = max(0'f32, (view.h - 2 * windowMargin - panel.get.h) / 2)
+  let mx = max(0'f32, (view.w - 2 * WindowMargin - panel.get.w) / 2)
+  let my = max(0'f32, (view.h - 2 * WindowMargin - panel.get.h) / 2)
   place.dx = clamp(place.dx, -mx, mx)
   place.dy = clamp(place.dy, -my, my)
 
@@ -54,7 +54,7 @@ widget Modal(key: string, title: string,
   var place = dialogs().getOrDefault(id, DialogPlacement())
   let top = not closing and (topModalKey() == id or layerOf(id) == 0)
   var reason = if external: externalOverlays.takeOverlayDismissal(id) else: ""
-  let available = not external or overlayStatus(id).placement notin {overlayFailed, overlayClosed}
+  let available = not external or overlayStatus(id).placement notin {OverlayPlacement.Failed, OverlayPlacement.Closed}
   let keyboardHere = externalOverlays.keyboardSurface == (if external: id else: WidgetId())
   if dismissable and top and keyboardHere and takeKey(Escape):
     reason = "escape"

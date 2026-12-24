@@ -3,7 +3,7 @@
 import std/[options, tables, unittest]
 import ellipse/ui/widgets
 
-const view = rect(0, 0, 400, 300)
+const View = rect(0, 0, 400, 300)
 
 proc box(state: var LayoutState; name: string; w, h: float32): LayoutNode[string] =
   state.box(name, width = px(w), height = px(h), id = widgetId(name))
@@ -31,7 +31,7 @@ proc shapeButton(ui: var WidgetUi; fired: var bool): WidgetNode =
 suite "floated layers":
   test "an anchored layer sits under its anchor, outside the main flow":
     var state: LayoutState
-    state.beginFrame(view)
+    state.beginFrame(View)
     let tree = column([state.box("trigger", 80, 30), state.box("below", 80, 30)])
     let pop = LayerSpec[string](key: widgetId("pop"), panelId: widgetId("pop/panel"),
       node: state.box("item", 120, 60), anchor: widgetId("trigger"),
@@ -48,7 +48,7 @@ suite "floated layers":
 
   test "a layer flips above its anchor when the window has no room below":
     var state: LayoutState
-    state.beginFrame(view)
+    state.beginFrame(View)
     let tree = column([state.box("top", 10, 260), state.box("trigger", 80, 30)])
     let pop = LayerSpec[string](key: widgetId("pop"), node: state.box("item", 120, 60),
       anchor: widgetId("trigger"), point: AttachTopLeft,
@@ -58,7 +58,7 @@ suite "floated layers":
 
   test "a missing anchor drops its layer":
     var state: LayoutState
-    state.beginFrame(view)
+    state.beginFrame(View)
     let pop = LayerSpec[string](key: widgetId("pop"), node: state.box("item", 10, 10),
       anchor: widgetId("gone"))
     let placed = state.resolve(state.box("main", 10, 10), [pop])
@@ -70,7 +70,7 @@ suite "floated layers":
     let inside = widgetId("inside")
     let outside = widgetId("outside")
     proc frame(inputs: seq[FocusInput]) =
-      state.beginFrame(view)
+      state.beginFrame(View)
       state.applyFocusInput(inputs)
       let tree = ui(state):
         Stop(outside, addr state, 50)
@@ -91,11 +91,11 @@ suite "floated layers":
   test "layers paint after the main tree, their panel first":
     var state: LayoutState
     var queue: DrawQueue
-    state.beginFrame(view)
+    state.beginFrame(View)
     let item = state.box("item", 10, 10)
-    queue.enqueue(item.id, PaintRect(fill: color(1, 0, 0)))
+    queue.enqueue(layouts.id(item), PaintRect(fill: color(1, 0, 0)))
     let main = state.box("main", 10, 10)
-    queue.enqueue(main.id, PaintRect(fill: color(0, 1, 0)))
+    queue.enqueue(layouts.id(main), PaintRect(fill: color(0, 1, 0)))
     queue.enqueue(widgetId("pop/panel"), PaintRect(fill: color(0, 0, 1)))
     discard state.resolve(main, [LayerSpec[string](key: widgetId("pop"),
       panelId: widgetId("pop/panel"), node: item)])
@@ -106,7 +106,7 @@ suite "floated layers":
 
 proc frame(ui: var WidgetUi; input: WidgetInput;
            body: proc(): WidgetNode): WidgetNode =
-  ui.beginWidgets(view, view, input)
+  ui.beginWidgets(View, View, input)
   result = currentUi().gui.build:
     body()
   ui.gui.resolveOnly(result)
@@ -117,7 +117,7 @@ proc clickAt(point: Vec2): WidgetInput =
   WidgetInput(pointer: point, pressed: some(point), held: true)
 
 proc key(kind: KeyEventKind): WidgetInput =
-  WidgetInput(pointer: vec2(-1, -1), keys: @[KeyEvent(kind: kind)])
+  WidgetInput(pointer: vec2(-1, -1), keys: @[fromKind(kind)])
 
 proc centre(ui: WidgetUi; id: WidgetId): Vec2 =
   let b = widgetBounds(id).get
@@ -270,7 +270,7 @@ proc widgetSuite() =
       ui.prompt("Name?", (proc (text: string) = answers.add text), text = "ab")
       discard ui.frame(idle(), body)
       var typed = idle()
-      typed.keys.add KeyEvent(kind: Text, text: "c")
+      typed.keys.add Text(text: "c")
       discard ui.frame(typed, body)
       discard ui.frame(key(Enter), body)
       check answers == @["true", "abc"]

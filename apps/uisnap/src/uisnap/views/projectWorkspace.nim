@@ -2,7 +2,7 @@ import ellipse/ui/widgets
 import ../model/[lookup, modelForm, projectSource, types, widgetForm]
 import ./[modelTypeField, nimCodeField]
 
-const workspaceHeader = DialogHeader(enabled: true, draggable: true,
+const WorkspaceHeader = DialogHeader(enabled: true, draggable: true,
   closeButton: true, fullscreen: true)
 
 widget ProjectModelsDialog(m: var EditorModel,
@@ -36,7 +36,7 @@ widget ProjectModelsDialog(m: var EditorModel,
       let name = st.modelName.bound(v):
         TextField(widgetId("uisnap/model-name"), v, "Model name", width = 250)
       body.add name
-    let choices = typeChoices(m.projectTypes, commonTypes)
+    let choices = typeChoices(m.projectTypes, CommonTypes)
     var fields: seq[WidgetNode]
     for i in 0 ..< st.modelRows.len:
       let key = "uisnap/model-field/" & $i
@@ -55,7 +55,7 @@ widget ProjectModelsDialog(m: var EditorModel,
     let available = max(98'f32, min(360'f32, viewport().h - 210))
     if fieldHeight > available:
       body.add Column(fields, id = widgetId("uisnap/model-fields"), gap = 6'px,
-        height = px(available), overflowY = OvAuto)
+        height = px(available), overflowY = OverflowMode.Auto)
     else:
       body.add fields
     let addBtn = Button(widgetId("uisnap/model-add-field"), "Add field"):
@@ -78,7 +78,7 @@ widget ProjectModelsDialog(m: var EditorModel,
     event DialogClosed:
       gone = true
     discard Modal("uisnap/models-dialog", "Project models", body, footer,
-      width = 620, header = workspaceHeader, closing = not shown)
+      width = 620, header = WorkspaceHeader, closing = not shown)
   if gone:
     st.modelsShown = false
   elif shown:
@@ -151,7 +151,7 @@ widget ProjectSourceDialog(m: var EditorModel,
     event DialogClosed:
       gone = true
     discard Modal("uisnap/source-dialog", "Project source", body, footer,
-      width = 750, header = workspaceHeader, closing = not shown)
+      width = 750, header = WorkspaceHeader, closing = not shown)
   if gone:
     st.projectSourceShown = false
   elif shown:

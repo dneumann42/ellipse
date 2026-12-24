@@ -10,18 +10,25 @@ import ./types
 proc elemAt*(e: var UiElem; path: seq[int]): ptr UiElem =
   if path.len == 0:
     return addr e
-  doAssert e.kind == ueCall
-  elemAt(e.children[path[0]], path[1 .. ^1])
+  case e:
+  of Call(_, children, _):
+    result = elemAt(children[path[0]], path[1 .. ^1])
+  else:
+    doAssert false
+    result = addr e
 
 proc elemAtSafe*(w: UiWidget; path: seq[int]): tuple[ok: bool, elem: UiElem] =
   if path.len == 0 or path[0] < 0 or path[0] >= w.body.len:
-    return (false, UiElem(kind: ueRaw, nif: emptyNode()))
+    return (false, Raw(nif: emptyNode()))
   result = (true, w.body[path[0]])
   for idx in path[1 .. ^1]:
-    if result.elem.kind != ueCall or idx < 0 or
-        idx >= result.elem.children.len:
-      return (false, UiElem(kind: ueRaw, nif: emptyNode()))
-    result = (true, result.elem.children[idx])
+    case result.elem:
+    of Call(_, children, _):
+      if idx < 0 or idx >= children.len:
+        return (false, Raw(nif: emptyNode()))
+      result = (true, children[idx])
+    else:
+      return (false, Raw(nif: emptyNode()))
 
 proc selectedWidget*(m: EditorModel): tuple[ok: bool, w: UiWidget] =
   let idx = m.selectedTop.value
@@ -33,7 +40,7 @@ proc selectedElem*(m: var EditorModel; w: var UiWidget): ptr UiElem =
   let sp = m.selectedPath.value
   if sp.len > 0:
     let (ok, elem) = elemAtSafe(w, sp)
-    if ok and elem.kind == ueCall:
+    if ok and (case elem: of Call: true else: false):
       return elemAt(w.body[sp[0]], sp[1 .. ^1])
 
 proc stmtsText*(n: NifNode): string =
@@ -87,7 +94,10 @@ proc defsHash*(m: EditorModel): uint64 =
 
 proc explicitIdOf*(el: UiElem): string =
   ## the widgetId("...") text on a call, or "" when it has none
-  if el.kind != ueCall:
+  case el:
+  of Call:
+    discard
+  else:
     return ""
   for i, c in el.nif.children:
     if i == 0:
@@ -118,4 +128,10 @@ proc elemMapId*(el: UiElem; path: seq[int]): string =
   var parts: seq[string]
   for i in path:
     parts.add $i
-  "uisnap-opt/" & parts.join("/") & "/" & el.callName.toLowerAscii()
+  var cn = ""
+  case el:
+  of Call(name, _, _):
+    cn = name
+  else:
+    discard
+  "uisnap-opt/" & parts.join("/") & "/" & cn.toLowerAscii()

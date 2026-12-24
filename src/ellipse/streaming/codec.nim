@@ -1,8 +1,8 @@
 const
-  codecRaw* = 0'u8
-  codecRle* = 1'u8
-  literalChunk = 4096
-  runChunk = 65535
+  CodecRaw* = 0'u8
+  CodecRle* = 1'u8
+  LiteralChunk = 4096
+  RunChunk = 65535
 
 proc fail(msg: string) {.noreturn.} =
   raise newException(CatchableError, msg)
@@ -27,12 +27,12 @@ proc encodeRleInto*(result: var seq[byte]; pixels: openArray[byte]) =
   if count == 0: return
   # Pixel equality as one uint32 compare (byte order irrelevant), run
   # extension unrolled 4 pixels at a time. Segmentation (run >= 3,
-  # literalChunk flush) is unchanged, so encoded bytes are identical.
+  # LiteralChunk flush) is unchanged, so encoded bytes are identical.
   let words = cast[ptr UncheckedArray[uint32]](unsafeAddr pixels[0])
   var i = 0
   var literalStart = 0
   while i < count:
-    let limit = min(count - i, runChunk)
+    let limit = min(count - i, RunChunk)
     let target = words[i]
     var run = 1
     while run + 8 <= limit and words[i + run] == target and
@@ -54,8 +54,8 @@ proc encodeRleInto*(result: var seq[byte]; pixels: openArray[byte]) =
       literalStart = i
     else:
       inc i
-      if i - literalStart >= literalChunk:
-        emitLiteral(result, pixels, literalStart, literalChunk)
+      if i - literalStart >= LiteralChunk:
+        emitLiteral(result, pixels, literalStart, LiteralChunk)
         literalStart = i
   emitLiteral(result, pixels, literalStart, count - literalStart)
 
@@ -104,17 +104,17 @@ proc decodeRle*(data: openArray[byte]; expectedBytes: int): seq[byte] =
 proc encodePixels*(pixels: openArray[byte]): tuple[codec: uint8, data: seq[byte]] =
   let encoded = encodeRle(pixels)
   if encoded.len < pixels.len:
-    (codecRle, encoded)
+    (CodecRle, encoded)
   else:
-    (codecRaw, @pixels)
+    (CodecRaw, @pixels)
 
 proc decodePixels*(codec: uint8; data: openArray[byte]; expectedBytes: int): seq[byte] =
   case codec
-  of codecRaw:
+  of CodecRaw:
     if data.len != expectedBytes:
       fail("raw pixel size mismatch: got " & $data.len & " want " & $expectedBytes)
     result = @data
-  of codecRle:
+  of CodecRle:
     result = decodeRle(data, expectedBytes)
   else:
     fail("unknown pixel codec: " & $codec)

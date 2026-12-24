@@ -65,8 +65,14 @@ type
     name*: string
     body*: NifNode ## the event handler stmts node
 
-const layoutNames* = ["row", "column", "box", "grid", "stack", "island",
+const LayoutNames* = ["row", "column", "box", "grid", "stack", "island",
                       "spacer", "layer"]
+
+
+func callNameOf*(e: UiElem): string =
+  case e:
+  of Call(name, _, _): result = name
+  else: discard
 
 proc isCall*(e: UiElem): bool =
   case e:
@@ -174,7 +180,7 @@ proc isCallShaped*(n: NifNode): string =
 
 proc isWidgetCallName*(name: string; knownWidgets: seq[string]): bool =
   if name.len == 0: return false
-  if name in knownWidgets or name in layoutNames: return true
+  if name in knownWidgets or name in LayoutNames: return true
   name[0] in 'A' .. 'Z' ## ellipse convention: widgets are capitalized
 
 proc classifyElems*(stmts: NifNode; knownWidgets: seq[string]): seq[UiElem]
@@ -232,9 +238,9 @@ proc classifyElems*(stmts: NifNode; knownWidgets: seq[string]): seq[UiElem] =
     else:
       result.add Raw(nif: item)
 
-const rowColumnNames* = ["Row", "Column"]
+const RowColumnNames* = ["Row", "Column"]
 
-const blockExprTags* = ["call", "dot", "infix", "prefix", "par",
+const BlockExprTags* = ["call", "dot", "infix", "prefix", "par",
   "oconst", "tup", "bracket", "at", "ident", "strlit", "rstrlit",
   "tristrlit", "intlit", "floatlit", "charlit", "uintlit", "empty",
   "nil", "cast", "conv", "addr", "deref", "checkeddot", "postfix",
@@ -248,7 +254,7 @@ proc blockChildOk(e: UiElem): bool =
     for ch in children:
       if ch.isCall:
         continue
-      if ch.nif.tag in blockExprTags:
+      if ch.nif.tag in BlockExprTags:
         continue
       return false
     true
@@ -259,7 +265,7 @@ proc rebuildElemNif(e: UiElem): NifNode =
   result = e.nif
   case e:
   of Call(callName, children, childFromBracket):
-    let isRowColumn = callName in rowColumnNames
+    let isRowColumn = callName in RowColumnNames
     ## Row/Column always generate in block form: a [...] children arg
     ## becomes the trailing stmts block (moved last, after named args).
     ## An empty block drops the stmts node entirely, so a childless
@@ -432,7 +438,7 @@ proc definedWidgetNames*(doc: Doc): seq[string] =
   for t in doc.tops:
     if t.isWidget:
       result.add t.widgetName
-const widgetFeatureNames* = ["Focusable", "Hot", "Interactive",
+const WidgetFeatureNames* = ["Focusable", "Hot", "Interactive",
   "Container", "Region"]
 
 proc pragmaEntriesOf(node: NifNode): seq[NifNode] =
@@ -467,7 +473,7 @@ proc widgetHeadFull*(n: NifNode):
     result.returnType = nifToNim(ret)
   for e in entries:
     if e.tag == "ident":
-      for f in widgetFeatureNames:
+      for f in WidgetFeatureNames:
         if e.atom.toLowerAscii == f.toLowerAscii and
             f notin result.features:
           result.features.add f

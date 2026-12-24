@@ -2,7 +2,7 @@ import nifkit
 import ./errors
 
 proc failTree(message: string, path = "") {.noreturn, raises: [SerializationError].} =
-  var error = newSerializationError(seMigrationFailed, message)
+  var error = newSerializationError(SerializationErrorKind.MigrationFailed, message)
   error.codecPath = path
   raise error
 

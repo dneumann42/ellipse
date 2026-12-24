@@ -16,8 +16,8 @@ const
 proc clearStreamEdges(input: var WidgetInput) =
   input.pressed = none(Vec2)
   input.pointerReleased = none(Vec2)
-  input.pressedButton = pbNone
-  input.releasedButton = pbNone
+  input.pressedButton = PointerButton.None
+  input.releasedButton = PointerButton.None
   input.wheel = vec2(0, 0)
   input.keys.setLen(0)
   input.released.setLen(0)
@@ -95,29 +95,29 @@ proc resolveEditorSelect(host: StreamServerHost) =
 proc processEditorCmds(app: var Application; ui: var WidgetUi;
                        host: StreamServerHost) =
   for cmd in host.takeEditorCmds():
-    case cmd.kind
-    of ecSetMap:
+    case cmd:
+    of SetMap(map):
       when defined(ellipseEditorPreview):
         editorConnected = true
-      editorMap = cmd.map
-      editorRects = newSeq[Option[Rect]](editorMap.len)
-      editorRectIds = newSeq[WidgetId](editorMap.len)
+      editorMap = map
+      editorRects = newSeq[Option[Rect]](map.len)
+      editorRectIds = newSeq[WidgetId](map.len)
       ui.gui.requestFrame()
-    of ecSetSelection:
-      editorSelected = cmd.path
-      editorHasSelection = cmd.path.len > 0
+    of SetSelection(path):
+      editorSelected = path
+      editorHasSelection = path.len > 0
       ui.gui.requestFrame()
-    of ecSelectAt:
+    of SelectAt(x, y):
       ## Resolve against the widget bounds when preparing the next frame.
       editorPendingSelect = true
-      editorPendingX = cmd.x
-      editorPendingY = cmd.y
+      editorPendingX = x
+      editorPendingY = y
       ui.gui.requestFrame()
-    of ecReloadStop:
+    of ReloadStop:
       app.stop(ShutdownReload)
 
 plugin StreamHost:
-  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiLoad.} =
+  proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: EllipseGuiLoad.} =
     if not app.headless: return
     let host = newStreamServerHost(app.streamPath)
     setFdWakeCallback(signalFdReady, cast[pointer](host))
@@ -128,12 +128,12 @@ plugin StreamHost:
     if ui.theme == WidgetTheme():
       ui.theme = darkWidgets()
     if ui.tipDelay == initDuration(milliseconds = 0):
-      ui.tipDelay = defaultTipDelay
+      ui.tipDelay = DefaultTipDelay
     if getEnv("ELLIPSE_DEBUG").len > 0 and getEnv("ELLIPSE_DEBUG") != "0":
       ui.gui.debug = true
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
-               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: ellipseGuiUpdate.} =
+               artist: Artist2D, root: var WidgetNode, scenes: SceneStack) {.order: EllipseGuiUpdate.} =
     if not app.headless or streamPresenter == nil: return
     let presenter = streamPresenter
     let currentScene = scenes.currentScene()
@@ -154,7 +154,7 @@ plugin StreamHost:
     # Keep the idle update cadence for plugins that own a descriptor.
     # Readiness itself signals this wait immediately.
     if hasFdWatches():
-      waitMs = if waitMs < 0: fdWatchIntervalMs else: min(waitMs, fdWatchIntervalMs)
+      waitMs = if waitMs < 0: FdWatchIntervalMs else: min(waitMs, FdWatchIntervalMs)
     discard presenter.host.waitForWork(waitMs, presenter.seenGen, presenter.wantsSend())
     runReadyFds(discardWakeEvent = true)
     var changed = presenter.drainMessages(artist, ui, uiInput)
@@ -179,7 +179,7 @@ plugin StreamHost:
       root = WidgetNode()
       ui.beginWidgets(presenter.viewportRect, presenter.viewportRect, uiInput)
 
-  proc buildUi*(ui: var WidgetUi) {.order: ellipseBuildUi.} =
+  proc buildUi*(ui: var WidgetUi) {.order: EllipseBuildUi.} =
     if streamPresenter == nil: return
     if editorRects.len != editorMap.len:
       editorRects = newSeq[Option[Rect]](editorMap.len)
@@ -199,7 +199,7 @@ plugin StreamHost:
           ui.gui.paint(editorRectIds[i], outline(ui.theme.accent))
           break
 
-  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: ellipseGuiDraw.} =
+  proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: EllipseGuiDraw.} =
     if streamPresenter != nil:
       streamPresenter.paintFrame(ui, artist)
 

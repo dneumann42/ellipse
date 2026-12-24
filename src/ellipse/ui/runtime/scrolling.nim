@@ -18,9 +18,9 @@ type
     thumb*, slide*, start*: float32
 
 const
-  scrollbarWidth* = 9'f32
-  scrollbarGap* = 4'f32
-  scrollWheelPixels* = 48'f32
+  ScrollbarWidth* = 9'f32
+  ScrollbarGap* = 4'f32
+  ScrollWheelPixels* = 48'f32
 
 func shownOffset*(position: ScrollPosition): float32 =
   if position.synced: position.display
@@ -59,10 +59,10 @@ func scrollbarGeometry*(extent, content, page, offset: float32): ScrollbarGeomet
 
 func scrollbarTrack*(bounds: Rect; horizontal: bool): Rect =
   if horizontal:
-    let height = min(bounds.h, scrollbarWidth)
+    let height = min(bounds.h, ScrollbarWidth)
     rect(bounds.x, bounds.y + bounds.h - height, bounds.w, height)
   else:
-    let width = min(bounds.w, scrollbarWidth)
+    let width = min(bounds.w, ScrollbarWidth)
     rect(bounds.x + bounds.w - width, bounds.y, width, bounds.h)
 
 proc paintScrollbar*(artist: Artist2D; track: Rect; content, page, offset: float32;

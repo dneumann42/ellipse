@@ -8,16 +8,16 @@ import ./types
 export serializationPaths.applicationDirectory
 
 const
-  stateDirectoryName* = "state"
+  StateDirectoryName* = "state"
 
 proc stateDirectory*(self: ApplicationDataManager): string {.raises: [SerializationError].} =
   try:
     result = serializationPaths.applicationDirectory(self.applicationId()) /
-      stateDirectoryName
+      StateDirectoryName
   except SerializationError:
     raise
   except CatchableError as error:
-    var wrapped = newSerializationError(seIoFailed,
+    var wrapped = newSerializationError(SerializationErrorKind.IoFailed,
       "Failed to derive state directory for application '" &
         self.applicationId() & "': " & error.msg)
     wrapped.cause = error.msg

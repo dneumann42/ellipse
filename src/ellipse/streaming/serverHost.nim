@@ -121,7 +121,7 @@ proc unionRects*(a, b: seq[DeviceRect]): seq[DeviceRect] =
 
 proc handleClientMessage(h: StreamServerHost; msg: WireMessage) =
   case msg.kind
-  of mkViewport:
+  of Viewport:
     let v = decodeViewport(msg.payload)
     lockHost(h)
     if msg.seq > h.viewportRevision:
@@ -130,25 +130,25 @@ proc handleClientMessage(h: StreamServerHost; msg: WireMessage) =
         revision: msg.seq))
       signalHost(h)
     unlockHost(h)
-  of mkInput:
+  of Input:
     let decoded = decodeInput(msg.payload)
     lockHost(h)
     h.inputQueue.add decoded
     signalHost(h)
     unlockHost(h)
-  of mkFocus:
+  of Focus:
     let decoded = decodeFocus(msg.payload)
     lockHost(h)
     h.focusState = decoded
     h.focusDirty = true
     signalHost(h)
     unlockHost(h)
-  of mkQuit:
+  of Quit:
     lockHost(h)
     h.quitFlag = true
     signalHost(h)
     unlockHost(h)
-  of mkAck:
+  of Ack:
     lockHost(h)
     let valid = h.outstanding.len > 0 and h.outstanding[0] == msg.seq
     if valid:
@@ -157,9 +157,9 @@ proc handleClientMessage(h: StreamServerHost; msg: WireMessage) =
       signalHost(h)
     unlockHost(h)
     if not valid: raise newException(StreamError, "unexpected stream frame acknowledgement")
-  of mkHello:
+  of Hello:
     discard decodeHello(msg.payload)
-  of mkEditorCmd:
+  of EditorCmd:
     let decoded = decodeEditorCmd(msg.payload)
     lockHost(h)
     h.editorCmdQueue.add decoded
@@ -193,14 +193,14 @@ proc readerLoop(h: StreamServerHost) {.thread.} =
     try:
       while true:
         case tryRecv(fd, decoder)
-        of rrData:
+        of Data:
           while true:
             let msg = decoder.tryTake()
             if msg.isNone: break
             handleClientMessage(h, msg.get)
-        of rrEagain:
-          discard pollFd(fd, pollIn, -1)
-        of rrEof:
+        of Eagain:
+          discard pollFd(fd, PollIn, -1)
+        of Eof:
           break
     except CatchableError as e:
       stderr.writeLine("ellipse-stream: client error: ", e.msg)
@@ -248,7 +248,7 @@ proc sendJob(h: StreamServerHost; fd: cint; job: var FrameJob;
   var started = false
   template flushChunk() =
     if not started:
-      if not sendAllBlocking(fd, encodeMessage(mkConfigure, job.seq,
+      if not sendAllBlocking(fd, encodeMessage(MessageKind.Configure, job.seq,
           encodeConfigure(job.cfg))): return false
       started = true
     if changed.len > 0:
@@ -258,7 +258,7 @@ proc sendJob(h: StreamServerHost; fd: cint; job: var FrameJob;
       rects.setLen(0)
   for (rect, offset) in baseline.changedRuns(job.rects, pixels, overlapW, overlapH):
     let bytes = int(rect.w) * 4
-    if changed.len + bytes > frameChunkBytes or rects.len >= frameChunkRects:
+    if changed.len + bytes > FrameChunkBytes or rects.len >= FrameChunkRects:
       flushChunk()
     let merged = rects.len > 0 and rects[^1].x == rect.x and rects[^1].w == rect.w and
       rects[^1].y + rects[^1].h == rect.y
@@ -278,7 +278,7 @@ proc sendJob(h: StreamServerHost; fd: cint; job: var FrameJob;
     unlockHost(h)
     return true
   flushChunk()
-  if not sendAllBlocking(fd, encodeMessage(mkFrameEnd, job.seq, [])): return false
+  if not sendAllBlocking(fd, encodeMessage(MessageKind.FrameEnd, job.seq, [])): return false
   last = job.cfg
   lastSeq = job.seq
   true
@@ -437,7 +437,7 @@ proc takeEditorCmds*(h: StreamServerHost): seq[EditorCmdMsg] =
   unlockHost(h)
 
 proc queueEditorState*(h: StreamServerHost; msg: EditorStateMsg) =
-  h.queueControl(encodeMessage(mkEditorState, 0, encodeEditorState(msg)))
+  h.queueControl(encodeMessage(MessageKind.EditorState, 0, encodeEditorState(msg)))
 
 proc takeFocus*(h: StreamServerHost): tuple[msg: FocusMsg, dirty: bool] =
   lockHost(h)
@@ -493,8 +493,8 @@ proc drainMessages*(p: StreamPresenter; artist: Artist2D;
                     ui: var WidgetUi; input: var WidgetInput): bool =
   input.pressed = none(Vec2)
   input.pointerReleased = none(Vec2)
-  input.pressedButton = pbNone
-  input.releasedButton = pbNone
+  input.pressedButton = PointerButton.None
+  input.releasedButton = PointerButton.None
   input.wheel = vec2(0, 0)
   input.keys.setLen(0)
   input.released.setLen(0)
@@ -505,7 +505,7 @@ proc drainMessages*(p: StreamPresenter; artist: Artist2D;
     p.snapshot = true
     p.lastCursorKind = -1
     p.pendingRects.setLen(0)
-    p.host.queueControl(encodeMessage(mkHello, 0, encodeHello(p.title)))
+    p.host.queueControl(encodeMessage(MessageKind.Hello, 0, encodeHello(p.title)))
   let viewport = p.host.takeViewport()
   if viewport.isSome:
     let v = viewport.get
@@ -559,7 +559,7 @@ proc syncStreamCursor*(p: StreamPresenter; ui: var WidgetUi) =
     let h = p.host
     lockHost(h)
     if h.clientConnected:
-      h.cursorSlot = encodeMessage(mkCursor, 0, encodeCursor(uint8(cursor), visible))
+      h.cursorSlot = encodeMessage(MessageKind.Cursor, 0, encodeCursor(uint8(cursor), visible))
       signalHost(h)
     unlockHost(h)
 

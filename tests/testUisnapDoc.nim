@@ -2,11 +2,14 @@ import std/[unittest, strutils]
 import ellipse/uisnap/uisnap
 
 proc findCalls(e: UiElem; name: string): seq[UiElem] =
-  if e.kind == ueCall:
-    if e.callName == name:
+  case e:
+  of Call(callName, children, _):
+    if callName == name:
       result.add e
-    for c in e.children:
+    for c in children:
       result.add findCalls(c, name)
+  else:
+    discard
 
 proc findCalls(w: UiWidget; name: string): seq[UiElem] =
   for e in w.body:
@@ -71,11 +74,15 @@ type
       if t.widgetName == "Header": headerIdx = i
     let w = widgetView(doc, headerIdx, known)
     check w.body.len >= 1
-    check w.body[0].kind == ueCall
-    check w.body[0].callName == "row"
+    check w.body[0].isCall
+    check w.body[0].callNameOf == "row"
     var childNames: seq[string]
-    for c in w.body[0].children:
-      if c.kind == ueCall: childNames.add c.callName
+    case w.body[0]:
+    of Call(_, children, _):
+      for c in children:
+        if c.isCall: childNames.add c.callNameOf
+    else:
+      discard
     check "Label" in childNames
     check "CountBadge" in childNames
 
@@ -92,11 +99,15 @@ type
     # mutate a copy of the label elem inside the view tree
     proc setFirstLabel(w: var UiWidget): bool =
       for e in w.body.mitems:
-        if e.kind == ueCall and e.callName == "island":
-          for c in e.children.mitems:
-            if c.kind == ueCall and c.callName == "Label":
-              let (ok, _) = setPropText(c, "size", "99")
-              return ok
+        case e:
+        of Call(cn, children, _):
+          if cn == "island":
+            for c in children.mitems:
+              if c.isCall and c.callNameOf == "Label":
+                let (ok, _) = setPropText(c, "size", "99")
+                return ok
+        else:
+          discard
       false
     check setFirstLabel(w)
     commitWidget(doc, w)
@@ -156,9 +167,13 @@ widget RootView(appState: var AppState) -> WidgetNode {.category = "project", Re
       if t.widgetName == "RootView": rootIdx = i
     check rootIdx >= 0
     var w = widgetView(doc, rootIdx, known)
-    check w.body[0].callName == "BaseContainer"
-    w.body[0].children.add makeWidgetCall("Button",
-      treeNode("call", identNode("widgetId"), strLitNode("uisnap/1-button")))
+    check w.body[0].callNameOf == "BaseContainer"
+    case w.body[0]:
+    of Call(_, children, _):
+      children.add makeWidgetCall("Button",
+        treeNode("call", identNode("widgetId"), strLitNode("uisnap/1-button")))
+    else:
+      discard
     commitWidget(doc, w)
     let rendered = renderDoc(doc)
     check "Button" in rendered
@@ -186,8 +201,8 @@ widget Counter(g: var Gallery, step = 2) -> WidgetNode {.category = "input", Reg
     check w.params[0].name == "g"
     check w.params[1].name == "step"
     check w.params[1].hasDefault
-    check w.body[0].kind == ueRaw ## watches stmt stays raw
-    check w.body[1].kind == ueCall and w.body[1].callName == "Badge"
+    check not w.body[0].isCall ## watches stmt stays raw
+    check w.body[1].isCall and w.body[1].callNameOf == "Badge"
 suite "uisnap Row/Column block generation":
   test "bracket rows and columns render as blocks when edited":
     let src = """
@@ -222,8 +237,14 @@ widget RootView() -> WidgetNode {.Region.}:
     check errors.len == 0
     classifyDoc(doc)
     var w = widgetView(doc, 0, @["Label", "Row", "Column"])
-    let (ok, _) = setPropText(w.body[0].children[0], "gap", "9'px")
-    check ok
+    var edited = false
+    case w.body[0]:
+    of Call(_, children, _):
+      let (ok, _) = setPropText(children[0], "gap", "9'px")
+      edited = ok
+    else:
+      discard
+    check edited
     commitWidget(doc, w)
     let rendered = renderDoc(doc)
     check "Row(gap = 9'px):" in rendered
@@ -239,7 +260,15 @@ widget RootView() -> WidgetNode {.Region.}:
     check errors.len == 0
     classifyDoc(doc)
     var w = widgetView(doc, 0, @["Label", "Row", "Column"])
-    w.body[0].children[0].children.delete(0)
+    case w.body[0]:
+    of Call(_, children, _):
+      case children[0]:
+      of Call(_, inner, _):
+        inner.delete(0)
+      else:
+        discard
+    else:
+      discard
     commitWidget(doc, w)
     let rendered = renderDoc(doc)
     check "Row()" in rendered
@@ -265,7 +294,7 @@ widget Solo() -> WidgetNode {.Container, Region.}:
     let src = """
 import ellipse/ui/widgets
 
-const helperPad = 4
+const HelperPad = 4
 
 widget Counter(count: var int, label = "Count", render: proc(): void) -> WidgetNode {.category = "input", Focusable, Region.}:
   emits Changed
@@ -305,6 +334,6 @@ proc belowHelper(): int = 1
     check "echo count" in w.handlers[0].bodyText
     check "watches count" in w.bodyText
     check "emits" notin w.bodyText
-    check "helperPad" in w.aboveText
+    check "HelperPad" in w.aboveText
     check "belowHelper" in w.belowText
 

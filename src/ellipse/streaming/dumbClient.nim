@@ -9,9 +9,9 @@ import ./protocol
 import ./remoteView
 
 type ClientMode = enum
-  cmPlain, cmHotload
+  ClientMode.Plain, ClientMode.Hotload
 
-var clientMode = cmPlain
+var clientMode = ClientMode.Plain
 var dumbSession: RemoteSession
 var dumbSocketPath = ""
 var dumbProjectDir = ""
@@ -32,7 +32,7 @@ proc parseClientArgs() =
     let arg = paramStr(i)
     case arg
     of "--hotload":
-      clientMode = cmHotload
+      clientMode = ClientMode.Hotload
       dumbProjectDir = "."
       if i + 1 <= paramCount() and not paramStr(i + 1).startsWith('-'):
         dumbProjectDir = paramStr(i + 1)
@@ -53,7 +53,7 @@ proc parseClientArgs() =
       if not arg.startsWith('-'):
         dumbSocketPath = arg
     inc i
-  if clientMode == cmHotload:
+  if clientMode == ClientMode.Hotload:
     if dumbProjectDir == ".":
       dumbProjectDir = getCurrentDir()
     if dumbSocketPath.len == 0:
@@ -178,7 +178,7 @@ plugin DumbClient:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -101.} =
     if dumbSession != nil or supervisor != nil: return
     parseClientArgs()
-    if clientMode == cmHotload:
+    if clientMode == ClientMode.Hotload:
       supervisor = newHotloadSupervisor(dumbProjectDir, dumbMainFile,
         dumbSocketPath, dumbSizeSpec)
       dumbSocketPath = supervisor.socketPath
@@ -191,7 +191,7 @@ plugin DumbClient:
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
                artist: Artist2D) {.order: -101.} =
-    if clientMode == cmHotload:
+    if clientMode == ClientMode.Hotload:
       if supervisor == nil: return
       let now = getMonoTime().ticks
       let previousState = supervisor.state
@@ -257,7 +257,7 @@ plugin DumbClient:
         ui.gui.requestFrame()
 
   proc buildUi*(ui: var WidgetUi, root: var WidgetNode, artist: Artist2D) =
-    if clientMode == cmHotload:
+    if clientMode == ClientMode.Hotload:
       if supervisor == nil: return
       root = ui.build:
         hotloadBody(ui, artist)

@@ -34,7 +34,7 @@ suite "Texture2D and sprites through ResourceManager":
     check res.loadPack(pack).ok
     check res.has("hero3")
     artist.beginFrame()
-    artist.setTarget(canvas, some(transparent2D))
+    artist.setTarget(canvas, some(Transparent2D))
     artist.draw(res.sprite("hero", rect(1, 0, 1, 1)), rect(0, 0, 2, 2))
     artist.draw(res.sprite("hero2"), rect(0, 1, 3, 1))
     artist.endFrame()

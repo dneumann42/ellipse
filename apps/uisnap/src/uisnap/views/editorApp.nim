@@ -59,7 +59,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
   var childSelPath, childMovePath, childDelPath: seq[int]
   var childMoveDir: int
   var closedId, undockedId, dockedId: string
-  var dockedZone = dzCenter
+  var dockedZone = DockZone.Center
   var rootNode: WidgetNode
   var ui = currentUi()
   if st.drag.active:
@@ -164,20 +164,20 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     dragOrigin, dragPoint, st.drag.active and dragMoved(dragOrigin, dragPoint))
   ## Route recorded intents to the model after the tree is built.
   case st.dragDropKind
-  of dragDropped:
+  of Dropped:
     finderDroppedName = st.dragDropName
     finderDropPath = st.dragDropPath
-  of dragCancelled:
+  of Cancelled:
     finderDropCancelled = true
-  of dragNone:
+  of None:
     discard
-  st.dragDropKind = dragNone
+  st.dragDropKind = None
   # Finish the current field edits before an action changes their target
   # or saves the project.
   if modelsHit or sourceHit or widgetCreateHit or widgetSaveHit or
       newWidgetHit or editWidgetHit or
       showProjTab >= 0 or saveHit or saveProjectHit or createHit or openHit or widgetCreateName.len > 0 or
-      (st.pickedPath.len > 0 and st.pickFor == fptOpenProject) or
+      (st.pickedPath.len > 0 and st.pickFor == OpenProject) or
       finderDroppedName.len > 0 or
       finderEditName.len > 0 or rootSelection.len > 0 or childSelected or treeSelectHit or reorderHit or
       moveSource.len > 0 or childMovePath.len > 0 or childDelPath.len > 0:
@@ -224,8 +224,7 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     loadCallFields(m, st)
   if canvasClick:
     if rt.session != nil and rt.session.connected:
-      rt.session.sendEditorCmd(EditorCmdMsg(kind: ecSelectAt,
-        x: canvasClickX, y: canvasClickY))
+      rt.session.sendEditorCmd(SelectAt(x: canvasClickX, y: canvasClickY))
   if rootSelection.len > 0:
     selectRoot(m, st, rootSelection)
   if treeSelectHit:
@@ -247,27 +246,27 @@ widget EditorApp(m: var EditorModel, st: var EditorUiState,
     let picked = st.pickedPath
     st.pickedPath = ""
     case st.pickFor
-    of fptNewParent:
+    of NewParent:
       st.newParent := picked
-    of fptOpenProject:
+    of OpenProject:
       st.newParent := picked
       if not (m.isScratch and m.dirty) and openProject(m, st, rt, picked):
         st.showNewForm := false
-    of fptSaveParent:
+    of SaveParent:
       st.savePath := picked / m.projectName
-    of fptNone:
+    of None:
       discard
-    st.pickFor = fptNone
+    st.pickFor = None
   if browseNewHit or browseOpenHit or browseSaveHit:
-    st.pickFor = if browseNewHit: fptNewParent
-                 elif browseSaveHit: fptSaveParent
-                 else: fptOpenProject
+    st.pickFor = if browseNewHit: NewParent
+                 elif browseSaveHit: SaveParent
+                 else: OpenProject
     let loc = if browseSaveHit: st.savePath.value.parentDir
               else: st.newParent.value
     try:
       discard openFolderDialog(rt.window, if loc.len > 0: loc else: getHomeDir())
     except SDLError as err:
-      st.pickFor = fptNone
+      st.pickFor = None
       m.status = "folder picker unavailable: " & err.msg
       bump(m)
   if createHit:

@@ -653,7 +653,7 @@ proc cPoll(fds: ptr PollFdC; nfds: culong; timeout: cint): cint {.
 
 proc dispatchRiverPending*(wm: RiverWM): int =
   ## Must readEvents too: dispatch alone leaves bytes on the socket,
-  ## fd readable forever (fdwatch wake storm).
+  ## fd Readable forever (fdwatch wake storm).
   if wm == nil or wm.display == nil: return 0
   var total = 0
   for _ in 0 ..< 1000:

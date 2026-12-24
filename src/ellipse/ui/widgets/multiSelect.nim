@@ -22,8 +22,8 @@ widget MultiSelect(key: string, labels: openArray[string],
       label.add labels[index]
   if label.len == 0: label = placeholder
   let vst = visualState(id)
-  let ink = if vst == wsDisabled: theme.muted
-            elif vst == wsDepressed: shade(theme.text, 0.72'f32)
+  let ink = if vst == WidgetState.Disabled: theme.muted
+            elif vst == WidgetState.Depressed: shade(theme.text, 0.72'f32)
             else: theme.text
   let trigger = currentUi().gui.build:
     box(id, id = id, width = px(width), height = 36'px):

@@ -104,11 +104,11 @@ proc toastLayer(ui: var WidgetUi) =
   var fading = false
   let animated = ui.gui.animationsEnabled()
   let speed = ui.gui.animationSpeed()
-  const fadeInSeconds = 0.18'f32
-  const fadeOutSeconds = 0.3'f32
-  const entrance = tween(fadeInSeconds)
-  const exit = tween(fadeOutSeconds)
-  let exitSpan = initDuration(nanoseconds = int64(fadeOutSeconds / speed * 1e9'f32))
+  const FadeInSeconds = 0.18'f32
+  const FadeOutSeconds = 0.3'f32
+  const Entrance = tween(FadeInSeconds)
+  const Exit = tween(FadeOutSeconds)
+  let exitSpan = initDuration(nanoseconds = int64(FadeOutSeconds / speed * 1e9'f32))
   var notes: seq[WidgetNode]
   for i, note in live:
     next = min(next, note.until)
@@ -119,8 +119,8 @@ proc toastLayer(ui: var WidgetUi) =
       let age = (now - note.born).inNanoseconds.float32 * speed / 1e9'f32
       let remaining = (note.until - now).inNanoseconds.float32 * speed / 1e9'f32
       let exitAt = note.until - exitSpan
-      alpha = fadeEnvelope(age, remaining, entrance, exit)
-      if age < fadeInSeconds or now >= exitAt:
+      alpha = fadeEnvelope(age, remaining, Entrance, Exit)
+      if age < FadeInSeconds or now >= exitAt:
         fading = true
       else:
         next = min(next, exitAt)

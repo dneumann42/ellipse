@@ -12,7 +12,7 @@ type
     active*, descending*: bool
 
   TableTextAlign* = enum
-    taLeft, taCenter, taRight
+    Left, Center, Right
 
   TableCellBody* = proc(row, col: int;
                         shift, width: float32): WidgetNode {.closure.}
@@ -56,7 +56,7 @@ proc toggleTableSort*(sort: var TableSort; column: int) =
                    descending: was and not sort.descending)
 
 widget TableCell(width: float32, text: string,
-                 height = 34'f32, align = taLeft, muted = false,
+                 height = 34'f32, align = TableTextAlign.Left, muted = false,
                  selected = false, shift = 0'f32) -> WidgetNode {.category = "data", Region.}:
   ## one <td>: fixed-size box, text clipped to the column, no fill of its
   ## own (the row paints behind it)
@@ -64,9 +64,9 @@ widget TableCell(width: float32, text: string,
             elif muted: theme.muted else: theme.text
   let textW = textWidth(text, 14)
   let x = case align
-    of taLeft: 10'f32
-    of taCenter: max(10'f32, (width - textW) / 2)
-    of taRight: max(10'f32, width - textW - 10)
+    of Left: 10'f32
+    of Center: max(10'f32, (width - textW) / 2)
+    of Right: max(10'f32, width - textW - 10)
   box(WidgetId(), width = px(width), height = px(height), shrink = 0):
     textPaint(text, 14, ink,
                  localArea(rect(x - shift, 0,
@@ -100,14 +100,14 @@ widget TableHeaderCell(title: string, width: var float32,
   template inside(point: untyped): bool =
     hasBounds and visible.contains(point) and hit.contains(point) and
       not occluded(id, point)
-  const handleW = 8
+  const HandleW = 8
   var resizing = false
   if resizable and hasBounds:
-    let strip = rect(bounds.x + bounds.w - handleW, bounds.y, handleW, height)
+    let strip = rect(bounds.x + bounds.w - HandleW, bounds.y, HandleW, height)
     let press = pressIn(hitId, strip)
     if press.isSome and not pointerUsed and inside(press.get):
       columnDrags[id] = vec2(press.get.x, width)
-      capture(id, ckEwResize)
+      capture(id, CursorKind.EwResize)
       pointerUsed = true
       resizing = true
     elif capturing(id).isSome:
@@ -128,8 +128,8 @@ widget TableHeaderCell(title: string, width: var float32,
     emit Pressed()
   let ink = if sortable and not isDisabled: theme.text else: theme.muted
   if not cursorSuppressed():
-    if sortable: noteCursor(hitId, ckPointer)
-    if resizable: rt.note(ResizeCursorEdge, hitId, handleW)
+    if sortable: noteCursor(hitId, CursorKind.Pointer)
+    if resizable: rt.note(ResizeCursorEdge, hitId, HandleW)
   discard region(childId(id.widgetIdLabel, "header-paint"), onChange(),
                  (height, width, shift, active, isDisabled, resizing, pressedNow)):
     let targetBg = if isDisabled: theme.panel
@@ -217,7 +217,7 @@ widget TableRow(cells: TableRowBody, cols: int,
   var pressedNow = false
   if press.isSome and not pointerUsed and inside(press.get):
     pointerUsed = true
-    capture(id, ckPointer)
+    capture(id, CursorKind.Pointer)
     pressedNow = true
   if keyActivated(id): pressedNow = true
   if pressedNow:
@@ -261,7 +261,7 @@ widget Table(key: string, widths: openArray[float32],
              rowCount: int,
              scrollX: var ScrollPosition, scrollY: var ScrollPosition,
              selected = -1, viewportWidth = 0'f32, visibleRows = 0,
-             rowHeight = 34'f32, headerHeight = 36'f32,
+             RowHeight = 34'f32, headerHeight = 36'f32,
              headerCell: TableHeaderBody,
              cell: TableCellBody) -> WidgetNode {.category = "data", Region.}:
   ## the <table> container: windows the caller's rows into a viewport.
@@ -285,15 +285,15 @@ widget Table(key: string, widths: openArray[float32],
   let hScroll = viewportWidth > 0 and totalW > viewportWidth
   let pageW = if hScroll: viewportWidth else: totalW
   let vScroll = visibleRows > 0 and rowCount > visibleRows
-  let pageRows = if visibleRows > 0: max(1, visibleRows) else: rowCount
-  let pageH = pageRows.float32 * (rowHeight + 1)
-  let contentH = rowCount.float32 * (rowHeight + 1)
-  ## rows pitch at rowHeight+1: each row root carries a 1px bg strip on top
-  let pitch = rowHeight + 1
+  let PageRows = if visibleRows > 0: max(1, visibleRows) else: rowCount
+  let pageH = PageRows.float32 * (RowHeight + 1)
+  let contentH = rowCount.float32 * (RowHeight + 1)
+  ## rows pitch at RowHeight+1: each row root carries a 1px bg strip on top
+  let pitch = RowHeight + 1
   let hasHead = not headerCell.isNil
   let headH = if hasHead: headerHeight + 1 else: 0'f32
   let bodyHeight = if vScroll: pageH else: max(contentH, 28'f32)
-  let rootH = 1 + headH + bodyHeight + (if hScroll: scrollbarWidth else: 0)
+  let rootH = 1 + headH + bodyHeight + (if hScroll: ScrollbarWidth else: 0)
   let shownY = scrollWindowOffset(hit, vTrackId, contentH,
     (if vScroll: pageH else: contentH), scrollY)
   let shownX = scrollWindowOffset(hit, hTrackId, totalW, pageW, scrollX, horizontal = true)
@@ -329,7 +329,7 @@ widget Table(key: string, widths: openArray[float32],
           pickedRow = choice
         rowNode = TableRow(childId(key, "row" & $i), rowBody,
                            cols = lastCol - firstCol, width = sliceW,
-                           height = rowHeight, selected = selected == i,
+                           height = RowHeight, selected = selected == i,
                            shade = shade, shifts = shifts,
                            widths = layoutWidths)
       bodyRows.add rowNode
@@ -338,7 +338,7 @@ widget Table(key: string, widths: openArray[float32],
     TableBody(bodyRows)
   if pickedRow >= 0:
     emit Picked(id: id, index: pickedRow)
-  let extraW = if vScroll: scrollbarWidth + scrollbarGap else: 0'f32
+  let extraW = if vScroll: ScrollbarWidth + ScrollbarGap else: 0'f32
   let rootW = pageW + extraW
   let top = currentUi().gui.build:
     box(id, id = id, width = px(rootW), height = 1'px, shrink = 0)
@@ -352,7 +352,7 @@ widget Table(key: string, widths: openArray[float32],
     parts.add headNode
   if vScroll:
     let track = scrollBarNode(vTrackId, contentH, pageH, scrollY)
-    parts.add row([bodyNode, track], gap = px(scrollbarGap), align = AlignStart)
+    parts.add row([bodyNode, track], gap = px(ScrollbarGap), align = AlignStart)
   else:
     parts.add bodyNode
   if hScroll:
@@ -366,4 +366,4 @@ widget Table(key: string, widths: openArray[float32],
                                                      offsetWidth: -1,
                                                      offsetHeight: rootH - 2)))
   column(parts, gap = 0'px, width = px(rootW), height = px(rootH),
-         overflowX = OvClip, overflowY = OvClip, align = AlignStart)
+         overflowX = OverflowMode.Clip, overflowY = OverflowMode.Clip, align = AlignStart)

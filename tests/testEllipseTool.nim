@@ -33,7 +33,7 @@ proc sample(path: string; name: string; kind: string): ProjectRecord =
   ProjectRecord(path: path, name: name, kind: kind, entry: "main.nim",
                 lastOpened: 1000, binDir: "bin")
 
-const view = rect(0, 0, 1100, 720)
+const View = rect(0, 0, 1100, 720)
 
 type Harness = object
   ui: WidgetUi
@@ -43,7 +43,7 @@ type Harness = object
 
 proc frame(h: var Harness; input: WidgetInput) =
   h.ui.gui.runtime.flashes.setLen(0)
-  h.ui.beginWidgets(view, view, input)
+  h.ui.beginWidgets(View, View, input)
   let tree = h.ui.build:
     ToolApp( h.tool, h.data)
   h.ui.gui.resolveOnly(tree)
@@ -63,7 +63,7 @@ proc click(h: var Harness; key: string) =
   h.frame(WidgetInput(pointer: point))
 
 proc typeText(h: var Harness; text: string) =
-  h.frame(WidgetInput(pointer: h.pointer, keys: @[KeyEvent(kind: Text, text: text)]))
+  h.frame(WidgetInput(pointer: h.pointer, keys: @[Text(text: text)]))
 
 proc settle(h: var Harness) =
   for i in 0 ..< 4:
@@ -148,15 +148,15 @@ suite "ellipse tool projects":
         check forged.record.kind == kind
         check forged.record.name == name
         check dirExists(forged.record.path)
-        check manifestFileName == "ellipse.nif"
+        check ManifestFileName == "ellipse.nif"
         check forged.record.entry == "src/" & moduleNameFor(name) &
           (if kind == "owl": ".owl" else: ".nim")
         check forged.record.binDir == "bin"
         check dirExists(forged.record.path / "src")
-        check dirExists(forged.record.path / defaultBinDir)
-        check fileExists(forged.record.path / defaultBinDir / ".gitkeep")
+        check dirExists(forged.record.path / DefaultBinDir)
+        check fileExists(forged.record.path / DefaultBinDir / ".gitkeep")
         check not fileExists(forged.record.path / "ellipse.toml")
-        check fileExists(forged.record.path / manifestFileName)
+        check fileExists(forged.record.path / ManifestFileName)
         check fileExists(forged.record.path / forged.record.entry)
         let entryText = readFile(forged.record.path / forged.record.entry)
         check name in entryText
@@ -250,7 +250,7 @@ suite "ellipse tool projects":
     check text.startsWith("(nifkit\\2Ddata 2\n  (object \"ProjectManifest\"")
     check "\n    (field \"kind\" \"nim\")\n    (field \"entry\" \"src/mf.nim\")" in text
     createDir(tempRoot / "mf" / "src")
-    writeFile(tempRoot / "mf" / manifestFileName, text)
+    writeFile(tempRoot / "mf" / ManifestFileName, text)
     writeFile(tempRoot / "mf" / "src" / "mf.nim", "echo 1\n")
     let detected = detectProject(tempRoot / "mf")
     check detected.ok
@@ -260,7 +260,7 @@ suite "ellipse tool projects":
     check detected.record.binDir == "bin"
     let handDir = tempRoot / "hand"
     createDir(handDir / "src")
-    writeFile(handDir / manifestFileName,
+    writeFile(handDir / ManifestFileName,
       "(nifkit\\2Ddata 2 (object \"ProjectManifest\" (field \"name\" \"hand\") (field \"kind\" \"owl\") (field \"entry\" \"src/hand.owl\") (field \"binDir\" \"bin\")))\n")
     writeFile(handDir / "src" / "hand.owl", "echo 1\n")
     let hand = detectProject(handDir)
@@ -275,7 +275,7 @@ suite "ellipse tool projects":
     upsertProject(projects, sample(tempRoot / "migr", "migr", "nim"))
     check saveProjects(data, projects)
     var bundle = data.loadAll()
-    let envelope = decodeDataNodeNif(bundle.sectionPayload(projectsSection))
+    let envelope = decodeDataNodeNif(bundle.sectionPayload(ProjectsSection))
     for entry in envelope.children[2 .. ^1]:
       if entry.children[1].text == "version":
         entry.children[2].text = "1"
@@ -287,7 +287,7 @@ suite "ellipse tool projects":
           for j in countdown(rec.children.len - 1, 2):
             if rec.children[j].children[1].text == "binDir":
               rec.children.delete(j)
-    bundle.storeSectionPayload(projectsSection, encodeDataNodeNif(envelope))
+    bundle.storeSectionPayload(ProjectsSection, encodeDataNodeNif(envelope))
     var again = ApplicationDataManager.init(data.applicationId())
     discard registerProjectSchema(again)
     again.saveAll(bundle)

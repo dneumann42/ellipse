@@ -11,7 +11,7 @@ import ../model/properties
 proc sideRow(tag: string; field: WidgetNode): WidgetNode =
   currentUi().gui.build:
     Row(gap = 4'px):
-      Label(tag, size = 12, height = controlHeight, muted = true)
+      Label(tag, size = 12, height = ControlHeight, muted = true)
         .withSizing(limits = SizeLimits(min: px(64), max: px(64)))
       insert field
 

@@ -1,6 +1,6 @@
 ## canvas pane: the dumb-client view of the edited project app.
 ## Clicks emit CanvasClickedAt (canvas-relative); the controller
-## forwards them to the bridge session as ecSelectAt.
+## forwards them to the bridge session as EditorCmdKind.SelectAt.
 
 import std/[hashes, math, monotimes]
 import bumpy
@@ -18,7 +18,7 @@ proc paintOptIndicator(ui: var WidgetUi; canvasId: WidgetId;
   ## estimate exists, rotating wedge on the first build
   let now = getMonoTime().ticks
   let frac = optProgress(rt, now)
-  let spinning = rt.optStage == osBuilding and rt.lastBuildMs == 0
+  let spinning = rt.optStage == Building and rt.lastBuildMs == 0
   let sweepKey = if spinning: int((now div 100_000_000) mod 36)
     else: int(frac * 36'f32)
   let ink = ui.theme.accent
@@ -44,7 +44,7 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
                   rt: var HotloadRuntime, artist: Artist2D) -> WidgetNode {.Region.}:
   emits CanvasClickedAt(x: float32, y: float32)
   watches m.version, m.selectedPath, rt.stageRev, st.playPreview
-  let canvasId = widgetId(canvasKey)
+  let canvasId = widgetId(CanvasKey)
   let previousBounds = widgetBounds(canvasId)
   let canvasScale = currentUi().gui.runtime.canvasScale
   let ready = previousBounds.isSome and (rt.optimistic or
@@ -104,7 +104,7 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
           if b.isSome and b.get.contains(pt):
             currentUi().gui.paint(widgetId(e.widgetId), outline(theme.muted))
   elif rt.session != nil and rt.socketPath.len > 0:
-    node = DumbClient(currentUi(), canvasKey, rt.socketPath,
+    node = DumbClient(currentUi(), CanvasKey, rt.socketPath,
       limits = SizeLimits(min: px(0)), artist = artist)
     if st.drag.active:
       currentUi().gui.paint(canvasId, outline(theme.accent))
@@ -116,6 +116,6 @@ widget CanvasPane(m: var EditorModel, st: var EditorUiState,
       box(canvasId, id = canvasId, width = containerFraction(1),
           height = containerFraction(1)):
         textPaint(message, 14, theme.muted)
-  if rt.pendingBuild or rt.optStage != osIdle:
+  if rt.pendingBuild or rt.optStage != Idle:
     paintOptIndicator(currentUi(), canvasId, rt)
   node

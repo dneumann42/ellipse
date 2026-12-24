@@ -20,7 +20,7 @@ import ../views/widgetTree
 
 export hotload, protocol
 
-const canvasKey* = "uisnap-canvas"
+const CanvasKey* = "uisnap-canvas"
 
 proc overlayHelperFound*(): bool =
   ## single source of truth: overlays/host.findOverlayHelper
@@ -29,7 +29,7 @@ proc overlayHelperFound*(): bool =
 
 type
   OptStage* = enum
-    osIdle, osPending, osBuilding, osRestarting, osReceiving, osDone, osFailed
+    Idle, Pending, Building, Restarting, Receiving, Done, Failed
 
   HotloadRuntime* = object
     window*: Window ## parent window for native folder pickers
@@ -65,15 +65,17 @@ type
 
 proc collectMap(m: EditorModel; el: UiElem; path: seq[int];
                 dest: var seq[EditorMapEntry]) =
-  if el.kind != ueCall:
-    return
-  ## every call gets a map entry under the shared elemMapId scheme;
-  ## entries the real app cannot resolve (no id-capable box) simply
-  ## never hit-test, in both renderers alike
-  dest.add EditorMapEntry(path: path, widgetId: elemMapId(el, path),
-    name: el.callName, isContainer: isContainerName(m, el.callName))
-  for i, ch in el.children:
-    collectMap(m, ch, path & i, dest)
+  case el:
+  of Call(name, children, _):
+    ## every call gets a map entry under the shared elemMapId scheme;
+    ## entries the real app cannot resolve (no id-capable box) simply
+    ## never hit-test, in both renderers alike
+    dest.add EditorMapEntry(path: path, widgetId: elemMapId(el, path),
+      name: name, isContainer: isContainerName(m, name))
+    for i, ch in children:
+      collectMap(m, ch, path & i, dest)
+  else:
+    discard
 
 proc stopRuntime*(rt: var HotloadRuntime) =
   if rt.supervisor != nil:
@@ -83,7 +85,7 @@ proc stopRuntime*(rt: var HotloadRuntime) =
     try: rt.session.close()
     except CatchableError: discard
     rt.session = nil
-    registerRemoteSession(widgetId(canvasKey), nil)
+    registerRemoteSession(widgetId(CanvasKey), nil)
   for dir in [rt.previewRoot, rt.previewBuild]:
     if dir.len > 0:
       try: removeDir(dir)
@@ -99,7 +101,7 @@ proc stopRuntime*(rt: var HotloadRuntime) =
   rt.lastFrameSeq = 0
   rt.optimistic = false
   rt.pendingBuild = false
-  rt.optStage = osIdle
+  rt.optStage = Idle
   rt.optStartTicks = 0
   rt.buildStartTicks = 0
   rt.buildEndTicks = 0
@@ -219,29 +221,29 @@ proc noteOptimisticCommit(rt: var HotloadRuntime; m: EditorModel) =
     rt.defsHashReal = defsHash(m)
   rt.optimistic = rt.supervisor != nil and rt.previewRoot.len > 0 and
     defsHash(m) == rt.defsHashReal
-  setOptStage(rt, osPending)
+  setOptStage(rt, Pending)
 
 proc optProgress*(rt: HotloadRuntime; nowTicks: int64): float32 =
   ## completion fraction for the corner pie indicator; the building
   ## span is estimated from the last successful build duration
   case rt.optStage
-  of osIdle:
+  of Idle:
     0'f32
-  of osFailed, osDone:
+  of Failed, Done:
     1'f32
-  of osPending:
+  of Pending:
     let el = (nowTicks - rt.optStartTicks).float64 / 250_000_000.0
     0.05'f32 + 0.20'f32 * clamp(el.float32, 0'f32, 1'f32)
-  of osBuilding:
+  of Building:
     if rt.lastBuildMs > 0 and rt.buildStartTicks > 0:
       let el = (nowTicks - rt.buildStartTicks).float64 / 1_000_000.0
       0.25'f32 + 0.54'f32 *
         clamp((el / rt.lastBuildMs.float64).float32, 0'f32, 1'f32)
     else:
       0.52'f32
-  of osRestarting:
+  of Restarting:
     0.82'f32
-  of osReceiving:
+  of Receiving:
     0.93'f32
 
 proc pollOptimistic(rt: var HotloadRuntime; m: var EditorModel;
@@ -259,17 +261,17 @@ proc pollOptimistic(rt: var HotloadRuntime; m: var EditorModel;
     rt.buildStartTicks = 0
     rt.buildEndTicks = nowTicks
   if not rt.pendingBuild:
-    if rt.optStage == osDone and nowTicks - rt.doneTicks > 300_000_000:
-      setOptStage(rt, osIdle)
-    elif rt.optStage == osFailed and nowTicks - rt.failTicks > 3_500_000_000:
-      setOptStage(rt, osIdle)
+    if rt.optStage == Done and nowTicks - rt.doneTicks > 300_000_000:
+      setOptStage(rt, Idle)
+    elif rt.optStage == Failed and nowTicks - rt.failTicks > 3_500_000_000:
+      setOptStage(rt, Idle)
     return
   let genAdvanced = sup.serverGeneration > rt.optGen
-  if sup.state == hsFailed and not sup.building:
+  if sup.state == HotloadState.Failed and not sup.building:
     rt.pendingBuild = false
     rt.optimistic = false
     rt.failTicks = nowTicks
-    setOptStage(rt, osFailed)
+    setOptStage(rt, Failed)
     m.status = "build failed - canvas shows last built version"
     bump(m)
   elif genAdvanced and not sup.building and not sup.dirty and
@@ -280,19 +282,19 @@ proc pollOptimistic(rt: var HotloadRuntime; m: var EditorModel;
     rt.optimistic = false
     rt.defsHashReal = defsHash(m)
     rt.doneTicks = nowTicks
-    setOptStage(rt, osDone)
+    setOptStage(rt, Done)
   elif sup.building:
-    setOptStage(rt, osBuilding)
+    setOptStage(rt, Building)
   elif genAdvanced:
-    setOptStage(rt, osReceiving)
+    setOptStage(rt, Receiving)
   elif rt.buildEndTicks > 0:
-    setOptStage(rt, osRestarting)
+    setOptStage(rt, Restarting)
   elif sup.dirty:
-    setOptStage(rt, osPending)
+    setOptStage(rt, Pending)
   ## rerun the canvas pane when the quantized pie fraction moves
   ## (or the indeterminate sweep advances)
   let q = int(optProgress(rt, nowTicks) * 50'f32)
-  let spinQ = if rt.optStage == osBuilding and rt.lastBuildMs == 0:
+  let spinQ = if rt.optStage == Building and rt.lastBuildMs == 0:
     int((nowTicks div 100_000_000) mod 10) else: -1
   if q != rt.lastQuantized or spinQ != rt.lastSpin:
     rt.lastQuantized = q
@@ -316,9 +318,8 @@ proc sendMapAndSelection*(rt: HotloadRuntime; m: EditorModel) =
   if okw:
     for i, el in w.body:
       collectMap(m, el, @[i], entries)
-  rt.session.sendEditorCmd(EditorCmdMsg(kind: ecSetMap, map: entries))
-  rt.session.sendEditorCmd(EditorCmdMsg(kind: ecSetSelection,
-    path: m.selectedPath.value))
+  rt.session.sendEditorCmd(SetMap(map: entries))
+  rt.session.sendEditorCmd(SetSelection(path: m.selectedPath.value))
 
 proc updateFinderDrag*(m: EditorModel; ui: var EditorUiState; widgetUi: var WidgetUi) =
   ## The editor and runtime share one release path, even if the finder
@@ -335,12 +336,12 @@ proc updateFinderDrag*(m: EditorModel; ui: var EditorUiState; widgetUi: var Widg
 
   let point = input.pointerReleased.get(previous)
   ui.dragDropPath.setLen(0)
-  ui.dragDropKind = dragNone
+  ui.dragDropKind = None
   if dragMoved(vec2(ui.drag.fromX, ui.drag.fromY), point):
     ui.dragDropPath = treeRowPathAt(m, widgetUi, point)
     ui.dragDropKind = if ui.dragDropPath.len > 0 or
-        widgetUi.hitsDropTarget(widgetId(canvasKey), point): dragDropped
-      else: dragCancelled
+        widgetUi.hitsDropTarget(widgetId(CanvasKey), point): Dropped
+      else: Cancelled
   ui.dragDropName = ui.drag.name
   ui.drag = DragState()
   ui.dragJustEnded = true
@@ -357,14 +358,18 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
     let picked = takeFileDialogResult()
     if picked.isNone:
       break
-    if picked.get.outcome == fdPicked and picked.get.paths.len > 0:
-      ui.pickedPath = picked.get.paths[0]
-      ## plain-field writes don't dirty regions: bump a watched
-      ## counter so EditorApp reruns and processes the pick
-      ui.pickSeq := ui.pickSeq.value + 1
-    elif picked.get.outcome == fdFailed:
-      m.status = "folder dialog failed: " & picked.get.message
+    case picked.get:
+    of Picked(paths):
+      if paths.len > 0:
+        ui.pickedPath = paths[0]
+        ## plain-field writes don't dirty regions: bump a watched
+        ## counter so EditorApp reruns and processes the pick
+        ui.pickSeq := ui.pickSeq.value + 1
+    of Failed(message):
+      m.status = "folder dialog failed: " & message
       bump(m)
+    else:
+      discard
   if ui.drag.active and not widgetUi.pointerHeld():
     updateFinderDrag(m, ui, widgetUi)
   pollInspectorEdits(m, ui, widgetUi.gui, widgetUi.gui.runtime.clock.read())
@@ -380,7 +385,7 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
   if rt.session != nil: rt.session.poll(artist)
   let replacedPeer = rt.sessionGeneration != supervisor.serverGeneration
   let waitingForConnection = supervisor.serverRunning() and
-    (rt.session == nil or (rt.session.closed and rt.session.canReconnect(replacedPeer)))
+    (rt.session == nil or (rt.session.Closed and rt.session.canReconnect(replacedPeer)))
   if waitingForConnection and now - rt.lastReconnectTicks >= 25_000_000:
     rt.lastReconnectTicks = now
     if rt.session == nil:
@@ -389,21 +394,21 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
         session.setArtist(artist)
         rt.session = session
         rt.sessionGeneration = supervisor.serverGeneration
-        registerRemoteSession(widgetId(canvasKey), session)
+        registerRemoteSession(widgetId(CanvasKey), session)
         rt.mapDirty = true
         bump(m)
       except CatchableError:
         discard
     elif rt.session.tryReconnect(replacedPeer):
       rt.sessionGeneration = supervisor.serverGeneration
-      registerRemoteSession(widgetId(canvasKey), rt.session)
+      registerRemoteSession(widgetId(CanvasKey), rt.session)
       rt.mapDirty = true
   if rt.session != nil and rt.session.connected and supervisor.onBeforeRestart == nil:
     let session = rt.session
     supervisor.onBeforeRestart = proc() =
-      if session.connected: session.sendEditorCmd(EditorCmdMsg(kind: ecReloadStop))
+      if session.connected: session.sendEditorCmd(ReloadStop())
   pollOptimistic(rt, m, now)
-  let waitingForFrame = rt.session != nil and not rt.session.closed and
+  let waitingForFrame = rt.session != nil and not rt.session.Closed and
     not rt.session.hasFrame and supervisor.serverRunning()
   if supervisor.needsPoll() or waitingForConnection or waitingForFrame:
     # The update hook runs before beginWidgets advances the frame clock.
@@ -423,7 +428,7 @@ proc pollRuntime*(rt: var HotloadRuntime; m: var EditorModel;
         selectPath(m, ui, st.path)
     elif st.message.len > 0:
       m.status = st.message
-  if (rt.mapDirty or m.mapDirty) and rt.session.connected and not rt.session.closed:
+  if (rt.mapDirty or m.mapDirty) and rt.session.connected and not rt.session.Closed:
     rt.mapDirty = false
     m.mapDirty = false
     sendMapAndSelection(rt, m)

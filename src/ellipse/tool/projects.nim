@@ -21,9 +21,9 @@ type
     binDir*: string
 
 const
-  projectsSection* = "recentProjects"
-  manifestFileName* = "ellipse.nif"
-  defaultBinDir* = "bin"
+  ProjectsSection* = "recentProjects"
+  ManifestFileName* = "ellipse.nif"
+  DefaultBinDir* = "bin"
 
 proc kindName*(kind: ProjectKind): string =
   case kind
@@ -39,7 +39,7 @@ proc moduleNameFor*(name: string): string =
   result = name.replace("-", "_").replace(".", "_")
 
 proc manifestBinDir(binDir: string): string =
-  if binDir.len > 0: binDir else: defaultBinDir
+  if binDir.len > 0: binDir else: DefaultBinDir
 
 proc nowEpoch*(): int64 =
   getTime().toUnix
@@ -120,11 +120,11 @@ proc projectsV1toV2(payload: DataNode): DataNode =
         hasBinDir = true
     if not hasBinDir:
       record.children.add(dataCompound("field", dataString("binDir"),
-                                       dataString(defaultBinDir)))
+                                       dataString(DefaultBinDir)))
 
 proc registerProjectSchema*(data: ApplicationDataManager): bool =
   try:
-    discard registerSchema[seq[ProjectRecord]](data.schemas(), projectsSection, 2,
+    discard registerSchema[seq[ProjectRecord]](data.schemas(), ProjectsSection, 2,
       [migration(1, projectsV1toV2)])
     true
   except SerializationError:
@@ -132,14 +132,14 @@ proc registerProjectSchema*(data: ApplicationDataManager): bool =
 
 proc loadProjects*(data: ApplicationDataManager): seq[ProjectRecord] =
   try:
-    if data.hasSection(projectsSection):
-      result = data.loadSection(projectsSection, seq[ProjectRecord])
+    if data.hasSection(ProjectsSection):
+      result = data.loadSection(ProjectsSection, seq[ProjectRecord])
   except SerializationError:
     result = @[]
 
 proc saveProjects*(data: ApplicationDataManager; projects: openArray[ProjectRecord]): bool =
   try:
-    data.saveSection(projectsSection, @projects)
+    data.saveSection(ProjectsSection, @projects)
     true
   except SerializationError:
     false
@@ -216,9 +216,9 @@ proc detectProject*(dir: string): tuple[ok: bool, record: ProjectRecord, error: 
   let root = canonicalDir(dir)
   if root.len == 0 or not dirExists(root):
     return (false, ProjectRecord(), "Folder does not exist: " & dir)
-  let manifest = parseManifest(root / manifestFileName)
+  let manifest = parseManifest(root / ManifestFileName)
   var record = ProjectRecord(path: root, name: lastPathPart(root),
-    lastOpened: nowEpoch(), binDir: defaultBinDir)
+    lastOpened: nowEpoch(), binDir: DefaultBinDir)
   if manifest.entry.len > 0:
     record.name = if manifest.name.len > 0: manifest.name else: record.name
     record.kind = kindName(kindFromName(manifest.kind))

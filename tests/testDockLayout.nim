@@ -134,21 +134,21 @@ suite "dock layouts, presets and the View menu":
     var h = start()
     discard h.idle()
     h.settle()
-    applyDockPreset(h.ui, "main", dpFocus)
+    applyDockPreset(h.ui, "main", DockPreset.Focus)
     h.settle()
     check "explorer" in h.ui.dockSnapshot("main").closed
     check h.ui.gui.widgetBounds(widgetId("dock-body/explorer")).isNone
     check h.ui.gui.widgetBounds(widgetId("dock-combo")).isSome
-    applyDockPreset(h.ui, "main", dpDefault)
+    applyDockPreset(h.ui, "main", DockPreset.Default)
     h.settle()
     check h.ui.dockSnapshot("main").closed.len == 0
     check h.ui.gui.widgetBounds(widgetId("dock-body/explorer")).isSome
-    applyDockPreset(h.ui, "main", dpFloating)
+    applyDockPreset(h.ui, "main", DockPreset.Floating)
     h.settle()
     let st = h.ui.dockSnapshot("main")
     check st.panes["explorer"].float
     check not st.panes["canvas"].float
-    applyDockPreset(h.ui, "main", dpSides)
+    applyDockPreset(h.ui, "main", DockPreset.Sides)
     h.settle()
     check "log" in h.ui.dockSnapshot("main").closed
     check not h.ui.dockSnapshot("main").panes["explorer"].float
@@ -202,7 +202,7 @@ suite "dock layouts, presets and the View menu":
     check listDockLayoutNames(layoutDir) == @["mine"]
     check h.ui.gui.widgetBounds(widgetId("main-view/save-name")).isNone
     ## rearrange, then load "mine" back through the menu
-    applyDockPreset(h.ui, "main", dpFocus)
+    applyDockPreset(h.ui, "main", DockPreset.Focus)
     var narrow = h.ui.captureDockLayout("main")
     narrow.leftW = 200
     applyDockLayout(h.ui, "main", narrow)
@@ -357,8 +357,8 @@ suite "tabstrip paint":
     check ui.gui.nextWake().isNone
 
     ui.gui.setAnimationsEnabled(false)
-    frame(WidgetInput(pointer: vec2(-1, -1), keys: @[KeyEvent(kind: Tab, shift: true)]))
-    frame(WidgetInput(pointer: vec2(-1, -1), keys: @[KeyEvent(kind: Enter)]))
+    frame(WidgetInput(pointer: vec2(-1, -1), keys: @[Tab(shift: true)]))
+    frame(WidgetInput(pointer: vec2(-1, -1), keys: @[Enter()]))
     check sel == 1
     pixels = artist.readPixels(canvas)
     check not far(pixelAt(seg1.x + 3, seg1.y + 3), ui.theme.accent)

@@ -17,8 +17,8 @@ var sliderValues: array[32, float]
 var tableScrollX, tableScrollY, panelScroll: ScrollPosition
 var tableRows: seq[seq[string]]
 
-const colTitles = ["Service", "Region", "Instances", "CPU %", "Memory MB", "Uptime d"]
-const colWidths = [260'f32, 170, 140, 150, 120, 110]
+const ColTitles = ["Service", "Region", "Instances", "CPU %", "Memory MB", "Uptime d"]
+const ColWidths = [260'f32, 170, 140, 150, 120, 110]
 
 proc makeRows(): seq[seq[string]] =
   let regions = ["eu-west", "us-east", "ap-south", "eu-central", "sa-east"]
@@ -86,7 +86,7 @@ proc sideNav(): WidgetNode =
   items.add Label("user@example.com", size = 13, muted = true)
   result = currentUi().gui.build:
     column(items, gap = 6'px, padding = 10'px, width = px(w),
-           overflowY = OvAuto).withSizing(shrink = 1,
+           overflowY = OverflowMode.Auto).withSizing(shrink = 1,
              limits = SizeLimits(min: px(140), max: px(360)))
 
 proc toolbarRow(): WidgetNode =
@@ -158,16 +158,16 @@ proc dataTable(): WidgetNode =
     proc(col: int; shift, width: float32): WidgetNode {.closure.} =
       var w = width
       result = plainHeaderCell(childId("resize/table", "h" & $col),
-                               colTitles[col], w, shift = shift)
+                               ColTitles[col], w, shift = shift)
   let cellBody: TableCellBody =
     proc(row, col: int; shift, width: float32): WidgetNode {.closure.} =
       let text = if col < tableRows[row].len: tableRows[row][col] else: ""
       result = TableCell(width, text, shift = shift,
-                         align = (if col == 5: taRight else: taLeft))
+                         align = (if col == 5: TableTextAlign.Right else: TableTextAlign.Left))
   let viewportW = clamp(view.w * 0.55'f32, 300'f32, 1700'f32)
   let visibleRows = clamp(int(view.h / 35), 3, 24)
   var widths: seq[float32]
-  for w in colWidths: widths.add w
+  for w in ColWidths: widths.add w
   result = currentUi().gui.build:
     column([
       Label("Services table (240 rows, windowed; viewport drives windowing)",
@@ -194,7 +194,7 @@ proc tortureRows(): WidgetNode =
        justify = (if i mod 3 == 0: SpaceBetween elif i mod 3 == 1: SpaceAround else: JustifyStart),
        width = containerFraction(1.0))
   result = currentUi().gui.build:
-    column(rows, gap = 5'px, width = containerFraction(1.0), overflowY = OvAuto)
+    column(rows, gap = 5'px, width = containerFraction(1.0), overflowY = OverflowMode.Auto)
 
 proc nest(depth: int; seed: int): WidgetNode =
   if depth <= 0:
@@ -249,7 +249,7 @@ proc inspector(): WidgetNode =
   fields.add Button(widgetId("resize/insp-reset"), "Reset")
   result = currentUi().gui.build:
     column(fields, gap = 10'px, padding = 12'px, width = px(w),
-           overflowY = OvAuto).withSizing(shrink = 1,
+           overflowY = OverflowMode.Auto).withSizing(shrink = 1,
              limits = SizeLimits(min: px(200), max: px(440)))
 
 proc centerCol(): WidgetNode =
@@ -264,7 +264,7 @@ proc centerCol(): WidgetNode =
       nest(5, 1),
       paragraph()
     ], gap = 14'px, padding = 4'px,
-       width = containerFraction(1.0), overflowY = OvAuto
+       width = containerFraction(1.0), overflowY = OverflowMode.Auto
     ).withSizing(grow = 1, limits = SizeLimits(min: px(0)))
 
 proc statusBar(): WidgetNode =
@@ -291,7 +291,7 @@ plugin ResizeBench:
            width = containerFraction(1.0), height = containerFraction(1.0)
         ).withSizing(grow = 1, limits = SizeLimits(min: px(0))),
         statusBar()
-      ], gap = 8'px, padding = 12'px, overflow = OvClip,
+      ], gap = 8'px, padding = 12'px, overflow = OverflowMode.Clip,
          width = containerFraction(1.0), height = containerFraction(1.0))
 
 
@@ -304,12 +304,12 @@ plugin ResizeBench:
 # timestamps: send -> drawable size observed at target (canvas regen
 # ready) and send -> first presented frame at the new size.
 
-const drvCsvHeader = "timestamp_utc,git_sha,git_dirty,host,bench,width,height,scale,duration_s,tick_ms,frames,fps,interval_mean_ms,interval_p50_ms,interval_p95_ms,interval_p99_ms,interval_max_ms,decode_mean_ms,decode_p95_ms,decode_max_ms,wire_bytes,wire_megabytes_per_sec,pixels_received,rects_received,raw_frames,rle_frames,seq_first,seq_last,seq_gaps,config_count,canvas_w,canvas_h,events_hello,events_configure,events_cursor,events_bye,events_editor_state,sent_hello,sent_viewport,sent_focus,sent_ack,sent_quit,perf,resizes,resize_configure_mean_ms,resize_configure_p95_ms,resize_first_frame_mean_ms,resize_first_frame_p95_ms,resize_first_frame_max_ms"
-const drvStepsHeader = "timestamp_utc,step,from_w,from_h,to_w,to_h,configure_ms,first_frame_ms,hold_ms,frames_in_hold,bytes_in_hold,pixels_in_hold,decode_mean_ms,seq_gaps_in_hold"
+const DrvCsvHeader = "timestamp_utc,git_sha,git_dirty,host,bench,width,height,scale,duration_s,tick_ms,frames,fps,interval_mean_ms,interval_p50_ms,interval_p95_ms,interval_p99_ms,interval_max_ms,decode_mean_ms,decode_p95_ms,decode_max_ms,wire_bytes,wire_megabytes_per_sec,pixels_received,rects_received,raw_frames,rle_frames,seq_first,seq_last,seq_gaps,config_count,canvas_w,canvas_h,events_hello,events_configure,events_cursor,events_bye,events_editor_state,sent_hello,sent_viewport,sent_focus,sent_ack,sent_quit,perf,resizes,resize_configure_mean_ms,resize_configure_p95_ms,resize_first_frame_mean_ms,resize_first_frame_p95_ms,resize_first_frame_max_ms"
+const DrvStepsHeader = "timestamp_utc,step,from_w,from_h,to_w,to_h,configure_ms,first_frame_ms,hold_ms,frames_in_hold,bytes_in_hold,pixels_in_hold,decode_mean_ms,seq_gaps_in_hold"
 
 type
   DrvState = enum
-    dsWarmup, dsAwaitConfigure, dsAwaitFirstFrame, dsHold, dsDone
+    Warmup, AwaitConfigure, AwaitFirstFrame, Hold, Done
 
   StepStat = object
     fromW, fromH, toW, toH: int
@@ -329,7 +329,7 @@ var
   drvInitialW = 3840
   drvInitialH = 2160
   drvSteps: seq[tuple[w, h: int]]
-  drvState = dsWarmup
+  drvState = Warmup
   drvStepIdx = 0
   drvTargetW = 0
   drvTargetH = 0
@@ -412,7 +412,7 @@ proc drvFail(app: var Application; msg: string) =
   drvLog("local", "measure_failed", msg)
   drvCloseFiles()
   drvExitCode = 1
-  drvState = dsDone
+  drvState = Done
   app.stop()
 
 proc drvFinish(app: var Application) =
@@ -488,14 +488,14 @@ proc drvFinish(app: var Application) =
       createDir(parent)
     var f = open(drvCsvPath, fmAppend)
     if needsHeader:
-      f.writeLine(drvCsvHeader)
+      f.writeLine(DrvCsvHeader)
     f.writeLine(row)
     close(f)
   drvLog("local", "measure_end", fmt"steps={resizes} frames={frames}")
   stdout.writeLine(fmt"benchResize: {frames} presents in {measuredS:.3f}s = {fps:.2f} fps, {resizes} resizes, configure mean/p95 {drvMeanF(drvConfigureLatencies):.1f}/{drvPercentileF(drvConfigureLatencies, 0.95):.1f} ms, first-frame mean/p95/max {drvMeanF(drvFirstFrameLatencies):.1f}/{drvPercentileF(drvFirstFrameLatencies, 0.95):.1f}/{drvPercentileF(drvFirstFrameLatencies, 1.0):.1f} ms, canvas transitions {drvConfigTransitions}")
   flushFile(stdout)
   drvCloseFiles()
-  drvState = dsDone
+  drvState = Done
   app.stop()
 
 proc drvDoResize(app: Application; w, h: int) =
@@ -507,7 +507,7 @@ proc drvDoResize(app: Application; w, h: int) =
   drvTSendNs = drvNowNs()
   let rc = setWindowSize(app.window, cint(w), cint(h))
   drvLog("out", "SDL_SET_WINDOW_SIZE", fmt"{w}x{h} rc={rc}")
-  drvState = dsAwaitConfigure
+  drvState = AwaitConfigure
 
 plugin ResizeDriver:
   proc load*(app: Application, ui: var WidgetUi, artist: Artist2D) {.order: -90.} =
@@ -561,16 +561,16 @@ plugin ResizeDriver:
       if parent.len > 0: createDir(parent)
       drvStepsFile = open(drvStepsPath, fmWrite)
       drvStepsOpen = true
-      drvStepsFile.writeLine(drvStepsHeader)
+      drvStepsFile.writeLine(DrvStepsHeader)
       flushFile(drvStepsFile)
     drvLog("local", "driver_load", fmt"initial={drvInitialW}x{drvInitialH} sequence={drvSequenceName} steps={drvSteps.len} hold_ms={drvHoldMs}")
 
   proc update*(app: var Application, ui: var WidgetUi, uiInput: var WidgetInput,
                artist: Artist2D) {.order: 50.} =
-    if app.headless or drvState == dsDone: return
+    if app.headless or drvState == Done: return
     let now = drvNowNs()
     case drvState
-    of dsWarmup:
+    of Warmup:
       if drvFramesDrawn >= 3:
         drvDrawTimes.setLen(0)
         drvPresentedPixels = 0
@@ -584,12 +584,12 @@ plugin ResizeDriver:
         drvLog("local", "measure_start", fmt"sequence={drvSequenceName} steps={drvSteps.len} hold_ms={drvHoldMs}")
         drvStepIdx = 0
         drvDoResize(app, drvSteps[0].w, drvSteps[0].h)
-    of dsAwaitConfigure:
+    of AwaitConfigure:
       let d = artist.drawableSize()
       if int(d.x) == drvTargetW and int(d.y) == drvTargetH:
         drvConfigureMs = float64(now - drvTSendNs) / 1e6
         drvLog("local", "drawable_at_target", fmt"{drvTargetW}x{drvTargetH} after_ms={drvConfigureMs:.3f}")
-        drvState = dsAwaitFirstFrame
+        drvState = AwaitFirstFrame
       elif not drvFallbackTried and now - drvTSendNs > 1_000_000_000'i64:
         drvFallbackTried = true
         if getEnv("SWAYSOCK").len > 0:
@@ -600,23 +600,23 @@ plugin ResizeDriver:
           discard setWindowSize(app.window, cint(drvTargetW), cint(drvTargetH))
         else:
           drvLog("local", "fallback_skipped_no_swaysock", "")
-      if drvState == dsAwaitConfigure and now - drvTSendNs > 15_000_000_000'i64:
+      if drvState == AwaitConfigure and now - drvTSendNs > 15_000_000_000'i64:
         drvFail(app, fmt"step {drvStepIdx} to {drvTargetW}x{drvTargetH}: drawable never reached target")
         return
       ui.gui.wakeIn(initDuration(milliseconds = 1))
-    of dsAwaitFirstFrame:
+    of AwaitFirstFrame:
       if drvLastDrawNs >= drvTSendNs and drvLastDrawW == drvTargetW and drvLastDrawH == drvTargetH:
         drvFirstFrameMs = float64(drvLastDrawNs - drvTSendNs) / 1e6
         drvLog("local", "first_present_at_target", fmt"{drvTargetW}x{drvTargetH} after_ms={drvFirstFrameMs:.3f}")
         drvHoldFrames0 = drvFramesDrawn
         drvHoldPixels0 = drvPresentedPixels
         drvHoldUntilNs = now + int64(drvHoldMs) * 1_000_000'i64
-        drvState = dsHold
+        drvState = Hold
       elif now - drvTSendNs > 15_000_000_000'i64:
         drvFail(app, fmt"step {drvStepIdx} to {drvTargetW}x{drvTargetH}: no frame presented at target size")
         return
       ui.gui.wakeIn(initDuration(milliseconds = 1))
-    of dsHold:
+    of Hold:
       if now >= drvHoldUntilNs:
         var st: StepStat
         st.fromW = if drvStepIdx == 0: drvInitialW else: drvSteps[drvStepIdx - 1].w
@@ -643,7 +643,7 @@ plugin ResizeDriver:
           drvFinish(app)
       else:
         ui.gui.wakeIn(initDuration(nanoseconds = max(1'i64, drvHoldUntilNs - now)))
-    of dsDone:
+    of Done:
       discard
 
   proc draw*(ui: var WidgetUi, artist: Artist2D) {.order: 150.} =

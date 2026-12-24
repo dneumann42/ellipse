@@ -1,18 +1,18 @@
 import ./motion
 
 const
-  scrollFollowStiffness* = 280'f32
-  scrollFollowRatio* = 0.92'f32
-  scrollBounceStiffness* = 210'f32
-  scrollBounceRatio* = 0.55'f32
-  scrollKickGain* = 6'f32 ## px/s of spring velocity per px of overscroll intent
-  scrollRubberPx* = 48'f32 ## overscroll distance that halves the kick again
+  ScrollFollowStiffness* = 280'f32
+  ScrollFollowRatio* = 0.92'f32
+  ScrollBounceStiffness* = 210'f32
+  ScrollBounceRatio* = 0.55'f32
+  ScrollKickGain* = 6'f32 ## px/s of spring velocity per px of overscroll intent
+  ScrollRubberPx* = 48'f32 ## overscroll distance that halves the kick again
 
 func scrollResist*(overscroll: float32): float32 =
   ## diminishing-returns factor for repeated overscroll kicks: the
   ## further content is already stretched past the bound, the less
   ## each new one bites. `overscroll` is the distance past the bound.
-  1 / (1 + max(0'f32, overscroll) / scrollRubberPx)
+  1 / (1 + max(0'f32, overscroll) / ScrollRubberPx)
 
 type ScrollSpring* = object
   ## Runtime scroll state for both full-content and windowed views.
@@ -35,8 +35,8 @@ func shownOffset*(s: ScrollSpring): float32 =
 
 proc scrollSpringInit*(s: var ScrollSpring; at: float32) =
   if s.anim.initialized: return
-  s.anim = initAnimated(at, spring(scrollFollowStiffness,
-    springDampingFor(scrollFollowStiffness, scrollFollowRatio), epsilon = 0.02'f32))
+  s.anim = initAnimated(at, spring(ScrollFollowStiffness,
+    springDampingFor(ScrollFollowStiffness, ScrollFollowRatio), epsilon = 0.02'f32))
   s.target = at
 
 proc scrollSpringLimitChanged*(s: var ScrollSpring; limit: float32) =
@@ -74,7 +74,7 @@ proc scrollSpringRetarget*(s: var ScrollSpring; rawTarget, limit: float32): bool
   if excess != 0'f32:
     let shown = s.anim.value
     let over = if excess > 0: max(0'f32, shown - limit) else: max(0'f32, -shown)
-    s.anim.kick(excess * scrollKickGain * scrollResist(over))
+    s.anim.kick(excess * ScrollKickGain * scrollResist(over))
     s.bouncing = true
   let changed = clamped != s.target
   s.target = clamped
@@ -103,11 +103,11 @@ proc scrollSpringStep*(s: var ScrollSpring; dt, limit: float32): bool =
       (s.anim.value > limit and s.target == limit):
     s.bouncing = true
   if s.bouncing:
-    s.anim.setSpring(scrollBounceStiffness,
-      springDampingFor(scrollBounceStiffness, scrollBounceRatio))
+    s.anim.setSpring(ScrollBounceStiffness,
+      springDampingFor(ScrollBounceStiffness, ScrollBounceRatio))
   else:
-    s.anim.setSpring(scrollFollowStiffness,
-      springDampingFor(scrollFollowStiffness, scrollFollowRatio))
+    s.anim.setSpring(ScrollFollowStiffness,
+      springDampingFor(ScrollFollowStiffness, ScrollFollowRatio))
   s.anim.setTarget(s.target)
   result = s.anim.update(dt)
   if not result:

@@ -53,7 +53,7 @@ proc initTables() =
 proc ensureTables*() =
   initTables()
 
-const riverXkbBindingsV1ErrorObjectAlreadyCreated* = 0'u32
+const RiverXkbBindingsV1ErrorObjectAlreadyCreated* = 0'u32
 
 type
   RiverXkbBindingV1Listener* = object

@@ -9,10 +9,10 @@ export native.overlayMonitors
 
 proc setStatus(entry: ExternalOverlayEntry; status: OverlayStatus) =
   entry.status = status
-  if status.placement == overlayFailed: entry.dismissed = "external-error"
+  if status.placement == OverlayPlacement.Failed: entry.dismissed = "external-error"
 
 proc fail(entry: ExternalOverlayEntry; detail: string) =
-  entry.setStatus(OverlayStatus(placement: overlayFailed, detail: detail))
+  entry.setStatus(OverlayStatus(placement: OverlayPlacement.Failed, detail: detail))
   entry.process.stop()
 
 proc surfaceMonitor(state: ExternalOverlayState; surface: WidgetId): OverlayMonitor =
@@ -68,8 +68,8 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
   for key in removed:
     let entry = ui.externalOverlays.entries[key]
     ui.externalOverlays.entries.del(key)
-    if entry.onStatus != nil and entry.status.placement notin {overlayFailed, overlayClosed}:
-      entry.onStatus(OverlayStatus(placement: overlayClosed))
+    if entry.onStatus != nil and entry.status.placement notin {OverlayPlacement.Failed, OverlayPlacement.Closed}:
+      entry.onStatus(OverlayStatus(placement: OverlayPlacement.Closed))
       ui.gui.invalidateAll()
   let displaysChanged = ui.externalOverlays.displaysChanged
   ui.externalOverlays.displaysChanged = false
@@ -88,7 +88,7 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
     else:
       let swayMonitor = ""
     if entry == nil:
-      entry = ExternalOverlayEntry(status: OverlayStatus(placement: overlayPending),
+      entry = ExternalOverlayEntry(status: OverlayStatus(placement: OverlayPlacement.Pending),
         onStatus: presentation.onStatus, dirty: true, lastPointer: vec2(-1, -1),
         requestedMonitor: presentation.monitor)
       if layer.key in ui.externalOverlays.queuedActions:
@@ -102,7 +102,7 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
         entry.fail("The requested overlay monitor is unavailable")
     elif (entry.requestedMonitor != presentation.monitor or
           (entry.configured and (entry.spec.passThrough != layer.passThrough or entry.spec.modal != layer.modal))) and
-        entry.status.placement notin {overlayFailed, overlayClosed}:
+        entry.status.placement notin {OverlayPlacement.Failed, OverlayPlacement.Closed}:
       ui.externalOverlays.retire(entry, artist)
       entry.canvas = nil
       entry.process = nil
@@ -110,11 +110,11 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
       entry.monitor = targetMonitor(ui.externalOverlays, layer, parent, displays.get, swayMonitor)
       entry.requestedMonitor = presentation.monitor
       entry.configured = false
-      entry.status = OverlayStatus(placement: overlayPending)
+      entry.status = OverlayStatus(placement: OverlayPlacement.Pending)
       if entry.monitor.id.len == 0:
         entry.fail("The requested overlay monitor is unavailable")
         ui.gui.requestFrame()
-    if entry.status.placement in {overlayFailed, overlayClosed}: continue
+    if entry.status.placement in {OverlayPlacement.Failed, OverlayPlacement.Closed}: continue
     if displaysChanged:
       if displays.isNone: displays = some(overlayMonitors())
       var nextMonitor = if presentation.windowed:
@@ -195,7 +195,7 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
         # not apply; layer-shell (or the platform window manager) places it.
         var surfaceMonitor = selectMonitor(ui.externalOverlays.monitors, surfaceEntry.spec.monitor)
         if surfaceMonitor.id.len == 0: surfaceMonitor = surfaceEntry.monitor
-        let factor = if surfaceMonitor.units == overlayPhysicalPixels:
+        let factor = if surfaceMonitor.units == OverlayMonitorUnits.PhysicalPixels:
                        max(1'f32, surfaceMonitor.scale)
                      else: 1'f32
         var surfX = surfaceMonitor.x + surfaceEntry.spec.x - monitor.x
@@ -229,7 +229,7 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
         when defined(windows):
           var x, y, width, height: cint
           if getWindowPosition(parent, x, y) and getWindowSize(parent, width, height):
-            let factor = if monitor.units == overlayPhysicalPixels:
+            let factor = if monitor.units == OverlayMonitorUnits.PhysicalPixels:
                            max(1'f32, monitor.scale) else: 1'f32
             let offset = if layer.modal: vec2((width - w).float32 / 2, (height - h).float32 / 2)
                          elif presentation.anchored: layer.parentPosition * factor
@@ -259,7 +259,7 @@ proc renderExternalOverlays*(ui: var WidgetUi; artist: Artist2D; parent: Window 
     let scale = max(1'f32, ui.externalOverlays.overlayMonitor(layer.key).scale)
     let pw = int(ceil(bounds.w * scale))
     let ph = int(ceil(bounds.h * scale))
-    if pw <= 0 or ph <= 0 or ph > maxOverlayPixels div pw:
+    if pw <= 0 or ph <= 0 or ph > MaxOverlayPixels div pw:
       entry.fail("The external overlay frame exceeds the supported size")
       ui.gui.requestFrame()
       continue
@@ -308,7 +308,7 @@ proc pollExternalOverlays*(ui: var WidgetUi; input: var WidgetInput;
   ui.externalOverlays.retired = move(retired)
   var callbacks: seq[tuple[call: proc(status: OverlayStatus) {.closure.}, status: OverlayStatus]]
   var selected = WidgetId()
-  let parentPressed = input.pressedButton != pbNone
+  let parentPressed = input.pressedButton != PointerButton.None
   let parentKeys = input.keys.len != 0 or input.released.len != 0
   let modal = ui.gui.topModalKey
   let modalSurface = ui.gui.runtime.layout.surfaceOf(modal)
@@ -318,8 +318,8 @@ proc pollExternalOverlays*(ui: var WidgetUi; input: var WidgetInput;
     let process = entry.process
     if process != nil:
       process.poll()
-      if not process.alive or process.status.placement != overlayPending:
-        if entry.status.placement notin {overlayFailed, overlayClosed} and process.status != entry.status:
+      if not process.alive or process.status.placement != OverlayPlacement.Pending:
+        if entry.status.placement notin {OverlayPlacement.Failed, OverlayPlacement.Closed} and process.status != entry.status:
           var anchorSurface = WidgetId()
           for layer in ui.gui.runtime.layout.externalLayers:
             if layer.key == key:
@@ -333,7 +333,7 @@ proc pollExternalOverlays*(ui: var WidgetUi; input: var WidgetInput;
             entry.process = nil
             entry.configured = false
             entry.dirty = true
-            entry.status = OverlayStatus(placement: overlayPending)
+            entry.status = OverlayStatus(placement: OverlayPlacement.Pending)
           else:
             entry.setStatus(process.status)
             if process.dismissReason.len > 0: entry.dismissed = process.dismissReason

@@ -79,11 +79,11 @@ proc typeN(h: var CHarness; text: string) =
   for c in text:
     inc h.keys
     if c == '\n':
-      discard h.sim.sendKey(KeyEvent(kind: Enter))
+      discard h.sim.sendKey(Enter())
     elif c == '\t':
-      discard h.sim.sendKey(KeyEvent(kind: Tab))
+      discard h.sim.sendKey(Tab())
     else:
-      discard h.sim.sendKey(KeyEvent(kind: Text, text: $c))
+      discard h.sim.sendKey(Text(text: $c))
 
 proc findOccurrence(s: string; needle: string; occ: int): int =
   result = -1

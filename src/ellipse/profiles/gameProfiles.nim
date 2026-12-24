@@ -18,7 +18,7 @@ export types.ProfileFormat, types.GameProfile,
   types.Migration, types.MigrationStep, types.newSchemaRegistry,
   types.newSerializedBundle
 export paths.profilesDirectory, paths.applicationDirectory,
-  paths.profilesDirectoryName
+  paths.ProfilesDirectoryName
 export manager.init, manager.loadProfiles,
   manager.profileExists, manager.createProfile,
   manager.loadProfile, manager.deleteProfile

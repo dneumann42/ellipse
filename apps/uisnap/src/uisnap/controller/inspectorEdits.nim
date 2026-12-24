@@ -1,7 +1,7 @@
 import ellipse/ui/widgets
 import ../model/[debounce, editing, types]
 
-const inspectorIdleNs = 500_000_000'i64
+const InspectorIdleNs = 500_000_000'i64
 
 proc flushInspectorEdits*(m: var EditorModel; ui: var EditorUiState) =
   ui.editWakeAt = 0
@@ -23,7 +23,7 @@ template debouncedField*(ui: var EditorUiState; cell, key, v, body: untyped): un
     let node = cell.bound(v, body)
     let after = cell.value
     if before != after:
-      ui.pendingEdits.record(key, $before, $after, frameTime(), inspectorIdleNs)
+      ui.pendingEdits.record(key, $before, $after, frameTime(), InspectorIdleNs)
       if ui.pendingEdits.deadline > 0:
         # The update hook schedules the wake on the app, so closing a
         # tab or undocking the inspector cannot cancel the batch.

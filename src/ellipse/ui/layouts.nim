@@ -30,7 +30,7 @@ type
     left*, top*, right*, bottom*: Length
 
   OverflowMode* = enum
-    OvVisible, OvHidden, OvClip, OvScroll, OvAuto, OvInherit
+    Visible, Hidden, Clip, Scroll, Auto, Inherit
 
   SizeLimits* = object
     ## min Automatic = CSS min-size:auto (automatic minimum size);
@@ -98,12 +98,12 @@ func pt*(amount: SomeNumber): Length =
   Length(unit: FontPoints, amount: amount.float32)
 
 template `'px`*(value: static string): Length =
-  const length = px(parseFloat(value))
-  length
+  const Parsed = px(parseFloat(value))
+  Parsed
 
 template `'pt`*(value: static string): Length =
-  const length = pt(parseFloat(value))
-  length
+  const Parsed = pt(parseFloat(value))
+  Parsed
 
 converter toInsets*(padding: Length): Insets =
   Insets(left: padding, top: padding, right: padding, bottom: padding)
@@ -128,12 +128,12 @@ func viewportFraction*(amount: SomeNumber): Length =
 
 template `'vw`*(value: static string): Length =
   ## literal only sticks to a number token: write 0.5'vw, not (1.0/2.0)'vw
-  const length = viewportFraction(parseFloat(value))
-  length
+  const Parsed = viewportFraction(parseFloat(value))
+  Parsed
 
 template `'vh`*(value: static string): Length =
-  const length = viewportFraction(parseFloat(value))
-  length
+  const Parsed = viewportFraction(parseFloat(value))
+  Parsed
 
 func containerFraction*(amount: SomeNumber): Length =
   ## of parent content box: 1 fills parent. self-sizing parent measures
@@ -141,21 +141,21 @@ func containerFraction*(amount: SomeNumber): Length =
   Length(unit: ContainerFraction, amount: amount.float32)
 
 template `'cw`*(value: static string): Length =
-  const length = containerFraction(parseFloat(value))
-  length
+  const Parsed = containerFraction(parseFloat(value))
+  Parsed
 
 template `'ch`*(value: static string): Length =
-  const length = containerFraction(parseFloat(value))
-  length
+  const Parsed = containerFraction(parseFloat(value))
+  Parsed
 
 func computedOverflow*(x, y: OverflowMode): tuple[x, y: OverflowMode] =
   ## CSS computed overflow: a Visible/Clip axis beside a scrollable
   ## axis computes to Auto
   result = (x, y)
-  let scrollableX = x notin {OvVisible, OvClip, OvInherit}
-  let scrollableY = y notin {OvVisible, OvClip, OvInherit}
-  if scrollableY and x in {OvVisible, OvClip}: result.x = OvAuto
-  if scrollableX and y in {OvVisible, OvClip}: result.y = OvAuto
+  let scrollableX = x notin {OverflowMode.Visible, OverflowMode.Clip, OverflowMode.Inherit}
+  let scrollableY = y notin {OverflowMode.Visible, OverflowMode.Clip, OverflowMode.Inherit}
+  if scrollableY and x in {OverflowMode.Visible, OverflowMode.Clip}: result.x = OverflowMode.Auto
+  if scrollableX and y in {OverflowMode.Visible, OverflowMode.Clip}: result.y = OverflowMode.Auto
 
 func pixels(length: Length; extent, fontSize: float32): float32 =
   case length.unit
@@ -366,7 +366,7 @@ func isEmpty*[Widget](node: LayoutNode[Widget]): bool =
   else: discard
 
 when defined(ellipseEditorPreview):
-  const previewEmptySize = 24'f32
+  const PreviewEmptySize = 24'f32
 
   func markPreviewContainer*[Widget](node: sink LayoutNode[Widget]): LayoutNode[Widget] =
     result = node
@@ -384,14 +384,14 @@ func box*[Widget](widget: sink Widget; width = px(0);
 
 func resolveOverflow(overflow, overflowX, overflowY: OverflowMode):
     tuple[x, y: OverflowMode] =
-  (x: if overflowX == OvInherit: overflow else: overflowX,
-   y: if overflowY == OvInherit: overflow else: overflowY)
+  (x: if overflowX == OverflowMode.Inherit: overflow else: overflowX,
+   y: if overflowY == OverflowMode.Inherit: overflow else: overflowY)
 
 func row*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
                   padding = Insets(); justify = JustifyStart;
                   align = AlignStretch; width = px(0);
-                  height = px(0); overflow = OvVisible;
-                  overflowX = OvInherit; overflowY = OvInherit):
+                  height = px(0); overflow = OverflowMode.Visible;
+                  overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit):
     LayoutNode[Widget] =
   ## 0 width/height = size from children+gap+padding; nonzero fixes it
   width.amount.checkSize("row width")
@@ -407,8 +407,8 @@ func row*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
 func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                   padding = Insets(); justify = JustifyStart;
                   align = AlignStretch; width = px(0);
-                  height = px(0); overflow = OvVisible;
-                  overflowX = OvInherit; overflowY = OvInherit):
+                  height = px(0); overflow = OverflowMode.Visible;
+                  overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit):
     LayoutNode[Widget] =
   ## Array/openArray callers copy once into the sink-seq core below;
   ## seq callers bind the sink overload directly and move.
@@ -419,8 +419,8 @@ func row*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
 func column*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
                      padding = Insets(); justify = JustifyStart;
                      align = AlignStretch; width = px(0);
-                     height = px(0); overflow = OvVisible;
-                     overflowX = OvInherit; overflowY = OvInherit):
+                     height = px(0); overflow = OverflowMode.Visible;
+                     overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit):
     LayoutNode[Widget] =
   ## 0 width/height = size from children+gap+padding; nonzero fixes it
   width.amount.checkSize("column width")
@@ -436,8 +436,8 @@ func column*[Widget](children: sink seq[LayoutNode[Widget]]; gap = px(0);
 func column*[Widget](children: openArray[LayoutNode[Widget]]; gap = px(0);
                      padding = Insets(); justify = JustifyStart;
                      align = AlignStretch; width = px(0);
-                     height = px(0); overflow = OvVisible;
-                     overflowX = OvInherit; overflowY = OvInherit):
+                     height = px(0); overflow = OverflowMode.Visible;
+                     overflowX = OverflowMode.Inherit; overflowY = OverflowMode.Inherit):
     LayoutNode[Widget] =
   column(@children, gap = gap, padding = padding, justify = justify,
          align = align, width = width, height = height, overflow = overflow,
@@ -617,7 +617,7 @@ proc widgetTrace*(state: LayoutState): seq[WidgetTrace] =
 func itemOverflow[Widget](node: LayoutNode[Widget]; horizontal: bool):
     OverflowMode =
   case node:
-  of Box: result = OvVisible
+  of Box: result = Visible
   of Container(style, _):
     let computed = computedOverflow(style.overflowX, style.overflowY)
     result = if horizontal: computed.x else: computed.y
@@ -635,8 +635,8 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
     var (width, height) = pixelSize(widthLen, heightLen, metrics)
     when defined(ellipseEditorPreview):
       if node.previewContainer:
-        if width == 0: width = previewEmptySize
-        if height == 0: height = previewEmptySize
+        if width == 0: width = PreviewEmptySize
+        if height == 0: height = PreviewEmptySize
     if previous != nil and previous.isBox and
         previous.width == width and previous.height == height:
       return previous
@@ -702,7 +702,7 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
           ## CSS automatic minimum size: content size, but 0 when the
           ## item's computed overflow on this axis is not Visible (a
           ## scroll/clip container may shrink below its content)
-          if itemOverflow(child, horizontal) != OvVisible: 0'f32
+          if itemOverflow(child, horizontal) != OverflowMode.Visible: 0'f32
           else: min(if horizontal: measured.intrinsicWidth
                     else: measured.intrinsicHeight, maximum)
         else:
@@ -730,8 +730,8 @@ func measure[Widget](node: LayoutNode[Widget]; previous: MeasuredLayout;
     var intrinsicHeight = (if horizontal: cross else: main) + style.top + style.bottom
     when defined(ellipseEditorPreview):
       if node.previewContainer and childNodes.len == 0:
-        intrinsicWidth = max(intrinsicWidth, previewEmptySize)
-        intrinsicHeight = max(intrinsicHeight, previewEmptySize)
+        intrinsicWidth = max(intrinsicWidth, PreviewEmptySize)
+        intrinsicHeight = max(intrinsicHeight, PreviewEmptySize)
     let carrySolved = wasContainer and prevStyle == style and prevItems == items
     result = Branch(style: style, items: items, children: measuredChildren,
       solvedBounds: (if carrySolved: prevSolved else: none(Rect)),
@@ -813,10 +813,10 @@ template box*[Widget](state: var LayoutState; widget: Widget;
                       width = px(0); height = px(0);
                       id = WidgetId()): LayoutNode[Widget] =
   ## auto id = call site + occurrence; use explicit id if items reorder at same site
-  const siteInfo = instantiationInfo(fullPaths = true)
-  const siteText = siteInfo.filename & ":" & $siteInfo.line & ":" &
-    $siteInfo.column
-  state.declareBox(widget, width, height, id, siteText)
+  const SiteInfo = instantiationInfo(fullPaths = true)
+  const SiteText = SiteInfo.filename & ":" & $SiteInfo.line & ":" &
+    $SiteInfo.column
+  state.declareBox(widget, width, height, id, SiteText)
 
 proc expandPaint(body, painter, widget: NimNode): NimNode =
   result = newStmtList()
@@ -1623,7 +1623,7 @@ proc rootInto*[Widget](memo: LayoutMemo; node: LayoutNode[Widget]; bounds: Rect;
   boxes.add memo.rootInto(node, bounds).boxes
 
 func replacePlaceholder*[Widget](node: var LayoutNode[Widget]; id: WidgetId;
-                                 replacement: LayoutNode[Widget]): bool =
+                                 Replacement: LayoutNode[Widget]): bool =
   case node:
   of Box:
     return false
@@ -1642,9 +1642,9 @@ func replacePlaceholder*[Widget](node: var LayoutNode[Widget]; id: WidgetId;
           else:
             discard
       if direct or wrapped:
-        child = replacement
+        child = Replacement
         return true
-      if replacePlaceholder(child, id, replacement):
+      if replacePlaceholder(child, id, Replacement):
         return true
 
 func idScope*(state: LayoutState): string = state.idScope

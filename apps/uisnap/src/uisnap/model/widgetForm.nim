@@ -48,15 +48,15 @@ proc paramRow(name = "", typ = "", defaultText = "", isVar = false):
   WidgetFormParamRow(name: watched(name), typ: watched(typ),
     defaultText: watched(defaultText), isVar: watched(isVar))
 
-const interactiveEventNames* = ["Pressed", "Released", "HoverEntered",
+const InteractiveEventNames* = ["Pressed", "Released", "HoverEntered",
   "HoverLeft", "FocusGained", "FocusLost"]
 
-const knownEventNames* = ["Pressed", "Released", "HoverEntered",
+const KnownEventNames* = ["Pressed", "Released", "HoverEntered",
   "HoverLeft", "FocusGained", "FocusLost", "Toggled", "Picked",
   "TextChanged", "TextCommitted", "NumberChanged", "MenuPicked",
   "SliderChanged", "DialogDismissed", "DialogClosed"]
 
-const commonTypes* = ["string", "int", "float", "float32", "bool",
+const CommonTypes* = ["string", "int", "float", "float32", "bool",
   "WidgetId", "WidgetNode", "Color", "Length", "seq[string]",
   "openArray[WidgetNode]", "proc(): void"]
 

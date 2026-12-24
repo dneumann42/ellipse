@@ -107,7 +107,7 @@ proc overlayMonitors*(): seq[OverlayMonitor] =
       if id.len > 0 and getDisplayBounds(display, bounds):
         result.add OverlayMonitor(id: id, name: $getDisplayName(display),
           x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h,
-          scale: getDisplayContentScale(display), units: overlayPhysicalPixels)
+          scale: getDisplayContentScale(display), units: OverlayMonitorUnits.PhysicalPixels)
   elif defined(linux):
     let ownDisplay = displayConnect()
     let display = if ownDisplay != nil: ownDisplay else: waylandDisplay()
@@ -134,7 +134,7 @@ proc overlayMonitors*(): seq[OverlayMonitor] =
             break
       result.add OverlayMonitor(id: output.name, name: output.description,
         x: output.x, y: output.y, width: output.width, height: output.height,
-        scale: scale, units: overlayLogicalCoordinates)
+        scale: scale, units: OverlayMonitorUnits.LogicalCoordinates)
 
 func selectMonitor*(monitors: openArray[OverlayMonitor]; id: string): OverlayMonitor =
   for monitor in monitors:
@@ -197,7 +197,7 @@ proc workArea*(monitor: OverlayMonitor): tuple[x, y, w, h: int32] =
       break
 
 proc nativeSize*(monitor: OverlayMonitor; w, h: float32): tuple[w, h: int32] =
-  let scale = if monitor.units == overlayPhysicalPixels: max(1, monitor.scale) else: 1'f32
+  let scale = if monitor.units == OverlayMonitorUnits.PhysicalPixels: max(1, monitor.scale) else: 1'f32
   (int32(ceil(w * scale)), int32(ceil(h * scale)))
 
 proc close*(native: var NativeOverlay) =
@@ -259,13 +259,13 @@ when defined(linux):
     overlayDebug("swayMove " & $gx & "," & $gy & " -> " & $moved &
       " verify=" & $verify)
     if not moved:
-      native.status = OverlayStatus(placement: overlayCompositorPlaced,
+      native.status = OverlayStatus(placement: OverlayPlacement.CompositorPlaced,
         detail: "Sway did not move this dialog to the requested position")
       return true
     if not verify:
       # Pre-commit geometry is provisional (CSD settles on first buffer);
       # the caller re-runs this with verify after presenting frame one.
-      native.status = OverlayStatus(placement: overlayCompositorPlaced,
+      native.status = OverlayStatus(placement: OverlayPlacement.CompositorPlaced,
         detail: "Sway places this dialog when it shows")
       return true
     var geo = settledSwayGeo(native.window)
@@ -276,13 +276,13 @@ when defined(linux):
     overlayDebug("swayGeo x=" & $geo.x & " y=" & $geo.y & " w=" & $geo.width &
       " h=" & $geo.height & " mon=" & geo.monitor)
     if geo.monitor == native.monitor.id and geo.x == gx and geo.y == gy:
-      native.status = OverlayStatus(placement: overlayPositioned)
+      native.status = OverlayStatus(placement: OverlayPlacement.Positioned)
     elif spec.requireExact:
-      native.status = OverlayStatus(placement: overlayFailed,
+      native.status = OverlayStatus(placement: OverlayPlacement.Failed,
         detail: "Sway did not place this dialog at the requested position")
       return false
     else:
-      native.status = OverlayStatus(placement: overlayCompositorPlaced,
+      native.status = OverlayStatus(placement: OverlayPlacement.CompositorPlaced,
         detail: "Sway placed this dialog near the requested position")
     if spec.onTop and not native.raised:
       let raisedOk = swayRaiseWindow(pid)
@@ -296,18 +296,18 @@ when defined(linux):
 func overlayHitTest*(spec: OverlayWindowSpec; x, y, w, h: cint): HitTestResult =
   if spec.passThrough or spec.fullscreen or x < 0 or y < 0 or x >= w or y >= h:
     return HITTEST_NORMAL
-  const resizeBorder = 5
+  const ResizeBorder = 5
   if spec.resizable:
-    if y < resizeBorder:
-      if x < resizeBorder: return HITTEST_RESIZE_TOPLEFT
-      if x >= w - resizeBorder: return HITTEST_RESIZE_TOPRIGHT
+    if y < ResizeBorder:
+      if x < ResizeBorder: return HITTEST_RESIZE_TOPLEFT
+      if x >= w - ResizeBorder: return HITTEST_RESIZE_TOPRIGHT
       return HITTEST_RESIZE_TOP
-    if y >= h - resizeBorder:
-      if x < resizeBorder: return HITTEST_RESIZE_BOTTOMLEFT
-      if x >= w - resizeBorder: return HITTEST_RESIZE_BOTTOMRIGHT
+    if y >= h - ResizeBorder:
+      if x < ResizeBorder: return HITTEST_RESIZE_BOTTOMLEFT
+      if x >= w - ResizeBorder: return HITTEST_RESIZE_BOTTOMRIGHT
       return HITTEST_RESIZE_BOTTOM
-    if x < resizeBorder: return HITTEST_RESIZE_LEFT
-    if x >= w - resizeBorder: return HITTEST_RESIZE_RIGHT
+    if x < ResizeBorder: return HITTEST_RESIZE_LEFT
+    if x >= w - ResizeBorder: return HITTEST_RESIZE_RIGHT
   if x >= spec.drag.left and x < w - spec.drag.right and
       y >= spec.drag.top and y - spec.drag.top < spec.drag.height:
     return HITTEST_DRAGGABLE
@@ -324,7 +324,7 @@ proc nativeOverlayHitTest*(window: Window; point: ptr Point;
 proc updateNativeOverlay*(native: var NativeOverlay; spec: OverlayWindowSpec;
                           restoreFromFullscreen = false): bool =
   if not overlayFits(native.monitor, spec):
-    native.status = OverlayStatus(placement: overlayFailed, detail: "Overlay is outside the selected monitor")
+    native.status = OverlayStatus(placement: OverlayPlacement.Failed, detail: "Overlay is outside the selected monitor")
     return false
   discard setWindowTitle(native.window, spec.title.cstring)
   if native.layer != nil:
@@ -335,7 +335,7 @@ proc updateNativeOverlay*(native: var NativeOverlay; spec: OverlayWindowSpec;
   else:
     when defined(linux):
       if spec.requireExact and not native.swayWindow:
-        native.status = OverlayStatus(placement: overlayFailed,
+        native.status = OverlayStatus(placement: OverlayPlacement.Failed,
           detail: "The Wayland compositor does not offer exact overlay placement")
         return false
     discard setWindowSize(native.window, spec.width, spec.height)
@@ -344,15 +344,15 @@ proc updateNativeOverlay*(native: var NativeOverlay; spec: OverlayWindowSpec;
         return swayPositionWindow(native, spec, restoreFromFullscreen = restoreFromFullscreen)
     when defined(windows):
       let positioned = positionWindows(native.window, native.monitor, spec)
-      native.status = if positioned: OverlayStatus(placement: overlayPositioned)
-        else: OverlayStatus(placement: if spec.requireExact: overlayFailed else: overlayCompositorPlaced,
+      native.status = if positioned: OverlayStatus(placement: OverlayPlacement.Positioned)
+        else: OverlayStatus(placement: if spec.requireExact: OverlayPlacement.Failed else: OverlayPlacement.CompositorPlaced,
                             detail: "Windows did not apply the requested coordinates")
-  native.status.placement != overlayFailed
+  native.status.placement != OverlayPlacement.Failed
 
 proc createNativeOverlay*(specIn: OverlayWindowSpec;
                           monitors: openArray[OverlayMonitor] = overlayMonitors()): NativeOverlay =
   var spec = specIn
-  result.status.placement = overlayFailed
+  result.status.placement = OverlayPlacement.Failed
   result.monitor = selectMonitor(monitors, spec.monitor)
   if result.monitor.id.len == 0:
     result.status.detail = "Overlay monitor is unavailable"
@@ -392,14 +392,14 @@ proc createNativeOverlay*(specIn: OverlayWindowSpec;
       destroyProperties(props)
       if result.window != nil:
         let surface = waylandSurface(result.window)
-        let config = LayerConfig(output: result.monitor.id, level: layerOverlay,
-          keyboard: if spec.passThrough: keyboardNone else: keyboardOnDemand,
+        let config = LayerConfig(output: result.monitor.id, level: LayerLevel.Overlay,
+          keyboard: if spec.passThrough: KeyboardMode.None else: KeyboardMode.OnDemand,
           namespace: if spec.modal: "ellipse-dialog" else: "ellipse-popover")
         var position = LayerPlacement(x: spec.x, y: spec.y, width: spec.width, height: spec.height)
         if (not spec.passThrough or layer.ignorePointer(surface)) and
             layer.attachLayer(display, surface, config, addr position):
           result.layer = layer
-          result.status = OverlayStatus(placement: overlayLayerAnchored)
+          result.status = OverlayStatus(placement: OverlayPlacement.LayerAnchored)
           return
         destroyLayer(layer)
         destroyWindow(result.window)
@@ -414,7 +414,7 @@ proc createNativeOverlay*(specIn: OverlayWindowSpec;
     result.window = createWindow(spec.title.cstring, spec.width, spec.height, flags or WINDOW_HIDDEN)
     if result.window != nil:
       result.swayWindow = swayWindow
-      result.status = OverlayStatus(placement: overlayCompositorPlaced,
+      result.status = OverlayStatus(placement: OverlayPlacement.CompositorPlaced,
         detail: if swayWindow: "Sway places this dialog when it shows"
                 else: "The Wayland compositor chooses the monitor and position")
   elif defined(windows):
@@ -424,7 +424,7 @@ proc createNativeOverlay*(specIn: OverlayWindowSpec;
         let hwnd = getPointerProperty(getWindowProperties(result.window), PROP_WINDOW_WIN32_HWND_POINTER, nil)
         if hwnd == nil or setPassthrough(hwnd) == 0:
           result.close()
-          result.status = OverlayStatus(placement: overlayFailed, detail: "Cannot set a click-through overlay")
+          result.status = OverlayStatus(placement: OverlayPlacement.Failed, detail: "Cannot set a click-through overlay")
           return
       discard result.updateNativeOverlay(spec)
   else:
@@ -454,7 +454,7 @@ proc showNativeOverlay*(native: var NativeOverlay; spec: OverlayWindowSpec): boo
       let display = waylandDisplay()
       let surface = waylandSurface(native.window)
       if not outputs.discoverOutputs(display) or not outputs.ignorePointer(surface):
-        native.status = OverlayStatus(placement: overlayFailed, detail: "Cannot set a click-through overlay")
+        native.status = OverlayStatus(placement: OverlayPlacement.Failed, detail: "Cannot set a click-through overlay")
         return false
       surfaceCommit(surface)
       discard flushDisplay(display)

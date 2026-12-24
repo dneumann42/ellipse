@@ -19,7 +19,7 @@ proc rebuildDefs*(m: var EditorModel) =
       m.defFileOf[name] = i
 
 const
-  editorWidgetNames = ["EditorApp", "Toolbar", "WidgetFinder", "FinderItem",
+  EditorWidgetNames = ["EditorApp", "Toolbar", "WidgetFinder", "FinderItem",
     "FinderFilters", "FinderList", "CanvasPane", "Inspector",
     "InspectorHeader", "InspectorBody", "PropRowWidget", "EventRowWidget",
     "ChildrenTab", "SourceTab", "ProblemsPane", "ProjectDialog", "HelpDialog",
@@ -29,12 +29,12 @@ const
     "LengthField", "EnumField", "PaddingField", "WidgetTree", "CodeForm",
     "CodeSpan", "CodeTextRun", "CodeLineWidget", "CreateWidgetDialog",
     "TreePaneBody", "PropsForm"]
-  editorModules = ["editorapp", "toolbar", "finder", "canvaspane",
+  EditorModules = ["editorapp", "toolbar", "finder", "canvaspane",
     "inspectorPane", "problems", "projectdialog", "helpdialog", "lengthfield",
     "glyphfield", "codeform", "codetext", "widgetdialog", "widgetformdialog",
     "eventfieldsfield", "enumfield", "paddingfield", "widgettree"]
 
-const paletteExcludedNames = ["SplitView"]
+const PaletteExcludedNames = ["SplitView"]
   ## application-layout containers (like Dock): their state and
   ## WidgetNode children params have no meaningful palette-insert
   ## form, so the finder never offers them — but they stay known
@@ -43,8 +43,8 @@ const paletteExcludedNames = ["SplitView"]
 proc isEditorWidget*(entry: WidgetCatalogEntry): bool =
   ## uisnap's own pane widgets: never offered in the finder, never
   ## treated as known calls in user documents
-  entry.name in editorWidgetNames or
-    entry.module.toLowerAscii() in editorModules or
+  entry.name in EditorWidgetNames or
+    entry.module.toLowerAscii() in EditorModules or
     "uisnap" in entry.module
 
 proc refreshKnown*(m: var EditorModel) =
@@ -63,7 +63,7 @@ proc refreshKnown*(m: var EditorModel) =
   m.knownWidgets = names
 
 proc isContainerName*(m: EditorModel; name: string): bool =
-  if name in layoutNames:
+  if name in LayoutNames:
     return true
   let (found, entry) = findWidget(name)
   if found and "Container" in entry.features:
@@ -85,7 +85,7 @@ proc finderGroups*(m: EditorModel; search: string): seq[FinderGroup] =
     for entry in widgetsInCategory(cat):
       if entry.name in m.projectWidgets:
         continue
-      if isEditorWidget(entry) or entry.name in paletteExcludedNames:
+      if isEditorWidget(entry) or entry.name in PaletteExcludedNames:
         continue
       if filter.len > 0 and filter notin entry.name.toLowerAscii():
         continue

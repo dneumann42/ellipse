@@ -29,14 +29,14 @@ type
   WidgetState* = enum
     ## the one visual state an interactive widget is in; priority when
     ## several apply at once: disabled > depressed > focused > hovered
-    wsNormal, wsHovered, wsDepressed, wsFocused, wsDisabled
+    Normal, Hovered, Depressed, Focused, Disabled
 
   PointerButton* = enum
-    pbNone = 0
-    pbLeft = 1
-    pbMiddle = 2
-    pbRight = 3
-    pbOther = 4
+    None = 0
+    Left = 1
+    Middle = 2
+    Right = 3
+    Other = 4
 
   WidgetInput* = object
     pointer*: Vec2
@@ -121,7 +121,7 @@ type
     helpTopic*: string ## app help topic for the footer link (empty = none)
     helpTitle*: string ## help topic title shown in the footer
 
-  DockZone* = enum dzLeft, dzTop, dzRight, dzBottom, dzCenter
+  DockZone* = enum Left, Top, Right, Bottom, Center
 
   DockPaneDecl* = object
     ## static declaration of one dock pane (seed data; runtime placement
@@ -225,7 +225,7 @@ type
     forcedState*: Option[WidgetState]
       ## preview/testing override: while set (during a build; cleared by
       ## beginWidgets) every widget sampled through the interaction
-      ## helpers reports this state and nothing fires. wsNormal means
+      ## helpers reports this state and nothing fires. WidgetState.Normal means
       ## no override (real hover/press behave normally). the gallery's
       ## controls page uses it to show all states from one combobox
     pointerUsed*: bool
@@ -498,8 +498,8 @@ proc noteCursor*(ui: var WidgetUi; id: WidgetId; kind: CursorKind) =
   ui.gui.runtime.note(CursorBox, id, ord(kind))
 
 func activeForced*(ui: WidgetUi): Option[WidgetState] =
-  ## the forced preview state, with wsNormal collapsed to no override
-  if ui.forcedState.isSome and ui.forcedState.get != wsNormal:
+  ## the forced preview state, with WidgetState.Normal collapsed to no override
+  if ui.forcedState.isSome and ui.forcedState.get != WidgetState.Normal:
     ui.forcedState
   else:
     none(WidgetState)
@@ -507,7 +507,7 @@ func activeForced*(ui: WidgetUi): Option[WidgetState] =
 proc focused*(ui: var WidgetUi; id: WidgetId): bool =
   ui.gui.runtime.note(FocusBox, id)
   let forced = ui.activeForced()
-  if forced.isSome: return forced.get == wsFocused
+  if forced.isSome: return forced.get == WidgetState.Focused
   focused(id)
 
 proc viewport*(ui: var WidgetUi): Rect =
@@ -539,8 +539,8 @@ proc animate*[T](ui: var WidgetUi; key: WidgetId; target: T;
   sample.value
 
 const
-  caretGlide* = damp(24, epsilon = 0.25'f32, rateB = 48)
-  caretGrowIn* = spring(320, 36)
+  CaretGlide* = damp(24, epsilon = 0.25'f32, rateB = 48)
+  CaretGrowIn* = spring(320, 36)
 
 proc animateBounds*(ui: var WidgetUi; owner, anchor: WidgetId;
                     transition: Transition): Option[Rect] =
@@ -554,16 +554,16 @@ func legacyTransition(mode: AnimMode; rate, stiffness, damping: float32;
                       curve = EaseOutCubic; duration = 0.25'f32;
                       epsilon = 0.01'f32): Transition =
   case mode
-  of amTween: tween(duration, curve)
-  of amDamp: damp(rate, epsilon)
-  of amSpring: spring(stiffness, damping, epsilon)
+  of Tween: tween(duration, curve)
+  of Damp: damp(rate, epsilon)
+  of Spring: spring(stiffness, damping, epsilon)
 
 proc animColor*(ui: var WidgetUi; key: WidgetId; target: chroma.Color;
                 rate = 20'f32; parent = WidgetId()): chroma.Color =
   ui.animate(key, target, damp(rate, epsilon = 0.002'f32), parent)
 
 proc animFloat*(ui: var WidgetUi; key: WidgetId; target: float32;
-                mode = amSpring; curve = EaseOutCubic;
+                mode = AnimMode.Spring; curve = EaseOutCubic;
                 duration = 0.25'f32; rate = 20'f32;
                 stiffness = 180'f32; damping = 16'f32;
                 epsilon = 0.01'f32; parent = WidgetId()): float32 =
@@ -571,12 +571,12 @@ proc animFloat*(ui: var WidgetUi; key: WidgetId; target: float32;
     legacyTransition(mode, rate, stiffness, damping, curve, duration, epsilon), parent)
 
 proc animVec2*(ui: var WidgetUi; key: WidgetId; target: Vec2;
-               mode = amDamp; rate = 20'f32; stiffness = 180'f32;
+               mode = AnimMode.Damp; rate = 20'f32; stiffness = 180'f32;
                damping = 16'f32; parent = WidgetId()): Vec2 =
   ui.animate(key, target, legacyTransition(mode, rate, stiffness, damping), parent)
 
 proc animRect*(ui: var WidgetUi; key: WidgetId; target: bumpy.Rect;
-               mode = amSpring; stiffness = 260'f32; damping = 32'f32;
+               mode = AnimMode.Spring; stiffness = 260'f32; damping = 32'f32;
                rate = 20'f32; parent = WidgetId()): bumpy.Rect =
   ui.animate(key, target, legacyTransition(mode, rate, stiffness, damping), parent)
 
@@ -653,9 +653,9 @@ func hasText(input: WidgetInput): bool =
 proc routeInputOf(input: WidgetInput; focusBefore, surface: WidgetId): RouteInput =
   RouteInput(pointer: input.pointer, pressed: input.pressed,
     pointerReleased: input.pointerReleased,
-    buttonPressed: if input.pressedButton != pbNone: some(input.pointer)
+    buttonPressed: if input.pressedButton != PointerButton.None: some(input.pointer)
                    else: input.pressed,
-    buttonReleased: if input.releasedButton != pbNone: some(input.pointer)
+    buttonReleased: if input.releasedButton != PointerButton.None: some(input.pointer)
                     else: input.pointerReleased,
     held: input.held or input.middleHeld, wheel: input.wheel != vec2(0, 0),
     wheelDelta: input.wheel, shiftWheel: keyHeld(LShift) or keyHeld(RShift),
@@ -712,7 +712,7 @@ proc beginWidgets*(ui: var WidgetUi; viewport, visible: bumpy.Rect; input: Widge
   let focusBefore = ui.gui.focusedId
   if not input.held:
     ui.draggingState = WidgetId()
-    ui.dragCursor = ckDefault
+    ui.dragCursor = CursorKind.Default
   if input.pointerReleased.isSome: ui.clickCapture = WidgetId()
   let inputBounds = if ui.externalOverlays.inputSurface == WidgetId(): visible
                     else: ui.gui.runtime.layout.surfaceBounds(ui.externalOverlays.inputSurface)
@@ -765,7 +765,7 @@ proc over*(ui: var WidgetUi; id: WidgetId; point: Vec2): bool =
 proc hovered*(ui: var WidgetUi; id: WidgetId): bool =
   let forced = ui.activeForced()
   if forced.isSome:
-    return forced.get in {wsHovered, wsDepressed}
+    return forced.get in {WidgetState.Hovered, WidgetState.Depressed}
   ui.gui.runtime.note(HoverBox, id)
   not ui.input.state.pointerOutside and
     ui.gui.runtime.pointerHit(id, ui.input.state.pointer, ui.externalOverlays.inputSurface)
@@ -773,43 +773,43 @@ proc hovered*(ui: var WidgetUi; id: WidgetId): bool =
 proc hoveredUnnoted*(ui: var WidgetUi; id: WidgetId): bool =
   ## Sample hover without subscribing the current region to changes.
   let forced = ui.activeForced()
-  if forced.isSome: return forced.get in {wsHovered, wsDepressed}
+  if forced.isSome: return forced.get in {WidgetState.Hovered, WidgetState.Depressed}
   not ui.input.state.pointerOutside and
     ui.gui.runtime.pointerHit(id, ui.input.state.pointer, ui.externalOverlays.inputSurface)
 
 func cursorSuppressed*(ui: WidgetUi): bool =
   ## forced disabled previews declare no pointer cursor
-  ui.activeForced() == some(wsDisabled)
+  ui.activeForced() == some(WidgetState.Disabled)
 
 proc effDisabled(ui: var WidgetUi; id: WidgetId): bool =
   if ui.interactionCache.hasKey(id):
     return ui.interactionCache[id].disabled
-  ui.activeForced() == some(wsDisabled)
+  ui.activeForced() == some(WidgetState.Disabled)
 
 proc effDepressed(ui: var WidgetUi; id: WidgetId): bool =
   if ui.interactionCache.hasKey(id):
     return ui.interactionCache[id].depressed
   let forced = ui.activeForced()
   if forced.isSome:
-    return forced.get == wsDepressed
+    return forced.get == WidgetState.Depressed
   (ui.pressCapture == id or ui.clickCapture == id or
    ui.draggingState == id) and ui.input.state.held
 
 proc visualState*(ui: var WidgetUi; id: WidgetId; enabled = true): WidgetState =
   ## resting visual state for custom paint: disabled > depressed >
   ## focused > hovered > normal. pass enabled=false for widgets that
-  ## can be turned off - they report wsDisabled and don't interact.
+  ## can be turned off - they report WidgetState.Disabled and don't interact.
   ## a forced state (see forcedState) wins over real sampling, except
   ## a real disabled, which always shows as disabled
-  if not enabled: return wsDisabled
+  if not enabled: return WidgetState.Disabled
   if ui.interactionCache.hasKey(id) and ui.interactionCache[id].disabled:
-    return wsDisabled
+    return WidgetState.Disabled
   let forced = ui.activeForced()
   if forced.isSome: return forced.get
-  if ui.effDepressed(id): return wsDepressed
-  if ui.focused(id): return wsFocused
-  if ui.hovered(id): return wsHovered
-  wsNormal
+  if ui.effDepressed(id): return WidgetState.Depressed
+  if ui.focused(id): return WidgetState.Focused
+  if ui.hovered(id): return WidgetState.Hovered
+  WidgetState.Normal
 
 func shade*(ink: chroma.Color; factor: float32): chroma.Color =
   ## scale rgb, keep alpha - the depressed/disabled paint primitive
@@ -818,7 +818,7 @@ func shade*(ink: chroma.Color; factor: float32): chroma.Color =
         clamp(ink.b * factor, 0'f32, 1'f32), ink.a)
 
 proc clicked*(ui: var WidgetUi; id: WidgetId): bool =
-  if not ui.cursorSuppressed(): ui.noteCursor(id, ckPointer)
+  if not ui.cursorSuppressed(): ui.noteCursor(id, CursorKind.Pointer)
   ui.gui.runtime.note(PressBox, id)
   if ui.activeForced().isSome: return false
   if not ui.pointerUsed and ui.input.state.pressed.isSome and
@@ -833,7 +833,7 @@ proc activated*(ui: var WidgetUi; id: WidgetId): bool =
   if ui.interactionCache.hasKey(id):
     return ui.interactionCache[id].activated
   if ui.activeForced().isSome:
-    if not ui.cursorSuppressed(): ui.noteCursor(id, ckPointer)
+    if not ui.cursorSuppressed(): ui.noteCursor(id, CursorKind.Pointer)
     ui.gui.runtime.note(PressBox, id)
     return false
   ui.clicked(id) or keyActivated(id)
@@ -850,7 +850,7 @@ proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): Interaction
       if ui.input.state.pointerReleased.isSome and ui.pressCapture == id:
         ui.pressCapture = WidgetId()
     else:
-      if not ui.cursorSuppressed(): ui.noteCursor(id, ckPointer)
+      if not ui.cursorSuppressed(): ui.noteCursor(id, CursorKind.Pointer)
       result.hovered = overNow
       result.focused = focNow
       result.pressedNow = ui.clicked(id)
@@ -875,10 +875,10 @@ proc interactionOf*(ui: var WidgetUi; id: WidgetId; enabled = true): Interaction
       # preview: report the forced visuals, fire nothing, and don't
       # pollute prevInteraction (edges resume from real state after)
       let forced = activeForced.get
-      result.disabled = forced == wsDisabled
-      result.hovered = forced in {wsHovered, wsDepressed}
-      result.focused = forced == wsFocused
-      result.depressed = forced == wsDepressed
+      result.disabled = forced == WidgetState.Disabled
+      result.hovered = forced in {WidgetState.Hovered, WidgetState.Depressed}
+      result.focused = forced == WidgetState.Focused
+      result.depressed = forced == WidgetState.Depressed
       result.heldInside = result.depressed
       result.pressedNow = false
       result.activated = false
@@ -917,15 +917,15 @@ proc released*(ui: var WidgetUi; chord: string): bool =
   ui.input.released(chord)
 
 const
-  controlHeight* = 28'f32
-  controlTextSize* = 14'f32
-  controlRadius = 3'f32
+  ControlHeight* = 28'f32
+  ControlTextSize* = 14'f32
+  ControlRadius = 3'f32
 
-func fill*(ink: chroma.Color; radius = controlRadius; area = DrawArea()): DrawCommand =
+func fill*(ink: chroma.Color; radius = ControlRadius; area = DrawArea()): DrawCommand =
   PaintRoundedRect(roundedFill: ink, radius: radius, area: area)
 
 func outline*(ink: chroma.Color; area = insetArea(0.5, 0.5, 0.5, 0.5)): DrawCommand =
-  OutlineRoundedRect(roundedStroke: ink, cornerRadius: controlRadius, area: area)
+  OutlineRoundedRect(roundedStroke: ink, cornerRadius: ControlRadius, area: area)
 
 proc textPaint*(ui: WidgetUi; label: string; size: float32; ink: chroma.Color;
                 area = insetArea(10, 0, 10, 0)): DrawCommand =
@@ -945,7 +945,7 @@ proc controlFill*(ui: var WidgetUi; id: WidgetId; selected: bool; flat = false):
              else: ui.theme.field
   let forced = ui.activeForced()
   let hov = if ui.interactionCache.hasKey(id): ui.interactionCache[id].hovered
-            elif forced.isSome: forced.get in {wsHovered, wsDepressed}
+            elif forced.isSome: forced.get in {WidgetState.Hovered, WidgetState.Depressed}
             else: ui.hovered(id)
   let target = if ui.effDisabled(id): withAlpha(base, 0.45'f32)
                elif ui.effDepressed(id) and flat: withAlpha(ui.theme.accent, 0.26'f32)
@@ -973,7 +973,7 @@ proc pressIn*(ui: var WidgetUi; id: WidgetId): Option[Vec2] =
   let press = ui.input.state.pressed
   if press.isSome and ui.covers(id, press.get): press else: none(Vec2)
 
-proc capture*(ui: var WidgetUi; id: WidgetId; cursor = ckPointer) =
+proc capture*(ui: var WidgetUi; id: WidgetId; cursor = CursorKind.Pointer) =
   ## pointer is held by this widget until release; `cursor` stays up
   ## for the whole drag, even outside the widget's box
   ui.gui.runtime.note(HeldAny)
@@ -1036,7 +1036,7 @@ proc workAreaLogical*(ui: var WidgetUi; monitor: OverlayMonitor): tuple[w, h: fl
   ## bar/panel), not the full monitor. Cached per monitor (see
   ## ExternalOverlayState.workArea), refreshed on display changes.
   let wa = ui.externalOverlays.workArea(monitor)
-  if monitor.units == overlayPhysicalPixels:
+  if monitor.units == OverlayMonitorUnits.PhysicalPixels:
     let s = max(1'f32, monitor.scale)
     (wa.w.float32 / s, wa.h.float32 / s)
   else:
@@ -1080,7 +1080,7 @@ proc hovered*(id: WidgetId): bool = currentUi().hovered(id)
 proc isFocused*(id: WidgetId): bool = currentUi().focused(id)
 proc visualState*(id: WidgetId; enabled = true): WidgetState =
   currentUi().visualState(id, enabled)
-proc capture*(id: WidgetId; cursor = ckPointer) =
+proc capture*(id: WidgetId; cursor = CursorKind.Pointer) =
   currentUi().capture(id, cursor)
 proc capturing*(id: WidgetId): Option[Vec2] = currentUi().capturing(id)
 proc takeKey*(kind: KeyEventKind): bool = currentUi().takeKey(kind)
@@ -1124,18 +1124,18 @@ proc animColor*(key: WidgetId; target: chroma.Color;
                 rate = 20'f32; parent = WidgetId()): chroma.Color =
   currentUi().animColor(key, target, rate, parent)
 proc animFloat*(key: WidgetId; target: float32;
-                mode = amSpring; curve = EaseOutCubic;
+                mode = AnimMode.Spring; curve = EaseOutCubic;
                 duration = 0.25'f32; rate = 20'f32;
                 stiffness = 180'f32; damping = 16'f32;
                 epsilon = 0.01'f32; parent = WidgetId()): float32 =
   currentUi().animFloat(key, target, mode, curve, duration, rate,
                         stiffness, damping, epsilon, parent)
 proc animVec2*(key: WidgetId; target: Vec2;
-               mode = amDamp; rate = 20'f32; stiffness = 180'f32;
+               mode = AnimMode.Damp; rate = 20'f32; stiffness = 180'f32;
                damping = 16'f32; parent = WidgetId()): Vec2 =
   currentUi().animVec2(key, target, mode, rate, stiffness, damping, parent)
 proc animRect*(key: WidgetId; target: bumpy.Rect;
-               mode = amSpring; stiffness = 260'f32; damping = 32'f32;
+               mode = AnimMode.Spring; stiffness = 260'f32; damping = 32'f32;
                rate = 20'f32; parent = WidgetId()): bumpy.Rect =
   currentUi().animRect(key, target, mode, stiffness, damping, rate, parent)
 

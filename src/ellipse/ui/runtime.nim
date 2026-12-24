@@ -546,7 +546,7 @@ proc measureRegion(rt: var Runtime; slot: int) =
     region.size = size
     region.placeholder = placeholder
     return
-  if region.ovModeY in {OvAuto, OvScroll, OvHidden} and not shape.isBox:
+  if region.ovModeY in {OverflowMode.Auto, OverflowMode.Scroll, OverflowMode.Hidden} and not shape.isBox:
     ## CSS overflow on the content root: filling scroll container.
     ## The viewport syncs from placed bounds in layoutRegion; the
     ## placeholder is the parent-allocated box, content scrolls inside
@@ -615,12 +615,12 @@ proc finishRun(rt: var Runtime; slot: int; content: sink LayoutNode[WidgetId]) =
   if slot == RootSlot: return
   let previousAnchor = region.anchor
   rt.measureRegion(slot)
-  if region.filling and region.ovModeY in {OvAuto, OvScroll}:
+  if region.filling and region.ovModeY in {OverflowMode.Auto, OverflowMode.Scroll}:
     if region.barState == nil: region.barState = BarState()
     let state = region.barState
     state.panel = rt.barPanel
     state.border = rt.barBorder
-    state.scrollAlways = region.ovModeY == OvScroll
+    state.scrollAlways = region.ovModeY == OverflowMode.Scroll
     state.offset = region.scrollAxes[false].spring.shownOffset
     state.content = region.size.height
     state.page = region.bounds.h
@@ -661,11 +661,11 @@ proc patchParent(rt: var Runtime; slot: int; previousAnchor: WidgetId) =
     let parent = rt.regions[child].parent
     if parent < 0: return
     let id = anchor
-    let replacement = rt.regions[child].placeholder
-    var patched = rt.regions[parent].content.replacePlaceholder(id, replacement)
+    let Replacement = rt.regions[child].placeholder
+    var patched = rt.regions[parent].content.replacePlaceholder(id, Replacement)
     if not patched:
       for layer in rt.regions[parent].layers.mitems:
-        if layer.spec.node.replacePlaceholder(id, replacement):
+        if layer.spec.node.replacePlaceholder(id, Replacement):
           patched = true
           break
     if not patched: return
@@ -1168,7 +1168,7 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
       region.scrollAxes[false].resizeScrollAxis(region.size.height, bounds.h)
       let shown = scrollDisplayOffset(region.scrollAxes[false].spring.shownOffset,
         region.size.height, bounds.h)
-      let reserve = if region.filling and region.barShown: scrollbarWidth + scrollbarGap else: 0'f32
+      let reserve = if region.filling and region.barShown: ScrollbarWidth + ScrollbarGap else: 0'f32
       let area = rect(bounds.x, bounds.y - shown,
         max(0'f32, bounds.w - reserve), max(region.size.height, bounds.h))
       placement = region.memo.placeInto(region.content, area)
@@ -1284,7 +1284,7 @@ proc clipFor(rt: Runtime; slot: int; bounds: Rect): tuple[on: bool, area: Rect] 
       (not rt.regions[slot].floating or (rt.regions[host].placed and
         rt.layout.layerOf(rt.regions[slot].anchor) == rt.layout.layerOf(rt.regions[host].anchor))):
     result = (true, rt.regions[host].clip)
-  if rt.regions[slot].ovModeY notin {OvVisible, OvInherit}:
+  if rt.regions[slot].ovModeY notin {OverflowMode.Visible, OverflowMode.Inherit}:
     result = (true, if result.on: intersect(result.area, bounds) else: bounds)
   if rt.regions[slot].hosted:
     result = (true, if result.on: intersect(result.area, bounds) else: bounds)
@@ -1308,8 +1308,8 @@ proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect) =
     let vp = (bounds.w, bounds.h)
     if region.viewport != vp:
       region.viewport = vp
-    let shown = region.ovModeY in {OvAuto, OvScroll} and
-      (region.ovModeY == OvScroll or region.size.height > bounds.h)
+    let shown = region.ovModeY in {OverflowMode.Auto, OverflowMode.Scroll} and
+      (region.ovModeY == OverflowMode.Scroll or region.size.height > bounds.h)
     if shown != region.barShown:
       region.barShown = shown
       region.relayout = true
@@ -1535,8 +1535,8 @@ proc refreshGrid(rt: var Runtime; slot: int) =
           layer: rt.layout.layerOf(entry.id),
           depth: region.depth + ord(entry.kind == ResizeCursorEdge),
           cursor: if entry.kind == CursorBox: CursorKind(entry.key)
-                  elif entry.kind == ResizeCursorEdge: ckEwResize
-                  else: ckDefault,
+                  elif entry.kind == ResizeCursorEdge: CursorKind.EwResize
+                  else: CursorKind.Default,
           id: entry.id)
     of PointerArea, WheelArea:
       for (area, id) in areas:
@@ -1557,7 +1557,7 @@ proc refreshGrid(rt: var Runtime; slot: int) =
     if area.w > 0 and area.h > 0:
       entries.add SpatialEntry(owner: slot, area: area, kind: ord(CursorBox),
         layer: rt.layout.layerOf(id), depth: region.depth + 1,
-        cursor: if horizontal: ckEwResize else: ckNsResize, id: id)
+        cursor: if horizontal: CursorKind.EwResize else: CursorKind.NsResize, id: id)
   rt.grid.set(slot, entries)
 
 func inside(bounds: Rect; point: Vec2): bool =
@@ -1582,10 +1582,10 @@ proc cursorAt*(rt: Runtime; point: Vec2; surface = WidgetId()): CursorKind =
   ## cursor of the topmost declared box at point (layer, then depth);
   ## boxes under a higher layer's hit rect don't count (modal backdrop)
   if rt.cursorHeld: return rt.heldCursor
-  result = ckDefault
+  result = CursorKind.Default
   var best = (-1, -1)
   for entry in rt.grid.query(point):
-    if InterestKind(entry.kind) notin {CursorBox, ResizeCursorEdge} or entry.cursor == ckDefault:
+    if InterestKind(entry.kind) notin {CursorBox, ResizeCursorEdge} or entry.cursor == CursorKind.Default:
       continue
     if not rt.pointerHit(entry.id, point, surface): continue
     let rank = (entry.layer, entry.depth)
@@ -1595,7 +1595,7 @@ proc cursorAt*(rt: Runtime; point: Vec2; surface = WidgetId()): CursorKind =
 
 proc currentCursor*(rt: Runtime): CursorKind =
   if rt.cursorHeld: rt.heldCursor
-  elif not rt.hasPointer or rt.pointerOutside: ckDefault
+  elif not rt.hasPointer or rt.pointerOutside: CursorKind.Default
   else: rt.cursorAt(rt.pointer, rt.pointerSurface)
 
 proc updateHover(rt: var Runtime; candidates: openArray[SpatialEntry]) =
@@ -1800,7 +1800,7 @@ proc paintDamage*(rt: var Runtime; artist: Artist2D; canvas: Canvas; viewport: R
   rt.lastPaintFull = full or not capacityOk
   let background = rt.background
   if full or not capacityOk:
-    artist.setTarget(canvas, some(background.get(transparent2D)), logical)
+    artist.setTarget(canvas, some(background.get(Transparent2D)), logical)
     rt.replayAll(artist)
     return true
   artist.setTarget(canvas, none(Color), logical)
@@ -1809,7 +1809,7 @@ proc paintDamage*(rt: var Runtime; artist: Artist2D; canvas: Canvas; viewport: R
   let clearArea = rect(viewport.xy - pixel, viewport.wh + pixel * 2)
   for area in rects:
     artist.setDrawClip(some(area))
-    artist.replaceRect(clearArea, background.get(transparent2D))
+    artist.replaceRect(clearArea, background.get(Transparent2D))
     rt.replayAll(artist, some(area))
   artist.setDrawClip(previous)
   true
@@ -1868,7 +1868,7 @@ proc routeScrolls(rt: var Runtime; input: RouteInput) =
           let at = if horizontal: input.pointer.x - b.x else: input.pointer.y - b.y
           rt.dragScroll(slot, horizontal, at, grab, geom.slide)
           rt.cursorHeld = true
-          rt.heldCursor = if horizontal: ckEwResize else: ckNsResize
+          rt.heldCursor = if horizontal: CursorKind.EwResize else: CursorKind.NsResize
     if not rt.cursorHeld: rt.scrollGrab.id = WidgetId()
   if input.pressed.isNone and input.wheelDelta == vec2(0, 0): return
   var candidates: seq[int]
@@ -1896,7 +1896,7 @@ proc routeScrolls(rt: var Runtime; input: RouteInput) =
           rt.scrollGrab = (rt.regions[slot].id, slot, horizontal, grab)
           rt.scrollPressEaten = true
           rt.cursorHeld = true
-          rt.heldCursor = if horizontal: ckEwResize else: ckNsResize
+          rt.heldCursor = if horizontal: CursorKind.EwResize else: CursorKind.NsResize
           rt.dragScroll(slot, horizontal, at, grab, geom.slide)
           break press
   if input.wheelDelta == vec2(0, 0): return
@@ -1914,7 +1914,7 @@ proc routeScrolls(rt: var Runtime; input: RouteInput) =
       if delta == 0 or axis.scrollLimit <= 0 or
           not rt.scrollHit(slot, horizontal, input.pointer, input.surface):
         continue
-      if axis.spring.scrollSpringWheel(delta * scrollWheelPixels, axis.scrollLimit):
+      if axis.spring.scrollSpringWheel(delta * ScrollWheelPixels, axis.scrollLimit):
         rt.scrollChanged(slot, horizontal, targetOnly = true)
         consumed = true
     if consumed:

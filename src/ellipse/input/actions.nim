@@ -25,13 +25,13 @@
 ## Action down is the OR of its bound sources' states (tracked per
 ## source and, for gamepads, per device), so releasing one of two
 ## held sources does not drop the action. Axis bindings are digital:
-## an axis source is active past actionAxisThreshold in its bound
+## an axis source is active past ActionAxisThreshold in its bound
 ## direction.
 ##
 ## Queries are pure (non-consuming): pressed/released stay pending
 ## until consumeActionEdges is called for the type (frame glue does
 ## this after systems ran on a stepped frame) or until they expire
-## actionEdgeTtlFrames app frames after the edge frame
+## ActionEdgeTtlFrames app frames after the edge frame
 ## (beginActionFrame advances the counter once per drained frame).
 ## Unconsumed edges therefore survive frames in which no fixed step
 ## ran, but never fire arbitrarily late. Systems that run several
@@ -74,8 +74,8 @@ type
   SourceKey = tuple[action: ActionKey, source: InputSource, device: int]
 
 const
-  actionEdgeTtlFrames* = 30
-  actionAxisThreshold* = 0.5'f32
+  ActionEdgeTtlFrames* = 30
+  ActionAxisThreshold* = 0.5'f32
 
 proc srcKey(k: Key): InputSource = (0, ord(k), 0)
 proc srcMouse(b: MouseButton): InputSource = (1, ord(b), 0)
@@ -227,8 +227,8 @@ proc handleActionPadAxis*(axis: PadAxis, value: int16, device: int) =
   for k in actionKeys:
     for src in actionBindings[k]:
       if src.kind == 3 and src.code == ord(axis):
-        let active = if src.dir >= 0: norm > actionAxisThreshold
-                     else: norm < -actionAxisThreshold
+        let active = if src.dir >= 0: norm > ActionAxisThreshold
+                     else: norm < -ActionAxisThreshold
         setSourceDown(k, src, device, active)
 
 proc handleActionPadAxisSdl*(axis: uint8, value: int16, device: int) =
@@ -259,11 +259,11 @@ proc actionDown*(typeName: string, ord: int): bool =
 
 proc actionPressed*(typeName: string, ord: int): bool =
   let st = actionStates.getOrDefault((typeName, ord))
-  st.pressed and actionFrame - st.pressedFrame <= actionEdgeTtlFrames
+  st.pressed and actionFrame - st.pressedFrame <= ActionEdgeTtlFrames
 
 proc actionReleased*(typeName: string, ord: int): bool =
   let st = actionStates.getOrDefault((typeName, ord))
-  st.released and actionFrame - st.releasedFrame <= actionEdgeTtlFrames
+  st.released and actionFrame - st.releasedFrame <= ActionEdgeTtlFrames
 
 proc consumeActionEdges*(typeName: string) =
   ## Clear pending pressed/released edges for every action of a type

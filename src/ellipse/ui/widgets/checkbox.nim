@@ -7,14 +7,14 @@ widget Checkbox(label: string, checked: var bool) -> WidgetNode {.category = "in
     emit Toggled(id: id, on: checked)
   let vst = visualState(id)
   let trackBase = if checked: theme.accent else: theme.field
-  let trackTarget = if vst == wsDisabled: withAlpha(trackBase, 0.45'f32)
-                    elif vst == wsDepressed: shade(trackBase, 0.72'f32)
+  let trackTarget = if vst == WidgetState.Disabled: withAlpha(trackBase, 0.45'f32)
+                    elif vst == WidgetState.Depressed: shade(trackBase, 0.72'f32)
                     else: trackBase
   let track = animColor(widgetId(id.widgetIdLabel & "/track"),
     trackTarget, parent = id)
   let checkA = animate(widgetId(id.widgetIdLabel & "/check"),
     if checked: 1'f32 else: 0'f32, damp(16), parent = id)
-  let ink = if vst == wsDisabled: theme.muted else: theme.text
+  let ink = if vst == WidgetState.Disabled: theme.muted else: theme.text
   let isFocused = isFocused(id)
   box(id, id = id, width = px(textWidth(label, 16) + 38), height = 34'px):
     fill(track, area = localArea(rect(8, 8, 18, 18)))

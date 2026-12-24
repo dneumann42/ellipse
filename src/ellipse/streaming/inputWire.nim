@@ -47,19 +47,19 @@ proc keyFromWire(wire: KeyMsg): KeyEvent =
                       alt = wire.alt)
 
 proc buttonFromWire(wire: uint8): PointerButton {.inline.} =
-  if wire <= uint8(ord(pbOther)): PointerButton(wire) else: pbNone
+  if wire <= uint8(ord(PointerButton.Other)): PointerButton(wire) else: PointerButton.None
 
 proc mergeInput*(into: var WidgetInput; batch: InputMsg) =
   into.pointer = vec2(batch.pointerX, batch.pointerY)
   if batch.hasPressed:
     into.pressed = some(vec2(batch.pressedX, batch.pressedY))
     into.pressedButton = buttonFromWire(batch.pressedButton)
-  elif batch.pressedButton != 0 and into.pressedButton == pbNone:
+  elif batch.pressedButton != 0 and into.pressedButton == PointerButton.None:
     into.pressedButton = buttonFromWire(batch.pressedButton)
   if batch.hasReleased:
     into.pointerReleased = some(vec2(batch.releasedX, batch.releasedY))
     into.releasedButton = buttonFromWire(batch.releasedButton)
-  elif batch.releasedButton != 0 and into.releasedButton == pbNone:
+  elif batch.releasedButton != 0 and into.releasedButton == PointerButton.None:
     into.releasedButton = buttonFromWire(batch.releasedButton)
   into.held = batch.held
   into.middleHeld = batch.middleHeld

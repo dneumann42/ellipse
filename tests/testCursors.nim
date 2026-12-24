@@ -43,18 +43,18 @@ suite "widget cursors":
                  volume, enabled = false)
           ScrollPanel( "cursors/scroll", items, scrollPos, visible = 3))
     discard sim.idle()
-    check sim.atCursor(widgetId("cursors/button")) == ckPointer
-    check sim.atCursor(widgetId("cursors/button-off")) == ckDefault
-    check sim.atCursor(widgetId("cursors/link")) == ckPointer
-    check sim.atCursor(widgetId("cursors/text")) == ckText
-    check sim.atCursor(widgetId("cursors/number")) == ckText
-    check sim.atCursor(widgetId("cursors/check")) == ckPointer
-    check sim.atCursor(widgetId("cursors/switch")) == ckPointer
-    check sim.atCursor(widgetId("cursors/slider")) == ckEwResize
-    check sim.atCursor(widgetId("cursors/slider-off")) == ckDefault
-    check sim.atCursor(childId("cursors/scroll", "scrollbar")) == ckNsResize
+    check sim.atCursor(widgetId("cursors/button")) == CursorKind.Pointer
+    check sim.atCursor(widgetId("cursors/button-off")) == CursorKind.Default
+    check sim.atCursor(widgetId("cursors/link")) == CursorKind.Pointer
+    check sim.atCursor(widgetId("cursors/text")) == CursorKind.Text
+    check sim.atCursor(widgetId("cursors/number")) == CursorKind.Text
+    check sim.atCursor(widgetId("cursors/check")) == CursorKind.Pointer
+    check sim.atCursor(widgetId("cursors/switch")) == CursorKind.Pointer
+    check sim.atCursor(widgetId("cursors/slider")) == CursorKind.EwResize
+    check sim.atCursor(widgetId("cursors/slider-off")) == CursorKind.Default
+    check sim.atCursor(childId("cursors/scroll", "scrollbar")) == CursorKind.NsResize
     discard sim.moveTo(vec2(1260, 700))
-    check sim.cursor() == ckDefault
+    check sim.cursor() == CursorKind.Default
 
   test "dragging a slider holds the resize cursor outside its box":
     var volume = 0.25
@@ -71,9 +71,9 @@ suite "widget cursors":
     let far = vec2(1200, 650)
     sim.pointer = far
     discard sim.frame(WidgetInput(pointer: far, held: true))
-    check sim.cursor() == ckEwResize
+    check sim.cursor() == CursorKind.EwResize
     discard sim.idle()
-    check sim.cursor() == ckDefault
+    check sim.cursor() == CursorKind.Default
 
   test "color picker square, hue strip and swatches":
     var ink = color(1, 0.25, 0.25)
@@ -82,9 +82,9 @@ suite "widget cursors":
       currentUi().gui.build:
         ColorPicker( "cursors/picker", ink, palette))
     discard sim.idle()
-    check sim.atCursor(childId("cursors/picker", "square")) == ckCrosshair
-    check sim.atCursor(childId("cursors/picker", "hue-strip")) == ckNsResize
-    check sim.atCursor(childId("cursors/picker", "swatch-0")) == ckPointer
+    check sim.atCursor(childId("cursors/picker", "square")) == CursorKind.Crosshair
+    check sim.atCursor(childId("cursors/picker", "hue-strip")) == CursorKind.NsResize
+    check sim.atCursor(childId("cursors/picker", "swatch-0")) == CursorKind.Pointer
 
   test "menu trigger and rows":
     let sim = newUiSim(proc(): WidgetNode =
@@ -94,12 +94,12 @@ suite "widget cursors":
       items.add nope
       MenuTree( "cursors/file", "File", items))
     discard sim.idle()
-    check sim.atCursor(widgetId("cursors/file")) == ckPointer
+    check sim.atCursor(widgetId("cursors/file")) == CursorKind.Pointer
     discard sim.click(widgetId("cursors/file"))
     discard sim.settle()
-    check sim.atCursor(childId("cursors/file", "0")) == ckPointer
-    check sim.atCursor(childId("cursors/file", "1")) == ckPointer
-    check sim.atCursor(childId("cursors/file", "2")) == ckDefault
+    check sim.atCursor(childId("cursors/file", "0")) == CursorKind.Pointer
+    check sim.atCursor(childId("cursors/file", "1")) == CursorKind.Pointer
+    check sim.atCursor(childId("cursors/file", "2")) == CursorKind.Default
 
   test "modal: backdrop occludes the button under it, header moves":
     let underId = widgetId("cursors/under")
@@ -114,9 +114,9 @@ suite "widget cursors":
     discard sim.idle()
     discard sim.settle()
     check sim.ui.gui.modalOpen()
-    check sim.atCursor(underId) == ckDefault
-    check sim.atCursor(childId("cursors/modal", "header")) == ckMove
-    check sim.atCursor(childId("cursors/modal", "close")) == ckPointer
+    check sim.atCursor(underId) == CursorKind.Default
+    check sim.atCursor(childId("cursors/modal", "header")) == CursorKind.Move
+    check sim.atCursor(childId("cursors/modal", "close")) == CursorKind.Pointer
 
   test "scrollable region fill bar":
     let sim = newUiSim(proc(): WidgetNode =
@@ -124,18 +124,18 @@ suite "widget cursors":
         var rows: seq[WidgetNode]
         for i in 0 ..< 40:
           rows.add Label( "row " & $i, height = 30)
-        column(rows, overflowY = OvAuto, gap = 0'px))
+        column(rows, overflowY = OverflowMode.Auto, gap = 0'px))
     discard sim.idle()
     discard sim.settle()
     let viewBounds = sim.bounds(widgetId("cursors/fill"))
     discard sim.moveTo(vec2(viewBounds.x + viewBounds.w - 4,
                             viewBounds.y + 50))
     discard sim.settle()
-    check sim.cursor() == ckNsResize
+    check sim.cursor() == CursorKind.NsResize
 
   test "depressed while held; disabled and forced states":
     var seen: InteractionState
-    var seenState = wsNormal
+    var seenState = WidgetState.Normal
     var forced: Option[WidgetState]
     var off = false
     let probeId = widgetId("cursors/probe")
@@ -149,13 +149,13 @@ suite "widget cursors":
             fill(theme.field, 0'f32))
     discard sim.idle()
     discard sim.settle()
-    check not seen.disabled and not seen.depressed and seenState == wsNormal
+    check not seen.disabled and not seen.depressed and seenState == WidgetState.Normal
     let c = sim.centre(probeId)
     discard sim.moveTo(c)
     discard sim.settle()
-    check seen.hovered and seenState == wsHovered
+    check seen.hovered and seenState == WidgetState.Hovered
     discard sim.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
-    check seen.pressedNow and seen.depressed and seenState == wsDepressed
+    check seen.pressedNow and seen.depressed and seenState == WidgetState.Depressed
     discard sim.frame(WidgetInput(pointer: vec2(1200, 650), held: true))
     check seen.depressed and not seen.heldInside
     discard sim.frame(WidgetInput(pointer: vec2(1200, 650),
@@ -166,26 +166,26 @@ suite "widget cursors":
     check seen.hovered
     off = true
     discard sim.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
-    check seen.disabled and not seen.activated and seenState == wsDisabled
+    check seen.disabled and not seen.activated and seenState == WidgetState.Disabled
     off = false
     discard sim.idle()
     check not seen.disabled
-    forced = some(wsDepressed)
+    forced = some(WidgetState.Depressed)
     discard sim.frame(WidgetInput(pointer: c, pressed: some(c), held: true))
     check seen.depressed and seen.hovered and not seen.activated and
-      not seen.pressedNow and seenState == wsDepressed
-    forced = some(wsDisabled)
+      not seen.pressedNow and seenState == WidgetState.Depressed
+    forced = some(WidgetState.Disabled)
     discard sim.idle()
-    check seen.disabled and seenState == wsDisabled
-    forced = some(wsFocused)
+    check seen.disabled and seenState == WidgetState.Disabled
+    forced = some(WidgetState.Focused)
     discard sim.idle()
-    check seen.focused and seenState == wsFocused
-    forced = some(wsHovered)
+    check seen.focused and seenState == WidgetState.Focused
+    forced = some(WidgetState.Hovered)
     discard sim.idle()
-    check seen.hovered and not seen.depressed and seenState == wsHovered
-    forced = some(wsNormal)
+    check seen.hovered and not seen.depressed and seenState == WidgetState.Hovered
+    forced = some(WidgetState.Normal)
     discard sim.idle()
-    check seen.hovered and seenState == wsHovered
+    check seen.hovered and seenState == WidgetState.Hovered
     forced = none(WidgetState)
     discard sim.idle()
     check seen.hovered and not seen.hoverEntered
@@ -199,4 +199,4 @@ suite "widget cursors":
       TreeEditor(widgetId("cursors/tree-editor"), state,
                  width = 640, height = 260))
     discard sim.idle()
-    check sim.atCursor(widgetId("cursors/tree-editor")) == ckText
+    check sim.atCursor(widgetId("cursors/tree-editor")) == CursorKind.Text

@@ -8,11 +8,11 @@ type
     createdAt, savedAt, lastLoadedAt: int64
 
 const
-  metadataSection = "profile"
+  MetadataSection = "profile"
 
 proc ensureMetadataSchema(registry: SchemaRegistry) {.raises: [SerializationError].} =
-  if not hasSchema[StoredProfile](registry, metadataSection):
-    discard registerSchema[StoredProfile](registry, metadataSection, 1)
+  if not hasSchema[StoredProfile](registry, MetadataSection):
+    discard registerSchema[StoredProfile](registry, MetadataSection, 1)
 
 proc toStored(profile: GameProfile): StoredProfile {.raises: [].} =
   StoredProfile(name: profile.name,
@@ -28,51 +28,51 @@ proc fromStored(stored: StoredProfile): GameProfile {.raises: [].} =
 
 proc writeMetadata*(self: GameProfileManager, profile: GameProfile) {.raises: [GameProfileError].} =
   ensureMetadataSchema(self.schemas())
-  let schema = findSchema[StoredProfile](self.schemas(), metadataSection)
+  let schema = findSchema[StoredProfile](self.schemas(), MetadataSection)
   let path = self.metadataPath(profile.name)
   var encoded: string
   try:
     encoded = encodeVersioned(self.format(), self.codecLimits(),
-      toStored(profile), schema.currentVersion, metadataSection, schema.typeName,
+      toStored(profile), schema.currentVersion, MetadataSection, schema.typeName,
       "Failed to encode metadata for profile '" & profile.name & "'")
   except SerializationError as error:
-    raise annotate(error, section = metadataSection,
+    raise annotate(error, section = MetadataSection,
       profileName = profile.name, filePath = path)
   try:
     writeFileAtomic(path, encoded)
   except SerializationError as error:
-    raise annotate(error, section = metadataSection, profileName = profile.name)
+    raise annotate(error, section = MetadataSection, profileName = profile.name)
 
 proc readMetadata*(self: GameProfileManager, profileName: string): GameProfile {.raises: [GameProfileError].} =
   let path = self.metadataPath(profileName)
   if not fileExists(path):
-    var error = newSerializationError(seSectionNotFound,
+    var error = newSerializationError(SerializationErrorKind.SectionNotFound,
       "Profile '" & profileName & "' does not exist: '" & path & "'")
-    error.section = metadataSection
+    error.section = MetadataSection
     error.profileName = profileName
     error.filePath = path
     raise error
   ensureMetadataSchema(self.schemas())
-  let schema = findSchema[StoredProfile](self.schemas(), metadataSection)
+  let schema = findSchema[StoredProfile](self.schemas(), MetadataSection)
   var source: string
   try:
     source = readWrapped(path, "Failed to read metadata for profile '" & profileName & "'")
   except SerializationError as error:
-    raise annotate(error, section = metadataSection, profileName = profileName)
+    raise annotate(error, section = MetadataSection, profileName = profileName)
   var stored: StoredProfile
   try:
     stored = decodeVersioned(self.format(), self.codecLimits(),
       self.codecOptions(), source, StoredProfile,
       "Failed to decode metadata for profile '" & profileName & "' at '" & path & "'",
-      metadataSection, schema)
+      MetadataSection, schema)
   except SerializationError as error:
-    raise annotate(error, section = metadataSection,
+    raise annotate(error, section = MetadataSection,
       profileName = profileName, filePath = path)
   if stored.name != profileName:
-    var error = newSerializationError(seDecodeFailed,
+    var error = newSerializationError(SerializationErrorKind.DecodeFailed,
       "Stored profile name '" & stored.name &
         "' does not match profile '" & profileName & "' at '" & path & "'")
-    error.section = metadataSection
+    error.section = MetadataSection
     error.profileName = profileName
     error.filePath = path
     error.schemaType = schema.typeName

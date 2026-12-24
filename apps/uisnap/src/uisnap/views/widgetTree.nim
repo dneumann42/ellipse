@@ -33,8 +33,8 @@ proc parseTreePathKey*(key: string): seq[int] =
       return @[]
 
 proc elemLabel(elem: UiElem): string =
-  if elem.kind == ueCall:
-    elem.callName
+  if elem.isCall:
+    elem.callNameOf
   else:
     let text = nifToNim(elem.nif).strip()
     let line = if text.len > 0: text.splitLines()[0] else: ""
@@ -45,8 +45,16 @@ proc treeItems*(elems: seq[UiElem]; parent: seq[int]): seq[TreeNode] =
   for i, elem in elems:
     let path = parent & i
     let id = treePathKey(path)
-    if elem.kind == ueCall and elem.children.len > 0:
-      result.add treeNode(elemLabel(elem), treeItems(elem.children, path), id)
+    case elem:
+    of Call(_, children, _):
+      if children.len > 0:
+        result.add treeNode(elemLabel(elem), treeItems(children, path), id)
+      else:
+        result.add treeLeaf(elemLabel(elem), id)
+    else:
+      result.add treeLeaf(elemLabel(elem), id)
+    if false:
+      discard
     else:
       result.add treeLeaf(elemLabel(elem), id)
 
@@ -96,7 +104,7 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
     addExpanded(st.widgetTreeExpanded, treePathKey(sel[0 ..< i]))
   ## the tree page gets the whole pane height (finder-style
   ## virtualisation); props are edited in the inspector pane
-  let visibleRows = max(1, int(available.h / treeRowHeight))
+  let visibleRows = max(1, int(available.h / TreeRowHeight))
   let dragPoint = vec2(st.drag.x, st.drag.y)
   let dropTarget = if st.drag.active and dragMoved(vec2(st.drag.fromX, st.drag.fromY), dragPoint):
                      treePathKey(treeRowPathAt(m, currentUi(), dragPoint))
@@ -140,7 +148,7 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
     Tree(widgetId("uisnap/tree"), "uisnap/tree", items,
       st.widgetTreeExpanded, st.widgetTreeSelected, st.widgetTreeScroll,
       treeNodeDraggable, st.widgetTreeDrag, visibleRows = visibleRows,
-      width = max(0, available.w - treeScrollbarSpace),
+      width = max(0, available.w - TreeScrollbarSpace),
       stableRowIds = true, dropTarget = dropTarget, acceptDrop = canDrop)
   if pendingHit:
     ## a pick also opens the node itself, so its props form follows
@@ -152,7 +160,7 @@ widget TreePaneBody(m: var EditorModel, st: var EditorUiState,
       fromIndex: reorderFrom, toIndex: reorderTo)
   if moveSource.len > 0 and moveTarget.len > 0:
     emit WidgetTreeMoveRequested(source: moveSource, target: moveTarget)
-  Column(gap = 6'px, overflowY = OvAuto, grow = 1,
+  Column(gap = 6'px, overflowY = OverflowMode.Auto, grow = 1,
     limits = SizeLimits(min: px(0))):
     insert treeNode
 

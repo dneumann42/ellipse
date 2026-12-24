@@ -32,11 +32,11 @@ proc initTables() =
 proc ensureTables*() =
   initTables()
 
-const wpViewporterErrorViewportExists* = 0'u32
-const wpViewportErrorBadValue* = 0'u32
-const wpViewportErrorBadSize* = 1'u32
-const wpViewportErrorOutOfBuffer* = 2'u32
-const wpViewportErrorNoSurface* = 3'u32
+const WpViewporterErrorViewportExists* = 0'u32
+const WpViewportErrorBadValue* = 0'u32
+const WpViewportErrorBadSize* = 1'u32
+const WpViewportErrorOutOfBuffer* = 2'u32
+const WpViewportErrorNoSurface* = 3'u32
 
 proc wpViewporterDestroy*(proxy: ptr WlProxy) =
   initTables()
