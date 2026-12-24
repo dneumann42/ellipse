@@ -1,3 +1,5 @@
+import std/math
+
 import bumpy, vmath
 export bumpy, vmath
 
@@ -35,3 +37,43 @@ func windowToLogical*(t: ScalingTransform; point, windowSize, drawableSize: Vec2
   if not (windowSize.x > 0 and windowSize.y > 0):
     raise newException(ValueError, "Window dimensions must be positive")
   t.toLogical(point * drawableSize / windowSize)
+
+func letterboxRect*(logicalW: float32; logicalH: float32;
+                    windowW: float32; windowH: float32): Rect =
+  if logicalW <= 0 or logicalH <= 0 or windowW <= 0 or windowH <= 0:
+    result = rect(0'f32, 0'f32, 0'f32, 0'f32)
+    return
+  let fit = min(windowW / logicalW, windowH / logicalH)
+  let whole = floor(fit)
+  let scale = if whole >= 1: whole else: fit
+  result = rect((windowW - logicalW * scale) / 2,
+                (windowH - logicalH * scale) / 2,
+                logicalW * scale, logicalH * scale)
+
+func cappedLetterboxRect*(logicalW: float32; logicalH: float32;
+                          maxScale: float32;
+                          windowW: float32; windowH: float32): Rect =
+  result = letterboxRect(logicalW, logicalH, windowW, windowH)
+  if maxScale >= 1 and result.w > logicalW * maxScale:
+    let w = logicalW * maxScale
+    let h = logicalH * maxScale
+    result = rect((windowW - w) / 2, (windowH - h) / 2, w, h)
+
+func fillLetterboxRect*(logicalW: float32; logicalH: float32;
+                        windowW: float32; windowH: float32): Rect =
+  if logicalW <= 0 or logicalH <= 0 or windowW <= 0 or windowH <= 0:
+    result = rect(0'f32, 0'f32, 0'f32, 0'f32)
+    return
+  let t = scalingTransform(vec2(logicalW, logicalH),
+                           vec2(windowW, windowH), IntegerCover)
+  result = rect(t.offset, vec2(logicalW, logicalH) * t.scale)
+
+func displayScale*(letterbox: Rect; logicalW: float32): float32 =
+  result = if logicalW > 0: letterbox.w / logicalW else: 1.0'f32
+
+func snapDevice*(point: Vec2; scale: float32): Vec2 =
+  if scale <= 0:
+    result = point
+    return
+  result = vec2(round(point.x * scale) / scale,
+                round(point.y * scale) / scale)
