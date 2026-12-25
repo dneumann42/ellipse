@@ -23,3 +23,8 @@ import std/os
 let nimToolchainRoot = getCurrentCompilerExe().parentDir.parentDir
 if dirExists(nimToolchainRoot / "compiler"):
   switch("path", nimToolchainRoot)
+
+when defined(windows):
+  let zigcc = thisDir() & "/tools/windows/zigcc.sh"
+  switch("gcc.exe", zigcc)
+  switch("gcc.linkerexe", zigcc)

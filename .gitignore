@@ -44,3 +44,5 @@ nimcache/
 __pycache__/
 *~
 .DS_Store
+/third_party/sdl3-mingw/
+/nimcache-win/

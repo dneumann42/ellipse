@@ -1,10 +1,18 @@
 import std/[atomics, monotimes, options, times]
 import sdl3
 import ../input/sdlWidgetInput
-import ../platform/[cursors, layershell, video]
+import ../platform/[cursors, video]
+when defined(windows):
+  import ../platform/layershellStub
+else:
+  import ../platform/layershell
 import ../streaming/inputWire
 import ../ui/widgets/context
-import ./[native, types, wire]
+import ./[types, wire]
+when defined(windows):
+  import ./nativeStub
+else:
+  import ./native
 when defined(linux):
   import std/os
   import ../platform/wayland/swayGeometry

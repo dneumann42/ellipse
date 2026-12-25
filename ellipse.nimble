@@ -207,3 +207,6 @@ task genWayland, "Regenerate Wayland protocol Nim modules (xdg-shell/dialog/acti
 
 task waylandProtocolTest, "Check Wayland protocol tables and helper nil-safety (headless)":
   exec "nim c -r -o:bin/testWaylandProtocols tests/testWaylandProtocols.nim"
+
+task windowsSmoke, "Cross-compile ellipse smoke tests for Windows and run them under Wine":
+  exec "sh tools/windows/smoke.sh"

@@ -1,7 +1,11 @@
 import std/tables
 import sdl3
 import ../drawing/artist2d
-import ../overlays/[native, types, host]
+import ../overlays/[types, host]
+when defined(windows):
+  import ../overlays/nativeStub
+else:
+  import ../overlays/native
 import ./widgetIds
 when defined(linux):
   import std/json

@@ -1,11 +1,16 @@
 import std/[deques, math, options, tables]
 import sdl3 except Rect
-import ../overlays/[host, native, wire]
+import ../overlays/[host, wire]
+when defined(windows):
+  import ../overlays/nativeStub
+  export nativeStub.overlayMonitors
+else:
+  import ../overlays/native
+  export native.overlayMonitors
 import ../streaming/inputWire
 import ./overlayState
 import ./widgets/context
 
-export native.overlayMonitors
 
 proc setStatus(entry: ExternalOverlayEntry; status: OverlayStatus) =
   entry.status = status

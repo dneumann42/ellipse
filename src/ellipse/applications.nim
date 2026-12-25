@@ -14,11 +14,19 @@ import ./scenes as ellipseScenes
 import ./asepriteConform
 import ./serialization/files
 import ./fileDialogs
-import ./platform/[layershell, video]
+import ./platform/video
+when defined(windows):
+  import ./platform/layershellStub
+else:
+  import ./platform/layershell
 import ./ecs
 import ./orders
 
-export plugnim, orders, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, layershell, ecs
+export plugnim, orders, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, ecs
+when defined(windows):
+  export layershellStub
+else:
+  export layershell
 
 type
   SDLApplication* = object

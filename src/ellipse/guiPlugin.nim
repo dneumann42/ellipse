@@ -10,7 +10,10 @@ import ./input/sdlWidgetInput
 import ./input/actions
 export sdlWidgetInput
 import ./platform/cursors
-import ./platform/fdwatch
+when defined(windows):
+  import ./platform/fdwatchStub
+else:
+  import ./platform/fdwatch
 import ./ui/externalOverlays
 export externalOverlays
 
