@@ -135,6 +135,8 @@ type
 
   DockZone* = enum Left, Top, Right, Bottom, Center
 
+  DockFloatMode* = enum Native, InApp
+
   DockPaneDecl* = object
     ## static declaration of one dock pane (seed data; runtime placement
     ## is owned by DockState, declarations only supply content/defaults)
@@ -143,12 +145,14 @@ type
     size*: Length
     radius*: float32 = -1'f32 ## -1: dock default, 0: square corners
     closable*: bool = true
+    floatMode*: DockFloatMode
+    initiallyClosed*: bool
     body*: IslandBody
 
   DockPaneState* = object
     decl*: DockPaneDecl
     initialZone*: DockZone
-    float*: bool ## undocked: rendered as its own external window
+    float*: bool ## undocked: rendered as a floating panel
     prevZone*: DockZone
     prevIndex*: int
     floatW*, floatH*: float32 ## floating panel content size (excl. chrome)

@@ -65,6 +65,8 @@ const DefaultZoneSizes: array[DockZone, float32] = [280, 180, 300, 180, 0]
 ## window measures floatW + FloatChromeW across
 const
   FloatChromeW = 12'f32
+  DefaultFloatW = 480'f32
+  DefaultFloatH = 320'f32
   MinFloatW = 80'f32
   MinFloatH = 60'f32
   FloatGripH = 12'f32
@@ -185,6 +187,7 @@ proc undockPane(ui: var WidgetUi; st: var DockState;
                 events: var seq[DockEvent]; key, paneId: string) =
   if paneId notin st.panes: return
   var p = st.panes[paneId]
+  if p.float: return
   ## capture the pane's full panel rect (not the dock bar): the popped-out
   ## window keeps the size and the exact spot the pane occupied in the UI
   let bounds = ui.gui.widgetBounds(widgetId(key & "/panel/" & paneId))
@@ -202,9 +205,9 @@ proc undockPane(ui: var WidgetUi; st: var DockState;
     ui.dialogs[floatWidgetId(key, paneId)] = DialogPlacement(
       dx: b.x + b.w / 2 - (vp.x + vp.w / 2),
       dy: b.y + b.h / 2 - (vp.y + vp.h / 2))
-  else:
-    p.floatW = 480'f32
-    p.floatH = 320'f32
+  elif p.floatW <= 0 or p.floatH <= 0:
+    p.floatW = DefaultFloatW
+    p.floatH = DefaultFloatH
     p.floatAnchored = false
   p.prevZone = p.decl.zone
   let ids = st.order.getOrDefault(p.decl.zone, @[])
@@ -251,7 +254,10 @@ proc seedDock(ui: var WidgetUi; st: var DockState;
     for decl in panes:
       st.panes[decl.id] = DockPaneState(decl: decl, initialZone: decl.zone)
       st.declOrder.add decl.id
-      st.appendToOrder(decl.id, decl.zone)
+      if decl.initiallyClosed:
+        st.closed.add decl.id
+      else:
+        st.appendToOrder(decl.id, decl.zone)
       if decl.zone != DockZone.Center and st.zoneSize(decl.zone) <= 0:
         let probe = box(widgetId("dock/probe"), id = widgetId("dock/probe"),
           width = if decl.zone in {DockZone.Left, DockZone.Right}: decl.size else: px(0),
@@ -267,12 +273,16 @@ proc seedDock(ui: var WidgetUi; st: var DockState;
         p.decl.body = decl.body
         p.decl.title = decl.title
         p.decl.closable = decl.closable
+        p.decl.floatMode = decl.floatMode
         if decl.radius >= 0: p.decl.radius = decl.radius
         st.panes[decl.id] = p
       else:
         st.panes[decl.id] = DockPaneState(decl: decl, initialZone: decl.zone)
         st.declOrder.add decl.id
-        st.appendToOrder(decl.id, decl.zone)
+        if decl.initiallyClosed:
+          st.closed.add decl.id
+        else:
+          st.appendToOrder(decl.id, decl.zone)
   st.ensureSizes()
   if first:
     for zone in AllZones:
@@ -654,7 +664,11 @@ proc dockedBar(ui: var WidgetUi; key: string; st: var DockState;
   bar.add spacer
   if activeId != "":
     let undockId = widgetId(key & "/undock/" & activeId)
-    ui.tooltip(undockId, "Undock pane into its own window")
+    ui.tooltip(undockId,
+      if st.panes[activeId].decl.floatMode == DockFloatMode.InApp:
+        "Float pane over the workspace"
+      else:
+        "Undock pane into its own window")
     bar.add IconButton(undockId, IconSquareArrowOutUpRight,
       width = 24'px, height = px(DockHeaderHeight), padding = 6, flat = true)
     if st.panes[activeId].decl.closable:
@@ -963,18 +977,19 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
                events: var seq[DockEvent]; paneId: string; radius: float32) =
   var p = st.panes[paneId]
   let floatKey = floatWidgetId(key, paneId)
-  let dismiss = ui.externalOverlays.takeOverlayDismissal(floatKey)
+  let native = ui.externalOverlays.enabled and p.decl.floatMode == DockFloatMode.Native
+  let dismiss = if native: ui.externalOverlays.takeOverlayDismissal(floatKey) else: ""
   if dismiss == "close":
     stderr.writeLine("dock: pane " & paneId & " Closed by external window")
     st.closePane(events, paneId)
     return
-  if dismiss == "external-error" or
-      ui.overlayStatus(floatKey).placement == OverlayPlacement.Failed:
+  if native and (dismiss == "external-error" or
+      ui.overlayStatus(floatKey).placement == OverlayPlacement.Failed):
     stderr.writeLine("dock: pane " & paneId & " redocked, external window failed: " &
       ui.overlayStatus(floatKey).detail)
     st.redockPane(events, paneId, p.prevZone, replace = false)
     return
-  if ui.externalOverlays.enabled and not p.full:
+  if native and not p.full:
     ## the user drag-resized the native window: adopt its logical size so
     ## the panel re-lays out at the new size instead of forcing it back
     let reported = ui.overlayStatus(floatKey)
@@ -987,7 +1002,7 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
         st.panes[paneId] = p
   ## in-app only: corner-grip resize drag (external windows resize natively)
   let gripId = widgetId(key & "/floatgrip/" & paneId)
-  if not ui.externalOverlays.enabled and not p.full:
+  if not native:
     ui.noteCursor(gripId, CursorKind.NwseResize)
     if p.floatResizing:
       let cap = ui.capturing(gripId)
@@ -1011,7 +1026,7 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
         st.panes[paneId] = p
   let handleId = childId(key & "/float/" & paneId, "header")
   var place = ui.dialogs.getOrDefault(floatKey, DialogPlacement())
-  if not ui.externalOverlays.enabled:
+  if not native:
     ui.windowDragStep(place, handleId)
   let tabBtnId = widgetId(key & "/docktab/" & paneId)
   if ui.clicked(tabBtnId):
@@ -1021,10 +1036,13 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
     IconButton(tabBtnId, IconDock, width = px(WindowBarHeight),
       height = px(WindowBarHeight), flat = true)]
   var minHit, fsHit, closeHit = false
-  var actions = WindowActions(fullscreenOn: p.full)
-  actions.onMinimize = proc() {.closure.} = minHit = true
-  actions.onFullscreen = proc() {.closure.} = fsHit = true
-  actions.onClose = proc() {.closure.} = closeHit = true
+  var actions = WindowActions(fullscreenOn: p.full, showMinimize: native,
+    showFullscreen: native, showClose: p.decl.closable)
+  if native:
+    actions.onMinimize = proc() {.closure.} = minHit = true
+    actions.onFullscreen = proc() {.closure.} = fsHit = true
+  if p.decl.closable:
+    actions.onClose = proc() {.closure.} = closeHit = true
   let bar = WindowDecoration(ui, key & "/float/" & paneId, p.decl.title,
     actions, trailing, draggable = true)
   if closeHit:
@@ -1067,7 +1085,7 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
   let rad = paneRadius(p.decl, radius)
   let panelId = floatKey.panelIdOf
   var children = @[bar, body]
-  if not ui.externalOverlays.enabled and not p.full:
+  if not native:
     let gripBox = ui.build:
       box(gripId, id = gripId, width = px(22), height = px(FloatGripH),
           shrink = 0):
@@ -1075,12 +1093,14 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
         fill(ui.theme.border, 2, insetArea(13, 4, 2, 6))
     let grip = row([gripBox], justify = JustifyEnd)
     children.add grip
+  let width = if p.floatW > 0: p.floatW else: DefaultFloatW
+  let height = if p.floatH > 0: p.floatH else: DefaultFloatH
   let node = column(children, gap = 4'px, padding = 6'px,
-    width = px(if p.full: 0'f32 else: p.floatW),
-    height = px(if p.full: 0'f32 else: p.floatH))
+    width = px(if native and p.full: 0'f32 else: width),
+    height = px(if native and p.full: 0'f32 else: height))
   ui.panelPaint(panelId, rad)
   var presentation = OverlayPresentation()
-  if ui.externalOverlays.enabled:
+  if native:
     presentation = externalOverlay()
     presentation.windowed = true
     presentation.resizable = true
@@ -1099,6 +1119,13 @@ proc floatPane(st: var DockState; ui: var WidgetUi; key: string;
         let sz = ui.workAreaLogical(mon)
         presentation.fullW = sz.w
         presentation.fullH = sz.h
+  if not native:
+    let vp = ui.viewport()
+    let horizontal = max(0'f32, (vp.w + width) / 2 - MinFloatW)
+    let top = min(0'f32, (height - vp.h) / 2)
+    let bottom = max(0'f32, (vp.h + height) / 2 - WindowBarHeight - FloatChromeW)
+    place.dx = clamp(place.dx, -horizontal, horizontal)
+    place.dy = clamp(place.dy, top, bottom)
   ui.dialogs[floatKey] = place
   ui.gui.floatLayer(LayerSpec[WidgetId](key: floatKey, panelId: panelId,
     node: node, point: AttachCenter, anchorPoint: AttachCenter,
@@ -1249,7 +1276,8 @@ proc renderDock(ui: var WidgetUi; key: string;
     let floatKey = floatWidgetId(key, paneId)
     let status = ui.overlayStatus(floatKey)
     let external = ui.externalOverlays.entries.getOrDefault(floatKey)
-    let deps = (pane.gen, pane.full, pane.decl.title, pane.decl.radius, radius,
+    let deps = (pane.gen, pane.full, pane.decl.title, pane.decl.floatMode,
+                pane.decl.radius, pane.decl.closable, radius,
                 pane.floatW, pane.floatH, st.menuFor == paneId,
                 ui.externalOverlays.enabled, status.placement,
                 status.width, status.height, status.monitor,
@@ -1301,10 +1329,15 @@ proc openDockPane*(ui: var WidgetUi; key, paneId: string) =
   ui.dockChanged()
 
 proc undockDockPane*(ui: var WidgetUi; key, paneId: string) =
-  ## pop a docked pane into its own floating (windowed) window
+  ## Show a pane using its declared floating presentation.
   let dockId = widgetId(key)
   if dockId notin ui.docks: return
   var st = ui.docks[dockId]
+  if paneId notin st.panes or st.panes[paneId].float: return
+  for i, id in st.closed:
+    if id == paneId:
+      st.closed.delete(i)
+      break
   var events: seq[DockEvent] = @[]
   undockPane(ui, st, events, key, paneId)
   ui.docks[dockId] = st
@@ -1401,9 +1434,8 @@ proc rebuildZoneOrder(layout: var DockLayout) =
 
 proc applyDockLayout*(ui: var WidgetUi; key: string; layout: DockLayout) =
   ## restore a captured layout: zone sizes, pane placement (floating
-  ## panes float again, Closed panes stay Closed), tab order and
-  ## actives. Panes the layout does not mention return open and docked
-  ## in their declared zone; unknown pane ids are ignored.
+  ## panes float again, Closed panes stay Closed), tab order and actives.
+  ## Panes missing from the layout return to their declared defaults.
   let dockId = widgetId(key)
   if dockId notin ui.docks: return
   var st = ui.docks[dockId]
@@ -1420,6 +1452,9 @@ proc applyDockLayout*(ui: var WidgetUi; key: string; layout: DockLayout) =
     var p = st.panes[paneId]
     p.float = false
     p.full = false
+    p.decl.zone = p.initialZone
+    if p.decl.initiallyClosed:
+      st.closed.add paneId
     inc p.gen
     st.panes[paneId] = p
     st.queuePanelInvalidate(paneId)
@@ -1435,6 +1470,11 @@ proc applyDockLayout*(ui: var WidgetUi; key: string; layout: DockLayout) =
     st.panes[pl.id] = p
     if pl.closed and pl.id notin st.closed:
       st.closed.add pl.id
+    elif not pl.closed:
+      for i, id in st.closed:
+        if id == pl.id:
+          st.closed.delete(i)
+          break
   for zl in layout.zones:
     let zone = parseZone(zl.zone)
     for paneId in zl.panes:
@@ -1481,7 +1521,7 @@ proc dockPresetLayout*(ui: var WidgetUi; key: string; preset: DockPreset): DockL
     case preset
     of Default:
       result.panes[i].zone = zoneName(dock.panes[result.panes[i].id].initialZone)
-      result.panes[i].closed = false
+      result.panes[i].closed = dock.panes[result.panes[i].id].decl.initiallyClosed
       result.panes[i].float = false
     of Focus:
       result.panes[i].closed = zone != DockZone.Center
@@ -1796,12 +1836,16 @@ macro Dock*(args: varargs[untyped]): untyped =
     var sizeArg = newCall(ident("px"), newLit(0))
     var radiusValue: NimNode = nil
     var closableValue: NimNode = nil
+    var floatModeValue: NimNode = nil
+    var initiallyClosedValue: NimNode = nil
     for i in 3 ..< stmt.len - 1:
       let arg = stmt[i]
       if arg.kind in {nnkExprColonExpr, nnkExprEqExpr} and arg[0].kind == nnkIdent:
         case $arg[0]
         of "radius": radiusValue = arg[1]
         of "closable": closableValue = arg[1]
+        of "floatMode": floatModeValue = arg[1]
+        of "initiallyClosed": initiallyClosedValue = arg[1]
         else: error("Dock pane: unknown option " & $arg[0], arg)
       elif i == 3:
         sizeArg = arg
@@ -1827,10 +1871,15 @@ macro Dock*(args: varargs[untyped]): untyped =
     let procBody = closureBody
     let radiusPart = if radiusValue != nil: radiusValue else: newLit(-1.0'f32)
     let closablePart = if closableValue != nil: closableValue else: newLit(true)
+    let floatModePart = if floatModeValue != nil: floatModeValue
+                        else: newDotExpr(bindSym("DockFloatMode"), ident("Native"))
+    let initiallyClosedPart = if initiallyClosedValue != nil: initiallyClosedValue
+                              else: newLit(false)
     build.add quote do:
       `declsVar`.add DockPaneDecl(id: `idArg`, title: `titleArg`,
         zone: `zoneNode`, size: `sizeArg`, radius: `radiusPart`,
-        closable: `closablePart`,
+        closable: `closablePart`, floatMode: `floatModePart`,
+        initiallyClosed: `initiallyClosedPart`,
         body: proc(): WidgetNode =
           `procBody`)
   let gapPart = if gapArg != nil: gapArg else: bindSym"DockGap"
