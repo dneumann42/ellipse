@@ -4,6 +4,9 @@
 ## collapses (again: parent), Enter/Space picks.
 
 import std/[math, sets, tables]
+
+import chroma
+
 import ./[context, dragPreview, label, regions, scrollbar, tooltip]
 
 defineEvent TreeRowPressed(nodeId: string, rowId: WidgetId, x: float32, y: float32)
@@ -28,6 +31,7 @@ type
     tip*: string
     button*: string     ## trailing row-action button label, "" = none
     buttonTip*: string
+    accent*: Color      ## twisty + label tint; alpha 0 = theme default
     children*: seq[TreeNode]
 
   TreeRow* = object
@@ -36,20 +40,22 @@ type
     tip*: string
     button*: string
     buttonTip*: string
+    accent*: Color
     parentId*: string   ## "" for top-level rows
     depth*: int
     hasChildren*: bool
     expanded*: bool
 
 func treeNode*(label: string; children: openArray[TreeNode] = @[];
-               id = ""; tip = ""; button = ""; buttonTip = ""): TreeNode =
+               id = ""; tip = ""; button = ""; buttonTip = "";
+               accent = Color()): TreeNode =
   TreeNode(label: label, id: id, tip: tip, button: button,
-           buttonTip: buttonTip, children: @children)
+           buttonTip: buttonTip, accent: accent, children: @children)
 
 func treeLeaf*(label: string; id = ""; tip = ""; button = "";
-              buttonTip = ""): TreeNode =
+              buttonTip = ""; accent = Color()): TreeNode =
   TreeNode(label: label, id: id, tip: tip, button: button,
-           buttonTip: buttonTip)
+           buttonTip: buttonTip, accent: accent)
 
 proc flattenTree(items: openArray[TreeNode]; expanded: openArray[string];
                  depth: int; path, parentId: string;
@@ -60,6 +66,7 @@ proc flattenTree(items: openArray[TreeNode]; expanded: openArray[string];
     let open = item.children.len > 0 and nodeId in expanded
     rows.add TreeRow(nodeId: nodeId, label: item.label, tip: item.tip,
                      button: item.button, buttonTip: item.buttonTip,
+                     accent: item.accent,
                      parentId: parentId, depth: depth,
                      hasChildren: item.children.len > 0, expanded: open)
     if open:
@@ -395,14 +402,18 @@ widget Tree(key: string, items: openArray[TreeNode],
       let isDragged = dragging and entry.nodeId == drag.nodeId
       let node = region(childId(rowId.widgetIdLabel, "face"), onChange(),
                         (width, RowHeight, entry.label, entry.hasChildren,
-                         isSelected, isDropTarget, isDragged, opacity, twistyX, textX, turn)):
+                         isSelected, isDropTarget, isDragged, opacity, twistyX, textX, turn,
+                         entry.accent.r, entry.accent.g, entry.accent.b,
+                         entry.accent.a)):
         let theme = theme
         let shade = if isDropTarget: lerp(theme.panel, theme.accent, 0.36'f32)
                     elif isSelected: lerp(theme.panel, theme.accent, 0.18'f32)
                     elif visualState(rowId) == WidgetState.Depressed: lerp(theme.panel, theme.accent, 0.3'f32)
                     elif hovered(rowId): theme.border
                     else: theme.panel
-        let ink = if isSelected: theme.accent else: theme.text
+        let ink = if entry.accent.a > 0: entry.accent
+                  elif isSelected: theme.accent
+                  else: theme.text
         let bg = animColor(childId(key, "motion/fill/" & entry.nodeId), shade, parent = rowId)
         let edge = animColor(childId(key, "motion/edge/" & entry.nodeId),
           if isFocused(rowId) or isDropTarget or isDragged: theme.accent
@@ -415,7 +426,9 @@ widget Tree(key: string, items: openArray[TreeNode],
               outline(edge)
             if entry.hasChildren:
               PaintTriangle(corners: treeTwisty(turn),
-                triangleColor: withAlpha(theme.muted, opacity),
+                triangleColor: withAlpha(
+                  if entry.accent.a > 0: entry.accent else: theme.muted,
+                  opacity),
                 area: DrawArea(y: 0.5, width: 0, height: 0,
                   offsetX: twistyX + 3'f32, offsetY: -3'f32,
                   offsetWidth: 7'f32, offsetHeight: 6'f32))
