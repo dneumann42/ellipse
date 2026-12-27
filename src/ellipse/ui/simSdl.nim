@@ -15,6 +15,9 @@ import std/[options, sets]
 import sdl3
 import ./testing
 import ../guiPlugin
+import ../drops
+
+export drops
 
 export testing
 export sdl3
@@ -40,6 +43,9 @@ proc frame*(s: SdlSim): HashSet[string] =
       s.textScratch = text
       ev.text.text = if text.len > 0:
         cast[cstring](unsafeAddr s.textScratch[0]) else: nil
+    if ev.type == EVENT_DROP_FILE:
+      queueDroppedFile(text, ev.drop.x, ev.drop.y)
+      continue
     discard applySdlEvent(s.input, ev, s.windowId)
   s.pending.setLen(0)
   s.sim.pointer = s.input.pointer
@@ -217,6 +223,32 @@ proc textInput*(s: SdlSim; text: string; perChar = true): HashSet[string] =
     s.pending.add (ev, text)
     result = s.frame()
   for name in s.settle(): result.incl name
+
+proc dropFiles*(s: SdlSim; paths: openArray[string]; at: Vec2): HashSet[string] =
+  ## Inject one OS drag-and-drop of `paths` released at window point
+  ## `at`: BEGIN, POSITION, one FILE per path, COMPLETE. Files land
+  ## in the ellipse/drops queue for the app to drain; the returned
+  ## frame is the app frame that dispatches the injected events.
+  var ev: Event
+  ev.type = EVENT_DROP_BEGIN
+  ev.drop.windowID = s.windowId
+  s.queueEvent(ev)
+  ev.type = EVENT_DROP_POSITION
+  ev.drop.windowID = s.windowId
+  ev.drop.x = at.x
+  ev.drop.y = at.y
+  s.queueEvent(ev)
+  for path in paths:
+    ev.type = EVENT_DROP_FILE
+    ev.drop.windowID = s.windowId
+    ev.drop.x = at.x
+    ev.drop.y = at.y
+    s.pending.add (ev, path)
+  ev.type = EVENT_DROP_COMPLETE
+  ev.drop.windowID = s.windowId
+  ev.drop.data = nil
+  s.queueEvent(ev)
+  result = s.frame()
 
 proc focusLost*(s: SdlSim): HashSet[string] =
   var ev: Event

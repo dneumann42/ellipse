@@ -14,6 +14,7 @@ import ./scenes as ellipseScenes
 import ./asepriteConform
 import ./serialization/files
 import ./fileDialogs
+import ./drops
 import ./platform/video
 when defined(windows):
   import ./platform/layershellStub
@@ -22,7 +23,7 @@ else:
 import ./ecs
 import ./orders
 
-export plugnim, orders, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, ecs
+export plugnim, orders, artist2d, context, gameProfiles, applicationData, ellipseScenes, nifkit, fileDialogs, drops, ecs
 when defined(windows):
   export layershellStub
 else:

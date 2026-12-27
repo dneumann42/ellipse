@@ -3,6 +3,7 @@ import sdl3
 import plugnim
 import ./orders
 import ./applications
+import ./drops
 import ./ui/widgets/[context, tooltip, debugOverlay]
 import ./drawing/artist2d
 import ./benchmarking/guiTiming
@@ -33,6 +34,8 @@ var
   guiPumpThread: Thread[void]
   guiPumpTextBuf: ptr UncheckedArray[ptr byte]
   guiPumpTextHead, guiPumpTextTail, guiPumpTextLen: int
+  guiPumpDropBuf: ptr UncheckedArray[ptr byte]
+  guiPumpDropHead, guiPumpDropTail, guiPumpDropLen: int
 
 proc dupSharedText(p: cstring): cstring =
   if p.isNil:
@@ -63,6 +66,22 @@ proc dequeuePumpTextLocked(): cstring =
   guiPumpTextHead = (guiPumpTextHead + 1) mod GuiPumpTextCapacity
   dec guiPumpTextLen
 
+proc enqueuePumpDropLocked(p: cstring) =
+  guiPumpDropBuf[guiPumpDropTail] = cast[ptr byte](p)
+  guiPumpDropTail = (guiPumpDropTail + 1) mod GuiPumpTextCapacity
+  inc guiPumpDropLen
+
+proc dequeuePumpDropLocked(): cstring =
+  if guiPumpDropLen == 0:
+    return nil
+  result = cast[cstring](guiPumpDropBuf[guiPumpDropHead])
+  guiPumpDropBuf[guiPumpDropHead] = nil
+  guiPumpDropHead = (guiPumpDropHead + 1) mod GuiPumpTextCapacity
+  dec guiPumpDropLen
+
+proc takePumpDropLocked(): cstring =
+  dequeuePumpDropLocked()
+
 proc takePumpTextLocked(): cstring =
   dequeuePumpTextLocked()
 
@@ -71,6 +90,10 @@ proc processEvents*(app: var Application) =
     for queued in popPumpEvents():
       if queued.type == EVENT_QUIT:
         app.stop()
+      if queued.type == EVENT_DROP_FILE:
+        if not queued.drop.data.isNil:
+          queueDroppedFile($queued.drop.data, queued.drop.x, queued.drop.y)
+          freeSharedText(queued.drop.data)
       if queued.type == EVENT_TEXT_INPUT:
         freeSharedText(queued.text.text)
     return
@@ -78,6 +101,10 @@ proc processEvents*(app: var Application) =
   while pollEvent(event):
     if event.type == EVENT_QUIT:
       app.stop()
+    if event.type == EVENT_DROP_FILE:
+      if not event.drop.data.isNil:
+        queueDroppedFile($event.drop.data, event.drop.x, event.drop.y)
+      event.drop.data = nil
     if event.type in [EVENT_KEY_DOWN, EVENT_KEY_UP]:
       let (k, found) = keyOfScancode(event.key.scancode)
       if found:
@@ -282,15 +309,25 @@ proc eventPump() {.thread.} =
         if ev.type == EVENT_TEXT_INPUT:
           textCopy = dupSharedText(ev.text.text)
           ev.text.text = nil
+        var dropCopy: cstring = nil
+        if ev.type == EVENT_DROP_FILE:
+          dropCopy = dupSharedText(ev.drop.data)
+          ev.drop.data = nil
+        elif ev.type == EVENT_DROP_TEXT:
+          ev.drop.data = nil
         lockMutex(guiPumpMutex)
         if guiPumpLen == GuiPumpCapacity:
           if guiPumpBuf[guiPumpHead].type == EVENT_TEXT_INPUT:
             freeSharedText(dequeuePumpTextLocked())
+          if guiPumpBuf[guiPumpHead].type == EVENT_DROP_FILE:
+            freeSharedText(dequeuePumpDropLocked())
           guiPumpHead = (guiPumpHead + 1) mod GuiPumpCapacity
         else:
           inc guiPumpLen
         if ev.type == EVENT_TEXT_INPUT:
           enqueuePumpTextLocked(textCopy)
+        if ev.type == EVENT_DROP_FILE:
+          enqueuePumpDropLocked(dropCopy)
         guiPumpBuf[guiPumpTail] = ev
         guiPumpTail = (guiPumpTail + 1) mod GuiPumpCapacity
         unlockMutex(guiPumpMutex)
@@ -304,6 +341,8 @@ proc popPumpEvents(): seq[Event] =
     result[i] = guiPumpBuf[(guiPumpHead + i) mod GuiPumpCapacity]
     if result[i].type == EVENT_TEXT_INPUT:
       result[i].text.text = takePumpTextLocked()
+    if result[i].type == EVENT_DROP_FILE:
+      result[i].drop.data = takePumpDropLocked()
   guiPumpHead = 0
   guiPumpTail = 0
   guiPumpLen = 0
@@ -317,6 +356,8 @@ proc startEventPump() =
   guiPumpBuf = cast[ptr UncheckedArray[Event]](allocShared0(
     GuiPumpCapacity * sizeof(Event)))
   guiPumpTextBuf = cast[ptr UncheckedArray[ptr byte]](allocShared0(
+    GuiPumpTextCapacity * sizeof(ptr byte)))
+  guiPumpDropBuf = cast[ptr UncheckedArray[ptr byte]](allocShared0(
     GuiPumpTextCapacity * sizeof(ptr byte)))
   guiPumpTextHead = 0
   guiPumpTextTail = 0
@@ -341,6 +382,10 @@ proc stopEventPump*() =
     freeSharedText(cast[cstring](guiPumpTextBuf[
       (guiPumpTextHead + i) mod GuiPumpTextCapacity]))
   guiPumpTextLen = 0
+  for i in 0 ..< guiPumpDropLen:
+    freeSharedText(cast[cstring](guiPumpDropBuf[
+      (guiPumpDropHead + i) mod GuiPumpTextCapacity]))
+  guiPumpDropLen = 0
   guiPumpTextHead = 0
   guiPumpTextTail = 0
   unlockMutex(guiPumpMutex)
@@ -398,6 +443,10 @@ plugin GUI:
         while true:
           if event.type == EVENT_TEXT_INPUT:
             event.text.text = dupSharedText(event.text.text)
+          if event.type == EVENT_DROP_FILE:
+            event.drop.data = dupSharedText(event.drop.data)
+          elif event.type == EVENT_DROP_TEXT:
+            event.drop.data = nil
           pendingEvents.add event
           if not pollEvent(event): break
     else:
@@ -419,6 +468,8 @@ plugin GUI:
         pendingEvents[i] = guiPumpBuf[(guiPumpHead + i) mod GuiPumpCapacity]
         if pendingEvents[i].type == EVENT_TEXT_INPUT:
           pendingEvents[i].text.text = takePumpTextLocked()
+        if pendingEvents[i].type == EVENT_DROP_FILE:
+          pendingEvents[i].drop.data = takePumpDropLocked()
       guiPumpHead = 0
       guiPumpTail = 0
       guiPumpLen = 0
@@ -473,6 +524,14 @@ plugin GUI:
           inc guiResizeEvents
           ui.gui.requestFrame()
           changed = true
+      of EVENT_DROP_FILE:
+        if not event.drop.data.isNil:
+          queueDroppedFile($event.drop.data, event.drop.x, event.drop.y)
+          freeSharedText(event.drop.data)
+          event.drop.data = nil
+        changed = true
+      of EVENT_DROP_TEXT:
+        changed = true
       of EVENT_USER:
         if event.user.code == FdWakeCode:
           runReadyFds()
