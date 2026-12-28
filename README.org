@@ -7,7 +7,24 @@ Ellipse is an framework designed for desktop applications and video games. It co
 
 * Quick start
 
-=nimble add ellipse=
+Ellipse is developed as a workspace of sibling checkouts (see
+DEPENDENCIES.md for every pinned dependency). For a fresh machine,
+clone ellipse at a release tag, run the bootstrap script (which
+clones plugnim and nifkit at their pins beside it and installs the
+Nim dependencies), then build:
+
+#+begin_src sh
+git clone https://github.com/dneumann42/ellipse.git ~/Workspace2/ellipse
+cd ~/Workspace2/ellipse && git checkout v0.2.0
+sh tools/bootstrap-workspace.sh   # siblings + nimble install
+nimble galleryTest                # headless smoke check
+#+end_src
+
+As a plain nimble dependency (registry deps only, no workspace):
+
+#+begin_src nim
+requires "https://github.com/dneumann42/ellipse#v0.2.0"
+#+end_src
 
 In your projects entrypoint put this
 

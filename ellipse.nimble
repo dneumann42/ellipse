@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.1.0"
+version       = "0.2.0"
 author        = "dneumann42"
 description   = "Desktop application framework"
 license       = "LGPL-3.0-or-later"
@@ -15,10 +15,19 @@ requires "vmath >= 3.0.0"
 requires "chroma >= 1.0.0"
 requires "bumpy >= 1.1.3"
 requires "kiwiberry >= 0.6.1"
-# plugnim, nifkit and niftree are local workspace checkouts (see
-# config.nims), wired by path rather than requires: published nifkit
-# HEAD (0.4.1) lacks the typed DataNode API ellipse uses (local 0.5),
-# and stale pkgs2 copies on the search path break incremental builds.
+# Pinned workspace dependencies (see DEPENDENCIES.md). plugnim is
+# required directly (ellipse imports it). nifkit is pinned to the
+# dneumann42 fork branch "ellipse-pinned" @ 415e5bd: upstream
+# puffball1567/nifkit at the tested base (70a759a) lacks the typed
+# DataNode / anonymous-case serializer API ellipse uses. In a workspace
+# clone config.nims still prefers sibling checkouts (../plugnim,
+# ../nifkit) at these same pins -- stale pkgs2 copies on the search
+# path break incremental builds, hence path-after-nimble.paths.
+# niftree has no standalone published repo yet: a vendored copy lives
+# in third_party/niftree (config.nims falls back to it; a sibling
+# ../niftree/src wins when present).
+requires "https://github.com/dneumann42/plugnim#v0.2.0"
+requires "https://github.com/dneumann42/nifkit#415e5bd429f25b0510782f9245bd9c89168efd28"
 
 proc ensureWaylandRuntime() =
   when defined(linux):

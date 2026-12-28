@@ -40,6 +40,28 @@ nimcache/
 /.ob-nim/
 /res/hello.png
 
+# Cross-compile outputs (tools/windows smoke, packaging) outside bin/
+/bin/windows/
+*.exe
+*.dll
+*.dylib
+
+# Extensionless test binaries compiled without -o next to their
+# sources anywhere under src/ or apps/ (e.g. nim c tests/x.nim run
+# from src/). Tracked sources stay tracked; this only covers
+# untracked build products.
+/src/test*
+/src/ellipse/test*
+/apps/*/test*
+/apps/*/src/test*
+
+# Per-app build dirs not covered by their own .gitignore yet.
+benchmarks/*/bin/
+
+# Hotload sockets and editor scratch.
+*.sock
+*.swp
+
 # Misc
 __pycache__/
 *~
