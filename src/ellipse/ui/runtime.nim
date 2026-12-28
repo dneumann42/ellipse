@@ -65,13 +65,19 @@ type
     focusWatch: Table[WidgetId, seq[int]]
     signal*: Signal
     gridDirty: seq[int]
+    gridDirtyStamp: seq[int]
+    gridGen: int
     afterFrame: seq[int]
     carry: seq[tuple[slot: int, reason: DirtyReason]]
     focusAtStart: WidgetId
     nextWanted: bool
     presentWanted: bool
     settle: seq[int]
+    settleStamp: seq[int]
+    settleGen: int
     redraws: seq[int]
+    redrawStamp: seq[int]
+    redrawGen: int
     layerOrder: int
     wanted: bool
     pointer: Vec2
@@ -356,6 +362,22 @@ proc unregisterInterests(rt: var Runtime; slot: int) =
     else: discard
 
 
+proc markSlot(stamps: var seq[int]; gen, slot: int): bool =
+  ## stamps/generation membership for the per-frame slot sets (redraws,
+  ## gridDirty, settle): O(1) instead of a linear `notin` scan over a
+  ## seq that can hold every region (quadratic on long lists). The seq
+  ## itself still records insertion order; callers bump `gen` where
+  ## they clear the seq. New stamp slots fill with gen-1 so a zero
+  ## initial generation never reads as present.
+  if slot >= stamps.len:
+    let old = stamps.len
+    stamps.setLen(slot + 1)
+    for i in old ..< stamps.len:
+      stamps[i] = gen - 1
+  if stamps[slot] == gen: return false
+  stamps[slot] = gen
+  true
+
 proc registerInterests(rt: var Runtime; slot: int) =
   for entry in rt.regions[slot].interests:
     case entry.kind
@@ -367,7 +389,7 @@ proc registerInterests(rt: var Runtime; slot: int) =
     of HoverBox, CursorBox, ResizeCursorEdge, PressBox, WheelBox, WheelAbove:
       rt.boxWatch.mgetOrPut(entry.id, @[]).toggle(slot, true)
     else: discard
-  if slot notin rt.gridDirty: rt.gridDirty.add slot
+  if markSlot(rt.gridDirtyStamp, rt.gridGen, slot): rt.gridDirty.add slot
 
 proc drain(rt: var Runtime) =
   rt.takeSignal()
@@ -389,7 +411,7 @@ proc contextWrite*(rt: var Runtime; key: int) =
 
 proc queueGrid(rt: var Runtime; id: WidgetId) =
   for slot in rt.boxWatch.getOrDefault(id):
-    if slot notin rt.gridDirty: rt.gridDirty.add slot
+    if markSlot(rt.gridDirtyStamp, rt.gridGen, slot): rt.gridDirty.add slot
 
 proc forgetBoxes(rt: var Runtime; slot: int) =
   for entry in rt.regions[slot].boxes:
@@ -609,7 +631,7 @@ proc finishRun(rt: var Runtime; slot: int; content: sink LayoutNode[WidgetId]) =
   region.pending = false
   region.relayout = true
   region.redraw = true
-  if slot notin rt.redraws: rt.redraws.add slot
+  if markSlot(rt.redrawStamp, rt.redrawGen, slot): rt.redraws.add slot
   rt.reschedule(slot)
   inc rt.stats.runs
   if slot == RootSlot: return
@@ -1013,6 +1035,7 @@ proc beginFrame*(rt: var Runtime; viewport: Rect; fontSize: float32) =
   for slot in rt.settle:
     rt.markDirty(slot, Settled)
   rt.settle.setLen(0)
+  inc rt.settleGen
   for slot in rt.afterFrame:
     rt.markDirty(slot, DepsChanged)
   rt.afterFrame.setLen(0)
@@ -1181,54 +1204,77 @@ proc placeBoxes(rt: var Runtime; slot: int; bounds: Rect): bool =
   when defined(ellipseEditorPreview):
     region.containers = move(placement.containers)
   let placed = move(placement.boxes)
-  # Duplicate / still-placed scans are O(n^2) in the slot's box count;
-  # big slots (root segments owning many direct boxes) use a hash set.
-  # WidgetId hashes are cached at construction, so set probes are cheap.
-  let useSet = placed.len > 24 or region.boxes.len > 24
-  var placedSet: HashSet[WidgetId]
-  if useSet:
-    placedSet = initHashSet[WidgetId](placed.len * 2)
-    for box in placed:
-      if box.id == WidgetId():
-        raise newException(ValueError, "declare boxes with a layout state or explicit ID")
-      if box.id in placedSet:
-        raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
-      placedSet.incl(box.id)
-  for i, box in placed:
-    if not useSet:
-      if box.id == WidgetId():
-        raise newException(ValueError, "declare boxes with a layout state or explicit ID")
-      for j in 0 ..< i:
-        if placed[j].id == box.id:
-          raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
-    let owner = rt.owners.getOrDefault(box.id, -1)
-    if owner >= 0 and owner != slot and rt.regions[owner].live:
-      raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
-  var moved = placed.len != region.boxes.len
-  for i, entry in region.boxes:
-    if not moved and (placed[i].id != entry.id or placed[i].bounds != entry.bounds):
-      moved = true
-    var stillPlaced = false
-    if useSet:
-      stillPlaced = entry.id in placedSet
-    else:
-      for box in placed:
-        if box.id == entry.id:
-          stillPlaced = true
-          break
-    if not stillPlaced and rt.owners.getOrDefault(entry.id, -1) == slot:
-      rt.owners.del(entry.id)
-      rt.layout.dropResolved(entry.id)
-  region.boxes.setLen(placed.len)
   let clip = if region.clipped: some(region.clip) else: none(Rect)
   let layer = rt.layout.layerOf(region.anchor)
-  for i, box in placed:
-    region.boxes[i] = (box.id, box.bounds)
-    rt.owners[box.id] = slot
-    rt.layout.setResolved(box.id, box.bounds)
-    rt.layout.setLayerOf(box.id, layer)
-    rt.layout.setClip(box.id, clip)
-    rt.queueGrid(box.id)
+  ## Retained fast path: identical id sequence to this slot's previous
+  ## placement with unchanged layer/clip (the scroll-frame case, where
+  ## only bounds move). That placement already dup-checked the sequence
+  ## and wrote owners/layer/clips, so only changed bounds re-resolve
+  ## and re-queue the grid. Any mismatch takes the full path below.
+  var retained = placed.len == region.boxes.len and
+    region.placedLayer == layer and region.placedClip == clip
+  if retained:
+    for i, box in placed:
+      if box.id != region.boxes[i].id:
+        retained = false
+        break
+  var moved = placed.len != region.boxes.len
+  if retained:
+    for i, box in placed:
+      let changed = box.bounds != region.boxes[i].bounds
+      if changed:
+        moved = true
+        rt.layout.setResolved(box.id, box.bounds)
+        rt.queueGrid(box.id)
+      region.boxes[i] = (box.id, box.bounds)
+  else:
+    # Duplicate / still-placed scans are O(n^2) in the slot's box count;
+    # big slots (root segments owning many direct boxes) use a hash set.
+    # WidgetId hashes are cached at construction, so set probes are cheap.
+    let useSet = placed.len > 24 or region.boxes.len > 24
+    var placedSet: HashSet[WidgetId]
+    if useSet:
+      placedSet = initHashSet[WidgetId](placed.len * 2)
+      for box in placed:
+        if box.id == WidgetId():
+          raise newException(ValueError, "declare boxes with a layout state or explicit ID")
+        if box.id in placedSet:
+          raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
+        placedSet.incl(box.id)
+    for i, box in placed:
+      if not useSet:
+        if box.id == WidgetId():
+          raise newException(ValueError, "declare boxes with a layout state or explicit ID")
+        for j in 0 ..< i:
+          if placed[j].id == box.id:
+            raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
+      let owner = rt.owners.getOrDefault(box.id, -1)
+      if owner >= 0 and owner != slot and rt.regions[owner].live:
+        raise newException(ValueError, "duplicate widget ID: " & box.id.widgetIdLabel)
+    for i, entry in region.boxes:
+      if not moved and (placed[i].id != entry.id or placed[i].bounds != entry.bounds):
+        moved = true
+      var stillPlaced = false
+      if useSet:
+        stillPlaced = entry.id in placedSet
+      else:
+        for box in placed:
+          if box.id == entry.id:
+            stillPlaced = true
+            break
+      if not stillPlaced and rt.owners.getOrDefault(entry.id, -1) == slot:
+        rt.owners.del(entry.id)
+        rt.layout.dropResolved(entry.id)
+    region.boxes.setLen(placed.len)
+    for i, box in placed:
+      region.boxes[i] = (box.id, box.bounds)
+      rt.owners[box.id] = slot
+      rt.layout.setResolved(box.id, box.bounds)
+      rt.layout.setLayerOf(box.id, layer)
+      rt.layout.setClip(box.id, clip)
+      rt.queueGrid(box.id)
+    region.placedLayer = layer
+    region.placedClip = clip
   region.bounds = bounds
   if region.scrolled: rt.noteScroll(slot)
   region.placed = true
@@ -1314,14 +1360,14 @@ proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect) =
       region.barShown = shown
       region.relayout = true
       region.redraw = true
-      if slot notin rt.redraws: rt.redraws.add slot
+      if markSlot(rt.redrawStamp, rt.redrawGen, slot): rt.redraws.add slot
   let clip = rt.clipFor(slot, bounds)
   if clip.on != region.clipped or (clip.on and clip.area != region.clip):
     region.clipped = clip.on
     region.clip = clip.area
     region.relayout = true
     region.redraw = true
-    if slot notin rt.redraws: rt.redraws.add slot
+    if markSlot(rt.redrawStamp, rt.redrawGen, slot): rt.redraws.add slot
   if region.boxContent and slot != RootSlot:
     when defined(ellipseEditorPreview):
       region.containers.setLen(0)
@@ -1339,8 +1385,8 @@ proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect) =
       region.relayout = false
       if moved:
         region.redraw = true
-        if slot notin rt.redraws: rt.redraws.add slot
-      if slot notin rt.gridDirty: rt.gridDirty.add slot
+        if markSlot(rt.redrawStamp, rt.redrawGen, slot): rt.redraws.add slot
+      if markSlot(rt.gridDirtyStamp, rt.gridGen, slot): rt.gridDirty.add slot
     rt.layoutChildren(slot, false)
     region.layoutBelow = false
     return
@@ -1348,20 +1394,21 @@ proc layoutRegion(rt: var Runtime; slot: int; bounds: Rect) =
     let moved = rt.placeBoxes(slot, bounds)
     if moved:
       region.redraw = true
-      if slot notin rt.redraws: rt.redraws.add slot
+      if markSlot(rt.redrawStamp, rt.redrawGen, slot): rt.redraws.add slot
       if slot != RootSlot and rt.hasPointer and rt.watchesPointer(slot) and
           rt.pointer.x >= bounds.x and rt.pointer.x < bounds.x + bounds.w and
           rt.pointer.y >= bounds.y and rt.pointer.y < bounds.y + bounds.h and
-          region.ran == rt.frame and slot notin rt.settle:
+          region.ran == rt.frame and
+          markSlot(rt.settleStamp, rt.settleGen, slot):
         rt.settle.add slot
-    if slot notin rt.gridDirty: rt.gridDirty.add slot
+    if markSlot(rt.gridDirtyStamp, rt.gridGen, slot): rt.gridDirty.add slot
     rt.layoutChildren(slot, true)
   elif region.layoutBelow:
     rt.layoutChildren(slot, false)
   region.layoutBelow = false
 
 proc markLayer(rt: var Runtime; slot, layer: int) =
-  if slot notin rt.redraws: rt.redraws.add slot
+  if markSlot(rt.redrawStamp, rt.redrawGen, slot): rt.redraws.add slot
   for entry in rt.regions[slot].boxes:
     if entry.id != rt.regions[slot].id:
       rt.layout.setLayerOf(entry.id, layer)
@@ -1394,7 +1441,7 @@ proc placeFloating(rt: var Runtime; slot: int) =
   rt.layoutRegion(slot, bounds.get)
   let layer = rt.layout.layerOf(id)
   rt.markLayer(slot, layer)
-  if slot notin rt.gridDirty: rt.gridDirty.add slot
+  if markSlot(rt.gridDirtyStamp, rt.gridGen, slot): rt.gridDirty.add slot
 
 proc damagePlacement(rt: var Runtime; p: DrawPlacement) =
   if not p.visible: return
@@ -1473,9 +1520,11 @@ proc refreshSubtrees(rt: var Runtime; touched: openArray[int]) =
   ## each parent recomputes its subtree union once per frame instead
   ## of once per touched descendant (the old per-slot ancestor walk)
   var slots: seq[int]
+  var seen = newSeq[bool](rt.regions.len)
   for slot in touched:
     var at = slot
-    while at >= 0 and at notin slots:
+    while at >= 0 and not seen[at]:
+      seen[at] = true
       slots.add at
       at = rt.regions[at].parent
   for slot in rt.byDepth(slots, deepest = true):
@@ -1504,7 +1553,11 @@ func scrollTrackBounds(rt: Runtime; slot: int; horizontal: bool): Option[Rect] =
     let bounds = rt.layout.widgetBounds(axis.hit)
     if bounds.isSome: return some(scrollbarTrack(bounds.get, horizontal))
   elif region.barShown:
-    return some(scrollbarTrack(region.bounds, horizontal))
+    ## hit-track must match the painted bar: painting rides the anchor
+    ## box (post-inset), while region.bounds is the pre-inset allocation
+    let anchor = rt.layout.widgetBounds(region.anchor)
+    return some(scrollbarTrack(if anchor.isSome: anchor.get else: region.bounds,
+      horizontal))
 
 proc refreshGrid(rt: var Runtime; slot: int) =
   template region: untyped = rt.regions[slot]
@@ -1641,15 +1694,17 @@ proc update*(rt: var Runtime) =
       callback(rt.regions[slot].bounds, scale)
   rt.hostPlacements.setLen(activeHosts)
   for slot in rt.layerOwners:
-    if slot notin rt.gridDirty: rt.gridDirty.add slot
+    if markSlot(rt.gridDirtyStamp, rt.gridGen, slot): rt.gridDirty.add slot
   for slot in rt.gridDirty:
     if slot < rt.regions.len and rt.regions[slot].live: rt.refreshGrid(slot)
   rt.gridDirty.setLen(0)
+  inc rt.gridGen
   var touched = move rt.redraws
   rt.redraws = @[]
   for list in [rt.layerOwners, rt.floating, rt.layered]:
     for slot in list:
-      if slot notin touched: touched.add slot
+      if markSlot(rt.redrawStamp, rt.redrawGen, slot): touched.add slot
+  inc rt.redrawGen
   for slot in rt.byDepth(touched, deepest = true):
     if rt.regions[slot].live: rt.placeDrawing(slot)
   rt.refreshSubtrees(touched)

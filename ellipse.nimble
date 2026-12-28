@@ -187,6 +187,9 @@ task benchClock4k, "Run the 4K headless clock-stream benchmark (5s, appends benc
 task benchResize, "Run the headless-sway window-resize benchmark (appends benchmarks/resize/results.csv)":
   exec "sh benchmarks/resize/run.sh"
 
+task benchPazulist, "Run the pazuzu long-list benchmark (appends benchmarks/pazulist/results.csv)":
+  exec "sh benchmarks/pazulist/run.sh"
+
 task streamFixture, "Build the streaming fixture server app (bin/streamServerApp)":
   ensureWaylandRuntime()
   exec "nim c -d:release -o:bin/streamServerApp tests/streaming/streamServerApp.nim"

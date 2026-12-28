@@ -53,6 +53,8 @@ type
     floating*: bool
     bounds*: Rect
     boxes*: seq[tuple[id: WidgetId, bounds: Rect]]
+    placedLayer*: int ## layer written by last placeBoxes (retained fast path)
+    placedClip*: Option[Rect] ## clip written by last placeBoxes
     when defined(ellipseEditorPreview):
       containers*: seq[Rect]
     focus*: seq[FocusStop]

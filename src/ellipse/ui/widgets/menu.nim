@@ -3,8 +3,9 @@
 ## click off or focus leaving closes; hover a sibling trigger to switch.
 ## submenus open on row hover, and stay open while the pointer is in them.
 
-import std/[hashes, macros, strutils]
-import ./[context, popover, tooltip]
+import std/[hashes, macros, strutils, tables]
+import ./[context, popover, scrollView, tooltip]
+import ../runtime/scrolling
 
 type
   MenuTrigger* = enum
@@ -78,6 +79,10 @@ const
   SeparatorHeight = 9'f32
   TextSize = 15'f32
 
+var
+  menuScrolls: Table[string, ScrollPosition]
+  menuScrollCursors: Table[string, int]
+
 func selectable(item: MenuItem): bool = not item.separator and item.enabled
 
 proc rowsWidth(ui: WidgetUi; items: openArray[MenuItem]): float32 =
@@ -90,10 +95,44 @@ proc rowsWidth(ui: WidgetUi; items: openArray[MenuItem]): float32 =
 proc subLayer(row: WidgetId): WidgetId = widgetId(row.widgetIdLabel & "/pop")
 
 proc menuRows(ui: var WidgetUi; key: string; items: openArray[MenuItem];
-              cursor, depth: int; picked: var string): WidgetNode =
+              cursor, depth: int; picked: var string;
+              rowWidth = -1'f32): WidgetNode =
   ## child popover overlaps its row by 2px so the pointer's path into
   ## it stays inside a panel (else the submenu would close mid-travel)
-  let width = ui.rowsWidth(items)
+  var contentHeight = 0'f32
+  for item in items:
+    contentHeight += (if item.separator: SeparatorHeight else: RowHeight) + 2'f32
+  if items.len > 0:
+    contentHeight -= 2'f32
+  let maxHeight = max(RowHeight, ui.viewport().h - 20'f32)
+  if rowWidth < 0 and contentHeight > maxHeight:
+    let scrollWidth = ui.rowsWidth(items) - ScrollbarWidth - ScrollbarGap
+    if key notin menuScrolls:
+      menuScrolls[key] = ScrollPosition()
+    let lastCursor = menuScrollCursors.getOrDefault(key, -2)
+    if cursor != lastCursor:
+      if cursor < 0:
+        menuScrolls[key].offset = 0
+      else:
+        var top = 0'f32
+        var selectableIndex = -1
+        for item in items:
+          if item.selectable:
+            inc selectableIndex
+          if selectableIndex == cursor:
+            break
+          top += (if item.separator: SeparatorHeight else: RowHeight) + 2'f32
+        menuScrolls[key].offset = clamp(top - (maxHeight - RowHeight) / 2,
+          0'f32, max(0'f32, contentHeight - maxHeight))
+      menuScrollCursors[key] = cursor
+    let uiRef = addr ui
+    let pickedRef = addr picked
+    let itemsCopy = @items
+    let content = proc(): WidgetNode =
+      uiRef[].menuRows(key, itemsCopy, cursor, depth, pickedRef[], scrollWidth)
+    return ScrollView(childId(key, "scroll"), scrollWidth, maxHeight,
+      contentHeight, menuScrolls[key], content)
+  let width = if rowWidth > 0: rowWidth else: ui.rowsWidth(items)
   var rows: seq[WidgetNode]
   var selectableIndex = -1
   for i, item in items:

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="434" viewBox="0 0 1080 434">
+<style>.h{font:600 15px sans-serif;fill:#111}.t{font:12px sans-serif;fill:#222}.v{font:12px sans-serif;fill:#111}.b{fill:#2f6fb2}.f{font:11px sans-serif;fill:#666}</style>
+<rect width="1080" height="434" fill="#fff"/>
+<text x="20" y="22" class="h" style="font-size:18px">pazulist — ranked perf (flat, -F 997)</text>
+<text x="20" y="36" class="h">Top symbols — plain 10000 rows (% of cycles)</text>
+<text x="20" y="59" class="t">runtime::update</text>
+<rect x="320" y="47" width="170.0" height="13" class="b"/>
+<text x="496" y="59" class="v">17.94%</text>
+<text x="20" y="83" class="t">runtime::refreshGrid</text>
+<rect x="320" y="71" width="75.1" height="13" class="b"/>
+<text x="401" y="83" class="v">7.93%</text>
+<text x="20" y="107" class="t">tables::getOrDefault</text>
+<rect x="320" y="95" width="56.3" height="13" class="b"/>
+<text x="382" y="107" class="v">5.94%</text>
+<text x="20" y="131" class="t">drawQueue::place</text>
+<rect x="320" y="119" width="49.9" height="13" class="b"/>
+<text x="376" y="131" class="v">5.27%</text>
+<text x="20" y="155" class="t">runtime::layoutRegion</text>
+<rect x="320" y="143" width="36.9" height="13" class="b"/>
+<text x="363" y="155" class="v">3.89%</text>
+<text x="20" y="179" class="t">layouts::widgetBounds</text>
+<rect x="320" y="167" width="35.4" height="13" class="b"/>
+<text x="361" y="179" class="v">3.74%</text>
+<text x="20" y="203" class="t">widgetIds::eqeq_</text>
+<rect x="320" y="191" width="28.6" height="13" class="b"/>
+<text x="355" y="203" class="v">3.02%</text>
+<text x="20" y="227" class="t">tables::X5BX5Deq_</text>
+<rect x="320" y="215" width="23.4" height="13" class="b"/>
+<text x="349" y="227" class="v">2.47%</text>
+<text x="20" y="251" class="t">regions::eqcopy_</text>
+<rect x="320" y="239" width="19.6" height="13" class="b"/>
+<text x="346" y="251" class="v">2.07%</text>
+<text x="20" y="275" class="t">hashes::hash</text>
+<rect x="320" y="263" width="17.9" height="13" class="b"/>
+<text x="344" y="275" class="v">1.89%</text>
+<text x="20" y="299" class="t">runtime::clipFor</text>
+<rect x="320" y="287" width="15.9" height="13" class="b"/>
+<text x="342" y="299" class="v">1.68%</text>
+<text x="20" y="323" class="t">system::setLen</text>
+<rect x="320" y="311" width="15.9" height="13" class="b"/>
+<text x="342" y="323" class="v">1.68%</text>
+<text x="20" y="347" class="t">runtime::layoutChild</text>
+<rect x="320" y="335" width="14.5" height="13" class="b"/>
+<text x="340" y="347" class="v">1.53%</text>
+<text x="20" y="371" class="t">runtime::refreshSubtreeSelf</text>
+<rect x="320" y="359" width="14.3" height="13" class="b"/>
+<text x="340" y="371" class="v">1.51%</text>
+<text x="20" y="395" class="t">drawQueue::contentHash</text>
+<rect x="320" y="383" width="13.6" height="13" class="b"/>
+<text x="340" y="395" class="v">1.44%</text>
+<text x="560" y="36" class="h">Subsystems grouped — plain 10000 rows</text>
+<text x="560" y="59" class="t">Layout solver + placement</text>
+<rect x="860" y="47" width="170.0" height="13" class="b"/>
+<text x="1036" y="59" class="v">25.21%</text>
+<text x="560" y="83" class="t">Hash tables + WidgetId</text>
+<rect x="860" y="71" width="167.2" height="13" class="b"/>
+<text x="1033" y="83" class="v">24.79%</text>
+<text x="560" y="107" class="t">Runtime frame orchestration</text>
+<rect x="860" y="95" width="138.2" height="13" class="b"/>
+<text x="1004" y="107" class="v">20.49%</text>
+<text x="560" y="131" class="t">Other</text>
+<rect x="860" y="119" width="81.7" height="13" class="b"/>
+<text x="948" y="131" class="v">12.11%</text>
+<text x="560" y="155" class="t">Alloc / copy / GC</text>
+<rect x="860" y="143" width="59.1" height="13" class="b"/>
+<text x="925" y="155" class="v">8.77%</text>
+<text x="560" y="179" class="t">Draw queue</text>
+<rect x="860" y="167" width="29.7" height="13" class="b"/>
+<text x="896" y="179" class="v">4.40%</text>
+<text x="560" y="203" class="t">Region refresh / traversal</text>
+<rect x="860" y="191" width="20.0" height="13" class="b"/>
+<text x="886" y="203" class="v">2.96%</text>
+<text x="20" y="426" class="f">Expanded column = plain rows, no windowing. Subsystem mapping in chart.py classify().</text>
+</svg>

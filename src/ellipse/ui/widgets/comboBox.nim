@@ -1,4 +1,7 @@
-import ./[context, button, popover]
+import ./[context, button, popover, scrollView]
+import ../runtime/scrolling
+
+var comboScroll: ScrollPosition
 
 widget ComboBox(key: string, labels: openArray[string],
                           selected: var int, placeholder = "Pick one",
@@ -6,6 +9,8 @@ widget ComboBox(key: string, labels: openArray[string],
   emits Picked
   let popKey = childId(key, "pop")
   if activated(id):
+    if currentPopup() != id:
+      comboScroll.offset = 0
     setCurrentPopup(if currentPopup() == id: WidgetId() else: id)
   elif currentPopup() == id and pressedOutside(popKey, id):
     setCurrentPopup(WidgetId())
@@ -33,19 +38,35 @@ widget ComboBox(key: string, labels: openArray[string],
     let actualW = block:
       let bounds = widgetBounds(id)
       if bounds.isSome: bounds.get.w else: width
-    var options: seq[WidgetNode]
     var picked = -1
-    for index, option in labels:
-      let choice = index
-      let optionButton = Button(childId(key, $index), option,
-          width = actualW - 12, selected = selected == index):
-        event Pressed:
-          picked = choice
-      options.add optionButton
+    let listWidth = actualW - 12
+    let contentHeight = float32(labels.len) * ControlHeight +
+      float32(max(0, labels.len - 1)) * 3'f32
+    let maxHeight = max(ControlHeight, viewport().h - 20'f32)
+    let scrolled = contentHeight > maxHeight
+    let rowsWidth = if scrolled: listWidth - ScrollbarWidth - ScrollbarGap
+                    else: listWidth
+    let labelsCopy = @labels
+    let selectedRef = addr selected
+    let content = proc(): WidgetNode =
+      var options: seq[WidgetNode]
+      for index, option in labelsCopy:
+        let choice = index
+        let optionButton = Button(childId(key, $index), option,
+            width = rowsWidth, selected = selectedRef[] == index):
+          event Pressed:
+            picked = choice
+        options.add optionButton
+      column(options, gap = 3'px, width = px(rowsWidth))
+    let node = if scrolled:
+      ScrollView(childId(key, "scroll"), rowsWidth, maxHeight, contentHeight,
+        comboScroll, content)
+    else:
+      content()
     if picked >= 0:
       selected = picked
       setCurrentPopup(WidgetId())
       emit Picked(id: id, index: picked)
     else:
-      popover(popKey, id, column(options, gap = 3'px), offsetY = 4)
+      popover(popKey, id, node, offsetY = 4)
   trigger
